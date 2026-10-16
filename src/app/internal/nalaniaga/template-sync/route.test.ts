@@ -27,6 +27,11 @@ const payload = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Isolasi dari .env lokal — route membaca secret dari process.env dan route.test
+  // ini mengasumsikan lingkungan "tanpa secret" (secret = "").
+  delete process.env.PINTASEND_TEMPLATE_SYNC_SECRET;
+  delete process.env.PINTSEND_TEMPLATE_SYNC_SECRET;
+  delete process.env.PINTSEND_SSO_SECRET;
   verifyAuthMock.mockResolvedValue(true);
   kv.get.mockResolvedValue(null);
   ingestMock.mockResolvedValue({ ok: true, tenantId: "tenant-1", devices: 2, jobs: 2 });

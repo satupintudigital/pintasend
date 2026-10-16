@@ -39,7 +39,14 @@ function jsonReq(body: unknown, env?: Record<string, string>): Request {
   });
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  // Isolasi dari .env lokal — route mengaktifkan turnstile bila
+  // NEXT_PUBLIC_TURNSTILE_SITEVERIFY_URL terisi; tes "tanpa env turnstile"
+  // mengasumsikan variabel ini tidak ada.
+  delete process.env.NEXT_PUBLIC_TURNSTILE_SITEVERIFY_URL;
+  delete process.env.NEXT_PUBLIC_TURNSTILE_SITEKEY;
+});
 afterEach(() => {
   const prev = (jsonReq as unknown as { env?: NodeJS.ProcessEnv }).env;
   if (prev) {
