@@ -11,6 +11,7 @@
 // volume pesan. Hapus data lama di luar fitur bila diperlukan.
 
 import { query, queryOne } from "@/lib/db";
+import { kvGetRaw, kvPutRaw } from "./cache";
 import { sleep } from "@/lib/delay";
 import { uuidv7 } from "@/lib/uuidv7";
 
@@ -63,6 +64,25 @@ export async function insertMessageLog(input: MessageLogInput): Promise<void> {
       input.watermark ?? false,
     ],
   );
+  // Best-effort: jaga counter quota bulan berjalan aktif via KV (remove dependency
+  // dari COUNT(*) MessageLog pada setiap tenantConfig cold read).
+  void incrementMessageCount(input.tenantId).catch((e) =>
+    console.error("messageStore: incrementMessageCount gagal:", e),
+  );
+}
+
+/** Bulan berjalan (YYYY-MM, zona WIB) — dipakai sebagai kunci kuota. */
+export function currentMonthKey(): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit" }).formatToParts(new Date());
+  return `${parts.find((p) => p.type === "year")?.value ?? ""}-${parts.find((p) => p.type === "month")?.value ?? ""}`;
+}
+
+/** Increment counter quota KV (TTL 60s — selaras cache tenantConfig / msgCount). */
+export async function incrementMessageCount(tenantId: string): Promise<void> {
+  const key = `quota:msgcount:${tenantId}:${currentMonthKey()}`;
+  const raw = await kvGetRaw(key);
+  const next = Number(raw) + 1;
+  await kvPutRaw(key, String(next), 60);
 }
 
 // ── Pelacakan status kirim (sent → delivered → read / failed) ──────────────

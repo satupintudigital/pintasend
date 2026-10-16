@@ -13,6 +13,8 @@
 
 import { getBinding } from "@/lib/cf";
 import { query } from "@/lib/db";
+import { currentMonthKey } from "./messageStore";
+import { cacheKeys, kvGetRaw } from "./cache";
 import {
   CAMPAIGN_ADDON_KEY,
   RANDOM_DELAY_ADDON_KEY,
@@ -113,16 +115,9 @@ async function writeCache(tenantId: string, config: CachedTenantConfig): Promise
 // ── Neon fetch (sekali saat cache miss) ─────────────────────────────────────
 
 async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
-  // Satu query gabungan: Tenant→Plan + addons + delay + message count.
-  // Menggantikan 4 Neon queries terpisah (quota 2x, delay 1x, watermark 1x).
-  const now = new Date();
-  const monthStart = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-  }).formatToParts(now);
-  const get = (t: string) => monthStart.find((p) => p.type === t)?.value ?? "";
-  const monthStartIso = `${get("year")}-${get("month")}-01T00:00:00+07:00`;
+  // Satu query gabungan: Tenant→Plan + addons + delay (tanpa COUNT MessageLog).
+  // Quota message count dibaca dari KV counter (lihat messageStore.incrementMessageCount).
+
 
   const rows = await query<{
     maxDevices: number | null;
@@ -134,18 +129,17 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
     removeWm: boolean | null;
     randomDelay: boolean | null;
     campaignAddon: boolean | null;
-    msgCount: number | null;
   }>(
     `SELECT
        p."maxDevices", p."maxUsers", p."maxMessagesPerMonth", p."includesDelay", p.kind,
        t."delayEnabled",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${REMOVE_WATERMARK_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "removeWm",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${RANDOM_DELAY_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "randomDelay",
-       EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${CAMPAIGN_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "campaignAddon",
-       (SELECT COUNT(*)::int FROM "MessageLog" m WHERE m."tenantId" = t.id AND m."createdAt" >= $2) AS "msgCount"
+       EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${CAMPAIGN_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "campaignAddon"
      FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId"
      WHERE t.id = $1`,
-    [tenantId, monthStartIso],
+    [tenantId],
+
   );
 
   const row = rows[0];
@@ -167,7 +161,7 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
     features: {
       delayEnabled: row.delayEnabled ?? false,
     },
-    messageCount: row.msgCount ?? 0,
+    messageCount: Number(await kvGetRaw(cacheKeys.msgCount(tenantId, currentMonthKey())))|| 0,
     ts: Date.now(),
   };
 }

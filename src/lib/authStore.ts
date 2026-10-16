@@ -2,7 +2,7 @@ import { query } from "@/lib/db";
 import { changesD1, queryD1, queryD1One } from "@/lib/d1";
 import { uuidv7 } from "@/lib/uuidv7";
 import { API_KEY_PREFIX, generateApiKeyRaw, hashApiKey } from "@/lib/apiKeys";
-
+import { cacheKeys, readCached } from "./cache";
 // Role yang boleh di-INSERT ke kolom User.role. Nilai di luar whitelist ditolak
 // (deny-by-default) — validasi di lapisan store, bukan hanya route, agar tidak
 // ada jalur create user yang bisa menyelipkan role arbitrer.
@@ -312,64 +312,75 @@ export async function revokeApiKey(id: string, tenantId: string): Promise<Revoke
 export async function verifyApiKey(raw: string): Promise<{ tenantId: string; keyId: string } | null> {
   if (!raw.startsWith(API_KEY_PREFIX)) return null;
   const keyHash = await hashApiKey(raw);
-  let row: {
-    id: string;
-    tenantId: string;
-    revokedAt: string | null;
-    suspendedAt: string | null;
-    activatedAt: string | null;
-  } | undefined;
+  const cacheKey = cacheKeys.apiKeyByHash(keyHash);
 
-  try {
-    row = await queryD1One<{
-      id: string;
-      tenantId: string;
-      revokedAt: string | null;
-      suspendedAt: string | null;
-      activatedAt: string | null;
-    }>(
-      "SELECT k.id, k.tenantId, k.revokedAt, t.suspendedAt, t.activatedAt FROM ApiKey k " +
-        "LEFT JOIN Tenant t ON k.tenantId = t.id WHERE k.keyHash = ?",
-      [keyHash],
-    );
-  } catch {
-    row = undefined;
-  }
+  // Negative sentinel — { found:false } berarti "key tidak ada/tidak boleh dipakai".
+  // Dicache selama TTL agar bad keys tidak terus menembak Neon/D1 tiap request.
+  type Cached = { tenantId: string; keyId: string } | { found: false };
 
-  // Fallback ke Neon jika D1 miss / stale: ambil dari source of truth lalu perbaiki D1
-  if (!row) {
-    const neonRows = await query<{
-      id: string;
-      tenantId: string;
-      label: string;
-      keyHash: string;
-      prefix: string;
-      createdAt: string;
-      lastUsedAt: string | null;
-      revokedAt: string | null;
-      tenantName: string;
-      suspendedAt: string | null;
-      activatedAt: string | null;
-    }>(
-      `SELECT k.id, k."tenantId", k.label, k."keyHash", k.prefix, k."createdAt", k."lastUsedAt", k."revokedAt",
-              t.name AS "tenantName", t."suspendedAt", t."activatedAt"
-       FROM "ApiKey" k
-       LEFT JOIN "Tenant" t ON k."tenantId" = t.id
-       WHERE k."keyHash" = $1`,
-      [keyHash],
-    ).catch(() => []);
+  const resolved = await readCached<Cached>({
+    key: cacheKey,
+    ttlSeconds: 30,
+    fromD1: async () => {
+      try {
+        const r = await queryD1One<{
+          id: string;
+          tenantId: string;
+          revokedAt: string | null;
+          suspendedAt: string | null;
+          activatedAt: string | null;
+        }>(
+          "SELECT k.id, k.tenantId, k.revokedAt, t.suspendedAt, t.activatedAt FROM ApiKey k " +
+            "LEFT JOIN Tenant t ON k.tenantId = t.id WHERE k.keyHash = ?",
+          [keyHash],
+        );
+        // D1 miss (row absent) → treat as a real miss so readCached falls to fromNeon,
+        // which (Neon) seeds D1 and returns the canonical row if it exists.
+        if (!r) return undefined;
+        // Row exists but invalid state → sentinel negative (cached, 30s), so
+        // suspended/revoked/pending keys stop re-hitting Neon on every request.
+        if (r.revokedAt) return { found: false };
+        if (r.suspendedAt) return { found: false };
+        if (!r.activatedAt) return { found: false };
+        return { tenantId: r.tenantId, keyId: r.id };
+      } catch {
+        return undefined;
+      }
+    },
+    fromNeon: async () => {
+      const neonRows = await query<{
+        id: string;
+        tenantId: string;
+        label: string;
+        keyHash: string;
+        prefix: string;
+        createdAt: string;
+        lastUsedAt: string | null;
+        revokedAt: string | null;
+        tenantName: string;
+        suspendedAt: string | null;
+        activatedAt: string | null;
+      }>(
+        `SELECT k.id, k."tenantId", k.label, k."keyHash", k.prefix, k."createdAt", k."lastUsedAt", k."revokedAt",
+                t.name AS "tenantName", t."suspendedAt", t."activatedAt"
+         FROM "ApiKey" k
+         LEFT JOIN "Tenant" t ON k."tenantId" = t.id
+         WHERE k."keyHash" = $1`,
+        [keyHash],
+      ).catch(() => []);
 
-    if (neonRows.length > 0) {
+      if (neonRows.length === 0) return { found: false };
       const n = neonRows[0];
-      row = {
+      const row = {
         id: n.id,
         tenantId: n.tenantId,
         revokedAt: n.revokedAt,
         suspendedAt: n.suspendedAt,
         activatedAt: n.activatedAt,
       };
-
-      // Auto-repair D1 secara asynchronous
+      if (row.revokedAt) return { found: false };
+      if (row.suspendedAt) return { found: false };
+      if (!row.activatedAt) return { found: false };
       (async () => {
         try {
           await queryD1(
@@ -385,21 +396,19 @@ export async function verifyApiKey(raw: string): Promise<{ tenantId: string; key
           console.error("verifyApiKey: auto-repair D1 gagal:", repairErr);
         }
       })().catch(() => {});
-    }
-  }
+      return { tenantId: row.tenantId, keyId: row.id };
+    },
+    toD1: async () => undefined,
+  });
 
-  if (!row) return null;
-  if (row.revokedAt) return null;
-  // Tenant nonaktif (suspended) → tolak semua pemakaian API key tenant itu.
-  if (row.suspendedAt) return null;
-  // Tenant pending (activatedAt NULL — baru daftar, belum bayar) → tolak API key.
-  if (!row.activatedAt) return null;
+  if (!resolved || (resolved as { found: false }).found === false) return null;
+  const verified = resolved as { tenantId: string; keyId: string };
   // Best-effort: tidak memblokir respons bila update gagal.
   changesD1("UPDATE ApiKey SET lastUsedAt = ? WHERE id = ?", [
     new Date().toISOString(),
-    row.id,
+    verified.keyId,
   ]).catch((e) => console.error("authStore: update lastUsedAt D1 gagal:", e));
-  return { tenantId: row.tenantId, keyId: row.id };
+  return { tenantId: verified.tenantId, keyId: verified.keyId };
 }
 // Baca user dalam tenant (scope-check) — baca Neon (source of truth).
 // Dipakai operasi member management agar user dari tenant lain TIDAK pernah

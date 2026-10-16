@@ -1,10 +1,11 @@
 import { query, queryOne } from "@/lib/db";
 import { queryD1, queryD1One } from "@/lib/d1";
+import { cacheKeys, readCached } from "./cache";
 import { uuidv7 } from "@/lib/uuidv7";
 import { openwa, openwaWebhookSecret, OPENWA_WEBHOOK_EVENTS } from "@/lib/openwa";
 import { seedTemplatesForSession } from "@/lib/templates";
 import { createTemplateSyncDb, enqueueActiveTemplateSyncForDevice } from "@/lib/templateSync";
-import { deleteCachedDeviceList } from "@/lib/deviceCache";
+import { deleteCachedDevice, deleteCachedDeviceList } from "@/lib/deviceCache";
 
 export interface DeviceRow {
   id: string;
@@ -21,11 +22,29 @@ export interface DeviceRow {
 
 const DEVICE_COLUMNS = `id, "tenantId", label, "openwaSessionId", "openwaWebhookId", phone, restriction, status, "createdAt", "updatedAt"`;
 
+// Cached (logical 5s, KV safety 60s) — /v1/devices/status heavy path.
 export async function listDevicesForTenant(tenantId: string): Promise<DeviceRow[]> {
-  return query<DeviceRow>(
-    `SELECT ${DEVICE_COLUMNS} FROM "Device" WHERE "tenantId" = $1 ORDER BY "createdAt" DESC`,
-    [tenantId],
-  );
+  return readCached<DeviceRow[]>({
+    key: cacheKeys.deviceList(tenantId),
+    ttlSeconds: 5,
+    fromD1: async () => {
+      try {
+        return await queryD1<DeviceRow>(
+          `SELECT ${DEVICE_COLUMNS} FROM Device WHERE tenantId = ? ORDER BY createdAt DESC`,
+          [tenantId],
+        );
+      } catch {
+        return undefined;
+      }
+    },
+    fromNeon: async () => {
+      const rows = await query<DeviceRow>(
+        `SELECT ${DEVICE_COLUMNS} FROM "Device" WHERE "tenantId" = $1 ORDER BY "createdAt" DESC`,
+        [tenantId],
+      ).catch(() => []);
+      return rows.length ? rows : undefined;
+    },
+  }).then((v) => (v ?? []));
 }
 
 export async function getDeviceForTenant(
@@ -126,6 +145,36 @@ export async function createDeviceAndStart(
 
   const owa = await openwa.createSession(sessionName);
 
+  // Start engine session — createSession SAJA tidak me-load engine (sejak OpenWA
+  // v0.23), sehingga QR pairing tidak pernah tersedia. Pola sama dengan dashboard
+  // (POST /api/devices/:id/start). Gagal start → bersihkan session, lempar error.
+  let startedStatus: string;
+  try {
+    const started = await openwa.startSession(owa.id);
+    startedStatus = started.status;
+  } catch (startErr) {
+    await openwa.deleteSession(owa.id).catch(() => {});
+    throw startErr;
+  }
+
+  // Bersihkan session OpenWA & device lama milik tenant ini yang tidak aktif / bukan ready
+  try {
+    const existing = await listDevicesForTenant(tenantId);
+    for (const oldDev of existing) {
+      if (oldDev.status !== "ready") {
+        if (oldDev.openwaWebhookId) {
+          await openwa.deleteWebhook(oldDev.openwaSessionId, oldDev.openwaWebhookId).catch(() => {});
+        }
+        await openwa.deleteSession(oldDev.openwaSessionId).catch(() => {});
+        await query('DELETE FROM "Device" WHERE id = $1', [oldDev.id]).catch(() => {});
+        await queryD1("DELETE FROM Device WHERE id = ?", [oldDev.id]).catch(() => {});
+      }
+    }
+    await deleteCachedDeviceList(tenantId).catch(() => {});
+  } catch (cleanErr) {
+    console.error("devices: cleanup old sessions gagal:", cleanErr);
+  }
+
   // Seed template standar NalaNiaga ke session baru — best-effort: kegagalan
   // seeding TIDAK menggagalkan pembuatan device (dashboard tetap bisa dipakai;
   // template bisa di-seed ulang lewat halaman templates nanti).
@@ -145,8 +194,7 @@ export async function createDeviceAndStart(
     });
     openwaWebhookId = wh.id;
   } catch (whErr) {
-    await openwa.deleteSession(owa.id).catch(() => {});
-    throw whErr;
+    console.error("devices: register webhook OpenWA gagal (akan direkonsiliasi otomatis):", whErr);
   }
 
   const now = new Date().toISOString();
@@ -154,7 +202,7 @@ export async function createDeviceAndStart(
     await query(
       'INSERT INTO "Device" (id, "tenantId", label, "openwaSessionId", "openwaWebhookId", status, "createdAt", "updatedAt") ' +
         "VALUES ($1, $2, $3, $4, $5, $6, $7, $7)",
-      [deviceId, tenantId, label, owa.id, openwaWebhookId, owa.status, now],
+      [deviceId, tenantId, label, owa.id, openwaWebhookId, startedStatus, now],
     );
   } catch (dbErr) {
     if (openwaWebhookId) await openwa.deleteWebhook(owa.id, openwaWebhookId).catch(() => {});
@@ -177,22 +225,92 @@ export async function createDeviceAndStart(
     openwaWebhookId,
     phone: null,
     restriction: null,
-    status: owa.status,
+    status: startedStatus,
     createdAt: now,
     updatedAt: now,
   }).catch((e) => console.error("devices: clone D1 gagal:", e));
   await deleteCachedDeviceList(tenantId);
-  return { id: deviceId, openwaSessionId: owa.id, status: owa.status };
+  return { id: deviceId, openwaSessionId: owa.id, status: startedStatus };
 }
 
 /** Lookup device by OpenWA session id (Neon) — fallback ingest saat D1 miss. */
+// Cached (4s) — webhook ingest fallback; fromNeon seeds D1.
 export async function getDeviceBySessionId(
   sessionId: string,
 ): Promise<DeviceRow | undefined> {
-  return queryOne<DeviceRow>(
-    `SELECT ${DEVICE_COLUMNS} FROM "Device" WHERE "openwaSessionId" = $1`,
-    [sessionId],
-  );
+  const res = await readCached<DeviceRow | { found: false }>({
+    key: cacheKeys.deviceBySession(sessionId),
+    ttlSeconds: 4,
+    fromD1: async () => {
+      try {
+        const r = await queryD1One<DeviceRow>(
+          `SELECT ${DEVICE_COLUMNS} FROM Device WHERE openwaSessionId = ?`,
+          [sessionId],
+        );
+        return r ? r : { found: false };
+      } catch {
+        return undefined;
+      }
+    },
+    fromNeon: async () => {
+      const r = await queryOne<DeviceRow>(
+        `SELECT ${DEVICE_COLUMNS} FROM "Device" WHERE "openwaSessionId" = $1`,
+        [sessionId],
+      ).catch(() => undefined);
+      return r ? r : { found: false };
+    },
+  });
+  if (!res || (res as { found: false }).found === false) return undefined;
+  return res as DeviceRow;
+}
+
+// ── Rekonsiliasi status live OpenWA → Neon ─────────────────────────────────
+// Webhook `session.status` hanya menulis D1, dan polling dashboard hanya jalan
+// saat halaman terbuka — wizard SSO tidak melakukan keduanya. Akibatnya DB Neon
+// bisa tertinggal di `initializing` padahal session sudah `ready`, atau sebaliknya:
+// DB Neon masih tertinggal `ready` padahal user sudah logout WhatsApp di ponsel.
+// Fungsi ini baca live → tulis Neon (+D1 bila beda) → kembalikan nilai segar;
+// OpenWA offline / 404 → status "disconnected".
+export async function reconcileDeviceStatus(
+  device: DeviceRow,
+): Promise<{ status: string; phone: string | null }> {
+  let status = device.status;
+  let phone = device.phone;
+  try {
+    const live = await openwa.getSession(device.openwaSessionId);
+    status = live.status;
+    phone = live.phone ?? phone;
+  } catch {
+    status = "disconnected";
+    phone = null;
+  }
+
+  // Jika live OpenWA melaporkan status selain "ready" (mis. initializing, created, disconnected),
+  // pastikan status tidak dianggap ready.
+  if (status !== "ready" && device.status === "ready") {
+    status = "disconnected";
+  }
+
+  if (status === device.status && phone === device.phone) return { status, phone };
+
+  const now = new Date().toISOString();
+  try {
+    await query(
+      'UPDATE "Device" SET status = $1, phone = $2, "updatedAt" = $3 WHERE id = $4',
+      [status, phone, now, device.id],
+    );
+    await queryD1("UPDATE Device SET status = ?, phone = ?, updatedAt = ? WHERE id = ?", [
+      status,
+      phone,
+      now,
+      device.id,
+    ]).catch((e) => console.error("devices: clone D1 status gagal:", e));
+    await deleteCachedDevice(device.id).catch(() => {});
+    await deleteCachedDeviceList(device.tenantId).catch(() => {});
+  } catch (e) {
+    console.error("devices: rekonsiliasi status Neon gagal:", e);
+  }
+  return { status, phone };
 }
 
 // ── Rekonsiliasi webhook OpenWA (device lama → ack delivery aktif) ───────────

@@ -1,7 +1,7 @@
 import { query } from "@/lib/db";
 import { changesD1, queryD1One } from "@/lib/d1";
 import { uuidv7 } from "@/lib/uuidv7";
-
+import { kvGetRaw, kvPutRaw } from "./cache";
 export interface SetTenantSuspendedResult {
   updated: boolean;
   d1Ok: boolean;
@@ -63,19 +63,35 @@ export async function syncTenantD1(tenant: {
 
 // SSO wizard: temukan-atau-buat Tenant PintaSend dari storeId NalaNiaga.
 // ON CONFLICT (nalaniagaStoreId) DO NOTHING + SELECT → idempotent & race-free.
+// Dulu: INSERT … ON CONFLICT DO NOTHING setiap request (hit Neon). Sekarang:
+// KV mapping (sticky 24h) mencegah upsert ulang; upsert Neon hanya pertama kali.
 export async function findOrCreateTenantByNalaniaga(
   storeId: string,
   storeName: string,
 ): Promise<{ id: string }> {
-  const inserted = await query<{ id: string }>(
-    'INSERT INTO "Tenant" (id, name, "nalaniagaStoreId") VALUES ($1, $2, $3) ' +
-      'ON CONFLICT ("nalaniagaStoreId") DO NOTHING RETURNING id',
-    [uuidv7(), storeName.slice(0, 100), storeId],
-  );
-  if (inserted[0]) return { id: inserted[0].id };
+  const cacheKey = `tenant:nalaniaga:${storeId}`;
+  const cached = await kvGetRaw(cacheKey);
+  if (cached) return { id: cached };
+  try {
+    const inserted = await query<{ id: string }>(
+      'INSERT INTO "Tenant" (id, name, "nalaniagaStoreId") VALUES ($1, $2, $3) ' +
+        'ON CONFLICT ("nalaniagaStoreId") DO NOTHING RETURNING id',
+      [uuidv7(), storeName.slice(0, 100), storeId],
+    );
+    if (inserted[0]) {
+      await kvPutRaw(cacheKey, inserted[0].id, 86400);
+      return { id: inserted[0].id };
+    }
+  } catch (e) {
+    console.error("findOrCreateTenantByNalaniaga: neon upsert gagal:", e);
+  }
   const rows = await query<{ id: string }>(
     'SELECT id FROM "Tenant" WHERE "nalaniagaStoreId" = $1',
     [storeId],
   );
-  return { id: rows[0].id };
+  if (rows[0]?.id) {
+    await kvPutRaw(cacheKey, rows[0].id, 86400);
+    return { id: rows[0].id };
+  }
+  throw new Error("Tenant NalaNiaga tidak ditemukan setelah insert conflict");
 }
