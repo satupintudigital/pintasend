@@ -7,7 +7,7 @@ export interface ReadCachedOptions<T> {
   ttlSeconds: number;
   /** Query replica D1. Kembalikan null/undefined bila miss. */
   fromD1: () => Promise<T | null | undefined>;
-  /** Query Neon (SSOT) — hanya dipanggil saat D1 miss. */
+  /** Query Neon (SSOT) — hanya dipanggil saat cold miss (KV dan D1 miss). */
   fromNeon: () => Promise<T | null | undefined>;
   /** Opsional: setelah Neon hit, write-through ke D1 agar D1 hangat utk read berikutnya. */
   toD1?: (value: T) => Promise<void>;
@@ -32,8 +32,8 @@ export async function readCached<T>(opts: ReadCachedOptions<T>): Promise<T | nul
   const raw = await kvGetRaw(opts.key);
   if (raw) {
     try {
-      const parsed = JSON.parse(raw) as Stored<T>;
-      if (isFresh(parsed.ts, opts.ttlSeconds)) return parsed.v;
+      const parsed = JSON.parse(raw) as Partial<Stored<T>> | null;
+      if (parsed && "v" in parsed && typeof parsed.ts === "number" && isFresh(parsed.ts, opts.ttlSeconds)) return parsed.v as T;
     } catch {
       /* payload korup → anggap miss */
     }

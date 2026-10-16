@@ -113,4 +113,26 @@ describe("cache/readCached", () => {
     expect(out).toBe("from-neon");
     expect(fromNeon).toHaveBeenCalled();
   });
+
+  it("KV payload valid JSON tanpa `v` (shape mismatch) → jatuh ke D1, bukan hit", async () => {
+    fakeKv.store.set(KEY, JSON.stringify({ devices: ["x"], ts: Date.now() }));
+    const fromD1 = vi.fn(async () => "from-d1");
+    const fromNeon = vi.fn(async () => "from-neon");
+    const out = await readCached({ key: KEY, ttlSeconds: TTL, fromD1, fromNeon });
+    expect(out).toBe("from-d1");
+    expect(fromD1).toHaveBeenCalledTimes(1);
+    expect(fromNeon).not.toHaveBeenCalled();
+  });
+
+  it("toD1 reject → tetap return nilai Neon dan cache ke KV (best-effort)", async () => {
+    const fromD1 = vi.fn(async () => null);
+    const fromNeon = vi.fn(async () => "from-neon");
+    const toD1 = vi.fn(async () => {
+      throw new Error("D1 write gagal");
+    });
+    const out = await readCached({ key: KEY, ttlSeconds: TTL, fromD1, fromNeon, toD1 });
+    expect(out).toBe("from-neon");
+    expect(toD1).toHaveBeenCalledWith("from-neon");
+    expect(fakeKv.store.has(KEY)).toBe(true);
+  });
 });

@@ -1,5 +1,7 @@
 // Canonical cache-key namespace. Kunci harus deterministik per entity + bentuk
 // lookup agar invalidation (writeThrough) dan read (readCached) selalu cocok.
+// Catatan: argumen builder di bawah TIDAK boleh mengandung `:` — `:` dipakai
+// sebagai delimiter format kunci, jadi ID berisi `:` bisa menabrakkan (collide) kunci.
 export const cacheKeys = {
   apiKeyByHash: (keyHash: string) => `apikey:hash:${keyHash}`,
   tenantConfig: (tenantId: string) => `tenant:${tenantId}:config`,
