@@ -140,6 +140,10 @@ Dedup by `(sourceTable, sourceRowid)` via upsert, so re-runs never duplicate.
 ### Retention note
 D1 has a 10 GB account cap and `webhook_delivery_failures` grows quickly. The design is append-only for audit integrity. If growth becomes a concern, add a rollup/archive policy (e.g. move rows older than N days to R2) — flagged here, not built in the first pass.
 
+## Decisions recorded after whole-branch review
+
+- **Negative caching approach (sub-project 2 prereq):** decided on the **sentinel-wrapper** pattern — cache an explicit `{ found: false }` marker for absent entities (invalid API keys, unknown sessions) so misses do not hit Neon on every request. No core change in sub-project 1 (YAGNI; the foundation has no consumers); apply during the auth-path migration of sub-project 2. The alternative (`negativeTtlSeconds` option in `readCached`) is recorded for reconsideration if a later consumer needs a different TTL for negatives.
+
 ## Error handling
 
 - **D1/KV unavailable:** fall through to the next layer (KV → D1 → Neon). Neon is always the final fallback, so correctness is preserved even if the cache layer fails; the cost is only higher CU during the incident.
