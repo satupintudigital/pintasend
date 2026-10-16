@@ -3,15 +3,24 @@
 // dengan refId unik agar potong/top-up idempoten (callback ganda aman).
 
 import { query, queryOne } from "@/lib/db";
+import { kvDelete, readCached } from "./cache";
 import { uuidv7 } from "@/lib/uuidv7";
 
 /** Baca saldo pesan saat ini (0 bila belum pernah ada baris). */
 export async function getBalance(tenantId: string): Promise<number> {
-  const row = await queryOne<{ balance: number }>(
-    'SELECT balance FROM "TenantBalance" WHERE "tenantId" = $1',
-    [tenantId],
-  );
-  return row?.balance ?? 0;
+  const val = await readCached<number>({
+    key: `balance:${tenantId}`,
+    ttlSeconds: 30,
+    fromD1: async () => undefined, // TenantBalance not mirrored to D1; hydrate from Neon cold.
+    fromNeon: async () => {
+      const row = await queryOne<{ balance: number }>(
+        'SELECT balance FROM "TenantBalance" WHERE "tenantId" = $1',
+        [tenantId],
+      ).catch(() => undefined);
+      return row?.balance ?? 0;
+    },
+  });
+  return Number(val) || 0;
 }
 
 /**
@@ -37,6 +46,7 @@ export async function addCredit(input: {
       "ON CONFLICT (\"refId\") WHERE \"refId\" IS NOT NULL DO NOTHING",
     [uuidv7(), input.tenantId, input.orderId ?? null, input.messages, input.reason ?? "topup", input.orderId ?? null],
   );
+  void kvDelete(`balance:${input.tenantId}`).catch(() => {});
   return balance;
 }
 
@@ -73,11 +83,15 @@ export async function spendCredit(input: {
     [input.tenantId, input.messages],
   );
   const row = rows[0];
-  if (!row) return { ok: false, balance: await getBalance(input.tenantId) };
+  if (!row) {
+    void kvDelete(`balance:${input.tenantId}`).catch(() => {});
+    return { ok: false, balance: await getBalance(input.tenantId) };
+  }
   await query(
     'INSERT INTO "CreditLedger" (id, "tenantId", delta, reason, "refId") VALUES ($1, $2, $3, $4, $5) ' +
       'ON CONFLICT ("refId") WHERE "refId" IS NOT NULL DO NOTHING',
     [uuidv7(), input.tenantId, -input.messages, input.reason ?? "send", input.refId],
   );
+  void kvDelete(`balance:${input.tenantId}`).catch(() => {});
   return { ok: true, balance: row.balance };
 }
