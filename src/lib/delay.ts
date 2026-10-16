@@ -73,5 +73,6 @@ export async function getTenantDelayInfo(tenantId: string): Promise<DelayInfo> {
     },
   });
   if (!result || (result as { found: false }).found === false) return { enabled: false, entitled: false, active: false };
-  return resolveDelayActive(result.delayEnabled, result.includesDelay, result.addonActive);
+  const r = result as { delayEnabled: boolean; includesDelay: boolean | null; addonActive: boolean };
+  return resolveDelayActive(r.delayEnabled, r.includesDelay ?? false, r.addonActive);
 }
