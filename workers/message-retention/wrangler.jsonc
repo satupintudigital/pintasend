@@ -6,5 +6,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": {
     "enabled": true
+  },
+  // Retensi bulanan (tanggal 1, 03:00 WIB) — 1 bangun Neon/bulan.
+  "triggers": {
+    "crons": ["0 20 1 * *"]
   }
 }

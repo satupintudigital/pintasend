@@ -29,10 +29,15 @@ export async function listDevicesForTenant(tenantId: string): Promise<DeviceRow[
     ttlSeconds: 5,
     fromD1: async () => {
       try {
-        return await queryD1<DeviceRow>(
+        const rows = await queryD1<DeviceRow>(
           `SELECT ${DEVICE_COLUMNS} FROM Device WHERE tenantId = ? ORDER BY createdAt DESC`,
           [tenantId],
         );
+        // "[]" dari replica D1 BUKAN bukti tenant tidak punya device (clone bisa
+        // gagal / tertinggal) → treat sebagai miss supaya Neon (SSOT) yang
+        // memutuskan. Kalau [] diteruskan, readCached menganggap D1 final dan
+        // fallback Neon mati → daftar device kosong padahal ada di Neon.
+        return rows.length ? rows : undefined;
       } catch {
         return undefined;
       }
@@ -41,8 +46,9 @@ export async function listDevicesForTenant(tenantId: string): Promise<DeviceRow[
       const rows = await query<DeviceRow>(
         `SELECT ${DEVICE_COLUMNS} FROM "Device" WHERE "tenantId" = $1 ORDER BY "createdAt" DESC`,
         [tenantId],
-      ).catch(() => []);
-      return rows.length ? rows : undefined;
+      ).catch(() => null);
+      // null = query gagal → miss (jangan di-cache); [] = memang kosong → cacheable.
+      return rows ?? undefined;
     },
   }).then((v) => (v ?? []));
 }
@@ -247,7 +253,12 @@ export async function getDeviceBySessionId(
           `SELECT ${DEVICE_COLUMNS} FROM Device WHERE openwaSessionId = ?`,
           [sessionId],
         );
-        return r ? r : { found: false };
+        // D1 miss = replica tertinggal, bukan bukti absensi → undefined supaya
+        // readCached jatuh ke Neon. Sentinel {found:false} HANYA boleh datang dari
+        // Neon (absensi final); kalau D1 yang melemparnya, fallback Neon mati dan
+        // device yang belum ter-clone salah dilabeli "unknown session" sehingga
+        // event webhook-nya dibuang.
+        return r ?? undefined;
       } catch {
         return undefined;
       }
@@ -305,7 +316,7 @@ export async function reconcileDeviceStatus(
       now,
       device.id,
     ]).catch((e) => console.error("devices: clone D1 status gagal:", e));
-    await deleteCachedDevice(device.id).catch(() => {});
+    await deleteCachedDevice(device.tenantId, device.id).catch(() => {});
     await deleteCachedDeviceList(device.tenantId).catch(() => {});
   } catch (e) {
     console.error("devices: rekonsiliasi status Neon gagal:", e);

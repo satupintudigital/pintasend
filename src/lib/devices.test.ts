@@ -1,13 +1,19 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { ensureDeviceWebhookEvents, openwaRestrictionToJson, restrictionFromJson } from "./devices";
-import { query } from "./db";
+import {
+  ensureDeviceWebhookEvents,
+  getDeviceBySessionId,
+  listDevicesForTenant,
+  openwaRestrictionToJson,
+  restrictionFromJson,
+} from "./devices";
+import { query, queryOne } from "./db";
+import { queryD1, queryD1One } from "./d1";
 import { openwa, openwaWebhookSecret } from "./openwa";
 
 // ── Mocks ───────────────────────────────────────────────────────────────────
 vi.mock("./db", () => ({ query: vi.fn(), queryOne: vi.fn() }));
-vi.mock("./d1", () => ({ queryD1One: vi.fn() }));
+vi.mock("./d1", () => ({ queryD1: vi.fn(), queryD1One: vi.fn() }));
 vi.mock("./tenantConfig", () => ({ getTenantConfig: vi.fn() }));
-vi.mock("./d1", () => ({ queryD1: vi.fn() }));
 vi.mock("./uuidv7", () => ({ uuidv7: () => "uuid-1" }));
 vi.mock("./deviceCache", () => ({ deleteCachedDeviceList: vi.fn() }));
 vi.mock("./openwa", () => ({
@@ -147,6 +153,69 @@ describe("ensureDeviceWebhookEvents", () => {
     const result = await ensureDeviceWebhookEvents(device);
     expect(result).toMatchObject({ changed: false });
     expect(result.error).toBe("OpenWA down");
+  });
+});
+
+describe("getDeviceBySessionId — fallback Neon saat D1 miss", () => {
+  const neonDevice = {
+    id: "dev1",
+    tenantId: "t1",
+    label: "HP Kasir",
+    openwaSessionId: "owa-1",
+    openwaWebhookId: "wh1",
+    phone: null,
+    restriction: null,
+    status: "ready",
+    createdAt: "2026-08-01T00:00:00.000Z",
+    updatedAt: "2026-08-01T00:00:00.000Z",
+  };
+
+  it("D1 miss → jatuh ke Neon (device belum ter-clone tetap ditemukan)", async () => {
+    vi.mocked(queryD1One).mockResolvedValue(undefined);
+    vi.mocked(queryOne).mockResolvedValue(neonDevice as never);
+
+    const out = await getDeviceBySessionId("owa-1");
+
+    expect(out).toMatchObject({ id: "dev1", openwaSessionId: "owa-1" });
+    expect(queryOne).toHaveBeenCalled();
+  });
+
+  it("D1 hit → Neon tidak disentuh", async () => {
+    vi.mocked(queryD1One).mockResolvedValue(neonDevice as never);
+
+    const out = await getDeviceBySessionId("owa-1");
+
+    expect(out).toMatchObject({ id: "dev1" });
+    expect(queryOne).not.toHaveBeenCalled();
+  });
+
+  it("D1 & Neon miss → undefined (Neon tetap ditanya, absensi final dari SSOT)", async () => {
+    vi.mocked(queryD1One).mockResolvedValue(undefined);
+    vi.mocked(queryOne).mockResolvedValue(undefined);
+
+    const out = await getDeviceBySessionId("owa-tak-ada");
+
+    expect(out).toBeUndefined();
+    expect(queryOne).toHaveBeenCalled();
+  });
+});
+
+describe("listDevicesForTenant — D1 kosong bukan bukti absen", () => {
+  it("D1 [] → fallback Neon (clone gagal/tertinggal tidak mengosongkan daftar)", async () => {
+    vi.mocked(queryD1).mockResolvedValue([]);
+    vi.mocked(query).mockResolvedValue([{ id: "dev1" }] as never);
+
+    const rows = await listDevicesForTenant("t1");
+
+    expect(rows).toHaveLength(1);
+    expect(query).toHaveBeenCalled();
+  });
+
+  it("D1 & Neon kosong → []", async () => {
+    vi.mocked(queryD1).mockResolvedValue([]);
+    vi.mocked(query).mockResolvedValue([]);
+
+    expect(await listDevicesForTenant("t1")).toEqual([]);
   });
 });
 

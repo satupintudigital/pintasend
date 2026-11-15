@@ -334,9 +334,8 @@ function LoginForm() {
       >
         <p className="flex items-center gap-2 font-medium text-fg">
           <Lock size={13} className="text-accent-bright" />
-          Akun demo
+          Akun demo — kredensial hanya tersedia melalui admin platform, tidak ditampilkan di halaman publik.
         </p>
-        <p className="mt-1.5 font-mono text-fg-muted">owner@pintasend.test / admin123</p>
       </div>
     </div>
   );

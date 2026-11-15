@@ -1,12 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { GET, POST } from "./route";
 import { auth } from "@/lib/auth";
+import { assertTenantCanOperate } from "@/lib/tenantGate";
 import { listMessagesPaginated, insertMessageLog } from "@/lib/messageStore";
 import { resolveReadyDeviceForTenant } from "@/lib/devices";
 import { openwa } from "@/lib/openwa";
 
 vi.mock("@/lib/auth", () => ({
   auth: vi.fn(),
+}));
+
+vi.mock("@/lib/tenantGate", () => ({
+  assertTenantCanOperate: vi.fn(),
 }));
 
 vi.mock("@/lib/messageStore", () => ({
@@ -25,6 +30,7 @@ vi.mock("@/lib/openwa", () => ({
 }));
 
 const mockedAuth = vi.mocked(auth);
+const mockedTenantGate = vi.mocked(assertTenantCanOperate);
 const mockedListMessages = vi.mocked(listMessagesPaginated);
 const mockedResolveDevice = vi.mocked(resolveReadyDeviceForTenant);
 const mockedOpenwaSendText = vi.mocked(openwa.sendText);
@@ -37,6 +43,7 @@ const mockSession = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockedTenantGate.mockResolvedValue({ ok: true });
 });
 
 describe("Dashboard Messages API route", () => {

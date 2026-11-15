@@ -5,6 +5,7 @@ const authMock = vi.fn();
 const tenantMock = vi.fn();
 const rateMock = vi.fn();
 const deviceMock = vi.fn();
+const reconcileMock = vi.fn();
 
 vi.mock("@/lib/nalaniagaSso", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/nalaniagaSso")>();
@@ -15,7 +16,10 @@ vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: (...a: unknown[]) => rateMock(...a),
   clientIp: () => "1.2.3.4",
 }));
-vi.mock("@/lib/devices", () => ({ listDevicesForTenant: (...a: unknown[]) => deviceMock(...a) }));
+vi.mock("@/lib/devices", () => ({
+  listDevicesForTenant: (...a: unknown[]) => deviceMock(...a),
+  reconcileDeviceStatus: (...a: unknown[]) => reconcileMock(...a),
+}));
 
 const claims = {
   storeId: "store-1",
@@ -31,6 +35,11 @@ beforeEach(() => {
   tenantMock.mockResolvedValue({ id: "ten-1" });
   rateMock.mockResolvedValue({ allowed: true });
   deviceMock.mockResolvedValue([]);
+  // Default: rekonsiliasi mengembalikan nilai tersimpan (tanpa perubahan).
+  reconcileMock.mockImplementation(async (d: { status: string; phone: string | null }) => ({
+    status: d.status,
+    phone: d.phone,
+  }));
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -53,10 +62,28 @@ describe("POST /api/connect/verify", () => {
     expect(tenantMock).toHaveBeenCalledWith("store-1", "Toko A");
   });
 
-  it("tenant sudah punya device ready → deviceReady terisi (wizard skip QR)", async () => {
+  it("tenant punya device ready dan live OpenWA ready → deviceReady terisi", async () => {
     deviceMock.mockResolvedValue([{ id: "dev1", label: "HP", phone: "6281", status: "ready" }]);
+    reconcileMock.mockResolvedValue({ status: "ready", phone: "6281" });
     const body = await (await post()).json();
+    expect(reconcileMock).toHaveBeenCalledTimes(1);
     expect(body.deviceReady).toMatchObject({ id: "dev1", status: "ready" });
+  });
+
+  it("DB ready tapi OpenWA disconnected (user hapus koneksi di WA) → deviceReady null", async () => {
+    deviceMock.mockResolvedValue([{ id: "dev1", label: "HP", phone: "6281", status: "ready" }]);
+    reconcileMock.mockResolvedValue({ status: "disconnected", phone: null });
+    const body = await (await post()).json();
+    expect(reconcileMock).toHaveBeenCalledTimes(1);
+    expect(body.deviceReady).toBeNull();
+  });
+
+  it("DB ketinggalan (initializing) padahal OpenWA ready → direkonsiliasi jadi deviceReady", async () => {
+    deviceMock.mockResolvedValue([{ id: "dev1", label: "HP", phone: null, status: "initializing" }]);
+    reconcileMock.mockResolvedValue({ status: "ready", phone: "6281" });
+    const body = await (await post()).json();
+    expect(reconcileMock).toHaveBeenCalledTimes(1);
+    expect(body.deviceReady).toMatchObject({ id: "dev1", status: "ready", phone: "6281" });
   });
 
   it("auth gagal → 401", async () => {

@@ -32,17 +32,22 @@ interface StoredValue {
   ts: number;
 }
 
-function cacheKey(deviceId: string): string {
-  return `device:${deviceId}:status`;
+function cacheKey(tenantId: string, deviceId: string): string {
+  return `device:${tenantId}:${deviceId}:status`;
 }
 
-export async function getCachedDevice(deviceId: string): Promise<DeviceCacheValue | null> {
+export async function getCachedDevice(
+  tenantId: string,
+  deviceId: string,
+): Promise<DeviceCacheValue | null> {
   const kv = await getBinding<KvLike>("PINTSEND_CACHE");
-  const raw = await kv.get(cacheKey(deviceId));
+  const raw = await kv.get(cacheKey(tenantId, deviceId));
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as StoredValue;
     if (Date.now() - parsed.ts > DEVICE_STATUS_TTL_MS) return null;
+    // Jaga agar cache tidak melayani device milik tenant lain (defense-in-depth).
+    if (parsed.device.tenantId !== tenantId) return null;
     return parsed.device;
   } catch {
     return null;
@@ -52,14 +57,17 @@ export async function getCachedDevice(deviceId: string): Promise<DeviceCacheValu
 export async function setCachedDevice(device: DeviceCacheValue): Promise<void> {
   const kv = await getBinding<KvLike>("PINTSEND_CACHE");
   const value: StoredValue = { device, ts: Date.now() };
-  await kv.put(cacheKey(device.id), JSON.stringify(value), {
+  await kv.put(cacheKey(device.tenantId, device.id), JSON.stringify(value), {
     expirationTtl: KV_TTL_SAFETY_S,
   });
 }
 
-export async function deleteCachedDevice(deviceId: string): Promise<void> {
+export async function deleteCachedDevice(
+  tenantId: string,
+  deviceId: string,
+): Promise<void> {
   const kv = await getBinding<KvLike>("PINTSEND_CACHE");
-  await kv.delete(cacheKey(deviceId));
+  await kv.delete(cacheKey(tenantId, deviceId));
 }
 
 // ── Cooldown rekonsiliasi webhook OpenWA ─────────────────────────────────────

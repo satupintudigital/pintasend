@@ -14,8 +14,9 @@
 //   4. Per-baris/per-batch try/catch — satu tenant error tidak menghentikan lainnya.
 //
 // Trigger:
+//   - Cron bulanan `0 20 1 * *` (tanggal 1, 03:00 WIB) — retensi memang harus
+//     berkala, jadi 1 bangun Neon/bulan adalah biaya minimum yang wajar.
 //   - HTTP POST manual: ?token=<RETENTION_TOKEN> (on-demand / testing).
-//   - Tidak ada cron supaya Neon dapat scale-to-zero.
 //
 // Secret: DATABASE_URL (Neon), RETENTION_TOKEN (proteksi trigger manual).
 //
@@ -45,6 +46,14 @@ const worker = {
       console.error("message-retention: unexpected", e);
       return Response.json({ ok: false, error: e?.message ?? String(e) }, { status: 500 });
     }
+  },
+
+  // Cron bulanan: tanpa guard KV karena jadwalnya sudah jarang (1×/bulan).
+  async scheduled(_controller, env) {
+    const result = await runRetention(env);
+    // Jangan gagal diam-diam: retensi adalah kewajiban DPA.
+    if (!result.ok) console.error("message-retention: cron gagal", result.errors?.[0] ?? "");
+    return result;
   },
 };
 

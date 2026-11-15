@@ -17,3 +17,12 @@ export async function getBinding<T>(name: string): Promise<T> {
   if (!binding) throw new Error(`Cloudflare binding "${name}" tidak tersedia`);
   return binding;
 }
+
+/** Binding opsional (mis. token opsional untuk halaman status worker). */
+export async function getOptionalBinding<T>(name: string): Promise<T | null> {
+  try {
+    return await getBinding<T>(name);
+  } catch {
+    return null;
+  }
+}

@@ -1,11 +1,16 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { POST } from "./route";
+import { OpenwaError } from "@/lib/openwa";
 
 // ── Mocks ───────────────────────────────────────────────────────────────────
 // Mock fn untyped (pola queryD1Mock di health/route.test) — implementasi
 // default di-set di beforeEach; per-test bisa di-override.
 const mocks = {
   openwaWebhookSecret: vi.fn(),
+  openwa: {
+    getSession: vi.fn(),
+    sendText: vi.fn(),
+  },
   verifySignature: vi.fn(),
   hmacSha256Hex: vi.fn(),
   query: vi.fn(),
@@ -29,9 +34,24 @@ const mocks = {
   nextRetryDelayMs: vi.fn(),
 };
 
-vi.mock("@/lib/openwa", () => ({
-  openwaWebhookSecret: (...a: unknown[]) => mocks.openwaWebhookSecret(...a),
-}));
+vi.mock("@/lib/openwa", () => {
+  class MockOpenwaError extends Error {
+    status: number;
+    constructor(status: number, message: string) {
+      super(message);
+      this.name = "OpenwaError";
+      this.status = status;
+    }
+  }
+  return {
+    openwaWebhookSecret: (...a: unknown[]) => mocks.openwaWebhookSecret(...a),
+    openwa: {
+      getSession: (...a: unknown[]) => mocks.openwa.getSession(...a),
+      sendText: (...a: unknown[]) => mocks.openwa.sendText(...a),
+    },
+    OpenwaError: MockOpenwaError,
+  };
+});
 vi.mock("@/lib/hmac", () => ({
   hmacSha256Hex: (...a: unknown[]) => mocks.hmacSha256Hex(...a),
   verifySignature: (...a: unknown[]) => mocks.verifySignature(...a),
@@ -103,6 +123,9 @@ const UUIDV7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.openwaWebhookSecret.mockResolvedValue("secret");
+  // Default: engine tidak mengenal session tak dikenal (404).
+  mocks.openwa.getSession.mockRejectedValue(new OpenwaError(404, "Session not found"));
+  mocks.openwa.sendText.mockResolvedValue({});
   mocks.verifySignature.mockResolvedValue(true);
   mocks.hmacSha256Hex.mockResolvedValue("sig");
   mocks.query.mockResolvedValue([]);
@@ -212,17 +235,56 @@ describe("POST /api/webhooks/openwa — alur outbox + structured logging", () =>
     expect(failed).toMatchObject({ requestId: "req-web-fail", status: 500 });
   });
 
-  it("session tidak dikenal → 200 skipped + log error webhook_unknown_session", async () => {
+  it("session tak dikenal & tidak ada di engine → 200 skipped + log WARN (bukan error)", async () => {
     mocks.queryD1One.mockResolvedValueOnce(undefined);
     mocks.getDeviceBySessionId.mockResolvedValueOnce(undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await post({ "x-request-id": "req-unknown" });
     expect(res.status).toBe(200);
     expect(mocks.enqueueWebhookDelivery).not.toHaveBeenCalled();
 
+    const lines = warn.mock.calls.map((c) => JSON.parse(c[0] as string));
+    expect(
+      lines.some(
+        (l) => l.event === "webhook_unknown_session" && l.requestId === "req-unknown" && l.detail.includes("stale/asing"),
+      ),
+    ).toBe(true);
+    // Tidak lagi mengotori hitungan error di Observability.
+    const errLines = err.mock.calls.map((c) => JSON.parse(c[0] as string));
+    expect(errLines.some((l) => l.event === "webhook_unknown_session")).toBe(false);
+  });
+
+  it("session tak dikenal TAPI masih hidup di engine → log ERROR (device hilang dari DB)", async () => {
+    mocks.queryD1One.mockResolvedValueOnce(undefined);
+    mocks.getDeviceBySessionId.mockResolvedValueOnce(undefined);
+    mocks.openwa.getSession.mockResolvedValueOnce({ id: "owa-1", status: "ready" });
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await post({ "x-request-id": "req-unknown-2" });
+    expect(res.status).toBe(200);
+    expect(mocks.openwa.getSession).toHaveBeenCalledWith("owa-1");
+
     const lines = err.mock.calls.map((c) => JSON.parse(c[0] as string));
-    expect(lines.some((l) => l.event === "webhook_unknown_session" && l.requestId === "req-unknown")).toBe(true);
+    expect(
+      lines.some(
+        (l) => l.event === "webhook_unknown_session" && l.requestId === "req-unknown-2" && l.detail.includes("tidak ada di DB"),
+      ),
+    ).toBe(true);
+  });
+
+  it("verifikasi engine gagal (bukan 404) → tetap WARN agar gangguan engine bukan error", async () => {
+    mocks.queryD1One.mockResolvedValueOnce(undefined);
+    mocks.getDeviceBySessionId.mockResolvedValueOnce(undefined);
+    mocks.openwa.getSession.mockRejectedValueOnce(new Error("engine timeout"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const res = await post({ "x-request-id": "req-unknown-3" });
+    expect(res.status).toBe(200);
+
+    const lines = warn.mock.calls.map((c) => JSON.parse(c[0] as string));
+    expect(lines.some((l) => l.event === "webhook_unknown_session" && l.requestId === "req-unknown-3")).toBe(true);
   });
 
   it("tenant tanpa webhook aktif → 200 skipped + log info, tanpa enqueue", async () => {
@@ -377,7 +439,7 @@ describe("POST /api/webhooks/openwa — session.restriction (pembatasan akun)", 
       expect.stringContaining("restriction = ?"),
       ['{"kind":"tos_block","code":"blocked","expiresAt":null}', expect.any(String), "dev1"],
     );
-    expect(mocks.deleteCachedDevice).toHaveBeenCalledWith("dev1");
+    expect(mocks.deleteCachedDevice).toHaveBeenCalledWith("t1", "dev1");
     expect(mocks.deleteCachedDeviceList).toHaveBeenCalledWith("t1");
   });
 

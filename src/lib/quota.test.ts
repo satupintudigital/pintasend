@@ -46,6 +46,9 @@ describe("quota", () => {
     const [sql, params] = neonQuery.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('"createdAt" >= $2');
     expect(sql).toContain('"tenantId" = $1');
+    // Hanya pesan keluar non-gagal yang memakan kuota (sama dengan quotaCounter).
+    expect(sql).toContain("direction = 'outgoing'");
+    expect(sql).toContain("<> 'failed'");
     expect(params[0]).toBe("t1");
     // Awal bulan berjalan dalam WIB: YYYY-MM-01T00:00:00+07:00.
     expect(params[1]).toMatch(/^\d{4}-\d{2}-01T00:00:00\+07:00$/);

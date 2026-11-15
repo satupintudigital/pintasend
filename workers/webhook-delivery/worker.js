@@ -14,11 +14,21 @@
 //   4. Satu baris error tidak menghentikan batch (per-baris try/catch).
 //
 // Trigger:
+//   - Cron tiap menit: hanya membaca sinyal KV `work:webhook-delivery` dulu;
+//     tanpa sinyal / belum waktunya, worker keluar TANPA connect Neon sehingga
+//     Neon tetap scale-to-zero. Sinyal ditulis app saat retry dijadwalkan dan
+//     oleh campaign worker saat event `campaign.completed` masuk outbox.
 //   - HTTP POST manual: ?token=<DELIVERY_TOKEN> (on-demand / testing).
-//   - Tidak ada cron supaya Neon dapat scale-to-zero.
 //
 // Secret: DATABASE_URL (Neon), DELIVERY_TOKEN (proteksi trigger manual).
 import { Client } from "@neondatabase/serverless";
+import {
+  WORK_KEYS,
+  clearWorkSignal,
+  isWorkSignalDue,
+  markWorkSignal,
+  readWorkSignal,
+} from "../shared/work.js";
 
 const MAX_ATTEMPTS = 3;
 const BATCH_LIMIT = 10;
@@ -31,7 +41,44 @@ function backoffMs(afterAttempts) {
   return BACKOFF_AFTER_ATTEMPT_MS[Math.min(afterAttempts, BACKOFF_AFTER_ATTEMPT_MS.length) - 1] ?? 300_000;
 }
 
+// SSRF guard untuk worker delivery — blokir URL internal/link-local/loopback.
+function isSafeUrl(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    if (u.username || u.password) return false;
+    const host = u.hostname.toLowerCase();
+    const internal = ["localhost", ".localhost", ".local", ".internal", ".lan", ".home", ".localdomain", ".invalid", ".test", ".example"];
+    if (internal.some((s) => host.endsWith(s))) return false;
+    const h = host.replace(/^\[|\]$/g, "");
+    if (h.includes(":")) {
+      if (h === "::" || h === "::1") return false;
+      if (h.startsWith("fc") || h.startsWith("fd")) return false;
+      if (/^fe[89ab]/.test(h)) return false;
+      return false;
+    }
+    const parts = h.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((p) => Number.isNaN(p) || p < 0 || p > 255)) return false;
+    const [a, b] = parts;
+    return !(
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      a >= 224
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function deliverOnce(url, body, signature, event) {
+  // SSRF guard: tidak boleh mengirim webhook ke alamat internal.
+  if (!isSafeUrl(url)) {
+    return { ok: false, status: null, error: "URL webhook tidak aman (SSRF guard)" };
+  }
   try {
     const res = await fetch(url, {
       method: "POST",
@@ -64,23 +111,57 @@ const worker = {
         return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
       }
       const result = await runDelivery(env);
+      await applyWakeSignal(env.PINTSEND_CACHE ?? null, result);
       return Response.json(result);
     } catch (e) {
       console.error("webhook-delivery: unexpected", e);
       return Response.json({ ok: false, error: e?.message ?? String(e) }, { status: 500 });
     }
   },
+
+  // Cron tiap menit: cek sinyal KV sebelum menyentuh Neon.
+  async scheduled(_controller, env) {
+    const kv = env.PINTSEND_CACHE ?? null;
+    const at = await readWorkSignal(kv, WORK_KEYS.webhookDelivery);
+    if (at === null) return { skipped: "idle" };
+    if (!isWorkSignalDue(at)) {
+      await markWorkSignal(kv, WORK_KEYS.webhookDelivery, at);
+      return { skipped: "not-due", at };
+    }
+    const result = await runDelivery(env);
+    await applyWakeSignal(kv, result);
+    return result;
+  },
 };
+
+/**
+ * Sinyal cron berikutnya: bangun saat baris pending paling awal jatuh tempo,
+ * atau hapus sinyal bila outbox kosong.
+ */
+async function applyWakeSignal(kv, stats) {
+  if (!kv) return;
+  if (stats.configError) {
+    console.error("webhook-delivery: cron berhenti — secret worker belum lengkap", stats.errors?.[0] ?? "");
+    await clearWorkSignal(kv, WORK_KEYS.webhookDelivery);
+    return;
+  }
+  if (stats.nextDueAt === null || stats.nextDueAt === undefined) {
+    await clearWorkSignal(kv, WORK_KEYS.webhookDelivery);
+    return;
+  }
+  await markWorkSignal(kv, WORK_KEYS.webhookDelivery, Math.max(Date.now(), stats.nextDueAt));
+}
 
 export default worker;
 
 async function runDelivery(env) {
   const started = Date.now();
-  const stats = { ok: true, durationMs: 0, finishedAt: null, claimed: 0, delivered: 0, failed: 0, deadLettered: 0, errors: [] };
+  const stats = { ok: true, durationMs: 0, finishedAt: null, claimed: 0, delivered: 0, failed: 0, deadLettered: 0, errors: [], nextDueAt: undefined, configError: false };
 
   const connectionString = String(env.DATABASE_URL ?? "").trim();
   if (!connectionString) {
     stats.ok = false;
+    stats.configError = true;
     stats.errors.push("DATABASE_URL secret tidak tersedia");
     return stats;
   }
@@ -137,6 +218,19 @@ async function runDelivery(env) {
       }
     }
   } finally {
+    // Kapan outbox perlu disentuh lagi? Satu query murah saat Neon sudah bangun
+    // (bukan saat idle — cron hanya sampai sini bila sinyal jatuh tempo).
+    if (stats.nextDueAt === undefined) {
+      try {
+        const next = await client.query(
+          `SELECT MIN("nextAttemptAt") AS next FROM "WebhookDelivery" WHERE status = 'pending'`,
+        );
+        const value = next.rows[0]?.next;
+        stats.nextDueAt = value ? new Date(value).getTime() : null;
+      } catch {
+        stats.nextDueAt = null;
+      }
+    }
     await client.end();
   }
 

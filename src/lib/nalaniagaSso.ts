@@ -15,10 +15,17 @@ export interface SsoClaims {
   callbackUrl: string;
   webhookUrl: string;
   jti: string;
+  returnUrl?: string;
 }
 
 function ssoSecretKey(): Uint8Array {
-  return new TextEncoder().encode(process.env.NALANIAGA_SSO_SECRET || process.env.PINTSEND_SSO_SECRET || "");
+  return new TextEncoder().encode(
+    process.env.NALANIAGA_SSO_SECRET ||
+    process.env.PINTSEND_SSO_SECRET ||
+    process.env.PINTASEND_SSO_SECRET ||
+    process.env.WAVIO_SSO_SECRET ||
+    "",
+  );
 }
 
 /** Hanya untuk test — issue token sama dengan sisi NalaNiaga. */
@@ -38,6 +45,7 @@ export async function verifyConnectToken(token: string): Promise<SsoClaims | nul
     const storeId = typeof payload.storeId === "string" ? payload.storeId : "";
     const callbackUrl = typeof payload.callbackUrl === "string" ? payload.callbackUrl : "";
     const webhookUrl = typeof payload.webhookUrl === "string" ? payload.webhookUrl : "";
+    const returnUrl = typeof payload.returnUrl === "string" ? payload.returnUrl : undefined;
     const jti = typeof payload.jti === "string" ? payload.jti : "";
     if (!storeId || !callbackUrl || !webhookUrl || !jti) return null;
     return {
@@ -45,6 +53,7 @@ export async function verifyConnectToken(token: string): Promise<SsoClaims | nul
       storeName: typeof payload.storeName === "string" ? payload.storeName : "",
       callbackUrl,
       webhookUrl,
+      ...(returnUrl !== undefined ? { returnUrl } : {}),
       jti,
     };
   } catch {
@@ -100,7 +109,12 @@ export async function deliverConnectCallback(
 ): Promise<{ ok: boolean; status: number }> {
   const requestId = getRequestId(new Request("http://connect/complete"));
   const raw = JSON.stringify(payload);
-  const secret = process.env.NALANIAGA_SSO_SECRET || process.env.PINTSEND_SSO_SECRET || "";
+  const secret =
+    process.env.NALANIAGA_SSO_SECRET ||
+    process.env.PINTSEND_SSO_SECRET ||
+    process.env.PINTASEND_SSO_SECRET ||
+    process.env.WAVIO_SSO_SECRET ||
+    "";
   const signature = `sha256=${await hmacSha256Hex(secret, raw)}`;
 
   if (!isSafeWebhookUrl(claims.callbackUrl)) {

@@ -12,6 +12,8 @@ import {
 const queryMock = vi.fn();
 const queryOneMock = vi.fn();
 const sleepMock = vi.fn();
+const kvGetMock = vi.fn();
+const kvPutMock = vi.fn();
 
 vi.mock("@/lib/db", () => ({
   query: (...a: unknown[]) => queryMock(...a),
@@ -20,11 +22,18 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/delay", () => ({
   sleep: (...a: unknown[]) => sleepMock(...a),
 }));
+vi.mock("@/lib/cache", () => ({
+  kvGetRaw: (...a: unknown[]) => kvGetMock(...a),
+  kvPutRaw: (...a: unknown[]) => kvPutMock(...a),
+  kvDelete: vi.fn(),
+}));
 
 beforeEach(() => {
   vi.clearAllMocks();
   queryMock.mockResolvedValue([]);
   queryOneMock.mockResolvedValue(undefined);
+  kvGetMock.mockResolvedValue(null);
+  kvPutMock.mockResolvedValue(undefined);
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -144,6 +153,63 @@ describe("setMessageReactions — snapshot lengkap", () => {
   it("0 baris berubah → false", async () => {
     queryMock.mockResolvedValueOnce([]);
     expect(await setMessageReactions("t1", "m1", { "62812@c.us": "👍" })).toBe(false);
+  });
+});
+
+const flushAsync = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("insertMessageLog — akuntansi kuota", () => {
+  it("pesan masuk tidak menambah kuota", async () => {
+    await insertMessageLog({
+      tenantId: "t1",
+      direction: "incoming",
+      chatId: "62812@c.us",
+      body: "Halo",
+      status: "received",
+    });
+    await flushAsync();
+    expect(kvPutMock).not.toHaveBeenCalled();
+  });
+
+  it("pesan keluar gagal tidak menambah kuota", async () => {
+    await insertMessageLog({
+      tenantId: "t1",
+      direction: "outgoing",
+      chatId: "62812@c.us",
+      body: "Halo",
+      status: "failed",
+    });
+    await flushAsync();
+    expect(kvPutMock).not.toHaveBeenCalled();
+  });
+
+  it("pesan keluar sukses menambah 1", async () => {
+    await insertMessageLog({
+      tenantId: "t1",
+      direction: "outgoing",
+      chatId: "62812@c.us",
+      body: "Halo",
+      status: "sent",
+    });
+    await flushAsync();
+    const [key, value] = kvPutMock.mock.calls.at(-1) as [string, string];
+    expect(key).toContain("quota:msgcount:t1:");
+    expect(value).toBe("1");
+  });
+
+  it("batch bulk menambah sebesar jumlah penerima", async () => {
+    await insertMessageLog({
+      tenantId: "t1",
+      direction: "outgoing",
+      chatId: "bulk:batch-1",
+      body: "Broadcast 25 pesan",
+      type: "bulk",
+      status: "sent",
+      quotaCount: 25,
+    });
+    await flushAsync();
+    const [, value] = kvPutMock.mock.calls.at(-1) as [string, string];
+    expect(value).toBe("25");
   });
 });
 

@@ -4,6 +4,7 @@ import { openwa, OpenwaError, publicOpenwaError } from "@/lib/openwa";
 import { getDeviceForTenant } from "@/lib/devices";
 import { checkRateLimit, clientIp, rateLimitResponse } from "@/lib/rate-limit";
 import { deleteCachedDeviceList } from "@/lib/deviceCache";
+import { assertTenantCanOperate } from "@/lib/tenantGate";
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -14,6 +15,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);
 
   const { id } = await params;
+
+  const gate = await assertTenantCanOperate(tenantId);
+  if (!gate.ok) {
+    return Response.json({ error: gate.error }, { status: 403 });
+  }
 
   const device = await getDeviceForTenant(id, tenantId);
   if (!device) return Response.json({ error: "Device tidak ditemukan" }, { status: 404 });

@@ -62,7 +62,7 @@ Deterministic cache keys per entity and lookup shape, e.g.:
 - `device:id:<tenantId>:<deviceId>`
 - `device:session:<openwaSessionId>`
 - `device:list:<tenantId>`
-- `quota:msgcount:<tenantId>:<YYYY-MM>`
+- `quota:msgcount:<tenantId>:<YYYY-MM>` — counter akuntansi (TTL sampai awal bulan berikutnya, bukan 60 dtk). Hanya pesan **keluar non-gagal** yang menambah; KV miss dihitung ulang dari Neon lalu di-seed (`src/lib/quotaCounter.ts`, `workers/shared/quota.js`).
 - `plan:all`, `platform:settings`
 
 ## Consistency model (chosen to maximize CU savings)

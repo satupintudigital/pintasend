@@ -43,7 +43,7 @@ import {
 } from "@/lib/messageStore";
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 import { getBotRulesCached, matchBotRule } from "@/lib/botRules";
-import { openwa } from "@/lib/openwa";
+import { openwa, OpenwaError } from "@/lib/openwa";
 import {
   deliverWebhookOnce,
   enqueueWebhookDelivery,
@@ -51,6 +51,7 @@ import {
   nextRetryDelayMs,
   DELIVERY_MAX_ATTEMPTS,
 } from "@/lib/webhookDelivery";
+import { markWorkSignal } from "@/lib/workSignal";
 
 interface DeviceD1Row {
   id: string;
@@ -144,8 +145,24 @@ export async function POST(req: Request) {
   }
   if (!device) {
     // Session tidak terdaftar di PintaSend — ack diam-diam agar OpenWA tidak retry
-    // berulang (log untuk investigasi).
-    logEvent("error", "webhook_unknown_session", requestId, { sessionId });
+    // berulang. Verifikasi dulu ke engine sebelum menulis log supaya Observability
+    // tidak dibanjiri false positive (event sesi basi/asing yang tidak bisa
+    // diatribusikan ke tenant mana pun tercatat ~1x/menit sebagai error):
+    //   • engine juga tidak mengenal session (404) → sesi basi/asing → warn;
+    //   • engine masih mengenal session → Device hilang dari DB (riwayat/pesan
+    //     tenant hilang) → insiden nyata → error.
+    let level: "warn" | "error" = "warn";
+    let detail = "session tidak dikenal engine (stale/asing)";
+    try {
+      await openwa.getSession(sessionId);
+      level = "error";
+      detail = "session hidup di engine tapi tidak ada di DB";
+    } catch (e) {
+      if (!(e instanceof OpenwaError && e.status === 404)) {
+        detail = `verifikasi ke engine gagal: ${String(e)}`;
+      }
+    }
+    logEvent(level, "webhook_unknown_session", requestId, { sessionId, detail });
     return Response.json({ ok: true, skipped: "unknown session" }, { headers: { "x-request-id": requestId } });
   }
 
@@ -292,7 +309,7 @@ export async function POST(req: Request) {
         now,
         device.id,
       ]);
-      await deleteCachedDevice(device.id).catch(() => {});
+      await deleteCachedDevice(device.tenantId, device.id).catch(() => {});
       await deleteCachedDeviceList(device.tenantId).catch(() => {});
     } catch (e) {
       logEvent("error", "webhook_restriction_update_failed", requestId, {
@@ -300,6 +317,36 @@ export async function POST(req: Request) {
         deviceId: device.id,
         detail: String(e),
       });
+    }
+  }
+
+  // 2f. Event session.status → segarkan status device di Neon + D1 + invalidasi cache.
+  //     Ditempatkan SEBELUM cek konfigurasi webhook agar status tersimpan di DB
+  //     walau tenant belum setup forwarding / webhook belum aktif.
+  if (event === "session.status") {
+    const d = payload.data as { status?: unknown; phone?: unknown } | undefined;
+    const newStatus = typeof d?.status === "string" ? d.status : null;
+    if (newStatus) {
+      try {
+        const now = new Date().toISOString();
+        const phone = typeof d?.phone === "string" ? d.phone : null;
+        await query(
+          'UPDATE "Device" SET status = $1, phone = COALESCE($2, phone), "updatedAt" = now() WHERE "openwaSessionId" = $3',
+          [newStatus, phone, sessionId],
+        ).catch(() => {});
+        await changesD1(
+          "UPDATE Device SET status = ?, phone = COALESCE(?, phone), updatedAt = ? WHERE openwaSessionId = ?",
+          [newStatus, phone, now, sessionId],
+        ).catch(() => {});
+        await deleteCachedDevice(device.tenantId, device.id).catch(() => {});
+        await deleteCachedDeviceList(device.tenantId).catch(() => {});
+      } catch (e) {
+        logEvent("error", "webhook_status_update_failed", requestId, {
+          tenantId: device.tenantId,
+          deviceId: device.id,
+          detail: String(e),
+        });
+      }
     }
   }
 
@@ -322,40 +369,6 @@ export async function POST(req: Request) {
       { ok: true, skipped: "event not subscribed", event },
       { headers: { "x-request-id": requestId } },
     );
-  }
-
-  // 3b. Event session.status → segarkan status device di D1 (best-effort) +
-  //     invalidasi cache. Catatan: polling GET /api/devices/[id] tetap menulis
-  //     status ke Neon tiap 2,5 dtk; update D1 di sini hanya mempercepat
-  //     konsistensi (resync job bisa menimpa ke nilai Neon, tidak berbahaya).
-  if (event === "session.status") {
-    const d = payload.data as { status?: unknown; phone?: unknown } | undefined;
-    const newStatus = typeof d?.status === "string" ? d.status : null;
-    if (newStatus) {
-      try {
-        const now = new Date().toISOString();
-        await changesD1("UPDATE Device SET status = ?, updatedAt = ? WHERE openwaSessionId = ?", [
-          newStatus,
-          now,
-          sessionId,
-        ]);
-        if (d && typeof d.phone === "string") {
-          await changesD1("UPDATE Device SET phone = ?, updatedAt = ? WHERE openwaSessionId = ?", [
-            d.phone,
-            now,
-            sessionId,
-          ]);
-        }
-        await deleteCachedDevice(device.id).catch(() => {});
-        await deleteCachedDeviceList(device.tenantId).catch(() => {});
-      } catch (e) {
-        logEvent("error", "webhook_status_update_failed", requestId, {
-          tenantId: device.tenantId,
-          deviceId: device.id,
-          detail: String(e),
-        });
-      }
-    }
   }
 
   // 3c. Smart filters (opsional): pre-filter event KONTEN (message.received /
@@ -449,6 +462,12 @@ export async function POST(req: Request) {
       nextAttemptAt: delayMs === null ? null : new Date(Date.now() + delayMs),
       lastError: result.error ?? `HTTP ${result.status}`,
     }).catch((e) => logEvent("error", "webhook_mark_failed", requestId, { deliveryId, detail: String(e) }));
+    // Retry berikutnya dijadwalkan → sinyalkan worker delivery (cron baca KV).
+    if (delayMs !== null) {
+      await markWorkSignal("webhook-delivery", Date.now() + delayMs).catch((e) =>
+        logEvent("error", "webhook_signal_failed", requestId, { deliveryId, detail: String(e) }),
+      );
+    }
     logEvent("error", "webhook_delivery_failed", requestId, {
       tenantId: device.tenantId,
       openwaEvent: event,

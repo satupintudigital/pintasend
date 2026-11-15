@@ -5,8 +5,14 @@ import { usePathname } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "@phosphor-icons/react";
 
 const pages = [
-  { href: "/docs", label: "Ringkasan", desc: "Mulai cepat & konsep dasar" },
+  { href: "/docs", label: "Ringkasan", desc: "Konsep dasar & peta dokumentasi" },
+  { href: "/docs/memulai", label: "Panduan Memulai", desc: "Onboarding sampai go-live" },
+  { href: "/docs/device", label: "Device & Pairing", desc: "Status, QR, reconnect" },
+  { href: "/docs/pesan", label: "Mengirim Pesan", desc: "Jalur kirim & deliverability" },
+  { href: "/docs/webhook", label: "Webhook & Event", desc: "Event, signature, retry" },
+  { href: "/docs/kuota", label: "Paket & Kuota", desc: "Batas paket, billing, retensi" },
   { href: "/docs/api", label: "Endpoint API", desc: "Referensi lengkap endpoint" },
+  { href: "/docs/bantuan", label: "Troubleshooting", desc: "Error, batasan, FAQ, glosarium" },
   { href: "/docs/integrations", label: "Integrasi", desc: "Panduan pihak ketiga" },
 ];
 

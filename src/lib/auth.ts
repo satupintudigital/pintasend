@@ -2,6 +2,7 @@ import NextAuth, { type DefaultSession } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { queryD1One } from "@/lib/d1";
+import { queryOne } from "@/lib/db";
 import { cookies } from "next/headers";
 
 declare module "next-auth" {
@@ -72,6 +73,24 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.id = user.id;
         token.role = user.role ?? "owner";
         token.tenantId = user.tenantId;
+      }
+      // Re-validasi status tenant tiap refresh JWT agar suspensi dicabut segera,
+      // tidak menunggu JWT kadaluarsa (default 30 hari).
+      if (token.tenantId) {
+        try {
+          const tenant = await queryOne<{ suspendedAt: string | null }>(
+            'SELECT "suspendedAt" FROM "Tenant" WHERE id = $1',
+            [token.tenantId],
+          );
+          if (tenant?.suspendedAt) {
+            token.suspended = true;
+            token.tenantId = null;
+            token.role = null;
+          }
+        } catch {
+          // Jika DB tidak bisa di-query pada refresh, jangan tutup akses sepenuhnya;
+          // token tetap berlaku hingga refresh berikutnya.
+        }
       }
       // Check cookies for impersonation if request context allows
       try {

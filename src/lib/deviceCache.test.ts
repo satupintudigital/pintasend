@@ -53,7 +53,7 @@ describe("deviceCache", () => {
 
   it("set lalu get mengembalikan device yang sama", async () => {
     await setCachedDevice(device);
-    const hit = await getCachedDevice("dev-1");
+    const hit = await getCachedDevice("tenant-1", "dev-1");
     expect(hit).toEqual(device);
   });
 
@@ -61,15 +61,15 @@ describe("deviceCache", () => {
     vi.useFakeTimers();
     await setCachedDevice(device);
     vi.advanceTimersByTime(DEVICE_STATUS_TTL_MS + 100);
-    const hit = await getCachedDevice("dev-1");
+    const hit = await getCachedDevice("tenant-1", "dev-1");
     expect(hit).toBeNull();
     vi.useRealTimers();
   });
 
   it("delete menghapus cache", async () => {
     await setCachedDevice(device);
-    await deleteCachedDevice("dev-1");
-    expect(await getCachedDevice("dev-1")).toBeNull();
+    await deleteCachedDevice("tenant-1", "dev-1");
+    expect(await getCachedDevice("tenant-1", "dev-1")).toBeNull();
   });
 
   it("list: set lalu get mengembalikan daftar device yang sama", async () => {

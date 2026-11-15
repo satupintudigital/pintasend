@@ -3,6 +3,16 @@ import { Client } from "@neondatabase/serverless";
 import bcrypt from "bcryptjs";
 import { uuidv7 } from "../src/lib/uuidv7";
 
+// Seed hanya boleh berjalan di environment non-production. Penegakan ini
+// mencegah kredensial demo (admin123 / demo123) tiba di database produksi.
+const ALLOWED_SEED_ENVS = ["development", "test", "staging"];
+const seedEnv = process.env.SEED_ENV ?? process.env.NODE_ENV ?? "development";
+if (!ALLOWED_SEED_ENVS.includes(seedEnv)) {
+  throw new Error(
+    `Seed dibatasi di NODE_ENV="${seedEnv}". Set SEED_ENV=development/test/staging untuk melanjutkan.`,
+  );
+}
+
 async function main() {
   const client = new Client(process.env.DATABASE_URL as string);
   await client.connect();

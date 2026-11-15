@@ -253,8 +253,15 @@ export async function executeSendMessage(
     }
   }
 
-  // 4. Rate limit per API key (keyId = identitas, bukan tenant+IP).
-  const rl = await checkRateLimit(`v1-messages:key:${ctx.keyId}`, 60, 60_000);
+  // 4–7. Prefetch concurrently: rate limit, config tenant, device, dan watermark.
+  const requestedDeviceId = parsed.ok ? parsed.data.deviceId : undefined;
+  const [rl, cfg, device, footnote] = await Promise.all([
+    checkRateLimit(`v1-messages:key:${ctx.keyId}`, 60, 60_000),
+    getTenantConfig(ctx.tenantId),
+    resolveReadyDeviceForTenant(ctx.tenantId, requestedDeviceId),
+    resolveWatermarkFootnote(),
+  ]);
+
   if (!rl.allowed) {
     logEvent("warn", "send_rate_limited", ctx.requestId, {
       tenantId: ctx.tenantId,
@@ -263,9 +270,6 @@ export async function executeSendMessage(
     });
     return { ok: false, status: 429, error: "Terlalu banyak permintaan. Coba lagi nanti.", retryAfterSec: rl.retryAfterSec };
   }
-
-  // 5. Config tenant (KV cache — 0 Neon queries).
-  const cfg = await getTenantConfig(ctx.tenantId);
 
   // 5b. Kuota pesan bulan berjalan (WIB) — hard block sebelum memproses body.
   const maxMsg = cfg.plan.maxMessagesPerMonth;
@@ -323,7 +327,6 @@ export async function executeSendMessage(
   }
 
   // 7. Pilih device — D1 dengan fallback Neon + auto-repair.
-  const device = await resolveReadyDeviceForTenant(ctx.tenantId, deviceId);
   if (!device) {
     return {
       ok: false,
@@ -362,7 +365,7 @@ export async function executeSendMessage(
   //     Dibaca dari KV cache (0 Neon queries).
   const watermark = {
     apply: !cfg.addons.removeWatermark,
-    footnote: cfg.addons.removeWatermark ? "" : await resolveWatermarkFootnote(),
+    footnote: cfg.addons.removeWatermark ? "" : footnote,
   };
   const finalText = media
     ? text
@@ -413,28 +416,7 @@ export async function executeSendMessage(
         ? await openwa.sendText(device.openwaSessionId, chatId, finalText, sendOptions)
         : await openwa.sendText(device.openwaSessionId, chatId, finalText);
 
-    // Catat pesan KELUAR (best-effort; kegagalan log tidak memengaruhi respons).
     const messageId = result?.messageId ?? result?.id ?? null;
-    await insertMessageLog({
-      tenantId: ctx.tenantId,
-      deviceId: device.id,
-      deviceLabel: device.label,
-      direction: "outgoing",
-      chatId,
-      body: logBody,
-      type: logType,
-      status: typeof result?.status === "string" ? result.status : "sent",
-      messageId,
-      mediaUrl: media?.url ?? null,
-      mimetype: media?.mimetype ?? null,
-      mediaKey,
-      triggeredAt,
-      sentAt,
-      watermark: watermark.apply,
-    }).catch((e) =>
-      logEvent("error", "send_log_failed", ctx.requestId, { tenantId: ctx.tenantId, detail: String(e) }),
-    );
-
     const response: Record<string, unknown> = {
       ok: true,
       deviceId: device.id,
@@ -456,33 +438,49 @@ export async function executeSendMessage(
       ...(media ? { mediaType: media.mediaType } : {}),
     });
 
-    // 10b. Prepaid: potong saldo 1 pesan pasca-kirim sukses. Best-effort
-    //     (kegagalan ledger tidak menggagalkan kirim); refId unik per pesan
-    //     (messageId OpenWA / fallback uuid) → idempoten di CreditLedger.
-    if (cfg.plan.kind === "prepaid") {
-      await spendCredit({
+    // Jalankan pencatatan log, pemotongan pulsa prepaid, & idempotensi secara paralel
+    await Promise.all([
+      insertMessageLog({
         tenantId: ctx.tenantId,
-        messages: 1,
-        refId: messageId ?? `send-${uuidv7()}`,
-        reason: "send",
+        deviceId: device.id,
+        deviceLabel: device.label,
+        direction: "outgoing",
+        chatId,
+        body: logBody,
+        type: logType,
+        status: typeof result?.status === "string" ? result.status : "sent",
+        messageId,
+        mediaUrl: media?.url ?? null,
+        mimetype: media?.mimetype ?? null,
+        mediaKey,
+        triggeredAt,
+        sentAt,
+        watermark: watermark.apply,
       }).catch((e) =>
-        logEvent("error", "credit_spend_failed", ctx.requestId, {
-          tenantId: ctx.tenantId,
-          detail: String(e),
-        }),
-      );
-    }
-
-    // 11. Simpan idempotensi HANYA untuk respons sukses — kegagalan tidak
-    //     direkam sehingga retry dengan key yang sama diperbolehkan.
-    if (idemKey && bodyHash) {
-      await setIdempotencyRecord(ctx.tenantId, idemKey, { bodyHash, response }).catch((e) =>
-        logEvent("error", "idempotency_store_failed", ctx.requestId, {
-          tenantId: ctx.tenantId,
-          detail: String(e),
-        }),
-      );
-    }
+        logEvent("error", "send_log_failed", ctx.requestId, { tenantId: ctx.tenantId, detail: String(e) }),
+      ),
+      cfg.plan.kind === "prepaid"
+        ? spendCredit({
+            tenantId: ctx.tenantId,
+            messages: 1,
+            refId: messageId ?? `send-${uuidv7()}`,
+            reason: "send",
+          }).catch((e) =>
+            logEvent("error", "credit_spend_failed", ctx.requestId, {
+              tenantId: ctx.tenantId,
+              detail: String(e),
+            }),
+          )
+        : Promise.resolve(),
+      idemKey && bodyHash
+        ? setIdempotencyRecord(ctx.tenantId, idemKey, { bodyHash, response }).catch((e) =>
+            logEvent("error", "idempotency_store_failed", ctx.requestId, {
+              tenantId: ctx.tenantId,
+              detail: String(e),
+            }),
+          )
+        : Promise.resolve(),
+    ]);
 
     return { ok: true, status: 200, body: response };
   } catch (e) {

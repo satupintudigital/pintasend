@@ -17,9 +17,15 @@ export async function POST(req: Request) {
   const auth = await authenticateConnect(req);
   if (auth instanceof Response) return auth;
 
-  const tenant = await findOrCreateTenantByNalaniaga(auth.claims.storeId, auth.claims.storeName);
-  const created = await createDeviceAndStart(INTEGRATION_KEY_LABEL, tenant.id);
+  try {
+    const tenant = await findOrCreateTenantByNalaniaga(auth.claims.storeId, auth.claims.storeName);
+    const created = await createDeviceAndStart(INTEGRATION_KEY_LABEL, tenant.id);
 
-  logEvent("info", "connect_device_created", requestId, { tenantId: tenant.id, deviceId: created.id });
-  return Response.json({ ok: true, deviceId: created.id, status: created.status }, { status: 201 });
+    logEvent("info", "connect_device_created", requestId, { tenantId: tenant.id, deviceId: created.id });
+    return Response.json({ ok: true, deviceId: created.id, status: created.status }, { status: 201 });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logEvent("error", "connect_device_error", requestId, { error: message });
+    return Response.json({ error: `Gagal membuat device: ${message}` }, { status: 500 });
+  }
 }

@@ -1,11 +1,36 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { OpenwaError, publicOpenwaError } from "./openwa";
+import { OPENWA_REQUEST_TIMEOUT_MS, OpenwaError, openwa, publicOpenwaError } from "./openwa";
 
 // Helper pembocor detail: pesan publik harus GENERIK, detail hanya di log.
 // (openwa.ts memakai import relatif "./apiKeys" — aman di vitest.)
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("request OpenWA — batas waktu", () => {
+  it("membatalkan request yang menggantung dan melempar 504, bukan menunggu selamanya", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () =>
+              reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+            );
+          }),
+      ),
+    );
+
+    const pending = openwa.listSessions();
+    const assertion = expect(pending).rejects.toMatchObject({ status: 504 });
+    await vi.advanceTimersByTimeAsync(OPENWA_REQUEST_TIMEOUT_MS + 1);
+    await assertion;
+
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("publicOpenwaError — mask detail internal dari respons publik", () => {

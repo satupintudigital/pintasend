@@ -1,5 +1,10 @@
-// Campaign dispatch worker (standalone, deploy terpisah, trigger HTTP
-// manual ?token=DISPATCH_TOKEN). Sengaja tidak memakai cron agar Neon scale-to-zero.
+// Campaign dispatch worker (standalone, deploy terpisah).
+//
+// Trigger: cron tiap menit + HTTP manual ?token=DISPATCH_TOKEN (testing/operasi).
+// Cron TIDAK query Neon saat idle — ia hanya membaca sinyal KV
+// `work:campaign-dispatch` (lihat workers/shared/work.js). App menulis sinyal
+// saat campaign dimulai/dijadwalkan; worker menghapusnya saat tidak ada lagi
+// campaign running/scheduled, sehingga Neon tetap bisa scale-to-zero.
 //
 // Tujuan: mengeksekusi campaign blast massal TANPA menyentuh batas eksekusi
 // request Workers utama. Satu tick = satu batch kecil dari SATU campaign
@@ -28,6 +33,14 @@
 //         PINTSEND_WATERMARK_FOOTNOTE (opsional).
 import { Client } from "@neondatabase/serverless";
 import { postJson, getJson } from "../shared/http.js";
+import { bumpQuota, readQuotaUsed, seedQuota } from "../shared/quota.js";
+import {
+  WORK_KEYS,
+  clearWorkSignal,
+  isWorkSignalDue,
+  markWorkSignal,
+  readWorkSignal,
+} from "../shared/work.js";
 
 // Free plan: invocation HTTP dibatasi ±30 dtk wall-clock & limits.* tidak
 // didukung — BATCH_LIMIT + MAX_GAP_MS dijaga agar worst-case tick muat
@@ -148,6 +161,8 @@ async function enqueueCampaignCompleted(client, env, campaign, stats) {
        VALUES ($1, $2, $3, 'campaign.completed', $4, $5, $6, 'pending', 0, now(), now(), now())`,
       [await uuidv7(), campaign.tenantId, wh.id, wh.url, envelope, signature],
     );
+    // Beri tahu worker delivery bahwa ada outbox baru (cron-nya hanya baca KV).
+    await markWorkSignal(env.PINTSEND_CACHE ?? null, WORK_KEYS.webhookDelivery, Date.now());
   }
 }
 
@@ -183,11 +198,17 @@ async function runDispatch(env) {
   const result = {
     ok: true, durationMs: 0, campaignId: null, claimed: 0,
     sent: 0, failed: 0, skipped: 0, completed: false, reason: null, errors: [],
+    configError: false,
+    // undefined = hitung dari Neon di finally; null = tidak ada pekerjaan;
+    // angka = waktu bangun berikutnya (epoch ms).
+    nextWakeAt: undefined,
   };
 
   const connectionString = String(env.DATABASE_URL ?? "").trim();
   if (!connectionString) {
     result.ok = false;
+    // Kesalahan konfigurasi, bukan gangguan sesaat — jangan retry berulang.
+    result.configError = true;
     result.errors.push("DATABASE_URL secret tidak tersedia");
     return result;
   }
@@ -259,19 +280,30 @@ async function runDispatch(env) {
       return result;
     }
 
-    // 3. Guard kuota bulanan (WIB) per tenant.
+    // 3. Guard kuota bulanan (WIB) per tenant — memakai counter KV yang SAMA
+    //    dengan API (src/lib/quotaCounter.ts): pesan keluar non-gagal saja.
+    //    KV miss (counter belum pernah ditulis) → hitung dari Neon lalu seed.
+    const kv = env.PINTSEND_CACHE ?? null;
     const quotaRows = await client.query(
-      `SELECT p."maxMessagesPerMonth" AS max,
-              (SELECT COUNT(*)::int FROM "MessageLog" m
-                WHERE m."tenantId" = $1
-                  AND m."createdAt" >= date_trunc('month', now() AT TIME ZONE 'Asia/Jakarta'))
-               AS used
-       FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId"
-       WHERE t.id = $1`,
+      `SELECT p."maxMessagesPerMonth" AS max
+         FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId"
+        WHERE t.id = $1`,
       [campaign.tenantId],
     );
     const maxMsg = quotaRows.rows[0]?.max ?? null;
-    const usedMsg = Number(quotaRows.rows[0]?.used ?? 0);
+    let usedMsg = await readQuotaUsed(kv, campaign.tenantId).catch(() => null);
+    if (usedMsg === null) {
+      const usedRows = await client.query(
+        `SELECT COUNT(*)::int AS used FROM "MessageLog" m
+          WHERE m."tenantId" = $1
+            AND m.direction = 'outgoing'
+            AND COALESCE(m.status, '') <> 'failed'
+            AND m."createdAt" >= (date_trunc('month', now() AT TIME ZONE 'Asia/Jakarta') AT TIME ZONE 'Asia/Jakarta')`,
+        [campaign.tenantId],
+      );
+      usedMsg = Number(usedRows.rows[0]?.used ?? 0);
+      await seedQuota(kv, campaign.tenantId, usedMsg).catch(() => {});
+    }
     if (maxMsg !== null && usedMsg >= maxMsg) {
       await client.query(
         `UPDATE "CampaignRecipient" SET status = 'skipped', error = 'kuota pesan bulanan habis'
@@ -299,6 +331,9 @@ async function runDispatch(env) {
     const sentToday = Number(capRows.rows[0]?.count ?? 0);
     if (sentToday >= CAMPAIGN_DAILY_CAP) {
       result.reason = `cap harian device tercapai (${sentToday}/${CAMPAIGN_DAILY_CAP})`;
+      // Bangun lagi setelah tengah malam WIB — jangan Query Neon tiap menit
+      // sepanjang malam hanya untuk menemukan cap yang sama.
+      result.nextWakeAt = nextWibMidnightMs();
       return result;
     }
 
@@ -373,6 +408,8 @@ async function runDispatch(env) {
           `UPDATE "CampaignRecipient" SET status = 'sent', "messageId" = $3, "sentAt" = now(), "updatedAt" = now() WHERE id = $2 AND "campaignId" = $1`,
           [campaign.id, recipient.id, messageId],
         );
+        // Pesan campaign juga memakan kuota bulanan tenant (dulu tidak tercatat).
+        await bumpQuota(kv, campaign.tenantId, 1).catch(() => {});
         result.sent++;
       } catch (e) {
         await client.query(
@@ -397,11 +434,59 @@ async function runDispatch(env) {
     result.errors.push(String(e?.message ?? e));
     console.error("campaign-dispatch: fatal", e);
   } finally {
+    // Jadwal bangun berikutnya: campaign running → sekarang (tick berikutnya);
+    // hanya campaign terjadwal → waktu jadwalnya; tidak ada → null (idle).
+    if (result.nextWakeAt === undefined) {
+      try {
+        const next = await client.query(
+          `SELECT MIN(CASE WHEN status = 'running' THEN now() ELSE COALESCE("scheduledAt", now()) END) AS next
+             FROM "Campaign" WHERE status IN ('running','scheduled')`,
+        );
+        const value = next.rows[0]?.next;
+        result.nextWakeAt = value ? new Date(value).getTime() : null;
+      } catch {
+        result.nextWakeAt = null;
+      }
+    }
     await client.end();
   }
 
   result.durationMs = Date.now() - started;
   return result;
+}
+
+/** Tengah malam berikutnya (WIB) dalam epoch ms — WIB = UTC+7 tanpa DST. */
+function nextWibMidnightMs(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const get = (type) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  return Date.UTC(get("year"), get("month") - 1, get("day") + 1) - 7 * 3600 * 1000;
+}
+
+/**
+ * Terjemahkan hasil tick menjadi sinyal cron: tulis waktu bangun berikutnya,
+ * atau hapus sinyal bila tidak ada pekerjaan (Neon boleh tidur).
+ */
+async function applyWakeSignal(kv, result) {
+  if (!kv) return;
+  if (result.configError) {
+    console.error("campaign-dispatch: cron berhenti — secret worker belum lengkap", result.errors?.[0] ?? "");
+    await clearWorkSignal(kv, WORK_KEYS.campaignDispatch);
+    return;
+  }
+  let at = result.nextWakeAt;
+  // Error tak terduga (mis. Neon sesaat tidak terjangkau) → coba lagi 5 menit
+  // lagi alih-alih menyerah dan menggantung campaign.
+  if (!result.ok && (at === null || at === undefined)) at = Date.now() + 5 * 60_000;
+  if (at === null || at === undefined) {
+    await clearWorkSignal(kv, WORK_KEYS.campaignDispatch);
+    return;
+  }
+  await markWorkSignal(kv, WORK_KEYS.campaignDispatch, at);
 }
 
 const worker = {
@@ -417,11 +502,28 @@ const worker = {
         return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
       }
       const result = await runDispatch(env);
+      await applyWakeSignal(env.PINTSEND_CACHE ?? null, result);
       return Response.json(result);
     } catch (e) {
       console.error("campaign-dispatch: unexpected", e);
       return Response.json({ ok: false, error: e?.message ?? String(e) }, { status: 500 });
     }
+  },
+
+  // Cron tiap menit: baca sinyal KV dulu; tanpa sinyal / belum waktunya tidak
+  // ada koneksi Neon sama sekali.
+  async scheduled(_controller, env) {
+    const kv = env.PINTSEND_CACHE ?? null;
+    const at = await readWorkSignal(kv, WORK_KEYS.campaignDispatch);
+    if (at === null) return { skipped: "idle" };
+    if (!isWorkSignalDue(at)) {
+      // Perpanjang TTL agar sinyal tidak kedaluwarsa sebelum waktu bangunnya.
+      await markWorkSignal(kv, WORK_KEYS.campaignDispatch, at);
+      return { skipped: "not-due", at };
+    }
+    const result = await runDispatch(env);
+    await applyWakeSignal(kv, result);
+    return result;
   },
 };
 

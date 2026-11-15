@@ -4,6 +4,7 @@ import { POST } from "./route";
 const authMock = vi.fn();
 const tenantMock = vi.fn();
 const deviceMock = vi.fn();
+const reconcileMock = vi.fn();
 const listKeysMock = vi.fn();
 const revokeMock = vi.fn();
 const createKeyMock = vi.fn();
@@ -24,6 +25,7 @@ vi.mock("@/lib/tenantStore", () => ({ findOrCreateTenantByNalaniaga: (...a: unkn
 vi.mock("@/lib/devices", () => ({
   getDeviceForTenant: (...a: unknown[]) => deviceMock(...a),
   listDevicesForTenant: vi.fn(async () => []),
+  reconcileDeviceStatus: (...a: unknown[]) => reconcileMock(...a),
 }));
 vi.mock("@/lib/authStore", () => ({
   listApiKeys: (...a: unknown[]) => listKeysMock(...a),
@@ -94,6 +96,11 @@ beforeEach(() => {
   genSecretMock.mockReturnValue("secret-hex");
   deliverMock.mockResolvedValue({ ok: true, status: 200 });
   rateMock.mockResolvedValue({ allowed: true });
+  // Default: rekonsiliasi mengembalikan nilai tersimpan (tanpa perubahan).
+  reconcileMock.mockImplementation(async (d: { status: string; phone: string | null }) => ({
+    status: d.status,
+    phone: d.phone,
+  }));
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -137,7 +144,22 @@ describe("POST /api/connect/complete", () => {
     });
     const res = await post({ token: "tok", deviceId: "dev1" });
     expect(res.status).toBe(409);
+    expect(reconcileMock).toHaveBeenCalledTimes(1);
     expect(createKeyMock).not.toHaveBeenCalled();
+  });
+
+  it("DB ketinggalan (initializing) padahal OpenWA ready → rekonsiliasi lolos, tetap 200", async () => {
+    deviceMock.mockResolvedValue({
+      id: "dev1", tenantId: "ten-1", label: "Integrasi NalaNiaga", openwaSessionId: "owa-1",
+      openwaWebhookId: null, phone: null, status: "initializing",
+      createdAt: "2026-08-18T00:00:00.000Z", updatedAt: "2026-08-18T00:00:00.000Z",
+    });
+    reconcileMock.mockResolvedValue({ status: "ready", phone: "6281" });
+    const res = await post({ token: "tok", deviceId: "dev1" });
+    expect(reconcileMock).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(200);
+    expect((await res.json()).ok).toBe(true);
+    expect(createKeyMock).toHaveBeenCalledTimes(1);
   });
 
   it("deviceId tidak milik tenant → 404", async () => {

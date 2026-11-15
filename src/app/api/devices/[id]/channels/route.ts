@@ -1,6 +1,7 @@
 import { auth } from "@/lib/auth";
 import { queryD1One } from "@/lib/d1";
 import { openwa, OpenwaError } from "@/lib/openwa";
+import { assertTenantCanOperate } from "@/lib/tenantGate";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -40,6 +41,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const name = typeof body?.name === "string" ? body.name.trim() : "";
 
   if (!name) return Response.json({ error: "Nama channel wajib diisi" }, { status: 400 });
+
+  const gate = await assertTenantCanOperate(tenantId);
+  if (!gate.ok) {
+    return Response.json({ error: gate.error }, { status: 403 });
+  }
 
   const device = await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
     "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",

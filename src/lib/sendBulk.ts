@@ -194,6 +194,9 @@ export async function executeSendBulk(
       body: `Broadcast ${count} pesan (batch ${result.batchId})`,
       type: "bulk",
       status: result.status === "completed" ? "sent" : "sent",
+      // Satu baris ringkasan mewakili `count` pesan → kuota terpotong sejumlah
+      // penerima, bukan 1 (sebelumnya counter hanya naik 1 per batch).
+      quotaCount: count,
       messageId: null,
       mediaUrl: null,
       mimetype: null,

@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { createDeviceAndStart } from "./devices";
 
 const createSessionMock = vi.fn();
+const startSessionMock = vi.fn();
 const registerWebhookMock = vi.fn();
 const deleteSessionMock = vi.fn();
 const deleteWebhookMock = vi.fn();
@@ -11,6 +12,7 @@ const enqueueCanonicalTemplatesMock = vi.fn();
 vi.mock("@/lib/openwa", () => ({
   openwa: {
     createSession: (...args: unknown[]) => createSessionMock(...args),
+    startSession: (...args: unknown[]) => startSessionMock(...args),
     registerWebhook: (...args: unknown[]) => registerWebhookMock(...args),
     deleteSession: (...args: unknown[]) => deleteSessionMock(...args),
     deleteWebhook: (...args: unknown[]) => deleteWebhookMock(...args),
@@ -38,6 +40,7 @@ vi.mock("@/lib/deviceCache", () => ({ deleteCachedDeviceList: vi.fn() }));
 
 beforeEach(() => {
   createSessionMock.mockReset();
+  startSessionMock.mockReset();
   registerWebhookMock.mockReset();
   deleteSessionMock.mockReset();
   deleteWebhookMock.mockReset();
@@ -45,12 +48,27 @@ beforeEach(() => {
   enqueueCanonicalTemplatesMock.mockReset();
 
   createSessionMock.mockResolvedValue({ id: "sess-abc", name: "pintasend-abc", status: "created" });
+  deleteSessionMock.mockResolvedValue(undefined);
+  deleteWebhookMock.mockResolvedValue(undefined);
+  startSessionMock.mockResolvedValue({ id: "sess-abc", name: "pintasend-abc", status: "qr_ready" });
   registerWebhookMock.mockResolvedValue({ id: "wh-1", url: "http://x", events: [], active: true });
   seedTemplatesMock.mockResolvedValue(undefined);
   enqueueCanonicalTemplatesMock.mockResolvedValue({ templates: 0, jobs: 0 });
 });
 
 describe("createDeviceAndStart — seed template otomatis", () => {
+  it("memanggil startSession setelah createSession agar engine load & QR tersedia", async () => {
+    await createDeviceAndStart("HP Kasir", "tenant-1");
+    expect(startSessionMock).toHaveBeenCalledTimes(1);
+    expect(startSessionMock).toHaveBeenCalledWith("sess-abc");
+  });
+
+  it("startSession gagal → session dibersihkan & error dilempar", async () => {
+    startSessionMock.mockRejectedValue(new Error("engine boot gagal"));
+    await expect(createDeviceAndStart("HP Kasir", "tenant-1")).rejects.toThrow("engine boot gagal");
+    expect(deleteSessionMock).toHaveBeenCalledWith("sess-abc");
+  });
+
   it("memanggil seedTemplatesForSession dengan session id setelah createSession", async () => {
     await createDeviceAndStart("HP Kasir", "tenant-1");
     expect(seedTemplatesMock).toHaveBeenCalledTimes(1);

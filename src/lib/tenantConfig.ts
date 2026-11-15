@@ -13,8 +13,7 @@
 
 import { getBinding } from "@/lib/cf";
 import { query } from "@/lib/db";
-import { currentMonthKey } from "./messageStore";
-import { cacheKeys, kvGetRaw } from "./cache";
+import { readMessageCount } from "./quotaCounter";
 import {
   CAMPAIGN_ADDON_KEY,
   RANDOM_DELAY_ADDON_KEY,
@@ -116,7 +115,7 @@ async function writeCache(tenantId: string, config: CachedTenantConfig): Promise
 
 async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
   // Satu query gabungan: Tenant→Plan + addons + delay (tanpa COUNT MessageLog).
-  // Quota message count dibaca dari KV counter (lihat messageStore.incrementMessageCount).
+  // Quota message count dibaca dari counter KV (lihat quotaCounter.readMessageCount).
 
 
   const rows = await query<{
@@ -161,7 +160,8 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
     features: {
       delayEnabled: row.delayEnabled ?? false,
     },
-    messageCount: Number(await kvGetRaw(cacheKeys.msgCount(tenantId, currentMonthKey())))|| 0,
+    // Self-healing: KV hit = 0 query Neon; KV miss = COUNT dari Neon + seed.
+    messageCount: await readMessageCount(tenantId),
     ts: Date.now(),
   };
 }

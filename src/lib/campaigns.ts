@@ -1,4 +1,5 @@
-// Service layer modul WA Campaign — blast massal bertahap via worker HTTP on-demand.
+// Service layer modul WA Campaign — blast massal bertahap via worker cron terjadwal
+// (cron hanya membaca sinyal KV; app menulis sinyal saat campaign dimulai).
 //
 // Alur produk:
 //   1. create  → draft (validasi + gate addon 'campaign')
@@ -18,6 +19,7 @@ import { logEvent } from "./requestLogger";
 import { getTenantConfig } from "./tenantConfig";
 import { uuidv7 } from "./uuidv7";
 import { CAMPAIGN_ADDON_KEY } from "@/lib/addonKeys";
+import { markWorkSignal } from "./workSignal";
 
 export { CAMPAIGN_ADDON_KEY };
 
@@ -315,6 +317,14 @@ export async function startCampaign(id: string, ctx: CampaignContext): Promise<C
     deviceLabel: device.label,
     ...(isScheduled ? {} : { startedAt: new Date().toISOString() }),
   });
+  // Sinyalkan worker: bangun sekarang (immediate) atau saat jadwalnya tiba.
+  // Cron worker hanya membaca KV, jadi tanpa sinyal ini campaign tidak jalan.
+  await markWorkSignal(
+    "campaign-dispatch",
+    isScheduled && scheduledAt ? scheduledAt.getTime() : Date.now(),
+  ).catch((e) =>
+    logEvent("error", "campaign_signal_failed", ctx.requestId, { tenantId: ctx.tenantId, campaignId: id, detail: String(e) }),
+  );
 
   logEvent("info", "campaign_started", ctx.requestId, {
     tenantId: ctx.tenantId,

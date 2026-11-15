@@ -1,6 +1,5 @@
 import { authenticateConnect } from "@/lib/nalaniagaSso";
-import { getDeviceForTenant } from "@/lib/devices";
-import { openwa } from "@/lib/openwa";
+import { getDeviceForTenant, reconcileDeviceStatus } from "@/lib/devices";
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 
 async function findTenantForClaims(storeId: string): Promise<{ id: string }> {
@@ -19,15 +18,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const device = await getDeviceForTenant(id, tenant.id);
   if (!device) return Response.json({ error: "Device tidak ditemukan" }, { status: 404 });
 
-  let status = device.status;
-  let phone = device.phone ?? null;
-  try {
-    const live = await openwa.getSession(device.openwaSessionId);
-    status = live.status;
-    phone = live.phone ?? phone;
-  } catch {
-    // OpenWA offline → pakai status tersimpan
-  }
+  // Live dari OpenWA + tulis balik ke Neon bila berubah (wizard tidak dipolling
+  // dashboard, jadi tanpa ini DB bisa tertinggal di 'initializing').
+  const { status, phone } = await reconcileDeviceStatus(device);
   logEvent("info", "connect_status", requestId, { deviceId: id, status });
   return Response.json({ status, phone });
 }

@@ -8,15 +8,30 @@ import { ArrowLeft } from "@phosphor-icons/react";
 export const docsSections = [
   {
     title: "Memulai",
-    links: [{ href: "/docs", label: "Ringkasan & Mulai Cepat" }],
+    links: [
+      { href: "/docs", label: "Ringkasan & Konsep" },
+      { href: "/docs/memulai", label: "Panduan Memulai" },
+    ],
   },
   {
-    title: "Referensi API",
+    title: "Panduan",
+    links: [
+      { href: "/docs/device", label: "Device & Pairing" },
+      { href: "/docs/pesan", label: "Mengirim Pesan" },
+      { href: "/docs/webhook", label: "Webhook & Event" },
+      { href: "/docs/kuota", label: "Paket, Kuota & Billing" },
+    ],
+  },
+  {
+    title: "Referensi",
     links: [{ href: "/docs/api", label: "Endpoint API" }],
   },
   {
-    title: "Integrasi",
-    links: [{ href: "/docs/integrations", label: "Panduan Pihak Ketiga" }],
+    title: "Bantuan",
+    links: [
+      { href: "/docs/bantuan", label: "Troubleshooting & FAQ" },
+      { href: "/docs/integrations", label: "Panduan Integrasi" },
+    ],
   },
 ];
 

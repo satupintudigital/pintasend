@@ -44,6 +44,38 @@ const endpoints = [
   { method: "GET" as const, path: "/api/billing/orders/:id", desc: "Detail order + status pembayaran (untuk polling)" },
   { method: "GET" as const, path: "/api/billing/my", desc: "Status langganan & saldo tenant (session)" },
   { method: "POST" as const, path: "/api/billing/sync", desc: "Sinkronkan periode langganan & mirror D1" },
+  { method: "GET" as const, path: "/v1/devices/status", desc: "Status device terbaru (rekonsiliasi live) + nomor & label" },
+  { method: "POST" as const, path: "/v1/devices/:deviceId/pairing-code", desc: "Minta pairing code (alternatif scan QR) untuk nomor tertentu" },
+  { method: "GET" as const, path: "/v1/devices/:deviceId/profile", desc: "Profil WhatsApp device (nama, about)" },
+  { method: "PATCH" as const, path: "/v1/devices/:deviceId/profile", desc: "Perbarui profil device (nama, about)" },
+  { method: "GET" as const, path: "/v1/devices/:deviceId/profile/picture", desc: "Ambil foto profil device (stream)" },
+  { method: "POST" as const, path: "/v1/devices/:deviceId/profile/picture", desc: "Unggah / ganti foto profil device" },
+  { method: "DELETE" as const, path: "/v1/devices/:deviceId/profile/picture", desc: "Hapus foto profil device" },
+  { method: "GET" as const, path: "/v1/devices/:deviceId/config", desc: "Baca konfigurasi sesi device" },
+  { method: "PATCH" as const, path: "/v1/devices/:deviceId/config", desc: "Ubah konfigurasi sesi device" },
+  { method: "GET" as const, path: "/v1/devices/:deviceId/channels", desc: "Daftar Channel WhatsApp pada device" },
+  { method: "POST" as const, path: "/v1/devices/:deviceId/channels", desc: "Buat Channel WhatsApp baru" },
+  { method: "PATCH" as const, path: "/v1/devices/:deviceId/presence", desc: "Atur presence device (online/offline)" },
+  { method: "GET" as const, path: "/v1/devices/:deviceId/presence/:chatId", desc: "Presence sebuah chat pada device" },
+  { method: "POST" as const, path: "/v1/devices/:deviceId/presence/subscribe", desc: "Berlangganan pembaruan presence chat" },
+  { method: "POST" as const, path: "/v1/messages/reply", desc: "Balas pesan tertentu (kontekstual)" },
+  { method: "POST" as const, path: "/v1/messages/edit", desc: "Sunting pesan yang sudah terkirim" },
+  { method: "POST" as const, path: "/v1/messages/delete", desc: "Tarik / hapus pesan terkirim" },
+  { method: "POST" as const, path: "/v1/messages/forward", desc: "Teruskan pesan ke chat lain" },
+  { method: "POST" as const, path: "/v1/messages/pin", desc: "Sematkan pesan di chat" },
+  { method: "POST" as const, path: "/v1/messages/unpin", desc: "Lepas sematan pesan" },
+  { method: "POST" as const, path: "/v1/messages/star", desc: "Tandai pesan berbintang" },
+  { method: "GET" as const, path: "/v1/chats/list", desc: "Daftar chat pada device" },
+  { method: "POST" as const, path: "/v1/chats/typing", desc: "Indikator sedang mengetik" },
+  { method: "POST" as const, path: "/v1/chats/archive", desc: "Arsipkan / keluarkan chat dari arsip" },
+  { method: "POST" as const, path: "/v1/chats/mute", desc: "Bisukan chat sampai waktu tertentu" },
+  { method: "POST" as const, path: "/v1/chats/pin", desc: "Sematkan / lepas sematan chat" },
+  { method: "POST" as const, path: "/v1/chats/clear", desc: "Bersihkan pesan pada sebuah chat" },
+  { method: "POST" as const, path: "/v1/chats/delete", desc: "Hapus chat" },
+  { method: "GET" as const, path: "/v1/labels", desc: "Daftar label pada device" },
+  { method: "POST" as const, path: "/v1/labels", desc: "Buat label baru (opsional sinkron ke WhatsApp)" },
+  { method: "PUT" as const, path: "/v1/labels/:labelId", desc: "Perbarui label" },
+  { method: "DELETE" as const, path: "/v1/labels/:labelId", desc: "Hapus label" },
 ];
 
 export default function DocsApi() {
@@ -161,7 +193,14 @@ export default function DocsApi() {
             >
               Dashboard → Riwayat Pesan
             </a>
-            . Endpoint media sedang dalam pengembangan.
+            . Panduan memilih jalur kirim (media, template, broadcast, campaign) ada di{" "}
+            <a
+              href="/docs/pesan"
+              className="font-medium text-accent-bright underline decoration-accent/30 underline-offset-2 transition-colors hover:decoration-accent"
+            >
+              Mengirim Pesan
+            </a>
+            .
           </p>
           </section>
 

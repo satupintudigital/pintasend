@@ -210,7 +210,7 @@ export function Anchor({
 }
 
 /* ── Badge method HTTP ── */
-export function MethodBadge({ method }: { method: "GET" | "POST" | "DELETE" | "PATCH" }) {
+export function MethodBadge({ method }: { method: EndpointDoc["method"] }) {
   const cls =
     method === "POST"
       ? "bg-accent/10 text-accent-bright"
@@ -251,7 +251,7 @@ export function Callout({
 }
 
 export interface EndpointDoc {
-  method: "GET" | "POST" | "DELETE" | "PATCH";
+  method: "GET" | "POST" | "DELETE" | "PATCH" | "PUT";
   path: string;
   desc: string;
 }

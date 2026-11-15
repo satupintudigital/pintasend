@@ -4,7 +4,7 @@ import {
   INTEGRATION_KEY_LABEL,
 } from "@/lib/nalaniagaSso";
 import { findOrCreateTenantByNalaniaga } from "@/lib/tenantStore";
-import { getDeviceForTenant } from "@/lib/devices";
+import { getDeviceForTenant, reconcileDeviceStatus, type DeviceRow } from "@/lib/devices";
 import { createApiKey, listApiKeys, revokeApiKey } from "@/lib/authStore";
 import { generateWebhookSecret, upsertWebhook } from "@/lib/webhookStore";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
@@ -56,9 +56,14 @@ export async function POST(req: Request) {
   if (!device) {
     return Response.json({ error: "Device tidak ditemukan untuk tenant ini" }, { status: 404 });
   }
-  if (device.status !== "ready") {
+  // Rekonsiliasi dulu dengan live OpenWA — webhook session.status hanya menulis
+  // D1, Neon bisa tertinggal (mis. 'initializing') padahal user sudah scan &
+  // session ready. Tanpa ini muncul "belum siap" yang keliru.
+  const fresh = await reconcileDeviceStatus(device);
+  const finalStatus = fresh.status;
+  if (finalStatus !== "ready") {
     return Response.json(
-      { error: `Device "${device.id}" belum siap (status: ${device.status})` },
+      { error: `Device "${device.id}" belum siap (status: ${finalStatus})` },
       { status: 409 },
     );
   }
@@ -122,9 +127,7 @@ export async function POST(req: Request) {
   return Response.json(result);
 }
 
-async function listReadyDevice(
-  tenantId: string,
-): Promise<{ id: string; label: string; openwaSessionId: string; status: string } | null> {
+async function listReadyDevice(tenantId: string): Promise<DeviceRow | null> {
   const { listDevicesForTenant } = await import("@/lib/devices");
   const devices = await listDevicesForTenant(tenantId);
   return devices.find((d) => d.status === "ready") ?? null;

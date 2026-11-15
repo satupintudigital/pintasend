@@ -79,19 +79,25 @@ async function openwaSendText(env, sessionId, chatId, text) {
 
 async function claimBatch(client) {
   // Klaim job pending dari broadcast running — atomic + staleness recovery.
+  // UPDATE tidak mendukung LIMIT, jadi batch dibatasi lewat subquery
+  // (FOR UPDATE SKIP LOCKED agar dua invocation paralel tidak mengambil baris sama).
   const staleBefore = new Date(Date.now() - 10 * 60_000).toISOString();
   const claim = await client.query(
     `UPDATE "PlatformBroadcastJob" j
      SET "lockedAt" = now(), "updatedAt" = now()
-     FROM "PlatformBroadcast" b
-     WHERE j."broadcastId" = b.id
-       AND j.status = 'pending'
-       AND b.status = 'running'
-       AND (j."nextAttemptAt" IS NULL OR j."nextAttemptAt" <= now())
-       AND (j."lockedAt" IS NULL OR j."lockedAt" <= $1::timestamptz)
+     WHERE j.id IN (
+       SELECT c.id FROM "PlatformBroadcastJob" c
+       JOIN "PlatformBroadcast" b ON b.id = c."broadcastId"
+       WHERE c.status = 'pending'
+         AND b.status = 'running'
+         AND (c."nextAttemptAt" IS NULL OR c."nextAttemptAt" <= now())
+         AND (c."lockedAt" IS NULL OR c."lockedAt" <= $1::timestamptz)
+       ORDER BY c."nextAttemptAt" ASC NULLS FIRST, c.id
+       LIMIT $2
+       FOR UPDATE OF c SKIP LOCKED
+     )
      RETURNING j.id, j."broadcastId", j."tenantId", j."deviceId", j."deviceLabel", j."chatId",
-               (SELECT d."openwaSessionId" FROM "Device" d WHERE d.id = j."deviceId") AS "openwaSessionId"
-     LIMIT $2`,
+               (SELECT d."openwaSessionId" FROM "Device" d WHERE d.id = j."deviceId") AS "openwaSessionId"`,
     [staleBefore, BATCH_LIMIT],
   );
   return claim.rows;

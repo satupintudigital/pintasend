@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { assertTenantCanOperate } from "@/lib/tenantGate";
 import { listMessagesPaginated, insertMessageLog } from "@/lib/messageStore";
 import { resolveReadyDeviceForTenant } from "@/lib/devices";
 import { normalizeChatId } from "@/lib/chat";
@@ -66,6 +67,12 @@ export async function POST(req: Request) {
   } | null;
 
   if (!body) return Response.json({ error: "Body harus berupa JSON" }, { status: 400 });
+
+  // Tenant yang suspended / pending tidak boleh mengirim pesan melalui dashboard.
+  const gate = await assertTenantCanOperate(tenantId);
+  if (!gate.ok) {
+    return Response.json({ error: gate.error }, { status: 403 });
+  }
 
   const rawPhone = typeof body.phone === "string" ? body.phone : typeof body.to === "string" ? body.to : "";
   const chatId = normalizeChatId(rawPhone);

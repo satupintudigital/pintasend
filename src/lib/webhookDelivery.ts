@@ -17,6 +17,7 @@
 
 import { query } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
+import { isSafeWebhookUrl } from "@/lib/ssrf";
 
 export const DELIVERY_MAX_ATTEMPTS = 3;
 export const DELIVERY_TIMEOUT_MS = 5_000;
@@ -92,6 +93,10 @@ export async function deliverWebhookOnce(
   event: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<DeliveryAttempt> {
+  // SSRF guard: tidak boleh mengirim webhook ke alamat internal/link-local/loopback.
+  if (!isSafeWebhookUrl(url)) {
+    return { ok: false, status: null, error: "URL webhook tidak aman (SSRF guard)" };
+  }
   try {
     const res = await fetchImpl(url, {
       method: "POST",

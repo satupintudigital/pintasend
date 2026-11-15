@@ -25,6 +25,13 @@
       "id": "9372e37ad8694881818e213bc9ef9637"
     }
   ],
+  "r2_buckets": [
+    {
+      "binding": "PINTSEND_MEDIA",
+      "bucket_name": "pintasend-media",
+      "preview_bucket_name": "pintasend-media-preview"
+    }
+  ],
   "workers_dev": true,
   "observability": {
     "enabled": true

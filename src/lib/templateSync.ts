@@ -175,6 +175,18 @@ export async function templateContentChecksum(content: PhysicalTemplateContent):
   const normalized = JSON.stringify({
     ...(content.event ? { event: content.event.trim() } : {}),
     name: content.name.trim(),
+    header: (content.header ?? "").replace(/\r\n?/g, "\n").trim(),
+    body: content.body.replace(/\r\n?/g, "\n").trim(),
+    footer: (content.footer ?? "").replace(/\r\n?/g, "\n").trim(),
+  });
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function legacyTemplateContentChecksum(content: PhysicalTemplateContent): Promise<string> {
+  const normalized = JSON.stringify({
+    ...(content.event ? { event: content.event.trim() } : {}),
+    name: content.name.trim(),
     header: content.header?.replace(/\r\n?/g, "\n").trim() ?? null,
     body: content.body.replace(/\r\n?/g, "\n").trim(),
     footer: content.footer?.replace(/\r\n?/g, "\n").trim() ?? null,
@@ -301,11 +313,22 @@ export async function ingestTemplateSync(
   const expectedChecksum = await templateContentChecksum({
     event,
     name: templateName,
-    header: input.template.header ?? null,
+    header: input.template.header ?? "",
     body: input.template.body,
-    footer: input.template.footer ?? null,
+    footer: input.template.footer ?? "",
   });
-  if (input.checksum !== expectedChecksum) {
+  let checksumMatches = input.checksum === expectedChecksum;
+  if (!checksumMatches) {
+    const legacyExpected = await legacyTemplateContentChecksum({
+      event,
+      name: templateName,
+      header: input.template.header ?? null,
+      body: input.template.body,
+      footer: input.template.footer ?? null,
+    });
+    checksumMatches = input.checksum === legacyExpected;
+  }
+  if (!checksumMatches) {
     return { ok: false, status: 409, error: "Checksum template tidak cocok" };
   }
 

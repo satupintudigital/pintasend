@@ -5,14 +5,21 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 type Step = "verify" | "device" | "success" | "error";
 
+// Batas tunggu QR (mirip PAIR_TIMEOUT_MS dashboard) — QR OpenWA biasanya
+// tersedia beberapa detik setelah session start.
+const QR_TIMEOUT_MS = 180_000;
+
 function ConnectWizard() {
   const params = useSearchParams();
   const token = params.get("token") ?? "";
+  const paramReturnUrl = params.get("returnUrl") ?? "";
   // Tanpa token → langsung state error (hindari setState sinkron di effect).
   const [step, setStep] = useState<Step>(token ? "verify" : "error");
   const [storeName, setStoreName] = useState("");
+  const [returnUrl, setReturnUrl] = useState(paramReturnUrl);
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [qr, setQr] = useState<string | null>(null);
+  const qrRef = useRef<string | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState(
     token ? "" : "Tautan tidak valid. Mulai ulang dari NalaNiaga.",
@@ -33,46 +40,79 @@ function ConnectWizard() {
     [token],
   );
 
-  useEffect(() => {
-    if (!token) return;
-    (async () => {
-      const res = await call("/api/connect/verify", { method: "POST", body: JSON.stringify({ token }) });
-      if (!res.ok) {
-        setStep("error");
-        setError("Token tidak valid atau kedaluwarsa. Mulai ulang dari NalaNiaga.");
-        return;
-      }
-      const data = await res.json();
-      setStoreName(data.storeName);
-      if (data.deviceReady) {
-        setDeviceId(data.deviceReady.id);
-        setStep("success"); // sudah tersambung
-      } else {
-        setStep("device");
-      }
-    })();
-  }, [token, call]);
-
   const createDevice = useCallback(async () => {
     const res = await call("/api/connect/device", { method: "POST", body: JSON.stringify({ token }) });
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
       setStep("error");
-      setError("Gagal membuat device.");
+      setError(data?.error || "Gagal membuat device.");
       return;
     }
-    const data = await res.json();
     setDeviceId(data.deviceId);
     setStatus(data.status);
   }, [call, token]);
 
   useEffect(() => {
+    if (!token) return;
+    (async () => {
+      const res = await call("/api/connect/verify", { method: "POST", body: JSON.stringify({ token }) });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setStep("error");
+        setError(data?.error || "Token tidak valid atau kedaluwarsa. Mulai ulang dari NalaNiaga.");
+        return;
+      }
+      setStoreName(data.storeName);
+      if (data.returnUrl) setReturnUrl(data.returnUrl);
+      if (data.deviceReady) {
+        setDeviceId(data.deviceReady.id);
+        // Device sudah ready (pernah terhubung / hasil rekonsiliasi) → tetap
+        // selesaikan provisioning (key + callback NalaNiaga); bersifat idempoten
+        // per jti. Tanpa ini wizard lompat ke sukses tanpa kredensial terbit.
+        const done = await call("/api/connect/complete", {
+          method: "POST",
+          body: JSON.stringify({ token, deviceId: data.deviceReady.id }),
+        });
+        if (done.ok) {
+          setStep("success");
+          return;
+        }
+        const d = await done.json().catch(() => ({}));
+        setStep("error");
+        setError(d.error ?? "Gagal menyelesaikan koneksi. Silakan coba lagi dari NalaNiaga.");
+        return;
+      }
+      setStep("device");
+      await createDevice();
+    })();
+  }, [token, call, createDevice]);
+
+  useEffect(() => {
     if (step !== "device" || !deviceId) return;
+    const startedAt = Date.now();
+    const applyQr = (code: string | null) => {
+      qrRef.current = code;
+      setQr(code);
+    };
     const loadQr = async () => {
       const res = await call(`/api/connect/device/${deviceId}/qr`);
-      if (res.ok) setQr((await res.json()).qrCode);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (typeof data.qrCode === "string" && data.qrCode) applyQr(data.qrCode);
     };
     loadQr();
     pollRef.current = setInterval(async () => {
+      // QR baru tersedia beberapa detik setelah session start → terus coba
+      // sampai tampil (sebelumnya hanya diambil sekali → "Memuat QR…" selamanya).
+      if (!qrRef.current) {
+        if (Date.now() - startedAt >= QR_TIMEOUT_MS) {
+          if (pollRef.current) clearInterval(pollRef.current);
+          setStep("error");
+          setError("QR tidak tersedia. Mulai ulang dari NalaNiaga.");
+          return;
+        }
+        await loadQr();
+      }
       const res = await call(`/api/connect/device/${deviceId}/status`);
       if (res.ok) {
         const data = await res.json();
@@ -112,13 +152,10 @@ function ConnectWizard() {
 
         {step === "device" && (
           <div className="mt-6">
-            {!qr && !deviceId && (
-              <button
-                onClick={createDevice}
-                className="rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-accent-ink transition-all hover:bg-accent-bright active:scale-[0.98]"
-              >
-                Buat Kode QR
-              </button>
+            {!deviceId && (
+              <div className="flex flex-col items-center justify-center py-8">
+                <span className="text-sm text-fg-muted animate-pulse">Menyiapkan kode QR WhatsApp…</span>
+              </div>
             )}
             {deviceId && (
               <>
@@ -143,6 +180,18 @@ function ConnectWizard() {
           <div className="mt-6">
             <p className="text-sm text-accent-bright">WhatsApp berhasil dihubungkan!</p>
             <p className="mt-2 text-sm text-fg-muted">Notifikasi toko akan aktif otomatis.</p>
+            <button
+              type="button"
+              onClick={async () => {
+                setDeviceId(null);
+                setQr(null);
+                setStep("device");
+                await createDevice();
+              }}
+              className="mt-3 text-xs text-fg-muted hover:text-accent-bright underline block mx-auto transition-colors"
+            >
+              Hubungkan ulang / ganti nomor WhatsApp
+            </button>
           </div>
         )}
 
@@ -153,8 +202,11 @@ function ConnectWizard() {
         )}
 
         {step !== "verify" && (
-          <a href="https://nalaniaga.id" className="mt-6 inline-block text-sm text-accent-bright hover:underline">
-            Kembali ke NalaNiaga
+          <a
+            href={returnUrl || "/"}
+            className="mt-6 inline-block text-sm text-accent-bright hover:underline"
+          >
+            ← Kembali ke {storeName ? `Toko ${storeName}` : "Website Toko"}
           </a>
         )}
       </div>

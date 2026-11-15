@@ -152,7 +152,7 @@ export async function runTemplateSync(env) {
 
     const { rows } = await client.query(
       `SELECT j.id AS "jobId", j.attempts, j."canonicalVersion", j.checksum,
-              b.id AS "bindingId", b.physicalTemplateName, b.status AS "bindingStatus",
+              b.id AS "bindingId", b."physicalTemplateName", b.status AS "bindingStatus",
               t.event, t.header, t.body, t.footer, d."openwaSessionId"
        FROM "TenantWhatsAppTemplateSyncJob" j
        JOIN "TenantWhatsAppTemplateDevice" b ON b."deviceId" = j."deviceId" AND b."templateId" = j."templateId"

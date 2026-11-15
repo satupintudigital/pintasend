@@ -7,13 +7,21 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ArrowUpRight, MagnifyingGlass } from "@phosphor-icons/react";
 import { docsSearchEntries } from "@/lib/docs-search";
 
-const SUGGESTIONS = ["kirim pesan", "api key", "rate limit", "webhook", "python"];
+const SUGGESTIONS = ["kirim pesan", "api key", "webhook", "kuota", "pairing", "python"];
 
 const pageBadge: Record<string, string> = {
   "Ringkasan": "bg-surface-2 text-fg-muted",
+  "Memulai": "bg-surface-2 text-fg-muted",
+  "Device": "bg-surface-2 text-fg-muted",
+  "Pesan": "bg-surface-2 text-fg-muted",
+  "Webhook": "bg-surface-2 text-fg-muted",
+  "Kuota": "bg-surface-2 text-fg-muted",
+  "Bantuan": "bg-surface-2 text-fg-muted",
   "Endpoint API": "bg-accent/10 text-accent-bright",
   "Integrasi": "bg-surface-2 text-fg-muted",
 };
+
+const docPageCount = new Set(docsSearchEntries.map((e) => e.page)).size;
 
 function matches(entry: (typeof docsSearchEntries)[number], query: string) {
   const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -316,7 +324,7 @@ export function DocsSearch() {
                   </span>
                 </span>
                 <span className="hidden sm:inline">
-                  {query.trim() ? `${results.length} hasil` : "3 halaman"}
+                  {query.trim() ? `${results.length} hasil` : `${docPageCount} halaman`}
                 </span>
               </div>
             </motion.div>

@@ -1,4 +1,8 @@
 import { query, queryOne } from "@/lib/db";
+import { monthStartWib } from "./quotaCounter";
+
+// Sumber tunggal definisi awal bulan WIB — dipakai counter KV & query Neon.
+export { monthStartWib };
 
 export interface QuotaInfo {
   maxDevices: number;
@@ -10,19 +14,6 @@ interface QuotaRow {
   maxDevices: number | null;
   maxUsers: number | null;
   maxMessagesPerMonth: number | null;
-}
-
-// Awal bulan berjalan di Asia/Jakarta → ISO offset WIB. Bulan kalender WIB
-// (spec §5): pesan dihitung per bulan kalender, bukan periode berjalan.
-export function monthStartWib(now = new Date()): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-  }).formatToParts(now);
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  // Tanggal 1 bulan berjalan (bukan hari ini) — kuota pesan per bulan kalender.
-  return `${get("year")}-${get("month")}-01T00:00:00+07:00`;
 }
 
 function toQuota(row: QuotaRow): QuotaInfo {
@@ -62,7 +53,9 @@ export async function countUsers(tenantId: string): Promise<number> {
 
 export async function countMessagesThisMonth(tenantId: string): Promise<number> {
   const rows = await query<{ count: number }>(
-    'SELECT COUNT(*)::int AS count FROM "MessageLog" WHERE "tenantId" = $1 AND "createdAt" >= $2',
+    'SELECT COUNT(*)::int AS count FROM "MessageLog" ' +
+      'WHERE "tenantId" = $1 AND direction = \'outgoing\' ' +
+      "AND COALESCE(status, '') <> 'failed' AND \"createdAt\" >= $2",
     [tenantId, monthStartWib()],
   );
   return rows[0]?.count ?? 0;

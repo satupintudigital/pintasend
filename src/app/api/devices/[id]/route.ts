@@ -17,6 +17,7 @@ import {
   shouldReconcileWebhook,
 } from "@/lib/deviceCache";
 import { recordAuditFromSession } from "@/lib/audit";
+import { assertTenantCanOperate } from "@/lib/tenantGate";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -26,7 +27,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
   // 1. Cache hit → 0 koneksi Neon (polling 2,5 dtk kebanyakan di sini).
   // Cache menyimpan device LENGKAP sehingga shape respons sama dengan cache miss.
-  const cached = await getCachedDevice(id);
+  const cached = await getCachedDevice(tenantId, id);
   if (cached) {
     return Response.json({ device: cached });
   }
@@ -85,6 +86,12 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
+  // Tenant yang suspended / pending tidak boleh menghapus device.
+  const gate = await assertTenantCanOperate(tenantId);
+  if (!gate.ok) {
+    return Response.json({ error: gate.error }, { status: 403 });
+  }
+
   const rl = await checkRateLimit(`device-mutate:${tenantId}:${clientIp(req)}`, 20, 60_000);
   if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);
 
@@ -104,7 +111,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   }
   await query('DELETE FROM "Device" WHERE id = $1', [id]);
   await deleteDeviceFromD1(id).catch((e) => console.error("devices: delete D1 gagal:", e));
-  await deleteCachedDevice(id);
+  await deleteCachedDevice(tenantId, id);
   await deleteCachedDeviceList(tenantId);
   await recordAuditFromSession(session, {
     tenantId,

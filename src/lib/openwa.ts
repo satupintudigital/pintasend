@@ -119,28 +119,62 @@ interface OpenwaRequestInit extends Omit<RequestInit, "body"> {
   query?: JsonQuery;
 }
 
+// Batas waktu request ke engine. Tanpa ini, engine yang hang (VPS 1 container)
+// membuat request Worker menggantung sampai runtime memutusnya. Caller boleh
+// mengoper signal sendiri; bila ada, batas waktu internal tidak dipasang.
+export const OPENWA_REQUEST_TIMEOUT_MS = 20_000;
+
+function requestTimeout(callerSignal?: AbortSignal | null) {
+  if (callerSignal) {
+    return { signal: callerSignal, clear: () => {}, timedOut: () => false };
+  }
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, OPENWA_REQUEST_TIMEOUT_MS);
+  return {
+    signal: controller.signal,
+    clear: () => clearTimeout(timer),
+    timedOut: () => timedOut,
+  };
+}
+
 async function request<T>(path: string, init?: OpenwaRequestInit): Promise<T> {
   const { baseUrl, apiKey } = config();
   const url = `${baseUrl}${path}`;
   // Pisahkan body (objek terstruktur) & query dari init lain (method/header/signal...)
   // agar spread ke fetch tidak membawa tipe body: unknown.
-  const { body, query, ...restInit } = init ?? {};
+  const { body, query, signal: callerSignal, ...restInit } = init ?? {};
   const authHeaders = { "X-API-Key": apiKey, ...(restInit.headers ?? {}) };
   const method = restInit.method ?? "GET";
+  const timeout = requestTimeout(callerSignal);
   let res: Response;
-  if (body !== undefined) {
-    // Hanya POST/PUT/PATCH yang membawa body di modul ini (GET/DELETE tanpa body).
-    res = await jsonFetch((restInit.method ?? "POST") as JsonMethod, url, body, {
-      headers: authHeaders,
-    });
-  } else if (method === "GET") {
-    res = await getJson(url, { ...restInit, query, headers: authHeaders });
-  } else {
-    // DELETE tanpa body — fetch langsung (tidak ada helper JSON body).
-    res = await fetch(url, {
-      ...restInit,
-      headers: { ...authHeaders, "Content-Type": "application/json" },
-    });
+  try {
+    if (body !== undefined) {
+      // Hanya POST/PUT/PATCH yang membawa body di modul ini (GET/DELETE tanpa body).
+      res = await jsonFetch((restInit.method ?? "POST") as JsonMethod, url, body, {
+        headers: authHeaders,
+        signal: timeout.signal,
+      });
+    } else if (method === "GET") {
+      res = await getJson(url, { ...restInit, query, headers: authHeaders, signal: timeout.signal });
+    } else {
+      // DELETE tanpa body — fetch langsung (tidak ada helper JSON body).
+      res = await fetch(url, {
+        ...restInit,
+        signal: timeout.signal,
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+      });
+    }
+  } catch (e) {
+    if (timeout.timedOut()) {
+      throw new OpenwaError(504, `Gateway tidak merespons dalam ${OPENWA_REQUEST_TIMEOUT_MS / 1000} detik`);
+    }
+    throw e;
+  } finally {
+    timeout.clear();
   }
   if (!res.ok) {
     let message = res.statusText;
@@ -514,11 +548,22 @@ export const openwa = {
       `/api/sessions/${sessionId}/messages/${encodeURIComponent(chatId)}/${encodeURIComponent(messageId)}/reactions`,
     ),
   // Download a message's stored media (returns raw response for streaming).
-  getMedia: (sessionId: string, chatId: string, messageId: string) =>
-    fetch(
-      `${config().baseUrl}/api/sessions/${sessionId}/messages/${encodeURIComponent(chatId)}/${encodeURIComponent(messageId)}/media`,
-      { headers: { "X-API-Key": config().apiKey } },
-    ),
+  getMedia: async (sessionId: string, chatId: string, messageId: string) => {
+    const timeout = requestTimeout();
+    try {
+      return await fetch(
+        `${config().baseUrl}/api/sessions/${sessionId}/messages/${encodeURIComponent(chatId)}/${encodeURIComponent(messageId)}/media`,
+        { headers: { "X-API-Key": config().apiKey }, signal: timeout.signal },
+      );
+    } catch (e) {
+      if (timeout.timedOut()) {
+        throw new OpenwaError(504, `Gateway tidak merespons dalam ${OPENWA_REQUEST_TIMEOUT_MS / 1000} detik`);
+      }
+      throw e;
+    } finally {
+      timeout.clear();
+    }
+  },
 
   // ── v0.23: Chats Management ───────────────────────────────────────────────
   // List active chats (with kind, archived, pinned, muted).
@@ -717,7 +762,12 @@ export type OpenwaWebhookEvent = (typeof OPENWA_WEBHOOK_EVENTS)[number];
 // retry 3× → dead-letter). Jika terpaksa rotasi, semua device harus di-unregister
 // & di-register ulang webhook-nya.
 export async function openwaWebhookSecret(sessionId: string): Promise<string> {
-  const base =
-    process.env.OPENWA_WEBHOOK_SECRET ?? process.env.OPENWA_ADMIN_KEY ?? "pintasend-dev";
+  const base = process.env.OPENWA_WEBHOOK_SECRET;
+  if (!base) {
+    // OPENWA_WEBHOOK_SECRET wajib di-set di semua environment. Jangan pernah
+    // menggunakan fallback statis karena sessionId dapat ditebak dan menghasilkan
+    // signature yang dapat dipalsukan.
+    throw new Error("OPENWA_WEBHOOK_SECRET tidak diatur");
+  }
   return hashApiKey(`${base}:${sessionId}`);
 }
