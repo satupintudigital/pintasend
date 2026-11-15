@@ -41,11 +41,36 @@ npm run dev            # http://localhost:3000
 | Script | Fungsi |
 |---|---|
 | `npm run dev` | Dev server |
-| `npm test` | Unit test (vitest) |
+| `npm test` | Unit test (vitest) — termasuk guard SQL worker vs schema Neon (lihat di bawah) |
 | `npm run lint` | ESLint |
 | `npm run db:seed` | Seed demo ke Neon |
 | `npm run deploy` | Build + deploy ke Cloudflare Workers (OpenNext) |
+| `npm run guard:sql` | Validasi SQL worker terhadap schema Neon |
+| `npm run deploy:worker -- <nama>` | Guard SQL lalu `wrangler deploy` worker |
 | `npm run cf-typegen` | Generate `cloudflare-env.d.ts` |
+
+### Guard SQL worker
+
+`workers/sql-schema.test.ts` memindai semua statement SQL di `workers/**/*.js` lalu
+me-`PREPARE`-kannya ke Neon. `PREPARE` hanya parse + analyze, jadi sintaks salah,
+tabel hilang, atau kolom tidak ada (mis. identifier camelCase yang lupa dikutip)
+gagal sebelum worker di-deploy — tanpa membaca/menulis satu baris pun. Test memakai
+`DATABASE_URL` dari env atau `.env`, dan otomatis di-skip bila tidak tersedia.
+
+Deploy lokal lewat `npm run deploy:worker -- <nama>` menjalankan guard ini lebih dulu.
+Scan yang sama juga menjadi **gate di CI** ([`.github/workflows/workers.yml`](.github/workflows/workers.yml)):
+
+| Job | Kapan jalan | Fungsi |
+|---|---|---|
+| `guard-sql` | PR / push ke `main` yang menyentuh `workers/**`, `scripts/deploy-worker.mjs`, lockfile, atau workflow ini | `npm ci` lalu `npm run guard:sql` |
+| `deploy-worker` | `workflow_dispatch` (input nama worker), **wajib lolos `guard-sql`** | `npm run deploy:worker -- <nama>` + validasi versi aktif |
+
+Di CI guard **tidak boleh** ter-skip: bila secret database kosong, job `guard-sql`
+gagal dengan pesan jelas (berbeda dari lokal yang melewati test). Secret yang perlu
+diset di repo: `CI_DATABASE_URL` (disarankan role read-only khusus CI; fallback
+`DATABASE_URL`), `CLOUDFLARE_API_TOKEN` (Workers Scripts:Edit) dan
+`CLOUDFLARE_ACCOUNT_ID` untuk job deploy. PR dari fork tanpa akses secret akan
+menampilkan job merah — itu disengaja, bukan bug.
 
 ## API publik (v1)
 
@@ -105,7 +130,7 @@ Blast massal ratusan–ribuan penerima, digate `TenantAddon` key `campaign`:
 
 - **Kontak audiens** — tabel `Contact` per tenant (chatId unik, tag JSON, opt-out); impor CSV di `/dashboard/kontak`.
 - **Campaign** — template `{{nama}}/{{nomor}}/{{tanggal}}`, media opsional (URL publik), filter audiens by tag, jadwal, jeda acak antar pesan; UI di `/dashboard/campaign`.
-- **Dispatcher** — `workers/campaign-dispatch` (HTTP on-demand): claim batch pending → kirim via OpenWA berjeda acak → cap harian per device → auto-pause saat device restriction/kuota habis → finalisasi + event webhook `campaign.completed` (via outbox `WebhookDelivery`).
+- **Dispatcher** — `workers/campaign-dispatch` (cron tiap menit, hanya jalan bila sinyal KV ada): claim batch pending → kirim via OpenWA berjeda acak → cap harian per device → auto-pause saat device restriction/kuota habis → finalisasi + event webhook `campaign.completed` (via outbox `WebhookDelivery`).
 - **Skema & migrasi:** `prisma/migrations/2026-08-21-campaign.sql` (apply: `node prisma/apply-migration.mjs prisma/migrations/2026-08-21-campaign.sql`).
 
 ## Self-serve billing (registrasi publik + pembayaran)
@@ -156,15 +181,36 @@ NalaNiaga adalah sumber canonical template. Publish dari dashboard NalaNiaga men
 - Pengiriman memakai nama canonical; PintaSend menyelesaikan binding physical secara internal dan menerapkan watermark tepat satu kali.
 - Set secret route PintaSend pada deployment app: `PINTSEND_TEMPLATE_SYNC_SECRET`.
 - Set secret worker: `DATABASE_URL`, `OPENWA_ADMIN_KEY`, `TEMPLATE_SYNC_TOKEN`; URL OpenWA non-rahasia berada di `workers/template-sync/wrangler.jsonc`.
-- Deploy worker secara terpisah: `npx wrangler deploy --config workers/template-sync/wrangler.jsonc`.
+- Deploy worker secara terpisah: `npm run deploy:worker -- template-sync` (guard SQL otomatis jalan lebih dulu).
 
 Jangan mengisi secret template sync di `NEXT_PUBLIC_*`, dan jangan menjalankan worker memakai database/schema yang berbeda dari PintaSend app.
 
 ## Kebijakan Neon scale-to-zero
 
-Semua worker yang memakai Neon (`template-sync`, `campaign-dispatch`, `webhook-delivery`, `d1-resync`, dan `message-retention`) sengaja tidak memiliki `triggers.crons` maupun handler `scheduled`. Masing-masing hanya berjalan ketika endpoint HTTP `POST` bertoken dipanggil, sehingga tidak ada invocation berkala yang membangunkan Neon saat idle.
+Neon hanya boleh dibangunkan saat ada pekerjaan. Worker ber-Neon memakai **sinyal KV** (`work:*` di `PINTSEND_CACHE`, lihat `workers/shared/work.js` + `src/lib/workSignal.ts`) sehingga cron bisa berjalan tanpa menahan Neon tetap hidup:
 
-Perubahan ini berlaku setelah setiap worker di-deploy ulang dengan file `workers/*/wrangler.jsonc` terbaru. Campaign dispatch, template sync, retry webhook, resync D1, dan retention harus dipicu on-demand melalui endpoint worker masing-masing; bila otomatisasi tetap diperlukan, gunakan scheduler eksternal yang hanya memanggil worker ketika memang ada pekerjaan.
+| Worker | Cron | Guard sebelum Neon |
+|---|---|---|
+| `campaign-dispatch` | `* * * * *` | `work:campaign-dispatch` berisi waktu bangun (sekarang untuk campaign jalan, `scheduledAt` untuk campaign terjadwal, tengah malam WIB saat cap harian tercapai). Sinyal ditulis saat campaign start/resume; dihapus worker saat tidak ada campaign running/scheduled. |
+| `webhook-delivery` | `* * * * *` | `work:webhook-delivery` berisi `nextAttemptAt` retry berikutnya. Ditulis saat attempt pertama gagal dan oleh campaign worker saat `campaign.completed` masuk outbox; dihapus saat outbox kosong. |
+| `message-retention` | `0 20 1 * *` (tgl 1, 03:00 WIB) | Tanpa guard — retensi memang berkala; 1 bangun Neon/bulan. |
+| `template-sync` | — | Tetap HTTP on-demand (tanpa cron). |
+
+Tanpa sinyal, cron hanya membaca KV (±1 operasi) dan keluar — tidak ada koneksi Neon. Sinyal ber-TTL (waktu bangun + 1 jam) agar sinyal basi tidak membangunkan Neon selamanya. Endpoint HTTP `POST ?token=...` tetap tersedia untuk operasi manual/testing.
+
+Deploy worker setelah mengubah `workers/<nama>/worker.js` atau `wrangler.jsonc`: `npm run deploy:worker -- <nama>` (beberapa nama sekaligus boleh). Guard SQL dijalankan otomatis dan deploy dibatalkan bila ada statement yang tidak cocok dengan schema; setelah deploy script memastikan versi yang melayani 100% traffic adalah versi yang baru di-upload. `--skip-guard` hanya untuk keadaan darurat (mis. Neon tidak terjangkau). Dari GitHub, deploy dijalankan lewat workflow **Workers** (Actions → Workers → Run workflow, isi nama worker); job deploy tersebut hanya berjalan setelah `guard-sql` lolos. Campaign yang di-pause karena device offline/restriction tetap perlu di-resume (start ulang) — worker tidak mengklaim campaign berstatus `paused`.
+
+Secret yang wajib ada di tiap worker (tanpa ini cron berhenti dan sinyalnya dihapus, bukan retry berulang):
+
+- `campaign-dispatch`: `DATABASE_URL`, `OPENWA_BASE_URL`, `OPENWA_ADMIN_KEY`, `DISPATCH_TOKEN`.
+- `webhook-delivery`: `DATABASE_URL`, `DELIVERY_TOKEN`.
+- `message-retention`: `DATABASE_URL`, `RETENTION_TOKEN`.
+
+Perintah: `npx wrangler secret put DATABASE_URL --config workers/<nama>/wrangler.jsonc` (ulangi per nama secret).
+
+### Status worker di dashboard
+
+`/platform/workers` (khusus `platform_admin`) mengaudit ketujuh worker: probe endpoint (401/405 = hidup, 404 = belum ter-deploy, 5xx = rusak), daftar secret wajib, binding, dan cron. Secret & cron dibaca dari Cloudflare API bila secret worker `CLOUDFLARE_API_TOKEN` tersedia (izin **Workers Scripts:Read**); tanpa itu halaman tetap memprobe endpoint dan menandai secret sebagai "belum terverifikasi". Account ID bisa dioverride lewat `CLOUDFLARE_ACCOUNT_ID` (default akun satupintudigital).
 
 ## Email (Resend)
 

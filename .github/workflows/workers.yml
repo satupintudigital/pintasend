@@ -1,0 +1,103 @@
+name: Workers
+
+# Gate SQL worker: worker tidak punya type-safety, sehingga nama kolom yang salah
+# (mis. `b.physicalTemplateName` tanpa kutip) atau sintaks tidak valid (mis.
+# `UPDATE … LIMIT`) baru ketahuan saat worker jalan di produksi. Job `guard-sql`
+# mem-PREPARE semua statement SQL di workers/**/*.js ke schema Neon — parse +
+# analyze saja, tanpa eksekusi — dan deploy worker tidak boleh jalan bila guard
+# gagal.
+#
+# Berbeda dengan `npm test` di lokal (yang melewati guard bila DATABASE_URL tidak
+# ada), di CI justru sebaliknya: tanpa kredensial database job-nya GAGAL, karena
+# gate yang hijau tanpa benar-benar memvalidasi SQL adalah gate palsu.
+
+on:
+  pull_request:
+    paths:
+      - "workers/**"
+      - "scripts/deploy-worker.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/workers.yml"
+  push:
+    branches: [main]
+    paths:
+      - "workers/**"
+      - "scripts/deploy-worker.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/workers.yml"
+  workflow_dispatch:
+    inputs:
+      workers:
+        description: "Nama worker, pisahkan dengan spasi untuk beberapa worker (mis. template-sync webhook-delivery)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Deploy tidak boleh dibatalkan di tengah jalan; job validasi boleh.
+concurrency:
+  group: workers-${{ github.event_name == 'workflow_dispatch' && format('deploy-{0}', github.ref) || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  guard-sql:
+    name: Guard SQL worker vs schema Neon
+    runs-on: ubuntu-latest
+    env:
+      # Pakai role read-only khusus CI bila tersedia; fallback ke DATABASE_URL.
+      DATABASE_URL: ${{ secrets.CI_DATABASE_URL || secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+
+      - name: Wajib ada kredensial database
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Secret CI_DATABASE_URL (atau DATABASE_URL) belum diset. Guard SQL tidak boleh di-skip di CI."
+            exit 1
+          fi
+
+      - name: Jalankan guard SQL
+        run: npm run guard:sql
+
+  deploy-worker:
+    name: Deploy worker (${{ inputs.workers }})
+    if: github.event_name == 'workflow_dispatch'
+    needs: guard-sql
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      DATABASE_URL: ${{ secrets.CI_DATABASE_URL || secrets.DATABASE_URL }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+
+      - name: Wajib ada kredensial Cloudflare & database
+        run: |
+          missing=""
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$DATABASE_URL" ] || missing="$missing DATABASE_URL"
+          if [ -n "$missing" ]; then
+            echo "::error::Secret belum diset:$missing"
+            exit 1
+          fi
+
+      # Script yang sama dengan lokal: guard dijalankan ulang lalu `wrangler deploy`,
+      # dan versi yang melayani 100% traffic dibandingkan dengan versi yang di-upload.
+      - name: Guard + deploy
+        env:
+          WORKERS: ${{ inputs.workers }}
+        run: npm run deploy:worker -- $WORKERS
