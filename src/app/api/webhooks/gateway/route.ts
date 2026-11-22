@@ -1,4 +1,4 @@
-// Ingest webhook dari OpenWA — endpoint publik yang didaftarkan ke OpenWA
+// Ingest webhook dari Gateway — endpoint publik yang didaftarkan ke Gateway
 // untuk setiap session device (POST /api/sessions/:id/webhooks).
 //
 // Alur:
@@ -6,18 +6,18 @@
 //   2. Verifikasi signature dulu (secret deterministik per session) — SEMUA
 //      lookup DB hanya terjadi setelah signature valid. Ini membuat endpoint
 //      aman dari spam lookup tak terautentikasi.
-//   3. Lookup device by openwaSessionId (baca D1 = 0 Neon; fallback Neon + clone D1).
+//   3. Lookup device by sessionId (baca D1 = 0 Neon; fallback Neon + clone D1).
 //   4. Baca konfigurasi webhook tenant (D1). Jika tidak ada / nonaktif / event
-//      tidak disubscribe → ack 200 (OpenWA tidak perlu retry).
+//      tidak disubscribe → ack 200 (Gateway tidak perlu retry).
 //   5. Tulis event ke OUTBOX (WebhookDelivery, status pending) lalu coba
 //      deliver SEKALI secara sinkron (timeout 5 dtk). Gagal → baris tetap
 //      pending + nextAttemptAt = backoff; worker HTTP on-demand (workers/webhook-delivery)
 //      menuntaskan retry (+30s, +5m, lalu dead-letter). Selalu balas 2xx agar
-//      OpenWA tidak retry (retry OpenWA = event duplikat — retry ditangani
+//      Gateway tidak retry (retry Gateway = event duplikat — retry ditangani
 //      outbox). Detail: src/lib/webhookDelivery.ts.
 //
-// Selalu balas 2xx setelah verifikasi lolos agar OpenWA tidak retry duplicate;
-// OpenWA sendiri sudah retry (retryCount=3) ke endpoint ini bila request masuk
+// Selalu balas 2xx setelah verifikasi lolos agar Gateway tidak retry duplicate;
+// Gateway sendiri sudah retry (retryCount=3) ke endpoint ini bila request masuk
 // gagal/5xx.
 //
 // X-Request-Id: dipakai dari header masuk (valid) atau generate uuidv7; diecho
@@ -25,11 +25,11 @@
 // src/lib/requestLogger.ts). Log terstruktur (JSON per baris) memudahkan tracing
 // event per request di agregator log.
 
-import { openwaWebhookSecret } from "@/lib/openwa";
+import { gatewayWebhookSecret } from "@/lib/gateway";
 import { hmacSha256Hex, verifySignature } from "@/lib/hmac";
 import { changesD1, queryD1One } from "@/lib/d1";
 import { query } from "@/lib/db";
-import { cloneDeviceToD1, getDeviceBySessionId, openwaRestrictionToJson } from "@/lib/devices";
+import { cloneDeviceToD1, getDeviceBySessionId, gatewayRestrictionToJson } from "@/lib/devices";
 import { getWebhookForTenant } from "@/lib/webhookStore";
 import { evaluateFilters } from "@/lib/webhookFilters";
 import { isSafeWebhookUrl } from "@/lib/ssrf";
@@ -43,7 +43,7 @@ import {
 } from "@/lib/messageStore";
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 import { getBotRulesCached, matchBotRule } from "@/lib/botRules";
-import { openwa, OpenwaError } from "@/lib/openwa";
+import { gateway, GatewayError } from "@/lib/gateway";
 import {
   deliverWebhookOnce,
   enqueueWebhookDelivery,
@@ -57,8 +57,8 @@ interface DeviceD1Row {
   id: string;
   tenantId: string;
   label: string;
-  openwaSessionId: string;
-  openwaWebhookId: string | null;
+  sessionId: string;
+  webhookId: string | null;
   status: string;
 }
 
@@ -91,7 +91,7 @@ export async function POST(req: Request) {
     );
   }
 
-  // Envelope OpenWA: { event, sessionId, timestamp, data }. Parsing defensif.
+  // Envelope Gateway: { event, sessionId, timestamp, data }. Parsing defensif.
   const dataObj = (payload.data ?? {}) as { sessionId?: unknown; event?: unknown };
   const sessionId =
     (typeof payload.sessionId === "string" && payload.sessionId) ||
@@ -112,7 +112,7 @@ export async function POST(req: Request) {
   // 1. Verifikasi signature — SEBELUM lookup apa pun. Secret diturunkan dari
   //    sessionId di payload (bukan dari DB), jadi tidak perlu DB dulu.
   const signature = req.headers.get("x-openwa-signature");
-  const valid = await verifySignature(await openwaWebhookSecret(sessionId), raw, signature);
+  const valid = await verifySignature(await gatewayWebhookSecret(sessionId), raw, signature);
   if (!valid) {
     logEvent("warn", "webhook_signature_invalid", requestId, { sessionId });
     return Response.json(
@@ -124,7 +124,7 @@ export async function POST(req: Request) {
   // 2. Lookup device by session — D1 dulu (0 Neon per event), Neon sebagai
   //    fallback saat D1 belum punya (device baru sebelum resync) + clone balik.
   let device = await queryD1One<DeviceD1Row>(
-    "SELECT id, tenantId, label, openwaSessionId, openwaWebhookId, status FROM Device WHERE openwaSessionId = ?",
+    "SELECT id, tenantId, label, sessionId, webhookId, status FROM Device WHERE sessionId = ?",
     [sessionId],
   );
   if (!device) {
@@ -134,8 +134,8 @@ export async function POST(req: Request) {
         id: dev.id,
         tenantId: dev.tenantId,
         label: dev.label,
-        openwaSessionId: dev.openwaSessionId,
-        openwaWebhookId: dev.openwaWebhookId,
+        sessionId: dev.sessionId,
+        webhookId: dev.webhookId,
         status: dev.status,
       };
       await cloneDeviceToD1(dev).catch((e) =>
@@ -144,7 +144,7 @@ export async function POST(req: Request) {
     }
   }
   if (!device) {
-    // Session tidak terdaftar di PintaSend — ack diam-diam agar OpenWA tidak retry
+    // Session tidak terdaftar di PintaSend — ack diam-diam agar Gateway tidak retry
     // berulang. Verifikasi dulu ke engine sebelum menulis log supaya Observability
     // tidak dibanjiri false positive (event sesi basi/asing yang tidak bisa
     // diatribusikan ke tenant mana pun tercatat ~1x/menit sebagai error):
@@ -154,11 +154,11 @@ export async function POST(req: Request) {
     let level: "warn" | "error" = "warn";
     let detail = "session tidak dikenal engine (stale/asing)";
     try {
-      await openwa.getSession(sessionId);
+      await gateway.getSession(sessionId);
       level = "error";
       detail = "session hidup di engine tapi tidak ada di DB";
     } catch (e) {
-      if (!(e instanceof OpenwaError && e.status === 404)) {
+      if (!(e instanceof GatewayError && e.status === 404)) {
         detail = `verifikasi ke engine gagal: ${String(e)}`;
       }
     }
@@ -171,7 +171,7 @@ export async function POST(req: Request) {
   //     tetap tercatat walau tenant belum punya URL forwarding.
   if (event === "message.received") {
     const d = (payload.data ?? {}) as Record<string, unknown>;
-    // Pesan media: OpenWA menaruh detail di `data.media` ({ mimetype, filename,
+    // Pesan media: Gateway menaruh detail di `data.media` ({ mimetype, filename,
     // data?, omitted?, sizeBytes? }); caption bisa di `data.caption`/`data.body`.
     const media = (d.media ?? {}) as Record<string, unknown>;
     const isMedia =
@@ -213,7 +213,7 @@ export async function POST(req: Request) {
         if (matched) {
           const chatId = typeof d.chatId === "string" ? d.chatId : (typeof d.from === "string" ? d.from : "");
           if (chatId) {
-            await openwa.sendText(sessionId, chatId, matched.response);
+            await gateway.sendText(sessionId, chatId, matched.response);
             logEvent("info", "bot_rule_matched", requestId, {
               tenantId: device.tenantId,
               ruleId: matched.id,
@@ -234,7 +234,7 @@ export async function POST(req: Request) {
   //     (failed) memajukan status pesan KELUAR di riwayat. Ditempatkan SEBELUM
   //     cek konfigurasi webhook agar status riwayat tetap ter-update walau
   //     tenant belum punya URL forwarding (konsisten dgn pencatatan pesan masuk).
-  //     Envelope OpenWA: data = { id, messageId, status, ack } — status netral
+  //     Envelope Gateway: data = { id, messageId, status, ack } — status netral
   //     (delivered/read/failed/sent/pending); hanya 3 yang memajukan status.
   if (event === "message.ack" || event === "message.failed") {
     const d = (payload.data ?? {}) as Record<string, unknown>;
@@ -295,9 +295,9 @@ export async function POST(req: Request) {
   //     webhook agar status pembatasan tetap tercatat walau tenant belum
   //     subscribe event ini (konsisten dgn pencatatan pesan masuk / ack / reaksi).
   //     Data bisa { kind, code, expiresAt } atau dibungkus { restriction: {...} };
-  //     `openwaRestrictionToJson` menormalisasi keduanya (null = pembatasan dicabut).
+  //     `gatewayRestrictionToJson` menormalisasi keduanya (null = pembatasan dicabut).
   if (event === "session.restriction") {
-    const restrictionJson = openwaRestrictionToJson(payload.data);
+    const restrictionJson = gatewayRestrictionToJson(payload.data);
     try {
       const now = new Date().toISOString();
       await query('UPDATE "Device" SET restriction = $1, "updatedAt" = now() WHERE id = $2', [
@@ -331,11 +331,11 @@ export async function POST(req: Request) {
         const now = new Date().toISOString();
         const phone = typeof d?.phone === "string" ? d.phone : null;
         await query(
-          'UPDATE "Device" SET status = $1, phone = COALESCE($2, phone), "updatedAt" = now() WHERE "openwaSessionId" = $3',
+          'UPDATE "Device" SET status = $1, phone = COALESCE($2, phone), "updatedAt" = now() WHERE "sessionId" = $3',
           [newStatus, phone, sessionId],
         ).catch(() => {});
         await changesD1(
-          "UPDATE Device SET status = ?, phone = COALESCE(?, phone), updatedAt = ? WHERE openwaSessionId = ?",
+          "UPDATE Device SET status = ?, phone = COALESCE(?, phone), updatedAt = ? WHERE sessionId = ?",
           [newStatus, phone, now, sessionId],
         ).catch(() => {});
         await deleteCachedDevice(device.tenantId, device.id).catch(() => {});
@@ -363,7 +363,7 @@ export async function POST(req: Request) {
     logEvent("info", "webhook_skipped", requestId, {
       tenantId: device.tenantId,
       reason: "event not subscribed",
-      openwaEvent: event,
+      gatewayEvent: event,
     });
     return Response.json(
       { ok: true, skipped: "event not subscribed", event },
@@ -373,12 +373,12 @@ export async function POST(req: Request) {
 
   // 3c. Smart filters (opsional): pre-filter event KONTEN (message.received /
   //     message.edited) sebelum forwarding. Bila kondisi tidak lolos → skip
-  //     forwarding (tetap 200, OpenWA tidak retry). Event non-konten selalu lolos.
+  //     forwarding (tetap 200, Gateway tidak retry). Event non-konten selalu lolos.
   if (!evaluateFilters(wh.filters, event, (payload.data ?? {}) as Record<string, unknown>)) {
     logEvent("info", "webhook_skipped", requestId, {
       tenantId: device.tenantId,
       reason: "filtered by smart filters",
-      openwaEvent: event,
+      gatewayEvent: event,
     });
     return Response.json(
       { ok: true, skipped: "filtered", event },
@@ -411,8 +411,8 @@ export async function POST(req: Request) {
   //    - Attempt pertama sinkron (timeout 5 dtk) → latency rendah utk kasus normal.//     - Gagal → baris tetap pending + nextAttemptAt = backoff; worker HTTP on-demand
 //       (workers/webhook-delivery) mengambil alih retry sampai MAX_ATTEMPTS.
 
-  //    - Selalu balas 2xx setelah INSERT sukses agar OpenWA TIDAK retry
-  //      (retry OpenWA = event duplikat; retry sudah ditangani outbox).
+  //    - Selalu balas 2xx setelah INSERT sukses agar Gateway TIDAK retry
+  //      (retry Gateway = event duplikat; retry sudah ditangani outbox).
   let deliveryId: string | null = null;
   try {
     deliveryId = await enqueueWebhookDelivery({
@@ -436,7 +436,7 @@ export async function POST(req: Request) {
   logEvent("info", "webhook_enqueued", requestId, {
     tenantId: device.tenantId,
     deviceId: device.id,
-    openwaEvent: event,
+    gatewayEvent: event,
     deliveryId,
   });
 
@@ -447,7 +447,7 @@ export async function POST(req: Request) {
     );
     logEvent("info", "webhook_delivered", requestId, {
       tenantId: device.tenantId,
-      openwaEvent: event,
+      gatewayEvent: event,
       deliveryId,
       status: result.status,
     });
@@ -470,7 +470,7 @@ export async function POST(req: Request) {
     }
     logEvent("error", "webhook_delivery_failed", requestId, {
       tenantId: device.tenantId,
-      openwaEvent: event,
+      gatewayEvent: event,
       deliveryId,
       status: result.status,
       error: result.error ?? null,

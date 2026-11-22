@@ -6,7 +6,7 @@ import { getRequestId, logEvent } from "@/lib/requestLogger";
 // Auth: Authorization: Bearer <API key> (sama dengan /v1/messages).
 //
 // Route THIN (SRP): verifikasi API key → delegasi logika bisnis ke
-// `src/lib/listGroups.ts` (rate limit per key, pilih device, list via OpenWA)
+// `src/lib/listGroups.ts` (rate limit per key, pilih device, list via Gateway)
 // → map hasil ke Response.
 
 function parseIntParam(v: string | null): number | undefined {

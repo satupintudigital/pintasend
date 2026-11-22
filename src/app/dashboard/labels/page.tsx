@@ -18,7 +18,7 @@ interface Label {
   name: string;
   color: string;
   contactCount: number;
-  openwaSynced: boolean;
+  synced: boolean;
 }
 
 const PRESET_COLORS = [
@@ -199,7 +199,7 @@ export default function LabelsPage() {
                       </Link>
                       <p className="font-mono text-xs text-fg-faint">
                         {label.contactCount} kontak
-                        {label.openwaSynced && <span className="ml-1.5 text-accent-bright">· synced</span>}
+                        {label.synced && <span className="ml-1.5 text-accent-bright">· synced</span>}
                       </p>
                     </div>
                   </div>

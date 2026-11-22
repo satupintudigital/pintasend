@@ -7,7 +7,7 @@ import { getRequestId, logEvent } from "@/lib/requestLogger";
 //
 // Route THIN (SRP): verifikasi API key → delegasi logika bisnis ke
 // `src/lib/checkContact.ts` (normalisasi, rate limit per key, pilih device,
-// cek via OpenWA) → map hasil ke Response.
+// cek via Gateway) → map hasil ke Response.
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ number: string }> },

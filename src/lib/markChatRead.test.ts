@@ -1,81 +1,81 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { executeMarkChatRead } from "./markChatRead";
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError } from "./openwa";
+import { gateway, GatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 
 // ── Mocks ───────────────────────────────────────────────────────────────────
 vi.mock("./d1", () => ({ queryD1One: vi.fn() }));
 vi.mock("./tenantConfig", () => ({ getTenantConfig: vi.fn() }));
-vi.mock("./openwa", () => {
-  class MockOpenwaError extends Error {
+vi.mock("./gateway", () => {
+  class MockGatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
-      this.name = "OpenwaError";
+      this.name = "GatewayError";
       this.status = status;
     }
   }
   return {
-    openwa: { markChatRead: vi.fn() },
-    OpenwaError: MockOpenwaError,
-    publicOpenwaError: (e: unknown) =>
-      e instanceof MockOpenwaError ? "Gateway WhatsApp sedang bermasalah. Coba lagi nanti." : String(e),
+    gateway: { markChatRead: vi.fn() },
+    GatewayError: MockGatewayError,
+    publicGatewayError: (e: unknown) =>
+      e instanceof MockGatewayError ? "Gateway WhatsApp sedang bermasalah. Coba lagi nanti." : String(e),
   };
 });
 vi.mock("./rate-limit", () => ({ checkRateLimit: vi.fn() }));
 
 const ctx = { tenantId: "t1", keyId: "k1", requestId: "req-read-1" };
 
-function readyDevice(over: Partial<{ id: string; label: string; openwaSessionId: string; status: string }> = {}) {
-  return { id: "dev1", label: "HP Kasir", openwaSessionId: "owa-1", status: "ready", ...over };
+function readyDevice(over: Partial<{ id: string; label: string; sessionId: string; status: string }> = {}) {
+  return { id: "dev1", label: "HP Kasir", sessionId: "owa-1", status: "ready", ...over };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(queryD1One).mockResolvedValue(readyDevice());
   vi.mocked(checkRateLimit).mockResolvedValue({ allowed: true });
-  vi.mocked(openwa.markChatRead).mockResolvedValue({ success: true });
+  vi.mocked(gateway.markChatRead).mockResolvedValue({ success: true });
 });
 
 afterEach(() => vi.restoreAllMocks());
 
 describe("executeMarkChatRead — sukses", () => {
-  it("chatId nomor → normalisasi JID @c.us & panggil OpenWA markChatRead", async () => {
+  it("chatId nomor → normalisasi JID @c.us & panggil Gateway markChatRead", async () => {
     const result = await executeMarkChatRead({ chatId: "081234567890" }, ctx);
 
     expect(result).toMatchObject({ ok: true, status: 200, body: { ok: true, read: true } });
-    expect(openwa.markChatRead).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", undefined);
+    expect(gateway.markChatRead).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", undefined);
   });
 
   it("chatId JID grup → diteruskan apa adanya", async () => {
     await executeMarkChatRead({ chatId: "120363024123456789@g.us" }, ctx);
-    expect(openwa.markChatRead).toHaveBeenCalledWith("owa-1", "120363024123456789@g.us", undefined);
+    expect(gateway.markChatRead).toHaveBeenCalledWith("owa-1", "120363024123456789@g.us", undefined);
   });
 
-  it("messageIds opsional → diteruskan ke OpenWA", async () => {
+  it("messageIds opsional → diteruskan ke Gateway", async () => {
     await executeMarkChatRead(
       { chatId: "6281234567890", messageIds: ["true_1_ABC", "true_1_DEF"] },
       ctx,
     );
-    expect(openwa.markChatRead).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", [
+    expect(gateway.markChatRead).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", [
       "true_1_ABC",
       "true_1_DEF",
     ]);
   });
 
   it("memakai deviceId bila diberikan", async () => {
-    vi.mocked(queryD1One).mockResolvedValue(readyDevice({ id: "dev2", openwaSessionId: "owa-2" }));
+    vi.mocked(queryD1One).mockResolvedValue(readyDevice({ id: "dev2", sessionId: "owa-2" }));
     await executeMarkChatRead({ chatId: "6281234567890", deviceId: "dev2" }, ctx);
-    expect(openwa.markChatRead).toHaveBeenCalledWith("owa-2", "6281234567890@c.us", undefined);
+    expect(gateway.markChatRead).toHaveBeenCalledWith("owa-2", "6281234567890@c.us", undefined);
   });
 });
 
 describe("executeMarkChatRead — validasi & error", () => {
-  it("chatId tidak valid → 400 (tanpa panggil OpenWA)", async () => {
+  it("chatId tidak valid → 400 (tanpa panggil Gateway)", async () => {
     const result = await executeMarkChatRead({ chatId: "abc" }, ctx);
     expect(result).toMatchObject({ ok: false, status: 400 });
-    expect(openwa.markChatRead).not.toHaveBeenCalled();
+    expect(gateway.markChatRead).not.toHaveBeenCalled();
   });
 
   it("chatId kosong → 400", async () => {
@@ -103,8 +103,8 @@ describe("executeMarkChatRead — validasi & error", () => {
     expect(result).toMatchObject({ ok: false, status: 429, retryAfterSec: 30 });
   });
 
-  it("OpenWA error → 502, pesan publik generik", async () => {
-    vi.mocked(openwa.markChatRead).mockRejectedValue(new OpenwaError(502, "Connection refused: 10.0.0.5:2785"));
+  it("Gateway error → 502, pesan publik generik", async () => {
+    vi.mocked(gateway.markChatRead).mockRejectedValue(new GatewayError(502, "Connection refused: 10.0.0.5:2785"));
     const result = await executeMarkChatRead({ chatId: "6281234567890" }, ctx);
 
     expect(result).toMatchObject({ ok: false, status: 502 });

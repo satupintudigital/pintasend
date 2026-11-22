@@ -52,7 +52,7 @@ export async function addCredit(input: {
 
 /**
  * Gate kirim utk tenant prepaid (Plan.kind='prepaid', hanya Espresso): saldo
- * harus ≥ needed SEBELUM memanggil OpenWA (saldo 0 → tolak INSUFFICIENT_CREDIT).
+ * harus ≥ needed SEBELUM memanggil Gateway (saldo 0 → tolak INSUFFICIENT_CREDIT).
  * Plan subscription / tanpa plan selalu lolos tanpa menyentuh DB.
  */
 export async function prepaidSendGate(

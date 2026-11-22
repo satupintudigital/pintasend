@@ -1,0 +1,34 @@
+import { gateway } from "@/lib/gateway";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+export async function GET() {
+  const results: Record<string, unknown> = {};
+  
+  // Test 1: listSessions
+  try {
+    console.log("[test-gateway] Testing listSessions...");
+    const start = Date.now();
+    const sessions = await gateway.listSessions();
+    results.listSessions = { ok: true, count: sessions.length, durationMs: Date.now() - start };
+    console.log("[test-gateway] listSessions OK:", sessions.length);
+  } catch (e) {
+    results.listSessions = { ok: false, error: String(e) };
+    console.error("[test-gateway] listSessions error:", e);
+  }
+
+  // Test 2: getSession for known session
+  try {
+    console.log("[test-gateway] Testing getSession...");
+    const start = Date.now();
+    const session = await gateway.getSession("92441df5-74fd-40bc-882d-3388c3ece82f");
+    results.getSession = { ok: true, status: session.status, durationMs: Date.now() - start };
+    console.log("[test-gateway] getSession OK:", session.status);
+  } catch (e) {
+    results.getSession = { ok: false, error: String(e) };
+    console.error("[test-gateway] getSession error:", e);
+  }
+
+  return Response.json({ ok: true, tests: results });
+}

@@ -1,7 +1,7 @@
 // Outbox pattern untuk delivery webhook ke client (pola sama dengan outbox
 // akuntansi NalaNiaga — lihat NalaNiaga/docs/INTEGRASI.md §3).
 //
-// Masalah yang dipecahkan: ingest webhook OpenWA sebelumnya meneruskan event ke
+// Masalah yang dipecahkan: ingest webhook Gateway sebelumnya meneruskan event ke
 // URL client SECARA SINKRON, sekali coba, timeout 5 dtk. Client lambat/down →
 // event hilang (hanya log). Dengan outbox:
 //   1. Ingest menulis baris `WebhookDelivery` (status pending) ke Neon — cepat,

@@ -1,11 +1,11 @@
 // Service layer untuk POST /v1/messages/react — memberi/menghapus reaksi emoji
-// ke pesan WhatsApp (ReactMessageDto OpenWA). Pola sama blockContact.ts (SRP):
-// validasi → rate limit → pilih device ready → kirim via OpenWA. Reaksi TIDAK
+// ke pesan WhatsApp (ReactMessageDto Gateway). Pola sama blockContact.ts (SRP):
+// validasi → rate limit → pilih device ready → kirim via Gateway. Reaksi TIDAK
 // menghitung kuota pesan bulanan (bukan pesan baru) dan tidak dicatat di riwayat
 // pesan (status reaksi bisa dibaca via webhook message.reaction).
 
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -65,12 +65,12 @@ export async function executeReactToMessage(
 
   // 3. Pilih device: deviceId tertentu, atau device ready pertama milik tenant.
   const device = input.deviceId
-    ? await queryD1One<{ id: string; label: string; openwaSessionId: string; status: string }>(
-        'SELECT id, label, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?',
+    ? await queryD1One<{ id: string; label: string; sessionId: string; status: string }>(
+        'SELECT id, label, sessionId, status FROM Device WHERE id = ? AND tenantId = ?',
         [input.deviceId, ctx.tenantId],
       )
-    : await queryD1One<{ id: string; label: string; openwaSessionId: string; status: string }>(
-        'SELECT id, label, openwaSessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1',
+    : await queryD1One<{ id: string; label: string; sessionId: string; status: string }>(
+        'SELECT id, label, sessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1',
         [ctx.tenantId, "ready"],
       );
 
@@ -87,9 +87,9 @@ export async function executeReactToMessage(
     return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
   }
 
-  // 4. Kirim reaksi via OpenWA.
+  // 4. Kirim reaksi via Gateway.
   try {
-    await openwa.react(device.openwaSessionId, chatId, messageId, emoji);
+    await gateway.react(device.sessionId, chatId, messageId, emoji);
     logEvent("info", "react_success", ctx.requestId, {
       tenantId: ctx.tenantId,
       deviceId: device.id,
@@ -103,16 +103,16 @@ export async function executeReactToMessage(
       body: { ok: true, deviceId: device.id, chatId, messageId, emoji },
     };
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       logEvent("error", "react_failed", ctx.requestId, {
         tenantId: ctx.tenantId,
         deviceId: device.id,
         chatId,
         messageId,
-        openwaStatus: e.status,
+        gatewayStatus: e.status,
         detail: e.message,
       });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/messages/react") };
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/messages/react") };
     }
     logEvent("error", "react_failed", ctx.requestId, {
       tenantId: ctx.tenantId,

@@ -2,7 +2,7 @@
 // Sibling dari src/lib/http.ts — kontrak sama, tapi bahasa JS polos karena
 // worker (deploy unit terpisah via wrangler) tidak bisa import TS src/lib.
 // Dipakai bersama oleh worker yang memanggil API JSON eksternal (mis.
-// template-sync & campaign-dispatch → OpenWA). Kontrak dijamin di sini:
+// template-sync & campaign-dispatch → Gateway). Kontrak dijamin di sini:
 //   - jsonFetch/postJson (POST/PUT/PATCH): body SELALU di-JSON.stringify
 //     (tidak pernah mengirim string telanjang) dan Content-Type:
 //     application/json DIPAKSA.

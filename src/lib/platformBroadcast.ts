@@ -2,7 +2,7 @@
 // Scope TERPISAH dari campaign tenant: broadcast dikirim ke `Device.phone`
 // (nomor pemilik perangkat yang siap), bukan kontak tenant. Alur:
 //   create (draft) → start (snapshot device ready → jobs pending) →
-//   dispatcher worker klaim job (Task 11) → kirim text via openwa →
+//   dispatcher worker klaim job (Task 11) → kirim text via gateway →
 //   mark sent/failed (+ retry backoff). Hanya Neon — frekuensi rendah.
 
 import { query } from "@/lib/db";
@@ -45,7 +45,7 @@ export interface BroadcastSendTarget {
   tenantId: string;
   deviceId: string;
   deviceLabel: string | null;
-  openwaSessionId: string;
+  sessionId: string;
   chatId: string;
 }
 
@@ -136,7 +136,7 @@ interface BroadcastDeviceRow {
   id: string;
   tenantId: string;
   label: string;
-  openwaSessionId: string;
+  sessionId: string;
   phone: string | null;
 }
 
@@ -173,7 +173,7 @@ export async function startPlatformBroadcast(
   }
 
   const devices = await query<BroadcastDeviceRow>(
-    `SELECT d.id, d."tenantId", d.label, d."openwaSessionId", d.phone
+    `SELECT d.id, d."tenantId", d.label, d."sessionId", d.phone
      FROM "Device" d
      JOIN "Tenant" t ON t.id = d."tenantId"
      WHERE d.status = 'ready'
@@ -228,7 +228,7 @@ interface PendingJobRow {
   tenantId: string;
   deviceId: string;
   deviceLabel: string | null;
-  openwaSessionId: string;
+  sessionId: string;
   chatId: string | null;
 }
 
@@ -249,7 +249,7 @@ export async function claimPendingBroadcastJobs(limit = 20): Promise<BroadcastSe
        AND (j."nextAttemptAt" IS NULL OR j."nextAttemptAt" <= now())
        AND (j."lockedAt" IS NULL OR j."lockedAt" <= $1::timestamptz)
      RETURNING j.id, j."tenantId", j."deviceId", j."deviceLabel", j."chatId",
-               (SELECT "openwaSessionId" FROM "Device" d WHERE d.id = j."deviceId") AS "openwaSessionId"
+               (SELECT "sessionId" FROM "Device" d WHERE d.id = j."deviceId") AS "sessionId"
      LIMIT $2`,
     [staleBefore, limit],
   );
@@ -258,7 +258,7 @@ export async function claimPendingBroadcastJobs(limit = 20): Promise<BroadcastSe
     tenantId: r.tenantId,
     deviceId: r.deviceId,
     deviceLabel: r.deviceLabel,
-    openwaSessionId: r.openwaSessionId,
+    sessionId: r.sessionId,
     chatId: r.chatId ?? "",
   }));
 }

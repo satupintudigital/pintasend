@@ -7,7 +7,7 @@ import { getRequestId, logEvent } from "@/lib/requestLogger";
 //
 // Route THIN (SRP): verifikasi API key → delegasi logika bisnis ke
 // `src/lib/blockContact.ts` (normalisasi, rate limit per key, pilih device,
-// block/unblock via OpenWA) → map hasil ke Response.
+// block/unblock via Gateway) → map hasil ke Response.
 //
 // Segment dinamis diberi nama `id` (sama dgn /v1/contacts/[id]) — Next.js
 // melarang dua slug beda nama di level yang sama. Nilai path tetap nomor

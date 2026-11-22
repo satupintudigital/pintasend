@@ -56,7 +56,7 @@ export async function POST(req: Request) {
   if (!device) {
     return Response.json({ error: "Device tidak ditemukan untuk tenant ini" }, { status: 404 });
   }
-  // Rekonsiliasi dulu dengan live OpenWA — webhook session.status hanya menulis
+  // Rekonsiliasi dulu dengan live Gateway — webhook session.status hanya menulis
   // D1, Neon bisa tertinggal (mis. 'initializing') padahal user sudah scan &
   // session ready. Tanpa ini muncul "belum siap" yang keliru.
   const fresh = await reconcileDeviceStatus(device);

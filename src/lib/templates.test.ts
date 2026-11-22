@@ -1,23 +1,23 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { NALA_TEMPLATES, seedTemplatesForSession } from "./templates";
-import type { OpenwaTemplate } from "./templates";
+import type { GatewayTemplate } from "./templates";
 
 const listTemplatesMock = vi.fn();
 const createTemplateMock = vi.fn();
 
-vi.mock("@/lib/openwa", () => ({
-  openwa: {
+vi.mock("@/lib/gateway", () => ({
+  gateway: {
     listTemplates: (...args: unknown[]) => listTemplatesMock(...args),
     createTemplate: (...args: unknown[]) => createTemplateMock(...args),
   },
-  OpenwaError: class OpenwaError extends Error {
+  GatewayError: class GatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
       this.status = status;
     }
   },
-  publicOpenwaError: (e: unknown) => String(e),
+  publicGatewayError: (e: unknown) => String(e),
 }));
 
 beforeEach(() => {
@@ -67,7 +67,7 @@ describe("seedTemplatesForSession", () => {
     listTemplatesMock.mockResolvedValue([
       { id: "t1", name: "pesanan_baru" },
       { id: "t2", name: "sapaan_pelanggan" },
-    ] as OpenwaTemplate[]);
+    ] as GatewayTemplate[]);
     await seedTemplatesForSession("sess-2");
     const createdNames = createTemplateMock.mock.calls.map((c) => (c[1] as { name: string }).name);
     expect(createdNames).not.toContain("pesanan_baru");

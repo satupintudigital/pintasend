@@ -2,7 +2,7 @@
 
 import { normalizeChatId } from "./chat";
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -22,21 +22,21 @@ export async function executeForwardMessage(input: ForwardMessageInput, ctx: For
   if (!rl.allowed) return { ok: false, status: 429, error: "Terlalu banyak permintaan.", retryAfterSec: rl.retryAfterSec };
 
   const device = input.deviceId
-    ? await queryD1One<{ id: string; openwaSessionId: string; status: string }>('SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?', [input.deviceId, ctx.tenantId])
-    : await queryD1One<{ id: string; openwaSessionId: string; status: string }>('SELECT id, openwaSessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1', [ctx.tenantId, "ready"]);
+    ? await queryD1One<{ id: string; sessionId: string; status: string }>('SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?', [input.deviceId, ctx.tenantId])
+    : await queryD1One<{ id: string; sessionId: string; status: string }>('SELECT id, sessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1', [ctx.tenantId, "ready"]);
 
   if (!device) return { ok: false, status: input.deviceId ? 404 : 409, error: input.deviceId ? "Device tidak ditemukan" : "Belum ada device ready" };
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    const result = await openwa.forwardMessage(device.openwaSessionId, fromChatId, toChatId, messageId);
+    const result = await gateway.forwardMessage(device.sessionId, fromChatId, toChatId, messageId);
     logEvent("info", "forward_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId: device.id, fromChatId, toChatId, messageId });
     const newMsgId = result?.messageId ?? result?.id ?? null;
     return { ok: true, status: 200, body: { ok: true, deviceId: device.id, fromChatId, toChatId, messageId: newMsgId, forwarded: true } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "forward_failed", ctx.requestId, { tenantId: ctx.tenantId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/messages/forward") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "forward_failed", ctx.requestId, { tenantId: ctx.tenantId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/messages/forward") };
     }
     return { ok: false, status: 500, error: "Gagal forward pesan" };
   }

@@ -1367,7 +1367,7 @@ User-Agent: PintaSend-Webhook/1.0`}
                 ["409", "Belum ada device ready / device tidak siap"],
                 ["429", "Melebihi rate limit"],
                 ["500", "Kesalahan server"],
-                ["502", "Gateway WhatsApp (OpenWA) error"],
+                ["502", "Gateway WhatsApp error"],
               ].map(([code, desc], i) => (
                 <div
                   key={code}

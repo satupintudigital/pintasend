@@ -1,14 +1,14 @@
-// Template pesan standar NalaNiaga + seeding ke session OpenWA.
+// Template pesan standar NalaNiaga + seeding ke session Gateway.
 //
-// Katalog ini adalah cermin `seed-templates.js` di server (NalaNiaga/OpenWA):
+// Katalog ini adalah cermin `seed-templates.js` di server (NalaNiaga/Gateway):
 // template yang di-provision untuk toko NalaNiaga. PintaSend menyalinnya ke sisi
 // klien agar seeding otomatis bisa dilakukan saat device dibuat (tanpa harus
-// mengeksekusi script di server). Sumber kebenaran pembuatan tetap OpenWA —
+// mengeksekusi script di server). Sumber kebenaran pembuatan tetap Gateway —
 // PintaSend hanya memanggil POST /api/sessions/:id/templates.
 
-import { openwa } from "./openwa";
+import { gateway } from "./gateway";
 
-export interface OpenwaTemplate {
+export interface GatewayTemplate {
   id: string;
   name: string;
   header: string | null;
@@ -32,7 +32,7 @@ export interface NalaTemplate {
  * send-template mengirim `vars.watermark` berisi footnote iklan PintaSend (atau
  * string kosong bila tenant punya addon remove_watermark), sehingga placeholder
  * ini terisi footnote — atau hilang bersih tanpa trailing newline saat
- * watermark nonaktif. `renderTemplate` OpenWA mengganti placeholder yang
+ * watermark nonaktif. `renderTemplate` Gateway mengganti placeholder yang
  * dikenali di vars dan membiarkan yang tidak dikenali literal, jadi PintaSend
  * SELALU mengirim kunci watermark (nilai "" sekalipun).
  */
@@ -81,7 +81,7 @@ export const NALA_TEMPLATES: readonly NalaTemplate[] = [
   },
 ];
 
-/** Status error 409 (konflik — template sudah ada) dari OpenWA. */
+/** Status error 409 (konflik — template sudah ada) dari Gateway. */
 function isConflict(e: unknown): boolean {
   return (
     typeof e === "object" &&
@@ -92,14 +92,14 @@ function isConflict(e: unknown): boolean {
 }
 
 /**
- * Seed template standar ke sebuah session OpenWA — idempoten: template yang
+ * Seed template standar ke sebuah session Gateway — idempoten: template yang
  * namanya sudah terdaftar dilewati, konflik 409 dianggap sudah ada.
  *
  * Throws bila list atau create gagal karena alasan selain 409 — pemanggil
  * (createDeviceAndStart) memutuskan best-effort / gagal-bersama.
  */
 export async function seedTemplatesForSession(sessionId: string): Promise<void> {
-  const existing = await openwa.listTemplates(sessionId);
+  const existing = await gateway.listTemplates(sessionId);
   const existingNames = new Set(
     Array.isArray(existing) ? existing.map((t) => t.name).filter(Boolean) : [],
   );
@@ -107,7 +107,7 @@ export async function seedTemplatesForSession(sessionId: string): Promise<void> 
   for (const tpl of NALA_TEMPLATES) {
     if (existingNames.has(tpl.name)) continue;
     try {
-      await openwa.createTemplate(sessionId, {
+      await gateway.createTemplate(sessionId, {
         name: tpl.name,
         header: tpl.header,
         body: tpl.body,

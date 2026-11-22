@@ -51,9 +51,9 @@ describe("GET /v1/devices/status", () => {
     expect(data.status).toBe("disconnected");
   });
 
-  it("device ready di OpenWA → connected true", async () => {
+  it("device ready di Gateway → connected true", async () => {
     authMock.mockResolvedValue({ tenantId: "t1", keyId: "k1" });
-    listMock.mockResolvedValue([{ id: "d1", label: "HP Toko", openwaSessionId: "s1", status: "ready" }]);
+    listMock.mockResolvedValue([{ id: "d1", label: "HP Toko", sessionId: "s1", status: "ready" }]);
     reconcileMock.mockResolvedValue({ status: "ready", phone: "628123456789" });
 
     const res = await get({ authorization: "Bearer pintasend_123" });
@@ -65,9 +65,9 @@ describe("GET /v1/devices/status", () => {
     expect(data.deviceId).toBe("d1");
   });
 
-  it("device disconnected di OpenWA → connected false", async () => {
+  it("device disconnected di Gateway → connected false", async () => {
     authMock.mockResolvedValue({ tenantId: "t1", keyId: "k1" });
-    listMock.mockResolvedValue([{ id: "d1", label: "HP Toko", openwaSessionId: "s1", status: "ready" }]);
+    listMock.mockResolvedValue([{ id: "d1", label: "HP Toko", sessionId: "s1", status: "ready" }]);
     reconcileMock.mockResolvedValue({ status: "disconnected", phone: null });
 
     const res = await get({ authorization: "Bearer pintasend_123" });

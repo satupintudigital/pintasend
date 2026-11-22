@@ -74,7 +74,7 @@ const res = await getJson(`${OPENWA}/api/sessions/${id}/messages`, {
 |---|---|---|
 | Endpoint ber-**HMAC atas raw body** | signature dihitung dari string body **persis**; helper akan men-serialize ulang → signature selalu gagal | `src/lib/webhookDelivery.ts` (outbox webhook), `src/lib/nalaniagaSso.ts` (`deliverConnectCallback`) |
 | Request **bukan JSON** (FormData, multipart) | kontrak helper = JSON | worker `turnstile-siteverify` (siteverify API form-encoded) |
-| **Download media mentah** (streaming Response) | bukan panggilan JSON | `openwa.getMedia` / `getProfilePicture` (raw `fetch` GET) |
+| **Download media mentah** (streaming Response) | bukan panggilan JSON | `gateway.getMedia` / `getProfilePicture` (raw `fetch` GET) |
 
 ---
 
@@ -128,7 +128,7 @@ Cloudflare Workers maupun worker standalone). Status audit **2026-09-05**:
 
 | Area | Status | Keterangan |
 |---|---|---|
-| `src/lib/openwa.ts` | ✅ helper | `request()` serialize body/query via `jsonFetch`/`getJson`; `getMedia`/`getProfilePicture` = download media mentah (raw fetch, sengaja) |
+| `src/lib/gateway.ts` | ✅ helper | `request()` serialize body/query via `jsonFetch`/`getJson`; `getMedia`/`getProfilePicture` = download media mentah (raw fetch, sengaja) |
 | `src/lib/providers/tripay.ts` | ✅ helper | body create via `postJson`, GET via `getJson` |
 | `src/app/api/auth/register/route.ts` | ✅ helper | `postJson` ke worker siteverify (lokasi bug asli) |
 | Route handler lain `src/app/api/*` | ✅ n/a | tidak ada `fetch()` langsung (semua via lib) |
@@ -140,7 +140,7 @@ Cara memverifikasi server-side tetap bersih (ulangi sewaktu-waktu):
 
 ```bash
 # Semua fetch di src di luar test — seharusnya HANYA: src/lib/http.ts,
-# src/lib/nalaniagaSso.ts, src/lib/openwa.ts + client pages/components (bukan
+# src/lib/nalaniagaSso.ts, src/lib/gateway.ts + client pages/components (bukan
 # target helper — lihat bawah).
 grep -rln "fetch(" src --include=*.ts --include=*.tsx | grep -v test
 ```

@@ -1,7 +1,7 @@
 // Webhook delivery worker (pola workers/d1-resync: standalone, deploy terpisah).
 //
 // Tujuan: menuntaskan retry delivery webhook ke client setelah attempt pertama
-// di ingest (src/app/api/webhooks/openwa/route.ts) gagal. Backoff & status
+// di ingest (src/app/api/webhooks/gateway/route.ts) gagal. Backoff & status
 // konsisten dengan src/lib/webhookDelivery.ts:
 //   attempt 1 (immediate, di ingest) → +30s → +5min → failed (dead-letter).
 //

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { executeSendMessage } from "./sendMessage";
-import { openwa, OpenwaError } from "./openwa";
+import { gateway, GatewayError } from "./gateway";
 import { resolveReadyDeviceForTenant } from "./devices";
 import { checkRateLimit } from "./rate-limit";
 import { insertMessageLog } from "./messageStore";
@@ -30,21 +30,21 @@ vi.mock("./db", () => ({
   query: vi.fn(),
   queryOne: vi.fn(),
 }));
-vi.mock("./openwa", () => {
-  class MockOpenwaError extends Error {
+vi.mock("./gateway", () => {
+  class MockGatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
-      this.name = "OpenwaError";
+      this.name = "GatewayError";
       this.status = status;
     }
   }
   return {
-    openwa: { sendText: vi.fn(), sendMedia: vi.fn() },
-    OPENWA_MEDIA_TYPES: ["image", "video", "audio", "document", "sticker"],
-    OpenwaError: MockOpenwaError,
-    publicOpenwaError: (e: unknown) =>
-      e instanceof MockOpenwaError ? "Gateway WhatsApp sedang bermasalah. Coba lagi nanti." : String(e),
+    gateway: { sendText: vi.fn(), sendMedia: vi.fn() },
+    GATEWAY_MEDIA_TYPES: ["image", "video", "audio", "document", "sticker"],
+    GatewayError: MockGatewayError,
+    publicGatewayError: (e: unknown) =>
+      e instanceof MockGatewayError ? "Gateway WhatsApp sedang bermasalah. Coba lagi nanti." : String(e),
   };
 });
 vi.mock("./devices", () => ({ resolveReadyDeviceForTenant: vi.fn() }));
@@ -71,11 +71,11 @@ function jsonReq(body: Record<string, unknown>, headers: Record<string, string> 
   });
 }
 
-function readyDevice(over: Partial<{ id: string; label: string; openwaSessionId: string; status: string }> = {}) {
+function readyDevice(over: Partial<{ id: string; label: string; sessionId: string; status: string }> = {}) {
   return {
     id: "dev1",
     label: "HP Kasir",
-    openwaSessionId: "owa-1",
+    sessionId: "owa-1",
     status: "ready",
     ...over,
   };
@@ -91,7 +91,7 @@ const defaultMocks = () => {
     ts: Date.now(),
   });
   vi.mocked(checkRateLimit).mockResolvedValue({ allowed: true });
-  vi.mocked(openwa.sendText).mockResolvedValue({ messageId: "m1", status: "sent" });
+  vi.mocked(gateway.sendText).mockResolvedValue({ messageId: "m1", status: "sent" });
   vi.mocked(prepaidSendGate).mockResolvedValue({ ok: true });
   vi.mocked(spendCredit).mockResolvedValue({ ok: true, balance: 0 });
 };
@@ -104,22 +104,22 @@ beforeEach(() => {
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 describe("executeSendMessage — kirim teks sukses", () => {
-  it("mengirim teks via OpenWA & mencatat pesan keluar", async () => {
+  it("mengirim teks via Gateway & mencatat pesan keluar", async () => {
     const result = await executeSendMessage(jsonReq({ to: "081234567890", text: "Halo" }), ctx);
 
     expect(result).toMatchObject({ ok: true, status: 200, body: { ok: true, to: "6281234567890@c.us", messageId: "m1" } });
-        expect(openwa.sendText).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "Halo");
+        expect(gateway.sendText).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "Halo");
     expect(insertMessageLog).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: "t1", deviceId: "dev1", direction: "outgoing", status: "sent", messageId: "m1" }),
     );
   });
 
   it("memakai deviceId bila diberikan", async () => {
-    vi.mocked(resolveReadyDeviceForTenant).mockResolvedValue(readyDevice({ id: "dev2", openwaSessionId: "owa-2" }));
+    vi.mocked(resolveReadyDeviceForTenant).mockResolvedValue(readyDevice({ id: "dev2", sessionId: "owa-2" }));
     await executeSendMessage(jsonReq({ to: "6281234567890", text: "x", deviceId: "dev2" }), ctx);
 
     expect(resolveReadyDeviceForTenant).toHaveBeenCalledWith("t1", "dev2");
-    expect(openwa.sendText).toHaveBeenCalledWith("owa-2", "6281234567890@c.us", "x");
+    expect(gateway.sendText).toHaveBeenCalledWith("owa-2", "6281234567890@c.us", "x");
   });
 });
 
@@ -173,8 +173,8 @@ describe("executeSendMessage — validasi & error", () => {
     expect(rlKey).toContain("k1");
   });
 
-  it("OpenWA error → 502, pesan publik generik (tanpa detail internal) & pesan gagal dicatat", async () => {
-    vi.mocked(openwa.sendText).mockRejectedValue(new OpenwaError(502, "Connection refused: 10.0.0.5:2785"));
+  it("Gateway error → 502, pesan publik generik (tanpa detail internal) & pesan gagal dicatat", async () => {
+    vi.mocked(gateway.sendText).mockRejectedValue(new GatewayError(502, "Connection refused: 10.0.0.5:2785"));
     const result = await executeSendMessage(jsonReq({ to: "6281234567890", text: "x" }), ctx);
 
     expect(result).toMatchObject({ ok: false, status: 502 });
@@ -190,19 +190,19 @@ describe("executeSendMessage — validasi & error", () => {
 
 describe("executeSendMessage — media", () => {
   it("media via URL → sendMedia dengan url", async () => {
-    vi.mocked(openwa.sendMedia).mockResolvedValue({ messageId: "m2" });
+    vi.mocked(gateway.sendMedia).mockResolvedValue({ messageId: "m2" });
     const result = await executeSendMessage(
       jsonReq({ to: "6281234567890", mediaType: "image", mediaUrl: "https://cdn.example.com/a.jpg", text: "caption" }),
       ctx,
     );
 
     expect(result).toMatchObject({ ok: true, status: 200, body: { mediaType: "image" } });
-    expect(openwa.sendMedia).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "image", { url: "https://cdn.example.com/a.jpg", caption: "caption" });
+    expect(gateway.sendMedia).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "image", { url: "https://cdn.example.com/a.jpg", caption: "caption" });
   });
 });
 
 describe("executeSendMessage — mentions (mention pengguna di grup)", () => {
-  it("mentions diteruskan ke OpenWA sebagai JID @c.us (normalisasi 08… → 62…)", async () => {
+  it("mentions diteruskan ke Gateway sebagai JID @c.us (normalisasi 08… → 62…)", async () => {
     const result = await executeSendMessage(
       jsonReq({
         to: "120363024123456789@g.us",
@@ -213,13 +213,13 @@ describe("executeSendMessage — mentions (mention pengguna di grup)", () => {
     );
 
     expect(result).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.sendText).toHaveBeenCalledWith("owa-1", "120363024123456789@g.us", "@6281234567890 @6282222222222 silakan cek", {
+    expect(gateway.sendText).toHaveBeenCalledWith("owa-1", "120363024123456789@g.us", "@6281234567890 @6282222222222 silakan cek", {
       mentions: ["6281234567890@c.us", "6282222222222@c.us"],
     });
   });
 
   it("mentions di media → diteruskan ke sendMedia", async () => {
-    vi.mocked(openwa.sendMedia).mockResolvedValue({ messageId: "m2" });
+    vi.mocked(gateway.sendMedia).mockResolvedValue({ messageId: "m2" });
     const result = await executeSendMessage(
       jsonReq({
         to: "120363024123456789@g.us",
@@ -232,7 +232,7 @@ describe("executeSendMessage — mentions (mention pengguna di grup)", () => {
     );
 
     expect(result).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.sendMedia).toHaveBeenCalledWith("owa-1", "120363024123456789@g.us", "image", {
+    expect(gateway.sendMedia).toHaveBeenCalledWith("owa-1", "120363024123456789@g.us", "image", {
       url: "https://cdn.example.com/a.jpg",
       caption: "@6281234567890 foto",
       mentions: ["6281234567890@c.us"],
@@ -245,7 +245,7 @@ describe("executeSendMessage — mentions (mention pengguna di grup)", () => {
       ctx,
     );
     expect(result).toMatchObject({ ok: false, status: 400 });
-    expect(openwa.sendText).not.toHaveBeenCalled();
+    expect(gateway.sendText).not.toHaveBeenCalled();
   });
 });
 
@@ -257,7 +257,7 @@ describe("executeSendMessage — reply (quotedMessageId)", () => {
     );
 
     expect(result).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.sendText).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "Baik, terima kasih", {
+    expect(gateway.sendText).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "Baik, terima kasih", {
       replyTo: "true_62812…_3EB0ABCD",
     });
   });
@@ -274,7 +274,7 @@ describe("executeSendMessage — reply (quotedMessageId)", () => {
     );
 
     expect(result).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.sendText).toHaveBeenCalledWith("owa-1", "120363024123456789@g.us", "@6281234567890 oke", {
+    expect(gateway.sendText).toHaveBeenCalledWith("owa-1", "120363024123456789@g.us", "@6281234567890 oke", {
       mentions: ["6281234567890@c.us"],
       replyTo: "true_…_ABC",
     });
@@ -289,7 +289,7 @@ describe("executeSendMessage — idempotency", () => {
 
     const first = await executeSendMessage(req1, ctx);
     expect(first.ok).toBe(true);
-    expect(openwa.sendText).toHaveBeenCalledTimes(1);
+    expect(gateway.sendText).toHaveBeenCalledTimes(1);
 
     const second = await executeSendMessage(req2, ctx);
     expect(second.ok).toBe(true);
@@ -297,8 +297,8 @@ describe("executeSendMessage — idempotency", () => {
       expect(second.body.messageId).toBe(first.body.messageId);
       expect(second.headers?.["x-pintasend-idempotent-replay"]).toBe("true");
     }
-    // Tidak ada kirim kedua ke OpenWA & tidak menghabiskan kuota/rate limit.
-    expect(openwa.sendText).toHaveBeenCalledTimes(1);
+    // Tidak ada kirim kedua ke Gateway & tidak menghabiskan kuota/rate limit.
+    expect(gateway.sendText).toHaveBeenCalledTimes(1);
     expect(getTenantConfig).toHaveBeenCalledTimes(1);
     expect(checkRateLimit).toHaveBeenCalledTimes(1);
   });
@@ -311,17 +311,17 @@ describe("executeSendMessage — idempotency", () => {
     );
 
     expect(result).toMatchObject({ ok: false, status: 400 });
-    expect(openwa.sendText).toHaveBeenCalledTimes(1);
+    expect(gateway.sendText).toHaveBeenCalledTimes(1);
   });
 
   it("Idempotency-Key format tidak valid → 400", async () => {
     const result = await executeSendMessage(jsonReq({ to: "6281234567890", text: "x" }, { "idempotency-key": "pendek!" }), ctx);
     expect(result).toMatchObject({ ok: false, status: 400 });
-    expect(openwa.sendText).not.toHaveBeenCalled();
+    expect(gateway.sendText).not.toHaveBeenCalled();
   });
 
   it("kirim gagal → key TIDAK direkam (retry diperbolehkan)", async () => {
-    vi.mocked(openwa.sendText).mockRejectedValueOnce(new OpenwaError(502, "down"))
+    vi.mocked(gateway.sendText).mockRejectedValueOnce(new GatewayError(502, "down"))
       .mockResolvedValueOnce({ messageId: "m9", status: "sent" });
 
     const req = () => jsonReq({ to: "6281234567890", text: "Halo" }, { "idempotency-key": "order-12345" });
@@ -330,7 +330,7 @@ describe("executeSendMessage — idempotency", () => {
 
     const retried = await executeSendMessage(req(), ctx);
     expect(retried).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.sendText).toHaveBeenCalledTimes(2);
+    expect(gateway.sendText).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -348,7 +348,7 @@ describe("executeSendMessage — watermark footnote (iklan platform)", () => {
     const result = await executeSendMessage(jsonReq({ to: "081234567890", text: "Halo" }), ctx);
 
     expect(result).toMatchObject({ ok: true, status: 200, body: { watermark: true } });
-    expect(openwa.sendText).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", `Halo\n\n${FOOT}`);
+    expect(gateway.sendText).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", `Halo\n\n${FOOT}`);
     expect(insertMessageLog).toHaveBeenCalledWith(expect.objectContaining({ watermark: true }));
   });
 
@@ -364,7 +364,7 @@ describe("executeSendMessage — watermark footnote (iklan platform)", () => {
 
     expect(result).toMatchObject({ ok: true, status: 200 });
     if (result.ok) expect(result.body.watermark).toBeUndefined();
-    expect(openwa.sendText).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "Halo");
+    expect(gateway.sendText).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "Halo");
     expect(insertMessageLog).toHaveBeenCalledWith(expect.objectContaining({ watermark: false }));
   });
 
@@ -376,14 +376,14 @@ describe("executeSendMessage — watermark footnote (iklan platform)", () => {
       messageCount: 0,
       ts: Date.now(),
     });
-    vi.mocked(openwa.sendMedia).mockResolvedValue({ messageId: "m2" });
+    vi.mocked(gateway.sendMedia).mockResolvedValue({ messageId: "m2" });
     const result = await executeSendMessage(
       jsonReq({ to: "6281234567890", mediaType: "image", mediaUrl: "https://cdn.example.com/a.jpg", text: "caption" }),
       ctx,
     );
 
     expect(result).toMatchObject({ ok: true, status: 200, body: { watermark: true } });
-    expect(openwa.sendMedia).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "image", {
+    expect(gateway.sendMedia).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "image", {
       url: "https://cdn.example.com/a.jpg",
       caption: `caption\n\n${FOOT}`,
     });
@@ -397,14 +397,14 @@ describe("executeSendMessage — watermark footnote (iklan platform)", () => {
       messageCount: 0,
       ts: Date.now(),
     });
-    vi.mocked(openwa.sendMedia).mockResolvedValue({ messageId: "m2" });
+    vi.mocked(gateway.sendMedia).mockResolvedValue({ messageId: "m2" });
     const result = await executeSendMessage(
       jsonReq({ to: "6281234567890", mediaType: "image", mediaUrl: "https://cdn.example.com/a.jpg" }),
       ctx,
     );
 
     expect(result).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.sendMedia).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "image", {
+    expect(gateway.sendMedia).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "image", {
       url: "https://cdn.example.com/a.jpg",
       caption: FOOT,
     });
@@ -418,14 +418,14 @@ describe("executeSendMessage — watermark footnote (iklan platform)", () => {
       messageCount: 0,
       ts: Date.now(),
     });
-    vi.mocked(openwa.sendMedia).mockResolvedValue({ messageId: "m2" });
+    vi.mocked(gateway.sendMedia).mockResolvedValue({ messageId: "m2" });
     const result = await executeSendMessage(
       jsonReq({ to: "6281234567890", mediaType: "sticker", mediaUrl: "https://cdn.example.com/s.webp" }),
       ctx,
     );
 
     expect(result).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.sendMedia).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "sticker", {
+    expect(gateway.sendMedia).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", "sticker", {
       url: "https://cdn.example.com/s.webp",
     });
   });
@@ -440,7 +440,7 @@ describe("executeSendMessage — watermark footnote (iklan platform)", () => {
     });
     await executeSendMessage(jsonReq({ to: "6281234567890", text: "x".repeat(4095) }), ctx);
 
-    const [, , sent] = vi.mocked(openwa.sendText).mock.calls[0];
+    const [, , sent] = vi.mocked(gateway.sendText).mock.calls[0];
     expect(sent).toHaveLength(4096);
     expect(sent.endsWith(`\n\n${DEFAULT_WATERMARK_FOOTNOTE}`)).toBe(true);
   });
@@ -464,7 +464,7 @@ describe("executeSendMessage — metering prepaid (Espresso)", () => {
 
     expect(result).toMatchObject({ ok: false, status: 402 });
     if (!result.ok) expect(result.error).toContain("INSUFFICIENT_CREDIT");
-    expect(openwa.sendText).not.toHaveBeenCalled();
+    expect(gateway.sendText).not.toHaveBeenCalled();
     expect(spendCredit).not.toHaveBeenCalled();
   });
 
@@ -536,8 +536,8 @@ describe("executeSendMessage — structured logging (requestId korelasi)", () =>
     expect(ev).toMatchObject({ requestId: "req-test-1", tenantId: "t1", keyId: "k1", retryAfterSec: 30 });
   });
 
-  it("OpenWA error → log error send_failed: detail internal DI LOG, requestId sama", async () => {
-    vi.mocked(openwa.sendText).mockRejectedValue(new OpenwaError(502, "Connection refused: 10.0.0.5:2785"));
+  it("Gateway error → log error send_failed: detail internal DI LOG, requestId sama", async () => {
+    vi.mocked(gateway.sendText).mockRejectedValue(new GatewayError(502, "Connection refused: 10.0.0.5:2785"));
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const result = await executeSendMessage(jsonReq({ to: "6281234567890", text: "x" }), ctx);
@@ -545,7 +545,7 @@ describe("executeSendMessage — structured logging (requestId korelasi)", () =>
 
     const lines = err.mock.calls.map((c) => JSON.parse(c[0] as string));
     const ev = lines.find((l) => l.event === "send_failed");
-    expect(ev).toMatchObject({ requestId: "req-test-1", tenantId: "t1", openwaStatus: 502 });
+    expect(ev).toMatchObject({ requestId: "req-test-1", tenantId: "t1", gatewayStatus: 502 });
     // Detail internal tersedia untuk debugging (di log, bukan di respons publik).
     expect(JSON.stringify(ev)).toContain("10.0.0.5");
   });

@@ -6,7 +6,7 @@
 //   2. start   → resolve audiens (Contact non opt-out, filter tag) menjadi
 //                baris CampaignRecipient (snapshot) → running/scheduled
 //   3. worker  (workers/campaign-dispatch) mengambil batch pending → kirim
-//                via OpenWA dgn jeda acak → update status per penerima
+//                via Gateway dgn jeda acak → update status per penerima
 //   4. pause/resume/cancel — transisi status eksplisit (guard di bawah)
 //
 // Kuota: pesan campaign menghitung kuota bulanan PER PENERIMA (konsisten
@@ -280,12 +280,12 @@ export async function startCampaign(id: string, ctx: CampaignContext): Promise<C
 
   // Device wajib ready saat mulai (draft boleh tanpa device → pilih otomatis).
   const device = campaign.deviceId
-    ? await queryOne<{ id: string; label: string; openwaSessionId: string }>(
-        'SELECT id, label, "openwaSessionId" FROM "Device" WHERE id = $2 AND "tenantId" = $1 AND status = \'ready\'',
+    ? await queryOne<{ id: string; label: string; sessionId: string }>(
+        'SELECT id, label, "sessionId" FROM "Device" WHERE id = $2 AND "tenantId" = $1 AND status = \'ready\'',
         [ctx.tenantId, campaign.deviceId],
       )
-    : await queryOne<{ id: string; label: string; openwaSessionId: string }>(
-        'SELECT id, label, "openwaSessionId" FROM "Device" WHERE "tenantId" = $1 AND status = \'ready\' ORDER BY "updatedAt" DESC LIMIT 1',
+    : await queryOne<{ id: string; label: string; sessionId: string }>(
+        'SELECT id, label, "sessionId" FROM "Device" WHERE "tenantId" = $1 AND status = \'ready\' ORDER BY "updatedAt" DESC LIMIT 1',
         [ctx.tenantId],
       );
   if (!device) {

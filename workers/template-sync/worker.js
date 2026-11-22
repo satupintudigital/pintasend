@@ -1,6 +1,6 @@
 // PintaSend template reconciliation worker (HTTP on-demand; tanpa cron agar Neon scale-to-zero).
 // Canonical template sudah diterima oleh API internal dan difan-out menjadi satu
-// job per device. Worker ini hanya memakai operasi OpenWA list/create: versi
+// job per device. Worker ini hanya memakai operasi Gateway list/create: versi
 // fisik immutable dibuat sekali, diverifikasi, lalu binding aktif dipindahkan.
 import { Client } from "@neondatabase/serverless";
 import { postJson, getJson } from "../shared/http.js";
@@ -10,7 +10,7 @@ const MAX_ATTEMPTS = 8;
 const LEASE_MS = 10 * 60 * 1000;
 const RETRY_MS = 30_000;
 const MAX_RETRY_MS = 60 * 60 * 1000;
-const OPENWA_TIMEOUT_MS = 15_000;
+const GATEWAY_TIMEOUT_MS = 15_000;
 const WATERMARK_TOKEN = "{{watermark}}";
 
 function physicalName(event, version) {
@@ -39,13 +39,14 @@ function retryDelay(attempt) {
   return Math.min(MAX_RETRY_MS, RETRY_MS * 2 ** Math.max(0, attempt - 1));
 }
 
-async function openwaRequest(env, sessionId, path, init = {}) {
-  const base = String(env.OPENWA_BASE_URL ?? "").replace(/\/+$/, "");
-  if (!base || !env.OPENWA_ADMIN_KEY) throw new Error("Konfigurasi OpenWA worker belum lengkap");
+async function gatewayRequest(env, sessionId, path, init = {}) {
+  const base = String(env.GATEWAY_BASE_URL ?? "").replace(/\/+$/, "");
+  if (!base || !env.GATEWAY_ADMIN_KEY)
+    throw new Error("Konfigurasi Gateway worker belum lengkap");
   const url = `${base}/api/sessions/${encodeURIComponent(sessionId)}${path}`;
   const options = {
-    headers: { "X-API-Key": String(env.OPENWA_ADMIN_KEY), ...(init.headers ?? {}) },
-    signal: AbortSignal.timeout(OPENWA_TIMEOUT_MS),
+    headers: { "X-API-Key": String(env.GATEWAY_ADMIN_KEY), ...(init.headers ?? {}) },
+    signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
   };
   // Body terstruktur → postJson (POST); tanpa body → getJson (GET). Serialisasi
   // & header JSON ditangani helper bersama workers/shared/http.js.
@@ -53,7 +54,7 @@ async function openwaRequest(env, sessionId, path, init = {}) {
     ? await postJson(url, init.body, options)
     : await getJson(url, options);
   const data = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(`OpenWA HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`Gateway HTTP ${response.status}`);
   return data;
 }
 
@@ -64,7 +65,7 @@ async function reconcileJob(env, client, row) {
     body: row.body,
     footer: watermarkFooter(row.footer),
   };
-  const listed = await openwaRequest(env, row.openwaSessionId, "/templates");
+  const listed = await gatewayRequest(env, row.sessionId, "/templates");
   const templates = Array.isArray(listed) ? listed : Array.isArray(listed?.templates) ? listed.templates : [];
   const existing = templates.find((template) => template.name === expected.name);
 
@@ -72,7 +73,7 @@ async function reconcileJob(env, client, row) {
   if (existing) {
     if (!sameContent(existing, expected)) throw new Error("Template physical immutable sudah ada dengan isi berbeda");
   } else {
-    const created = await openwaRequest(env, row.openwaSessionId, "/templates", {
+    const created = await gatewayRequest(env, row.sessionId, "/templates", {
       body: {
         name: expected.name,
         body: expected.body,
@@ -82,9 +83,9 @@ async function reconcileJob(env, client, row) {
     });
     physicalId = created?.id ?? created?.template?.id ?? null;
     if (!physicalId) {
-      const afterCreate = await openwaRequest(env, row.openwaSessionId, "/templates");
+      const afterCreate = await gatewayRequest(env, row.sessionId, "/templates");
       const verified = (Array.isArray(afterCreate) ? afterCreate : afterCreate?.templates ?? []).find((template) => template.name === expected.name);
-      if (!verified || !sameContent(verified, expected)) throw new Error("Template OpenWA gagal diverifikasi setelah dibuat");
+      if (!verified || !sameContent(verified, expected)) throw new Error("Template Gateway gagal diverifikasi setelah dibuat");
       physicalId = verified.id ?? null;
     }
   }
@@ -153,7 +154,7 @@ export async function runTemplateSync(env) {
     const { rows } = await client.query(
       `SELECT j.id AS "jobId", j.attempts, j."canonicalVersion", j.checksum,
               b.id AS "bindingId", b."physicalTemplateName", b.status AS "bindingStatus",
-              t.event, t.header, t.body, t.footer, d."openwaSessionId"
+              t.event, t.header, t.body, t.footer, d."sessionId"
        FROM "TenantWhatsAppTemplateSyncJob" j
        JOIN "TenantWhatsAppTemplateDevice" b ON b."deviceId" = j."deviceId" AND b."templateId" = j."templateId"
        JOIN "TenantWhatsAppTemplate" t ON t.id = j."templateId"

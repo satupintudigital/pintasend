@@ -1,12 +1,12 @@
 # PintaSend — WhatsApp API Gateway untuk Bisnis
 
-Dashboard + API gateway WhatsApp multi-tenant berbasis **OpenWA**. Produk mandiri Satu Pintu Digital (brand: **PintaSend**), sekaligus addon integrasi NalaNiaga.
+Dashboard + API gateway WhatsApp multi-tenant berbasis **Gateway**. Produk mandiri Satu Pintu Digital (brand: **PintaSend**), sekaligus addon integrasi NalaNiaga.
 
 - **Produksi:** https://pintasend.satupintudigital.co.id
 - **Workers dev fallback:** https://pintasend.xolution.workers.dev
 - **Spec & plan:** `NalaNiaga/docs/superpowers/specs/2026-08-17-wa-gateway-saas-design.md` · `NalaNiaga/docs/superpowers/plans/2026-08-17-pintasend-fase-0-1.md`
 - **Spec & plan (Fase 4 — integrasi NalaNiaga):** `NalaNiaga/docs/superpowers/specs/2026-08-18-pintasend-gateway-sso-design.md` · `NalaNiaga/docs/superpowers/plans/2026-08-18-pintasend-gateway-sso.md`
-- **Deploy OpenWA (v0.22.0):** [`docs/openwa-deploy.md`](docs/openwa-deploy.md)
+- **Deploy Gateway (v0.22.0):** [`docs/gateway-deploy.md`](docs/gateway-deploy.md)
 - **Kontrak helper HTTP JSON terpusat (app & worker):** [`docs/http-helpers.md`](docs/http-helpers.md)
 
 ## Arsitektur (aktual)
@@ -15,13 +15,13 @@ Dashboard + API gateway WhatsApp multi-tenant berbasis **OpenWA**. Produk mandir
 Browser ──► Cloudflare Workers (OpenNext Next.js 16)  ──► Neon Postgres (@neondatabase/serverless)
                 │  pintasend.satupintudigital.co.id            (raw SQL, WebSocket 443)
                 ▼
-        OpenWA via Cloudflare Tunnel  https://owa.nalaniaga.id  (VPS :2785)
+        Gateway via Cloudflare Tunnel  https://owa.nalaniaga.id  (VPS :2785)
 ```
 
 - **Runtime DB:** raw SQL via `@neondatabase/serverless` (`src/lib/db.ts`). Prisma **tidak** berjalan di Worker (bundle > 3 MiB free tier). Prisma dipakai hanya untuk schema → generate DDL.
 - **ID:** UUID v7 dibangkitkan aplikasi (`src/lib/uuidv7.ts`) — `@default(uuid(7))` Prisma tidak diterapkan oleh raw SQL.
-- **OpenWA (v0.22.0):** hanya dicapai via hostname tunnel (`owa.nalaniaga.id`) — Worker memblokir fetch IP mentah (error 1003), dan port `2785` di VPS terikat `127.0.0.1` + tertutup firewall sehingga tidak bisa diakses via IP mentah. Detail deploy, upgrade, dan modifikasi compose lokal: [`docs/openwa-deploy.md`](docs/openwa-deploy.md).
-- **Isolasi tenant:** semua query device di-scope `tenantId`; admin key OpenWA internal-only.
+- **Gateway (v0.22.0):** hanya dicapai via hostname tunnel (`owa.nalaniaga.id`) — Worker memblokir fetch IP mentah (error 1003), dan port `2785` di VPS terikat `127.0.0.1` + tertutup firewall sehingga tidak bisa diakses via IP mentah. Detail deploy, upgrade, dan modifikasi compose lokal: [`docs/gateway-deploy.md`](docs/gateway-deploy.md).
+- **Isolasi tenant:** semua query device di-scope `tenantId`; admin key Gateway internal-only.
 
 ## Stack
 
@@ -31,7 +31,7 @@ Next.js 16 (App Router) · React 19 · TypeScript 5 · Tailwind CSS 4 · Auth.js
 
 ```bash
 npm install
-cp .env.example .env   # isi DATABASE_URL, AUTH_SECRET, OPENWA_*
+cp .env.example .env   # isi DATABASE_URL, AUTH_SECRET, GATEWAY_*
 npm run db:seed        # seed demo: owner@pintasend.test / admin123
 npm run dev            # http://localhost:3000
 ```
@@ -130,7 +130,7 @@ Blast massal ratusan–ribuan penerima, digate `TenantAddon` key `campaign`:
 
 - **Kontak audiens** — tabel `Contact` per tenant (chatId unik, tag JSON, opt-out); impor CSV di `/dashboard/kontak`.
 - **Campaign** — template `{{nama}}/{{nomor}}/{{tanggal}}`, media opsional (URL publik), filter audiens by tag, jadwal, jeda acak antar pesan; UI di `/dashboard/campaign`.
-- **Dispatcher** — `workers/campaign-dispatch` (cron tiap menit, hanya jalan bila sinyal KV ada): claim batch pending → kirim via OpenWA berjeda acak → cap harian per device → auto-pause saat device restriction/kuota habis → finalisasi + event webhook `campaign.completed` (via outbox `WebhookDelivery`).
+- **Dispatcher** — `workers/campaign-dispatch` (cron tiap menit, hanya jalan bila sinyal KV ada): claim batch pending → kirim via Gateway berjeda acak → cap harian per device → auto-pause saat device restriction/kuota habis → finalisasi + event webhook `campaign.completed` (via outbox `WebhookDelivery`).
 - **Skema & migrasi:** `prisma/migrations/2026-08-21-campaign.sql` (apply: `node prisma/apply-migration.mjs prisma/migrations/2026-08-21-campaign.sql`).
 
 ## Self-serve billing (registrasi publik + pembayaran)
@@ -157,7 +157,7 @@ NalaNiaga memakai PintaSend sebagai gateway WhatsApp tanpa konfigurasi manual:
 
 - **SSO wizard** — NalaNiaga menerbitkan JWT HS256 (secret bersama `NALANIAGA_SSO_SECRET`) → pemilik toko diarahkan ke `pintasend.satupintudigital.co.id/connect?token=` → scan QR → selesai otomatis via callback `POST /api/webhooks/pintasend/callback` (API key + webhook secret toko dikirim balik, header `X-PintaSend-Signature`)
 - **Tenant auto-provision** — `findOrCreateTenantByNalaniaga` menautkan toko NalaNiaga (`nalaniagaStoreId`) ke tenant PintaSend (tanpa tabel baru)
-- **Webhook inbound dual-format** — NalaNiaga menerima event PintaSend (`x-pintasend-signature`) di endpoint webhook yang sama dengan jalur OpenWA lama
+- **Webhook inbound dual-format** — NalaNiaga menerima event PintaSend (`x-pintasend-signature`) di endpoint webhook yang sama dengan jalur Gateway lama
 
 ## Skema DB & migrasi
 
@@ -170,17 +170,17 @@ node prisma/apply-schema.mjs   # menerapkan SQL ke DATABASE_URL
 
 ## Env & secret
 
-`.env` (lokal) dan `wrangler secret put` (Worker): `DATABASE_URL`, `AUTH_SECRET`, `OPENWA_BASE_URL` (`https://owa.nalaniaga.id`), `OPENWA_ADMIN_KEY`, `RESEND_API_KEY` + `EMAIL_FROM` (email via Resend, sender `PintaSend <noreply@pintasend.satupintudigital.co.id>`), plus `TRIPAY_MODE`/`TRIPAY_API_KEY`/`TRIPAY_PRIVATE_KEY`/`TRIPAY_MERCHANT_CODE` (self-serve billing) — lihat `.env.example`.
+`.env` (lokal) dan `wrangler secret put` (Worker): `DATABASE_URL`, `AUTH_SECRET`, `GATEWAY_BASE_URL` (`https://owa.nalaniaga.id`), `GATEWAY_ADMIN_KEY`, `RESEND_API_KEY` + `EMAIL_FROM` (email via Resend, sender `PintaSend <noreply@pintasend.satupintudigital.co.id>`), plus `TRIPAY_MODE`/`TRIPAY_API_KEY`/`TRIPAY_PRIVATE_KEY`/`TRIPAY_MERCHANT_CODE` (self-serve billing) — lihat `.env.example`.
 
-## Sinkronisasi template NalaNiaga → PintaSend → OpenWA
+## Sinkronisasi template NalaNiaga → PintaSend → Gateway
 
-NalaNiaga adalah sumber canonical template. Publish dari dashboard NalaNiaga menyimpan perubahan secara lokal, memasukkannya ke outbox, lalu mengirim snapshot bertanda HMAC ke endpoint internal PintaSend. PintaSend mem-fan-out satu job per device dan worker `template-sync-pintasend` membuat template OpenWA immutable (`nala_<event>_v<version>`) menggunakan operasi list/create saja.
+NalaNiaga adalah sumber canonical template. Publish dari dashboard NalaNiaga menyimpan perubahan secara lokal, memasukkannya ke outbox, lalu mengirim snapshot bertanda HMAC ke endpoint internal PintaSend. PintaSend mem-fan-out satu job per device dan worker `template-sync-pintasend` membuat template Gateway immutable (`nala_<event>_v<version>`) menggunakan operasi list/create saja.
 
 - Endpoint internal: `POST /internal/nalaniaga/template-sync` (HMAC timestamp + nonce; bukan API tenant).
 - Worker: `workers/template-sync` dipanggil via HTTP on-demand; offline device di-retry dengan backoff dan tidak menghentikan device lain. Tidak ada cron agar Neon dapat scale-to-zero.
 - Pengiriman memakai nama canonical; PintaSend menyelesaikan binding physical secara internal dan menerapkan watermark tepat satu kali.
 - Set secret route PintaSend pada deployment app: `PINTSEND_TEMPLATE_SYNC_SECRET`.
-- Set secret worker: `DATABASE_URL`, `OPENWA_ADMIN_KEY`, `TEMPLATE_SYNC_TOKEN`; URL OpenWA non-rahasia berada di `workers/template-sync/wrangler.jsonc`.
+- Set secret worker: `DATABASE_URL`, `GATEWAY_ADMIN_KEY`, `TEMPLATE_SYNC_TOKEN`; URL Gateway non-rahasia berada di `workers/template-sync/wrangler.jsonc`.
 - Deploy worker secara terpisah: `npm run deploy:worker -- template-sync` (guard SQL otomatis jalan lebih dulu).
 
 Jangan mengisi secret template sync di `NEXT_PUBLIC_*`, dan jangan menjalankan worker memakai database/schema yang berbeda dari PintaSend app.
@@ -202,7 +202,7 @@ Deploy worker setelah mengubah `workers/<nama>/worker.js` atau `wrangler.jsonc`:
 
 Secret yang wajib ada di tiap worker (tanpa ini cron berhenti dan sinyalnya dihapus, bukan retry berulang):
 
-- `campaign-dispatch`: `DATABASE_URL`, `OPENWA_BASE_URL`, `OPENWA_ADMIN_KEY`, `DISPATCH_TOKEN`.
+- `campaign-dispatch`: `DATABASE_URL`, `GATEWAY_BASE_URL`, `GATEWAY_ADMIN_KEY`, `DISPATCH_TOKEN`.
 - `webhook-delivery`: `DATABASE_URL`, `DELIVERY_TOKEN`.
 - `message-retention`: `DATABASE_URL`, `RETENTION_TOKEN`.
 

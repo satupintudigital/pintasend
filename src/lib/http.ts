@@ -25,7 +25,7 @@ export type JsonMethod = "POST" | "PUT" | "PATCH";
 /**
  * Request method (POST/PUT/PATCH) dgn body sebagai JSON. Kontrak yang sama
  * dgn postJson — body SELALU di-JSON.stringify, Content-Type dipaksa — tapi
- * method bisa ditentukan pemanggil (dipakai openwa.ts utk PUT/PATCH).
+ * method bisa ditentukan pemanggil (dipakai gateway.ts utk PUT/PATCH).
  * Mengembalikan Response mentah — caller membaca.
  */
 export async function jsonFetch(

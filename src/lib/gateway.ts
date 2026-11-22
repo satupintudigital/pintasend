@@ -1,11 +1,11 @@
-// REST client OpenWA — semua panggilan memakai admin key via header X-API-Key.
-// Endpoint diverifikasi dari OpenWA `docs/06-api-specification.md`.
+// REST client Gateway — semua panggilan memakai admin key via header X-API-Key.
+// Endpoint diverifikasi dari Gateway `docs/06-api-specification.md`.
 // Import relatif (bukan @/) agar modul ini ikut ter-test di vitest (tidak
 // me-resolve alias tsconfig); Next.js menangani keduanya dengan baik.
 import { hashApiKey } from "./apiKeys";
 import { jsonFetch, getJson, type JsonMethod, type JsonQuery } from "./http";
 
-export interface OpenwaSession {
+export interface GatewaySession {
   id: string;
   name: string;
   status: string;
@@ -21,25 +21,25 @@ export interface OpenwaSession {
   engineLoaded: boolean;
 }
 
-export interface OpenwaQr {
+export interface GatewayQr {
   qrCode: string;
   status: string;
 }
 
-export interface OpenwaSendResult {
+export interface GatewaySendResult {
   messageId?: string;
   id?: string;
   status?: string;
   [key: string]: unknown;
 }
 
-export type OpenwaMediaType = "image" | "video" | "audio" | "document" | "sticker";
+export type GatewayMediaType = "image" | "video" | "audio" | "document" | "sticker";
 
 // Whitelist tipe media — SATU sumber kebenaran: dipakai juga oleh lib/media.ts
-// (validasi API). Karena mediaType masuk ke PATH URL endpoint OpenWA
+// (validasi API). Karena mediaType masuk ke PATH URL endpoint Gateway
 // (send-${mediaType}), whitelist ini dijaga di tempat endpoint-nya didefinisikan
 // (defense-in-depth: pemanggil masa depan tidak bisa melewatinya).
-export const OPENWA_MEDIA_TYPES: readonly OpenwaMediaType[] = [
+export const GATEWAY_MEDIA_TYPES: readonly GatewayMediaType[] = [
   "image",
   "video",
   "audio",
@@ -47,7 +47,7 @@ export const OPENWA_MEDIA_TYPES: readonly OpenwaMediaType[] = [
   "sticker",
 ];
 
-export interface OpenwaWebhook {
+export interface GatewayWebhook {
   id: string;
   url: string;
   events: string[];
@@ -57,7 +57,7 @@ export interface OpenwaWebhook {
 }
 
 // Template pesan dari GET/POST /api/sessions/:id/templates (TemplateResponseDto).
-export interface OpenwaTemplate {
+export interface GatewayTemplate {
   id: string;
   name: string;
   header: string | null;
@@ -67,11 +67,11 @@ export interface OpenwaTemplate {
   updatedAt: string;
 }
 
-// Ringkasan grup dari GET /api/sessions/:id/groups (proyeksi narrow OpenWA).
+// Ringkasan grup dari GET /api/sessions/:id/groups (proyeksi narrow Gateway).
 // `id` = JID grup (120363…@g.us); `linkedParentJID` = parent community (null bila
 // standalone). `participantsCount`/`isAdmin` opsional — hanya ada bila engine
 // melaporkannya.
-export interface OpenwaGroupSummary {
+export interface GatewayGroupSummary {
   id: string;
   name: string;
   participantsCount?: number;
@@ -79,11 +79,11 @@ export interface OpenwaGroupSummary {
   linkedParentJID?: string | null;
 }
 
-export class OpenwaError extends Error {
+export class GatewayError extends Error {
   status: number;
   constructor(status: number, message: string) {
     super(message);
-    this.name = "OpenwaError";
+    this.name = "GatewayError";
     this.status = status;
   }
 }
@@ -91,21 +91,45 @@ export class OpenwaError extends Error {
 // Konversi error ke pesan PUBLIK yang aman — detail internal (status, message,
 // host, session id, stack) TIDAK pernah bocor ke client; detail lengkap dicatat
 // ke console.error untuk debugging internal. Dipakai semua route yang
-// meneruskan kegagalan OpenWA (devices, v1/messages, dll.).
+// meneruskan kegagalan Gateway (devices, v1/messages, dll.).
 //
 // Catatan: pemanggil tetap bisa membaca `e.status` (mis. 404 = session tidak
 // ditemukan vs 502 = gateway error) untuk logika kontrol — yang di-mask hanya
 // pesan yang ditampilkan ke publik.
-export function publicOpenwaError(e: unknown, context: string): string {
-  const detail = e instanceof OpenwaError ? `OpenWA ${e.status}: ${e.message}` : String(e);
-  console.error(`[openwa] ${context} gagal:`, detail);
+export function publicGatewayError(e: unknown, context: string): string {
+  const detail = e instanceof GatewayError ? `Gateway ${e.status}: ${e.message}` : String(e);
+  console.error(`[gateway] ${context} gagal:`, detail);
   return "Gateway WhatsApp sedang bermasalah. Coba lagi nanti.";
 }
 
-function config() {
+// Terjemahkan `lastError` sesi Gateway menjadi alasan yang bisa ditindaklanjuti
+// user. Pesan engine berbahasa Inggris dan memuat id internal, jadi jangan
+// diteruskan mentah ke UI. null = tidak ada alasan yang bisa ditampilkan.
+//
+// Kasus utama: QR dipindai nomor berbeda dari nomor yang sudah terikat pada
+// sesi. Gateway menolak rebind dan menyimpan penjelasan di `lastError` — tanpa
+// penerjemahan ini user hanya melihat "Gagal Menghubungkan" tanpa tahu sebabnya.
+export function describeSessionFailure(lastError: string | null | undefined): string | null {
+  if (!lastError) return null;
+  const rebind = lastError.match(
+    /bound to (\d{6,15}).*different WhatsApp number \((\d{6,15})\)/i,
+  );
+  if (rebind) {
+    const [, bound, scanned] = rebind;
+    return `QR dipindai dengan nomor ${scanned}, padahal device ini terikat ke ${bound}. Klik \u201cMulai / Hubungkan\u201d untuk memunculkan QR baru, lalu scan ulang memakai nomor ${bound} — atau hapus device ini bila ingin memakai nomor lain.`;
+  }
+  if (/logged out|connection (closed|failure|terminated)|stream errored|restart required/i.test(lastError)) {
+    return "Koneksi WhatsApp terputus saat pairing. Klik \u201cMulai / Hubungkan\u201d lalu scan QR baru.";
+  }
+  return "Device gagal terhubung. Klik \u201cMulai / Hubungkan\u201d untuk mencoba lagi.";
+}
+
+export function config() {
   return {
-    baseUrl: process.env.OPENWA_BASE_URL ?? "http://94.237.68.57:2785",
-    apiKey: process.env.OPENWA_ADMIN_KEY ?? "",
+    // Fallback nama lama selama masa transisi whitelabel (dihapus di fase cleanup).
+    baseUrl:
+      process.env.GATEWAY_BASE_URL ?? "http://94.237.68.57:2785",
+    apiKey: process.env.GATEWAY_ADMIN_KEY ?? "",
   };
 }
 
@@ -114,7 +138,7 @@ function config() {
 // source of truth di src/lib/http.ts. Tidak ada lagi JSON.stringify / string
 // query manual di call site, jadi body & URL tak mungkin salah kirim (regresi
 // bug token Turnstile: raw string ke receiver yang parsing JSON).
-interface OpenwaRequestInit extends Omit<RequestInit, "body"> {
+interface GatewayRequestInit extends Omit<RequestInit, "body"> {
   body?: unknown;
   query?: JsonQuery;
 }
@@ -122,7 +146,7 @@ interface OpenwaRequestInit extends Omit<RequestInit, "body"> {
 // Batas waktu request ke engine. Tanpa ini, engine yang hang (VPS 1 container)
 // membuat request Worker menggantung sampai runtime memutusnya. Caller boleh
 // mengoper signal sendiri; bila ada, batas waktu internal tidak dipasang.
-export const OPENWA_REQUEST_TIMEOUT_MS = 20_000;
+export const GATEWAY_REQUEST_TIMEOUT_MS = 20_000;
 
 function requestTimeout(callerSignal?: AbortSignal | null) {
   if (callerSignal) {
@@ -133,7 +157,7 @@ function requestTimeout(callerSignal?: AbortSignal | null) {
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, OPENWA_REQUEST_TIMEOUT_MS);
+  }, GATEWAY_REQUEST_TIMEOUT_MS);
   return {
     signal: controller.signal,
     clear: () => clearTimeout(timer),
@@ -141,7 +165,7 @@ function requestTimeout(callerSignal?: AbortSignal | null) {
   };
 }
 
-async function request<T>(path: string, init?: OpenwaRequestInit): Promise<T> {
+async function request<T>(path: string, init?: GatewayRequestInit): Promise<T> {
   const { baseUrl, apiKey } = config();
   const url = `${baseUrl}${path}`;
   // Pisahkan body (objek terstruktur) & query dari init lain (method/header/signal...)
@@ -170,7 +194,7 @@ async function request<T>(path: string, init?: OpenwaRequestInit): Promise<T> {
     }
   } catch (e) {
     if (timeout.timedOut()) {
-      throw new OpenwaError(504, `Gateway tidak merespons dalam ${OPENWA_REQUEST_TIMEOUT_MS / 1000} detik`);
+      throw new GatewayError(504, `Gateway tidak merespons dalam ${GATEWAY_REQUEST_TIMEOUT_MS / 1000} detik`);
     }
     throw e;
   } finally {
@@ -180,24 +204,31 @@ async function request<T>(path: string, init?: OpenwaRequestInit): Promise<T> {
     let message = res.statusText;
     try {
       const body = await res.text();
-      if (body) message = body.slice(0, 300);
+      if (body) {
+        try {
+          const parsed = JSON.parse(body);
+          message = parsed.message ?? parsed.error ?? body.slice(0, 300);
+        } catch {
+          message = body.slice(0, 300);
+        }
+      }
     } catch {
       /* ignore */
     }
-    throw new OpenwaError(res.status, message);
+    throw new GatewayError(res.status, message);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
-export const openwa = {
-  listSessions: () => request<OpenwaSession[]>("/api/sessions"),
-  getSession: (sessionId: string) => request<OpenwaSession>(`/api/sessions/${sessionId}`),
+export const gateway = {
+  listSessions: () => request<GatewaySession[]>("/api/sessions"),
+  getSession: (sessionId: string) => request<GatewaySession>(`/api/sessions/${sessionId}`),
   createSession: (name: string) =>
-    request<OpenwaSession>("/api/sessions", { method: "POST", body: { name } }),
+    request<GatewaySession>("/api/sessions", { method: "POST", body: { name } }),
   startSession: (sessionId: string) =>
-    request<OpenwaSession>(`/api/sessions/${sessionId}/start`, { method: "POST" }),
-  getQr: (sessionId: string) => request<OpenwaQr>(`/api/sessions/${sessionId}/qr`),
+    request<GatewaySession>(`/api/sessions/${sessionId}/start`, { method: "POST" }),
+  getQr: (sessionId: string) => request<GatewayQr>(`/api/sessions/${sessionId}/qr`),
   logoutSession: (sessionId: string) =>
     request<unknown>(`/api/sessions/${sessionId}/logout`, { method: "POST" }),
   deleteSession: (sessionId: string) =>
@@ -232,14 +263,14 @@ export const openwa = {
   // Daftar template terdaftar untuk satu session (dropdown form dashboard).
   // Respons: array TemplateResponseDto ({ id, name, header, body, footer, ... }).
   listTemplates: (sessionId: string) =>
-    request<OpenwaTemplate[]>(`/api/sessions/${sessionId}/templates`),
+    request<GatewayTemplate[]>(`/api/sessions/${sessionId}/templates`),
   // Buat template baru untuk session (seed otomatis saat device dibuat).
-  // name unik per session — konflik → 409 (OpenwaError).
+  // name unik per session — konflik → 409 (GatewayError).
   createTemplate: (
     sessionId: string,
     body: { name: string; header?: string | null; body: string; footer?: string | null },
   ) =>
-    request<OpenwaTemplate>(`/api/sessions/${sessionId}/templates`, {
+    request<GatewayTemplate>(`/api/sessions/${sessionId}/templates`, {
       method: "POST",
       body: {
         name: body.name,
@@ -261,7 +292,7 @@ export const openwa = {
       replyTo?: string;
     },
   ) =>
-    request<OpenwaSendResult>(`/api/sessions/${sessionId}/messages/send-location`, {
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/messages/send-location`, {
       method: "POST",
       body: {
         chatId,
@@ -279,7 +310,7 @@ export const openwa = {
     chatId: string,
     body: { contactName: string; contactNumber: string; replyTo?: string },
   ) =>
-    request<OpenwaSendResult>(`/api/sessions/${sessionId}/messages/send-contact`, {
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/messages/send-contact`, {
       method: "POST",
       body: {
         chatId,
@@ -300,7 +331,7 @@ export const openwa = {
       replyTo?: string;
     },
   ) =>
-    request<OpenwaSendResult>(`/api/sessions/${sessionId}/messages/send-poll`, {
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/messages/send-poll`, {
       method: "POST",
       body: {
         chatId,
@@ -311,7 +342,7 @@ export const openwa = {
       },
     }),
   // Tambah/hapus reaksi emoji ke pesan (ReactMessageDto). emoji kosong ("") =
-  // hapus reaksi — kontrak endpoint OpenWA.
+  // hapus reaksi — kontrak endpoint Gateway.
   react: (sessionId: string, chatId: string, messageId: string, emoji: string) =>
     request<{ success: boolean }>(`/api/sessions/${sessionId}/messages/react`, {
       method: "POST",
@@ -355,7 +386,7 @@ export const openwa = {
     request<{ batchId: string; status: string; progress?: unknown; results?: unknown; startedAt?: string; completedAt?: string }>(
       `/api/sessions/${sessionId}/messages/batch/${encodeURIComponent(batchId)}`,
     ),
-  // Baca riwayat pesan dari DB lokal OpenWA (MessageListResponseDto: { messages })
+  // Baca riwayat pesan dari DB lokal Gateway (MessageListResponseDto: { messages })
   // — didukung SEMUA engine (tidak seperti GET .../history engine-based yang 501
   // di Baileys). Query: chatId (JID), limit, offset.
   // v0.23: `after` = keyset cursor (id pesan terakhir) — lebih stabil dari offset
@@ -375,14 +406,14 @@ export const openwa = {
         ...(options?.inlineMedia !== undefined ? { inlineMedia: options.inlineMedia } : {}),
       },
     }),
-  // Kirim template yang sudah disimpan di OpenWA (SendTemplateMessageDto).
+  // Kirim template yang sudah disimpan di Gateway (SendTemplateMessageDto).
   // templateName = nama template; vars disubstitusi ke token {{placeholder}}.
   sendTemplate: (
     sessionId: string,
     chatId: string,
     body: { templateName: string; vars?: Record<string, string> },
   ) =>
-    request<OpenwaSendResult>(`/api/sessions/${sessionId}/messages/send-template`, {
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/messages/send-template`, {
       method: "POST",
       body: {
         chatId,
@@ -392,9 +423,9 @@ export const openwa = {
     }),
   // Daftar grup milik session (narrow projection: id, name, linkedParentJID;
   // bisa juga membawa participantsCount/isAdmin). Pagination limit (1-1000) &
-  // offset — OpenWA men-clamp nilainya sendiri.
+  // offset — Gateway men-clamp nilainya sendiri.
   listGroups: (sessionId: string, limit?: number, offset?: number) =>
-    request<OpenwaGroupSummary[]>(`/api/sessions/${sessionId}/groups`, {
+    request<GatewayGroupSummary[]>(`/api/sessions/${sessionId}/groups`, {
       query: {
         ...(limit !== undefined ? { limit } : {}),
         ...(offset !== undefined ? { offset } : {}),
@@ -402,7 +433,7 @@ export const openwa = {
     }),
   // Kirim pesan teks. chatId format "62812...@c.us".
   // options.mentions = WID yang di-@ (contoh ["62811@c.us"]) — teks HARUS memuat
-  // token @<number> yang sesuai (kontrak OpenWA SendTextMessageDto).
+  // token @<number> yang sesuai (kontrak Gateway SendTextMessageDto).
   // options.replyTo (quotedMessageId) = jadikan balasan ke pesan sebelumnya.
   sendText: (
     sessionId: string,
@@ -410,7 +441,7 @@ export const openwa = {
     text: string,
     options?: { mentions?: string[]; replyTo?: string },
   ) =>
-    request<OpenwaSendResult>(`/api/sessions/${sessionId}/messages/send-text`, {
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/messages/send-text`, {
       method: "POST",
       body: {
         chatId,
@@ -425,7 +456,7 @@ export const openwa = {
   sendMedia: (
     sessionId: string,
     chatId: string,
-    mediaType: OpenwaMediaType,
+    mediaType: GatewayMediaType,
     body: {
       url?: string;
       base64?: string;
@@ -436,11 +467,11 @@ export const openwa = {
       replyTo?: string;
     },
   ) => {
-    if (!OPENWA_MEDIA_TYPES.includes(mediaType)) {
-      throw new OpenwaError(400, `mediaType tidak didukung: ${mediaType}`);
+    if (!GATEWAY_MEDIA_TYPES.includes(mediaType)) {
+      throw new GatewayError(400, `mediaType tidak didukung: ${mediaType}`);
     }
     const { replyTo, ...rest } = body;
-    return request<OpenwaSendResult>(`/api/sessions/${sessionId}/messages/send-${mediaType}`, {
+    return request<GatewaySendResult>(`/api/sessions/${sessionId}/messages/send-${mediaType}`, {
       method: "POST",
       body: {
         chatId,
@@ -449,25 +480,25 @@ export const openwa = {
       },
     });
   },
-  // Webhook per session: OpenWA mem-POST event ke URL yang didaftarkan dan
+  // Webhook per session: Gateway mem-POST event ke URL yang didaftarkan dan
   // menandatangani raw body dgn HMAC-SHA256 (header `x-openwa-signature`).
-  // Secret bersifat write-only — di OpenWA sekalipun tidak bisa dibaca balik,
-  // jadi PintaSend menderivasinya deterministik (lihat openwaWebhookSecret).
+  // Secret bersifat write-only — di Gateway sekalipun tidak bisa dibaca balik,
+  // jadi PintaSend menderivasinya deterministik (lihat gatewayWebhookSecret).
   registerWebhook: (sessionId: string, body: { url: string; events: string[]; secret: string; retryCount?: number }) =>
-    request<OpenwaWebhook>(`/api/sessions/${sessionId}/webhooks`, {
+    request<GatewayWebhook>(`/api/sessions/${sessionId}/webhooks`, {
       method: "POST",
       body,
     }),
   // Daftar webhook terdaftar untuk satu session (untuk reconcile event).
   listWebhooks: (sessionId: string) =>
-    request<OpenwaWebhook[]>(`/api/sessions/${sessionId}/webhooks`),
+    request<GatewayWebhook[]>(`/api/sessions/${sessionId}/webhooks`),
   // Update webhook (merge — hanya field yang dikirim berubah).
   updateWebhook: (
     sessionId: string,
     webhookId: string,
     body: { url?: string; events?: string[]; secret?: string; retryCount?: number },
   ) =>
-    request<OpenwaWebhook>(`/api/sessions/${sessionId}/webhooks/${webhookId}`, {
+    request<GatewayWebhook>(`/api/sessions/${sessionId}/webhooks/${webhookId}`, {
       method: "PUT",
       body,
     }),
@@ -482,7 +513,7 @@ export const openwa = {
     messageId: string,
     body: { text: string; mentions?: string[] },
   ) =>
-    request<OpenwaSendResult>(`/api/sessions/${sessionId}/messages/edit`, {
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/messages/edit`, {
       method: "POST",
       body: { chatId, messageId, ...body },
     }),
@@ -504,7 +535,7 @@ export const openwa = {
     toChatId: string,
     messageId: string,
   ) =>
-    request<OpenwaSendResult>(`/api/sessions/${sessionId}/messages/forward`, {
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/messages/forward`, {
       method: "POST",
       body: { fromChatId, toChatId, messageId },
     }),
@@ -515,7 +546,7 @@ export const openwa = {
     quotedMessageId: string,
     body: { text: string; mentions?: string[] },
   ) =>
-    request<OpenwaSendResult>(`/api/sessions/${sessionId}/messages/reply`, {
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/messages/reply`, {
       method: "POST",
       body: { chatId, quotedMessageId, ...body },
     }),
@@ -557,7 +588,7 @@ export const openwa = {
       );
     } catch (e) {
       if (timeout.timedOut()) {
-        throw new OpenwaError(504, `Gateway tidak merespons dalam ${OPENWA_REQUEST_TIMEOUT_MS / 1000} detik`);
+        throw new GatewayError(504, `Gateway tidak merespons dalam ${GATEWAY_REQUEST_TIMEOUT_MS / 1000} detik`);
       }
       throw e;
     } finally {
@@ -674,29 +705,48 @@ export const openwa = {
       { method: "POST", body: { phoneNumber } },
     ),
 
-  // ── v0.23: Profile ────────────────────────────────────────────────────────
-  // Get profile info (name, about, phone).
-  getProfile: (sessionId: string) =>
-    request<{ name: string; about: string; phone: string }>(
-      `/api/sessions/${sessionId}/profile`,
-    ),
-  // Patch profile (name and/or about).
-  patchProfile: (sessionId: string, body: { name?: string; about?: string }) =>
-    request<{ name: string; about: string }>(
-      `/api/sessions/${sessionId}/profile`,
-      { method: "PATCH", body },
-    ),
-  // Get profile picture (returns raw Response for streaming).
-  getProfilePicture: (sessionId: string) =>
-    fetch(
-      `${config().baseUrl}/api/sessions/${sessionId}/profile/picture`,
+  // ── Profile (Gateway v0.31) ────────────────────────────────────────────────
+  // v0.31 menghapus GET/PATCH /profile — yang tersedia hanya PUT name/status/
+  // picture. Profil dibaca dari objek session (pushName/phone); `about` tidak
+  // diekspos engine untuk dibaca, jadi nilai yang diset PintaSend di-cache di
+  // lapisan route.
+  getProfile: async (sessionId: string) => {
+    const s = await gateway.getSession(sessionId);
+    return { name: s.pushName ?? "", about: "", phone: s.phone ?? "" };
+  },
+  // Patch profile (name → PUT /profile/name, about → PUT /profile/status).
+  patchProfile: async (sessionId: string, body: { name?: string; about?: string }) => {
+    if (body.name !== undefined) {
+      await request<unknown>(`/api/sessions/${sessionId}/profile/name`, {
+        method: "PUT",
+        body: { name: body.name },
+      });
+    }
+    if (body.about !== undefined) {
+      await request<unknown>(`/api/sessions/${sessionId}/profile/status`, {
+        method: "PUT",
+        body: { status: body.about },
+      });
+    }
+    const s = await gateway.getSession(sessionId);
+    return { name: body.name ?? s.pushName ?? "", about: body.about ?? "", phone: s.phone ?? "" };
+  },
+  // Foto profil sendiri dibaca lewat endpoint kontak (v0.31 tidak punya GET
+  // /profile/picture). Return raw Response untuk streaming.
+  getProfilePicture: async (sessionId: string) => {
+    const s = await gateway.getSession(sessionId);
+    if (!s.phone) throw new GatewayError(404, "Nomor WhatsApp sesi belum tersedia");
+    const contactId = `${s.phone}@s.whatsapp.net`;
+    return fetch(
+      `${config().baseUrl}/api/sessions/${sessionId}/contacts/${encodeURIComponent(contactId)}/profile-picture`,
       { headers: { "X-API-Key": config().apiKey } },
-    ),
-  // Set profile picture (image as base64).
+    );
+  },
+  // Set profile picture (v0.31: PUT + field base64).
   setProfilePicture: (sessionId: string, imageBase64: string, mimetype: string) =>
     request<{ success: boolean }>(`/api/sessions/${sessionId}/profile/picture`, {
-      method: "POST",
-      body: { image: imageBase64, mimetype },
+      method: "PUT",
+      body: { base64: imageBase64, mimetype },
     }),
   // Delete profile picture.
   deleteProfilePicture: (sessionId: string) =>
@@ -737,7 +787,7 @@ export const openwa = {
     ),
 };
 
-export const OPENWA_WEBHOOK_EVENTS = [
+export const GATEWAY_WEBHOOK_EVENTS = [
   "message.received",
   "session.status",
   "message.ack",
@@ -749,25 +799,25 @@ export const OPENWA_WEBHOOK_EVENTS = [
   "message.revoked",
 ] as const;
 
-export type OpenwaWebhookEvent = (typeof OPENWA_WEBHOOK_EVENTS)[number];
+export type GatewayWebhookEvent = (typeof GATEWAY_WEBHOOK_EVENTS)[number];
 
 // Secret webhook per session, diturunkan DETERMINISTIK dari secret global
-// (OPENWA_WEBHOOK_SECRET, fallback OPENWA_ADMIN_KEY) + sessionId. Karena
-// OpenWA tidak mengembalikan secret webhook setelah dibuat, PintaSend tidak perlu
+// (GATEWAY_WEBHOOK_SECRET, fallback GATEWAY_ADMIN_KEY) + sessionId. Karena
+// Gateway tidak mengembalikan secret webhook setelah dibuat, PintaSend tidak perlu
 // menyimpan secret per device — cukup menghitung ulang saat verifikasi masuk.
 // (hashApiKey = SHA-256 hex, cukup sebagai material HMAC.)
 //
-// ⚠ OPENWA_WEBHOOK_SECRET bersifat stable-for-life: merotasi secret ini akan
-// membatalkan signature SEMUA device yang sudah terdaftar (ingest 401 → OpenWA
+// ⚠ GATEWAY_WEBHOOK_SECRET bersifat stable-for-life: merotasi secret ini akan
+// membatalkan signature SEMUA device yang sudah terdaftar (ingest 401 → Gateway
 // retry 3× → dead-letter). Jika terpaksa rotasi, semua device harus di-unregister
 // & di-register ulang webhook-nya.
-export async function openwaWebhookSecret(sessionId: string): Promise<string> {
-  const base = process.env.OPENWA_WEBHOOK_SECRET;
+export async function gatewayWebhookSecret(sessionId: string): Promise<string> {
+  const base = process.env.GATEWAY_WEBHOOK_SECRET;
   if (!base) {
-    // OPENWA_WEBHOOK_SECRET wajib di-set di semua environment. Jangan pernah
+    // GATEWAY_WEBHOOK_SECRET wajib di-set di semua environment. Jangan pernah
     // menggunakan fallback statis karena sessionId dapat ditebak dan menghasilkan
     // signature yang dapat dipalsukan.
-    throw new Error("OPENWA_WEBHOOK_SECRET tidak diatur");
+    throw new Error("GATEWAY_WEBHOOK_SECRET tidak diatur");
   }
   return hashApiKey(`${base}:${sessionId}`);
 }

@@ -2,7 +2,7 @@
 // dari route handler (SRP), sama seperti sendMessage.ts untuk POST /v1/messages.
 //
 // Tanggung jawab: normalisasi nomor → rate limit per key → pilih device ready →
-// cek nomor via OpenWA (contacts/check) → map hasil. Route hanya verifikasi API
+// cek nomor via Gateway (contacts/check) → map hasil. Route hanya verifikasi API
 // key lalu delegasi ke sini.
 //
 // Catatan: cek nomor BUKAN kirim pesan — tidak menghitung kuota pesan, hanya
@@ -10,7 +10,7 @@
 
 import { normalizePhoneNumber } from "./chat";
 import { resolveReadyDeviceForTenant } from "./devices";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -78,10 +78,10 @@ export async function executeCheckContact(
     return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
   }
 
-  // 4. Cek nomor via OpenWA. Nomor tidak terdaftar = respons normal 200 dengan
+  // 4. Cek nomor via Gateway. Nomor tidak terdaftar = respons normal 200 dengan
   //    exists:false (bukan error) — hanya kegagalan gateway yang jadi error.
   try {
-    const res = await openwa.checkContact(device.openwaSessionId, phone);
+    const res = await gateway.checkContact(device.sessionId, phone);
     const exists = res.exists === true;
     logEvent("info", "contacts_check_success", ctx.requestId, {
       tenantId: ctx.tenantId,
@@ -101,16 +101,16 @@ export async function executeCheckContact(
       },
     };
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       // Detail internal (status/message) HANYA di log — pesan publik generik.
       logEvent("error", "contacts_check_failed", ctx.requestId, {
         tenantId: ctx.tenantId,
         deviceId: device.id,
         number: phone,
-        openwaStatus: e.status,
+        gatewayStatus: e.status,
         detail: e.message,
       });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/contacts/check") };
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/contacts/check") };
     }
     logEvent("error", "contacts_check_failed", ctx.requestId, {
       tenantId: ctx.tenantId,

@@ -1,5 +1,5 @@
 import { auth } from "@/lib/auth";
-import { openwa, OpenwaError, publicOpenwaError } from "@/lib/openwa";
+import { gateway, GatewayError, publicGatewayError } from "@/lib/gateway";
 import { getDeviceForTenant } from "@/lib/devices";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -12,14 +12,20 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (!device) return Response.json({ error: "Device tidak ditemukan" }, { status: 404 });
 
   try {
-    const qr = await openwa.getQr(device.openwaSessionId);
+    const qr = await gateway.getQr(device.sessionId);
     return Response.json(qr);
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      // Status 404 (session tidak ditemukan) tetap 404; selain itu 502. Pesan
-      // publik selalu generik — detail hanya di log internal.
-      const status = e.status === 404 ? 404 : 502;
-      return Response.json({ error: publicOpenwaError(e, "devices qr") }, { status });
+    if (e instanceof GatewayError) {
+      // 400 dari Gateway (QR not ready) → return 200 dengan null, bukan error
+      if (e.status === 400) {
+        return Response.json({ qrCode: null, status: "initializing" }, { status: 200 });
+      }
+      // 404 = session tidak ditemukan di Gateway
+      if (e.status === 404) {
+        return Response.json({ error: "Sesi WhatsApp tidak ditemukan" }, { status: 404 });
+      }
+      // 5xx / timeout → gateway error
+      return Response.json({ error: publicGatewayError(e, "devices qr") }, { status: 502 });
     }
     return Response.json({ error: "Gagal mengambil QR" }, { status: 500 });
   }

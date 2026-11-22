@@ -2,7 +2,7 @@ import { query, queryOne } from "@/lib/db";
 import { queryD1, queryD1One } from "@/lib/d1";
 import { cacheKeys, readCached } from "./cache";
 import { uuidv7 } from "@/lib/uuidv7";
-import { openwa, openwaWebhookSecret, OPENWA_WEBHOOK_EVENTS } from "@/lib/openwa";
+import { gateway, gatewayWebhookSecret, GATEWAY_WEBHOOK_EVENTS } from "@/lib/gateway";
 import { seedTemplatesForSession } from "@/lib/templates";
 import { createTemplateSyncDb, enqueueActiveTemplateSyncForDevice } from "@/lib/templateSync";
 import { deleteCachedDevice, deleteCachedDeviceList } from "@/lib/deviceCache";
@@ -11,8 +11,8 @@ export interface DeviceRow {
   id: string;
   tenantId: string;
   label: string;
-  openwaSessionId: string;
-  openwaWebhookId: string | null;
+  sessionId: string;
+  webhookId: string | null;
   phone: string | null;
   restriction: string | null;
   status: string;
@@ -20,7 +20,7 @@ export interface DeviceRow {
   updatedAt: string;
 }
 
-const DEVICE_COLUMNS = `id, "tenantId", label, "openwaSessionId", "openwaWebhookId", phone, restriction, status, "createdAt", "updatedAt"`;
+const DEVICE_COLUMNS = `id, "tenantId", label, "sessionId", "webhookId", phone, restriction, status, "createdAt", "updatedAt"`;
 
 // Cached (logical 5s, KV safety 60s) — /v1/devices/status heavy path.
 export async function listDevicesForTenant(tenantId: string): Promise<DeviceRow[]> {
@@ -66,13 +66,15 @@ export async function getDeviceForTenant(
 export interface ReadyDeviceRow {
   id: string;
   label: string;
-  openwaSessionId: string;
+  sessionId: string;
   status: string;
 }
 
 /**
  * Resolve ready device untuk tenant — baca D1 (edge path),
  * jika D1 miss / stale → fallback ke Neon (source of truth) lalu auto-repair D1.
+ * Jika device ditemukan tapi status bukan "ready", coba rekonsiliasi live dengan Gateway
+ * untuk menangani kasus DB tertinggal (webhook belum sampai / replikasi D1 tertunda).
  */
 export async function resolveReadyDeviceForTenant(
   tenantId: string,
@@ -80,15 +82,16 @@ export async function resolveReadyDeviceForTenant(
 ): Promise<ReadyDeviceRow | undefined> {
   let row: ReadyDeviceRow | undefined;
 
+  // 1. Cari device dengan status "ready" di D1
   try {
     if (deviceId) {
       row = await queryD1One<ReadyDeviceRow>(
-        "SELECT id, label, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ? AND status = 'ready'",
+        "SELECT id, label, sessionId, status FROM Device WHERE id = ? AND tenantId = ? AND status = 'ready'",
         [deviceId, tenantId],
       );
     } else {
       row = await queryD1One<ReadyDeviceRow>(
-        "SELECT id, label, openwaSessionId, status FROM Device WHERE tenantId = ? AND status = 'ready' ORDER BY updatedAt DESC LIMIT 1",
+        "SELECT id, label, sessionId, status FROM Device WHERE tenantId = ? AND status = 'ready' ORDER BY updatedAt DESC LIMIT 1",
         [tenantId],
       );
     }
@@ -96,7 +99,7 @@ export async function resolveReadyDeviceForTenant(
     row = undefined;
   }
 
-  // Fallback ke Neon jika D1 miss/stale
+  // 2. Fallback ke Neon jika D1 miss/stale
   if (!row) {
     let neonDevice: DeviceRow | undefined;
     try {
@@ -116,7 +119,7 @@ export async function resolveReadyDeviceForTenant(
       row = {
         id: neonDevice.id,
         label: neonDevice.label,
-        openwaSessionId: neonDevice.openwaSessionId,
+        sessionId: neonDevice.sessionId,
         status: neonDevice.status,
       };
 
@@ -127,51 +130,84 @@ export async function resolveReadyDeviceForTenant(
     }
   }
 
+  // 3. Jika masih tidak ada device "ready", coba cari device tanpa filter status
+  //    lalu rekonsiliasi live dengan Gateway (handle DB tertinggal).
+  if (!row) {
+    let fallbackDevice: DeviceRow | undefined;
+    try {
+      fallbackDevice = deviceId
+        ? await queryOne<DeviceRow>(
+            `SELECT ${DEVICE_COLUMNS} FROM "Device" WHERE id = $1 AND "tenantId" = $2`,
+            [deviceId, tenantId],
+          )
+        : await queryOne<DeviceRow>(
+            `SELECT ${DEVICE_COLUMNS} FROM "Device" WHERE "tenantId" = $1 ORDER BY "updatedAt" DESC LIMIT 1`,
+            [tenantId],
+          );
+    } catch {
+      fallbackDevice = undefined;
+    }
+
+    if (fallbackDevice) {
+      // Rekonsiliasi live status dengan Gateway
+      const { status: liveStatus, phone } = await reconcileDeviceStatus(fallbackDevice);
+      if (liveStatus === "ready") {
+        row = {
+          id: fallbackDevice.id,
+          label: fallbackDevice.label,
+          sessionId: fallbackDevice.sessionId,
+          status: liveStatus,
+        };
+        // cloneDeviceToD1 sudah dipanggil di dalam reconcileDeviceStatus
+      }
+    }
+  }
+
   return row;
 }
 
-// URL ingest webhook PintaSend — didaftarkan ke OpenWA per session.
-function openwaWebhookUrl(): string {
+// URL ingest webhook PintaSend — didaftarkan ke Gateway per session.
+function gatewayWebhookUrl(): string {
   const base = process.env.PINTSEND_PUBLIC_BASE_URL ?? "https://pintasend.satupintudigital.co.id";
-  return `${base}/api/webhooks/openwa`;
+  return `${base}/api/webhooks/gateway`;
 }
 
 /**
- * Buat device: create session OpenWA → daftar webhook (message.received,
+ * Buat device: create session Gateway → daftar webhook (message.received,
  * session.status) → INSERT Device (Neon) → clone D1 → invalidasi cache.
- * Gagal di tengah → bersihkan session/webhook OpenWA (hindari orphan).
+ * Gagal di tengah → bersihkan session/webhook Gateway (hindari orphan).
  * Dipakai route /api/devices (dashboard) & /api/connect/device (wizard SSO).
  */
 export async function createDeviceAndStart(
   label: string,
   tenantId: string,
-): Promise<{ id: string; openwaSessionId: string; status: string }> {
+): Promise<{ id: string; sessionId: string; status: string }> {
   const deviceId = uuidv7();
   const sessionName = `pintasend-${deviceId.replace(/-/g, "").slice(0, 12)}`;
 
-  const owa = await openwa.createSession(sessionName);
+  const owa = await gateway.createSession(sessionName);
 
-  // Start engine session — createSession SAJA tidak me-load engine (sejak OpenWA
+  // Start engine session — createSession SAJA tidak me-load engine (sejak Gateway
   // v0.23), sehingga QR pairing tidak pernah tersedia. Pola sama dengan dashboard
   // (POST /api/devices/:id/start). Gagal start → bersihkan session, lempar error.
   let startedStatus: string;
   try {
-    const started = await openwa.startSession(owa.id);
+    const started = await gateway.startSession(owa.id);
     startedStatus = started.status;
   } catch (startErr) {
-    await openwa.deleteSession(owa.id).catch(() => {});
+    await gateway.deleteSession(owa.id).catch(() => {});
     throw startErr;
   }
 
-  // Bersihkan session OpenWA & device lama milik tenant ini yang tidak aktif / bukan ready
+  // Bersihkan session Gateway & device lama milik tenant ini yang tidak aktif / bukan ready
   try {
     const existing = await listDevicesForTenant(tenantId);
     for (const oldDev of existing) {
       if (oldDev.status !== "ready") {
-        if (oldDev.openwaWebhookId) {
-          await openwa.deleteWebhook(oldDev.openwaSessionId, oldDev.openwaWebhookId).catch(() => {});
+        if (oldDev.webhookId) {
+          await gateway.deleteWebhook(oldDev.sessionId, oldDev.webhookId).catch(() => {});
         }
-        await openwa.deleteSession(oldDev.openwaSessionId).catch(() => {});
+        await gateway.deleteSession(oldDev.sessionId).catch(() => {});
         await query('DELETE FROM "Device" WHERE id = $1', [oldDev.id]).catch(() => {});
         await queryD1("DELETE FROM Device WHERE id = ?", [oldDev.id]).catch(() => {});
       }
@@ -188,31 +224,31 @@ export async function createDeviceAndStart(
     console.error(`devices: seed template session ${owa.id} gagal:`, String(e)),
   );
 
-  let openwaWebhookId: string | null = null;
+  let webhookId: string | null = null;
   try {
-    const wh = await openwa.registerWebhook(owa.id, {
-      url: openwaWebhookUrl(),
-      // Seluruh event yang PintaSend inginkan dari OpenWA — termasuk message.ack
+    const wh = await gateway.registerWebhook(owa.id, {
+      url: gatewayWebhookUrl(),
+      // Seluruh event yang PintaSend inginkan dari Gateway — termasuk message.ack
       // & message.failed untuk pelacakan status kirim (sent → delivered → read).
-      events: [...OPENWA_WEBHOOK_EVENTS],
-      secret: await openwaWebhookSecret(owa.id),
+      events: [...GATEWAY_WEBHOOK_EVENTS],
+      secret: await gatewayWebhookSecret(owa.id),
       retryCount: 3,
     });
-    openwaWebhookId = wh.id;
+    webhookId = wh.id;
   } catch (whErr) {
-    console.error("devices: register webhook OpenWA gagal (akan direkonsiliasi otomatis):", whErr);
+    console.error("devices: register webhook Gateway gagal (akan direkonsiliasi otomatis):", whErr);
   }
 
   const now = new Date().toISOString();
   try {
     await query(
-      'INSERT INTO "Device" (id, "tenantId", label, "openwaSessionId", "openwaWebhookId", status, "createdAt", "updatedAt") ' +
+      'INSERT INTO "Device" (id, "tenantId", label, "sessionId", "webhookId", status, "createdAt", "updatedAt") ' +
         "VALUES ($1, $2, $3, $4, $5, $6, $7, $7)",
-      [deviceId, tenantId, label, owa.id, openwaWebhookId, startedStatus, now],
+      [deviceId, tenantId, label, owa.id, webhookId, startedStatus, now],
     );
   } catch (dbErr) {
-    if (openwaWebhookId) await openwa.deleteWebhook(owa.id, openwaWebhookId).catch(() => {});
-    await openwa.deleteSession(owa.id).catch(() => {});
+    if (webhookId) await gateway.deleteWebhook(owa.id, webhookId).catch(() => {});
+    await gateway.deleteSession(owa.id).catch(() => {});
     throw dbErr;
   }
 
@@ -227,8 +263,8 @@ export async function createDeviceAndStart(
     id: deviceId,
     tenantId,
     label,
-    openwaSessionId: owa.id,
-    openwaWebhookId,
+    sessionId: owa.id,
+    webhookId,
     phone: null,
     restriction: null,
     status: startedStatus,
@@ -236,10 +272,10 @@ export async function createDeviceAndStart(
     updatedAt: now,
   }).catch((e) => console.error("devices: clone D1 gagal:", e));
   await deleteCachedDeviceList(tenantId);
-  return { id: deviceId, openwaSessionId: owa.id, status: startedStatus };
+  return { id: deviceId, sessionId: owa.id, status: startedStatus };
 }
 
-/** Lookup device by OpenWA session id (Neon) — fallback ingest saat D1 miss. */
+/** Lookup device by Gateway session id (Neon) — fallback ingest saat D1 miss. */
 // Cached (4s) — webhook ingest fallback; fromNeon seeds D1.
 export async function getDeviceBySessionId(
   sessionId: string,
@@ -250,7 +286,7 @@ export async function getDeviceBySessionId(
     fromD1: async () => {
       try {
         const r = await queryD1One<DeviceRow>(
-          `SELECT ${DEVICE_COLUMNS} FROM Device WHERE openwaSessionId = ?`,
+          `SELECT ${DEVICE_COLUMNS} FROM Device WHERE sessionId = ?`,
           [sessionId],
         );
         // D1 miss = replica tertinggal, bukan bukti absensi → undefined supaya
@@ -265,7 +301,7 @@ export async function getDeviceBySessionId(
     },
     fromNeon: async () => {
       const r = await queryOne<DeviceRow>(
-        `SELECT ${DEVICE_COLUMNS} FROM "Device" WHERE "openwaSessionId" = $1`,
+        `SELECT ${DEVICE_COLUMNS} FROM "Device" WHERE "sessionId" = $1`,
         [sessionId],
       ).catch(() => undefined);
       return r ? r : { found: false };
@@ -275,34 +311,36 @@ export async function getDeviceBySessionId(
   return res as DeviceRow;
 }
 
-// ── Rekonsiliasi status live OpenWA → Neon ─────────────────────────────────
+// ── Rekonsiliasi status live Gateway → Neon ─────────────────────────────────
 // Webhook `session.status` hanya menulis D1, dan polling dashboard hanya jalan
 // saat halaman terbuka — wizard SSO tidak melakukan keduanya. Akibatnya DB Neon
 // bisa tertinggal di `initializing` padahal session sudah `ready`, atau sebaliknya:
 // DB Neon masih tertinggal `ready` padahal user sudah logout WhatsApp di ponsel.
 // Fungsi ini baca live → tulis Neon (+D1 bila beda) → kembalikan nilai segar;
-// OpenWA offline / 404 → status "disconnected".
+// Gateway offline / 404 → status "disconnected".
 export async function reconcileDeviceStatus(
   device: DeviceRow,
-): Promise<{ status: string; phone: string | null }> {
+): Promise<{ status: string; phone: string | null; lastError: string | null }> {
   let status = device.status;
   let phone = device.phone;
+  let lastError: string | null = null;
   try {
-    const live = await openwa.getSession(device.openwaSessionId);
+    const live = await gateway.getSession(device.sessionId);
     status = live.status;
     phone = live.phone ?? phone;
+    lastError = live.lastError ?? null;
   } catch {
     status = "disconnected";
     phone = null;
   }
 
-  // Jika live OpenWA melaporkan status selain "ready" (mis. initializing, created, disconnected),
+  // Jika live Gateway melaporkan status selain "ready" (mis. initializing, created, disconnected),
   // pastikan status tidak dianggap ready.
   if (status !== "ready" && device.status === "ready") {
     status = "disconnected";
   }
 
-  if (status === device.status && phone === device.phone) return { status, phone };
+  if (status === device.status && phone === device.phone) return { status, phone, lastError };
 
   const now = new Date().toISOString();
   try {
@@ -321,20 +359,20 @@ export async function reconcileDeviceStatus(
   } catch (e) {
     console.error("devices: rekonsiliasi status Neon gagal:", e);
   }
-  return { status, phone };
+  return { status, phone, lastError };
 }
 
-// ── Rekonsiliasi webhook OpenWA (device lama → ack delivery aktif) ───────────
+// ── Rekonsiliasi webhook Gateway (device lama → ack delivery aktif) ───────────
 // Device yang dibuat SEBELUM event message.ack/message.failed/message.edited
-// ditambahkan didaftarkan ke OpenWA hanya dengan { message.received,
-// session.status }, sehingga OpenWA belum mengirim ack → pelacakan status kirim
+// ditambahkan didaftarkan ke Gateway hanya dengan { message.received,
+// session.status }, sehingga Gateway belum mengirim ack → pelacakan status kirim
 // (sent → delivered → read) tidak jalan. Fungsi ini memastikan webhook PintaSend
-// memuat SELURUH OPENWA_WEBHOOK_EVENTS. Idempoten & best-effort (error ditangkap
+// memuat SELURUH GATEWAY_WEBHOOK_EVENTS. Idempoten & best-effort (error ditangkap
 // internal → tidak pernah melempar ke pemanggil polling/start):
-//   - list webhook session → cari milik PintaSend (by openwaWebhookId, fallback URL).
+//   - list webhook session → cari milik PintaSend (by webhookId, fallback URL).
 //   - events sudah superset & URL cocok → no-op.
 //   - events kurang / URL berubah → PUT update (url + events + secret + retry).
-//   - tidak ditemukan → POST register baru & simpan openwaWebhookId.
+//   - tidak ditemukan → POST register baru & simpan webhookId.
 
 export interface WebhookReconcileResult {
   changed: boolean;
@@ -342,16 +380,16 @@ export interface WebhookReconcileResult {
 }
 
 export async function ensureDeviceWebhookEvents(
-  device: Pick<DeviceRow, "id" | "openwaSessionId" | "openwaWebhookId">,
+  device: Pick<DeviceRow, "id" | "sessionId" | "webhookId">,
 ): Promise<WebhookReconcileResult> {
-  const desired = [...OPENWA_WEBHOOK_EVENTS];
-  const url = openwaWebhookUrl();
+  const desired = [...GATEWAY_WEBHOOK_EVENTS];
+  const url = gatewayWebhookUrl();
   try {
-    const secret = await openwaWebhookSecret(device.openwaSessionId);
-    const existing = await openwa.listWebhooks(device.openwaSessionId);
+    const secret = await gatewayWebhookSecret(device.sessionId);
+    const existing = await gateway.listWebhooks(device.sessionId);
 
     // Cari webhook milik PintaSend: id tersimpan dulu, fallback cocokkan URL.
-    let wh = existing.find((w) => w.id === device.openwaWebhookId);
+    let wh = existing.find((w) => w.id === device.webhookId);
     if (!wh) wh = existing.find((w) => w.url === url);
 
     if (wh) {
@@ -360,15 +398,15 @@ export async function ensureDeviceWebhookEvents(
       const urlDrift = wh.url !== url;
       if (missing.length === 0 && !urlDrift) return { changed: false };
 
-      await openwa.updateWebhook(device.openwaSessionId, wh.id, {
+      await gateway.updateWebhook(device.sessionId, wh.id, {
         url,
         events: desired,
         secret,
         retryCount: 3,
       });
       // Bila id tersimpan basi (cocok via URL) → perbaiki pointer DB.
-      if (wh.id !== device.openwaWebhookId) {
-        await query('UPDATE "Device" SET "openwaWebhookId" = $1, "updatedAt" = now() WHERE id = $2', [
+      if (wh.id !== device.webhookId) {
+        await query('UPDATE "Device" SET "webhookId" = $1, "updatedAt" = now() WHERE id = $2', [
           wh.id,
           device.id,
         ]);
@@ -377,13 +415,13 @@ export async function ensureDeviceWebhookEvents(
     }
 
     // Tidak ada webhook PintaSend → register baru & simpan id.
-    const created = await openwa.registerWebhook(device.openwaSessionId, {
+    const created = await gateway.registerWebhook(device.sessionId, {
       url,
       events: desired,
       secret,
       retryCount: 3,
     });
-    await query('UPDATE "Device" SET "openwaWebhookId" = $1, "updatedAt" = now() WHERE id = $2', [
+    await query('UPDATE "Device" SET "webhookId" = $1, "updatedAt" = now() WHERE id = $2', [
       created.id,
       device.id,
     ]);
@@ -394,19 +432,19 @@ export async function ensureDeviceWebhookEvents(
 }
 
 // ── Replika D1 (write-through, sama pola authStore) ──────────────────────────
-// D1 dipakai jalur baca cepat: ingest webhook (openwaSessionId → device) dan
+// D1 dipakai jalur baca cepat: ingest webhook (sessionId → device) dan
 // dashboard. Gagal clone → log; konsistensi dikembalikan oleh d1-resync job.
 
 export async function cloneDeviceToD1(d: DeviceRow): Promise<void> {
   await queryD1(
-    "INSERT OR REPLACE INTO Device (id, tenantId, label, openwaSessionId, openwaWebhookId, phone, restriction, status, createdAt, updatedAt) " +
+    "INSERT OR REPLACE INTO Device (id, tenantId, label, sessionId, webhookId, phone, restriction, status, createdAt, updatedAt) " +
       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     [
       d.id,
       d.tenantId,
       d.label,
-      d.openwaSessionId,
-      d.openwaWebhookId,
+      d.sessionId,
+      d.webhookId,
       d.phone,
       d.restriction,
       d.status,
@@ -417,7 +455,7 @@ export async function cloneDeviceToD1(d: DeviceRow): Promise<void> {
 }
 
 // ── Pembatasan akun (session.restriction) ────────────────────────────────────
-// OpenWA mengirim `session.restriction` (dan menyertakan `restriction` di respons
+// Gateway mengirim `session.restriction` (dan menyertakan `restriction` di respons
 // GET /api/sessions/:id) dengan bentuk { kind, code, expiresAt } — kind:
 // reachout_timelock | tos_block | proxy_block. Disimpan sebagai JSON string
 // (null = tidak ada). Helper menormalisasi berbagai bentuk payload.
@@ -428,8 +466,8 @@ export interface DeviceRestriction {
   expiresAt: string | null;
 }
 
-/** Normalisasi payload OpenWA → JSON string (null = tidak ada restriction). */
-export function openwaRestrictionToJson(raw: unknown): string | null {
+/** Normalisasi payload Gateway → JSON string (null = tidak ada restriction). */
+export function gatewayRestrictionToJson(raw: unknown): string | null {
   let obj = raw;
   if (obj && typeof obj === "object" && !Array.isArray(obj)) {
     const inner = (obj as Record<string, unknown>).restriction;

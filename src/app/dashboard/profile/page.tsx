@@ -58,7 +58,7 @@ export default function ProfilePage() {
       const res = await fetch(`/api/devices/${selectedDevice}/profile`);
       const data = await res.json();
       if (!res.ok) {
-        // 501 = engine limitation (Baileys doesn't support profile)
+        // 501 = endpoint profil tidak tersedia di engine aktif
         if (res.status === 501) {
           setProfile(null);
           setError("Fitur profil belum tersedia untuk device ini. Hubungi admin untuk info lebih lanjut.");
@@ -193,7 +193,7 @@ export default function ProfilePage() {
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
                   placeholder="Nama yang ditampilkan di WhatsApp"
-                  maxLength={50}
+                  maxLength={25}
                   className="min-h-12 w-full rounded-xl border border-line bg-ink-2 px-4 py-3 text-base text-fg placeholder:text-fg-faint transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
                 />
               </div>
@@ -204,7 +204,7 @@ export default function ProfilePage() {
                   value={editAbout}
                   onChange={(e) => setEditAbout(e.target.value)}
                   placeholder="Teks about / status"
-                  maxLength={140}
+                  maxLength={139}
                   className="min-h-12 w-full rounded-xl border border-line bg-ink-2 px-4 py-3 text-base text-fg placeholder:text-fg-faint transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
                 />
               </div>

@@ -23,20 +23,20 @@ vi.mock("./rate-limit", () => ({
 vi.mock("./messageStore", () => ({
   insertMessageLog: (...a: unknown[]) => insertMessageLogMock(...a),
 }));
-vi.mock("./openwa", () => ({
-  openwa: { sendBulk: (...a: unknown[]) => sendBulkMock(...a) },
-  OpenwaError: class OpenwaError extends Error {
+vi.mock("./gateway", () => ({
+  gateway: { sendBulk: (...a: unknown[]) => sendBulkMock(...a) },
+  GatewayError: class GatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
       this.status = status;
     }
   },
-  publicOpenwaError: () => "Gateway WhatsApp sedang bermasalah. Coba lagi nanti.",
+  publicGatewayError: () => "Gateway WhatsApp sedang bermasalah. Coba lagi nanti.",
 }));
 
 const CTX = { tenantId: "t1", keyId: "k1", requestId: "req-1" };
-const DEVICE = { id: "dev1", label: "HP Kasir", openwaSessionId: "sess-1", status: "ready" };
+const DEVICE = { id: "dev1", label: "HP Kasir", sessionId: "sess-1", status: "ready" };
 
 const BATCH_RESULT = {
   batchId: "batch-1",
@@ -84,7 +84,7 @@ beforeEach(() => {
 });
 
 describe("executeSendBulk", () => {
-  it("kirim batch: normalisasi to→JID, kuota per penerima, delegasi ke OpenWA", async () => {
+  it("kirim batch: normalisasi to→JID, kuota per penerima, delegasi ke Gateway", async () => {
     const res = await executeSendBulk(bulkInput(), CTX);
     expect(res.ok).toBe(true);
     if (res.ok) {
@@ -176,9 +176,9 @@ describe("executeSendBulk", () => {
     if (!res.ok) expect(res.status).toBe(409);
   });
 
-  it("error OpenWA → 502 dengan pesan publik generik", async () => {
-    const { OpenwaError } = await import("./openwa");
-    sendBulkMock.mockRejectedValue(new OpenwaError(502, "gateway down"));
+  it("error Gateway → 502 dengan pesan publik generik", async () => {
+    const { GatewayError } = await import("./gateway");
+    sendBulkMock.mockRejectedValue(new GatewayError(502, "gateway down"));
     const res = await executeSendBulk(bulkInput(), CTX);
     expect(res.ok).toBe(false);
     if (!res.ok) {

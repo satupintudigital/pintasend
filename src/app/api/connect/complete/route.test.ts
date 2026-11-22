@@ -82,8 +82,8 @@ beforeEach(() => {
     id: "dev1",
     tenantId: "ten-1",
     label: "Integrasi NalaNiaga",
-    openwaSessionId: "owa-1",
-    openwaWebhookId: null,
+    sessionId: "owa-1",
+    webhookId: null,
     phone: null,
     status: "ready",
     createdAt: "2026-08-18T00:00:00.000Z",
@@ -138,8 +138,8 @@ describe("POST /api/connect/complete", () => {
 
   it("device belum ready → 409 tanpa efek samping", async () => {
     deviceMock.mockResolvedValue({
-      id: "dev1", tenantId: "ten-1", label: "x", openwaSessionId: "owa-1",
-      openwaWebhookId: null, phone: null, status: "created",
+      id: "dev1", tenantId: "ten-1", label: "x", sessionId: "owa-1",
+      webhookId: null, phone: null, status: "created",
       createdAt: "2026-08-18T00:00:00.000Z", updatedAt: "2026-08-18T00:00:00.000Z",
     });
     const res = await post({ token: "tok", deviceId: "dev1" });
@@ -148,10 +148,10 @@ describe("POST /api/connect/complete", () => {
     expect(createKeyMock).not.toHaveBeenCalled();
   });
 
-  it("DB ketinggalan (initializing) padahal OpenWA ready → rekonsiliasi lolos, tetap 200", async () => {
+  it("DB ketinggalan (initializing) padahal Gateway ready → rekonsiliasi lolos, tetap 200", async () => {
     deviceMock.mockResolvedValue({
-      id: "dev1", tenantId: "ten-1", label: "Integrasi NalaNiaga", openwaSessionId: "owa-1",
-      openwaWebhookId: null, phone: null, status: "initializing",
+      id: "dev1", tenantId: "ten-1", label: "Integrasi NalaNiaga", sessionId: "owa-1",
+      webhookId: null, phone: null, status: "initializing",
       createdAt: "2026-08-18T00:00:00.000Z", updatedAt: "2026-08-18T00:00:00.000Z",
     });
     reconcileMock.mockResolvedValue({ status: "ready", phone: "6281" });

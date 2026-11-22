@@ -1,5 +1,6 @@
 import { authenticateConnect } from "@/lib/nalaniagaSso";
 import { getDeviceForTenant, reconcileDeviceStatus } from "@/lib/devices";
+import { describeSessionFailure } from "@/lib/gateway";
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 
 async function findTenantForClaims(storeId: string): Promise<{ id: string }> {
@@ -18,9 +19,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const device = await getDeviceForTenant(id, tenant.id);
   if (!device) return Response.json({ error: "Device tidak ditemukan" }, { status: 404 });
 
-  // Live dari OpenWA + tulis balik ke Neon bila berubah (wizard tidak dipolling
+  // Live dari Gateway + tulis balik ke Neon bila berubah (wizard tidak dipolling
   // dashboard, jadi tanpa ini DB bisa tertinggal di 'initializing').
-  const { status, phone } = await reconcileDeviceStatus(device);
+  const { status, phone, lastError } = await reconcileDeviceStatus(device);
   logEvent("info", "connect_status", requestId, { deviceId: id, status });
-  return Response.json({ status, phone });
+  // Alasan penolakan (mis. nomor QR berbeda) diteruskan agar wizard bisa
+  // menampilkan sebab kegagalan, bukan berputar sampai timeout.
+  return Response.json({ status, phone, lastError: describeSessionFailure(lastError) });
 }

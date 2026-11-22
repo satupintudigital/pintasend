@@ -7,7 +7,7 @@ import { getRequestId, logEvent } from "@/lib/requestLogger";
 //
 // Route THIN (SRP): verifikasi API key → delegasi logika bisnis ke
 // `src/lib/markChatRead.ts` (normalisasi, rate limit, pilih device, panggil
-// OpenWA sessions/:id/chats/read) → map hasil ke Response.
+// Gateway sessions/:id/chats/read) → map hasil ke Response.
 
 export async function POST(req: Request) {
   const requestId = getRequestId(req);

@@ -2,7 +2,7 @@
 // Alternative to QR code scanning: user enters a 8-digit code on their phone.
 
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -35,8 +35,8 @@ export async function executeRequestPairingCode(
   const rl = await checkRateLimit(`v1-device-pairing:key:${ctx.keyId}`, 10, 60_000);
   if (!rl.allowed) return { ok: false, status: 429, error: "Terlalu banyak permintaan.", retryAfterSec: rl.retryAfterSec };
 
-  const device = await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-    "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",
+  const device = await queryD1One<{ id: string; sessionId: string; status: string }>(
+    "SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?",
     [deviceId, ctx.tenantId]
   );
   if (!device) return { ok: false, status: 404, error: "Device not found" };
@@ -44,7 +44,7 @@ export async function executeRequestPairingCode(
   // but the session must exist (not logged out)
 
   try {
-    const result = await openwa.requestPairingCode(device.openwaSessionId, normalized);
+    const result = await gateway.requestPairingCode(device.sessionId, normalized);
     logEvent("info", "pairing_code_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId });
     return {
       ok: true,
@@ -52,9 +52,9 @@ export async function executeRequestPairingCode(
       body: { ok: true, deviceId, pairingCode: result.pairingCode, status: result.status },
     };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "pairing_code_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/pairing-code") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "pairing_code_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/pairing-code") };
     }
     return { ok: false, status: 500, error: "Gagal meminta pairing code" };
   }

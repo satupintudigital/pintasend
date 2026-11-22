@@ -1,7 +1,7 @@
 // Service layer untuk Channels — list and create WhatsApp channels.
 
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -16,8 +16,8 @@ export type ChannelResult =
   | { ok: false; status: number; error: string; retryAfterSec?: number };
 
 async function resolveDevice(deviceId: string, tenantId: string) {
-  return queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-    "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",
+  return queryD1One<{ id: string; sessionId: string; status: string }>(
+    "SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?",
     [deviceId, tenantId]
   );
 }
@@ -38,13 +38,13 @@ export async function executeListChannels(
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    const channels = await openwa.listChannels(device.openwaSessionId);
+    const channels = await gateway.listChannels(device.sessionId);
     logEvent("info", "channels_list_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId, count: channels.length });
     return { ok: true, status: 200, body: { ok: true, deviceId, channels } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "channels_list_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/channels") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "channels_list_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/channels") };
     }
     return { ok: false, status: 500, error: "Gagal mengambil daftar channel" };
   }
@@ -70,16 +70,16 @@ export async function executeCreateChannel(
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    const channel = await openwa.createChannel(device.openwaSessionId, {
+    const channel = await gateway.createChannel(device.sessionId, {
       name: input.name.trim(),
       ...(input.description ? { description: input.description } : {}),
     });
     logEvent("info", "channel_created", ctx.requestId, { tenantId: ctx.tenantId, deviceId, name: input.name.trim() });
     return { ok: true, status: 200, body: { ok: true, deviceId, channel } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "channel_create_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/channels") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "channel_create_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/channels") };
     }
     return { ok: false, status: 500, error: "Gagal membuat channel" };
   }

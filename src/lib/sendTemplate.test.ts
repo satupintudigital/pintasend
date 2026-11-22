@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { executeSendTemplate } from "./sendTemplate";
 import { resolveReadyDeviceForTenant } from "./devices";
 import { queryOne } from "./db";
-import { openwa, OpenwaError } from "./openwa";
+import { gateway, GatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { insertMessageLog } from "./messageStore";
 import { getTenantConfig } from "./tenantConfig";
@@ -15,20 +15,20 @@ vi.mock("./d1", () => ({ queryD1One: vi.fn() }));
 vi.mock("./db", () => ({ queryOne: vi.fn() }));
 vi.mock("./tenantConfig", () => ({ getTenantConfig: vi.fn() }));
 vi.mock("./credit", () => ({ prepaidSendGate: vi.fn(), spendCredit: vi.fn() }));
-vi.mock("./openwa", () => {
-  class MockOpenwaError extends Error {
+vi.mock("./gateway", () => {
+  class MockGatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
-      this.name = "OpenwaError";
+      this.name = "GatewayError";
       this.status = status;
     }
   }
   return {
-    openwa: { sendTemplate: vi.fn() },
-    OpenwaError: MockOpenwaError,
-    publicOpenwaError: (e: unknown) =>
-      e instanceof MockOpenwaError ? "Gateway WhatsApp sedang bermasalah. Coba lagi nanti." : String(e),
+    gateway: { sendTemplate: vi.fn() },
+    GatewayError: MockGatewayError,
+    publicGatewayError: (e: unknown) =>
+      e instanceof MockGatewayError ? "Gateway WhatsApp sedang bermasalah. Coba lagi nanti." : String(e),
   };
 });
 vi.mock("./rate-limit", () => ({ checkRateLimit: vi.fn() }));
@@ -37,8 +37,8 @@ vi.mock("./messageStore", () => ({ insertMessageLog: vi.fn(async () => {}) }));
 
 const ctx = { tenantId: "t1", keyId: "k1", requestId: "req-tpl-1" };
 
-function readyDevice(over: Partial<{ id: string; label: string; openwaSessionId: string; status: string }> = {}) {
-  return { id: "dev1", label: "HP Kasir", openwaSessionId: "owa-1", status: "ready", ...over };
+function readyDevice(over: Partial<{ id: string; label: string; sessionId: string; status: string }> = {}) {
+  return { id: "dev1", label: "HP Kasir", sessionId: "owa-1", status: "ready", ...over };
 }
 
 beforeEach(() => {
@@ -46,7 +46,7 @@ beforeEach(() => {
   vi.mocked(resolveReadyDeviceForTenant).mockResolvedValue(readyDevice());
   vi.mocked(queryOne).mockResolvedValue(undefined);
   vi.mocked(checkRateLimit).mockResolvedValue({ allowed: true });
-  vi.mocked(openwa.sendTemplate).mockResolvedValue({ messageId: "m-tpl-1", status: "sent" });
+  vi.mocked(gateway.sendTemplate).mockResolvedValue({ messageId: "m-tpl-1", status: "sent" });
   vi.mocked(getTenantConfig).mockResolvedValue({
     plan: { maxDevices: 10, maxUsers: 20, maxMessagesPerMonth: null, includesDelay: false, kind: "subscription" },
     addons: { removeWatermark: false, randomDelay: false, campaign: false },
@@ -61,7 +61,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("executeSendTemplate — sukses", () => {
-  it("templateName + vars → normalisasi chatId & kirim via OpenWA (vars + watermark) + catat log", async () => {
+  it("templateName + vars → normalisasi chatId & kirim via Gateway (vars + watermark) + catat log", async () => {
     const result = await executeSendTemplate(
       { to: "081234567890", templateName: "pesanan_baru", vars: { orderId: "1234" } },
       ctx,
@@ -72,7 +72,7 @@ describe("executeSendTemplate — sukses", () => {
       status: 200,
       body: { ok: true, to: "6281234567890@c.us", messageId: "m-tpl-1", templateName: "pesanan_baru", watermark: true },
     });
-    expect(openwa.sendTemplate).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", {
+    expect(gateway.sendTemplate).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", {
       templateName: "pesanan_baru",
       vars: {
         orderId: "1234",
@@ -93,16 +93,16 @@ describe("executeSendTemplate — sukses", () => {
 
   it("vars opsional (kosong) → vars hanya berisi watermark", async () => {
     await executeSendTemplate({ to: "6281234567890", templateName: "sapaan_pelanggan" }, ctx);
-    expect(openwa.sendTemplate).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", {
+    expect(gateway.sendTemplate).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", {
       templateName: "sapaan_pelanggan",
       vars: { watermark: expect.stringContaining("https://pintasend.satupintudigital.co.id") },
     });
   });
 
   it("memakai deviceId bila diberikan", async () => {
-    vi.mocked(resolveReadyDeviceForTenant).mockResolvedValue(readyDevice({ id: "dev2", openwaSessionId: "owa-2" }));
+    vi.mocked(resolveReadyDeviceForTenant).mockResolvedValue(readyDevice({ id: "dev2", sessionId: "owa-2" }));
     await executeSendTemplate({ to: "6281234567890", templateName: "x", deviceId: "dev2" }, ctx);
-    expect(openwa.sendTemplate).toHaveBeenCalledWith("owa-2", "6281234567890@c.us", {
+    expect(gateway.sendTemplate).toHaveBeenCalledWith("owa-2", "6281234567890@c.us", {
       templateName: "x",
       vars: { watermark: expect.stringContaining("https://pintasend.satupintudigital.co.id") },
     });
@@ -118,7 +118,7 @@ describe("executeSendTemplate — sukses", () => {
     });
     const result = await executeSendTemplate({ to: "6281234567890", templateName: "pesanan_baru" }, ctx);
 
-    expect(openwa.sendTemplate).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", {
+    expect(gateway.sendTemplate).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", {
       templateName: "pesanan_baru",
       vars: { watermark: "" },
     });
@@ -132,7 +132,7 @@ describe("executeSendTemplate — canonical physical binding", () => {
   it("canonical name di-resolve ke physical immutable template aktif", async () => {
     vi.mocked(queryOne).mockResolvedValue({ physicalTemplateName: "nala_pesanan_baru_v4", status: "synced", canonicalVersion: 4 });
     await executeSendTemplate({ to: "6281234567890", templateName: "pesanan_baru" }, ctx);
-    expect(openwa.sendTemplate).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", {
+    expect(gateway.sendTemplate).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", {
       templateName: "nala_pesanan_baru_v4",
       vars: { watermark: expect.stringContaining("https://pintasend.satupintudigital.co.id") },
     });
@@ -142,7 +142,7 @@ describe("executeSendTemplate — canonical physical binding", () => {
     vi.mocked(queryOne).mockResolvedValue({ physicalTemplateName: "nala_pesanan_baru_v4", status: "pending", canonicalVersion: 4 });
     const result = await executeSendTemplate({ to: "6281234567890", templateName: "pesanan_baru" }, ctx);
     expect(result).toMatchObject({ ok: false, status: 409 });
-    expect(openwa.sendTemplate).not.toHaveBeenCalled();
+    expect(gateway.sendTemplate).not.toHaveBeenCalled();
   });
 });
 
@@ -164,7 +164,7 @@ describe("executeSendTemplate — metering prepaid (Espresso)", () => {
 
     expect(result).toMatchObject({ ok: false, status: 402 });
     if (!result.ok) expect(result.error).toContain("INSUFFICIENT_CREDIT");
-    expect(openwa.sendTemplate).not.toHaveBeenCalled();
+    expect(gateway.sendTemplate).not.toHaveBeenCalled();
     expect(spendCredit).not.toHaveBeenCalled();
   });
 
@@ -190,16 +190,16 @@ describe("executeSendTemplate — metering prepaid (Espresso)", () => {
 });
 
 describe("executeSendTemplate — validasi & error", () => {
-  it("nomor tidak valid → 400 (tanpa panggil OpenWA)", async () => {
+  it("nomor tidak valid → 400 (tanpa panggil Gateway)", async () => {
     const result = await executeSendTemplate({ to: "abc", templateName: "x" }, ctx);
     expect(result).toMatchObject({ ok: false, status: 400 });
-    expect(openwa.sendTemplate).not.toHaveBeenCalled();
+    expect(gateway.sendTemplate).not.toHaveBeenCalled();
   });
 
   it("templateName kosong → 400", async () => {
     const result = await executeSendTemplate({ to: "6281234567890", templateName: "" }, ctx);
     expect(result).toMatchObject({ ok: false, status: 400 });
-    expect(openwa.sendTemplate).not.toHaveBeenCalled();
+    expect(gateway.sendTemplate).not.toHaveBeenCalled();
   });
 
   it("vars bukan objek → 400", async () => {
@@ -234,8 +234,8 @@ describe("executeSendTemplate — validasi & error", () => {
     expect(result).toMatchObject({ ok: false, status: 429, retryAfterSec: 30 });
   });
 
-  it("OpenWA error → 502, pesan publik generik & log failed", async () => {
-    vi.mocked(openwa.sendTemplate).mockRejectedValue(new OpenwaError(502, "Connection refused: 10.0.0.5:2785"));
+  it("Gateway error → 502, pesan publik generik & log failed", async () => {
+    vi.mocked(gateway.sendTemplate).mockRejectedValue(new GatewayError(502, "Connection refused: 10.0.0.5:2785"));
     const result = await executeSendTemplate({ to: "6281234567890", templateName: "x" }, ctx);
 
     expect(result).toMatchObject({ ok: false, status: 502 });

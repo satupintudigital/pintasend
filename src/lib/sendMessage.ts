@@ -10,11 +10,11 @@
 //   - pemilihan device               → query Neon scoped tenantId
 //   - upload media ke R2             → putMediaObject
 //   - delay anti-spam                → getTenantDelayInfo + sleep
-//   - kirim ke OpenWA + catat log    → openwa + insertMessageLog
+//   - kirim ke Gateway + catat log    → gateway + insertMessageLog
 
 import { normalizeChatId, normalizePhoneNumber } from "./chat";
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError, type OpenwaSendResult } from "./openwa";
+import { gateway, GatewayError, publicGatewayError, type GatewaySendResult } from "./gateway";
 import { insertMessageLog } from "./messageStore";
 import { parseMediaPayload, MEDIA_LIMITS, type MediaPayload } from "./media";
 import { appendFootnote, resolveWatermarkFootnote } from "./watermark";
@@ -76,7 +76,7 @@ export type SendMessageResult =
 
 // ── Parsing body ─────────────────────────────────────────────────────────────
 // Normalisasi array mentions (nomor 08…/628…/8…) → JID @c.us. Nomor tidak valid
-// → parse gagal (400) sebelum menyentuh OpenWA.
+// → parse gagal (400) sebelum menyentuh Gateway.
 function parseMentions(raw: unknown): { ok: true; mentions: string[] } | { ok: false; error: string } {
   if (raw === undefined) return { ok: true, mentions: [] };
   if (!Array.isArray(raw)) return { ok: false, error: '"mentions" harus berupa array nomor' };
@@ -396,16 +396,16 @@ export async function executeSendMessage(
   }
   const sentAt = new Date();
 
-  // 10. Kirim ke OpenWA. mentions (JID @c.us) & replyTo (quotedMessageId)
-  //     diteruskan apa adanya — kontrak OpenWA v0.22 (send-text/media).
+  // 10. Kirim ke Gateway. mentions (JID @c.us) & replyTo (quotedMessageId)
+  //     diteruskan apa adanya — kontrak Gateway v0.22 (send-text/media).
   try {
     const sendOptions = {
       ...(mentions.length ? { mentions } : {}),
       ...(replyTo ? { replyTo } : {}),
     };
     const hasOptions = Object.keys(sendOptions).length > 0;
-    const result: OpenwaSendResult = media
-      ? await openwa.sendMedia(device.openwaSessionId, chatId, media.mediaType, {
+    const result: GatewaySendResult = media
+      ? await gateway.sendMedia(device.sessionId, chatId, media.mediaType, {
           ...(media.url ? { url: media.url } : {}),
           ...(media.base64 ? { base64: media.base64, mimetype: media.mimetype } : {}),
           ...(media.filename ? { filename: media.filename } : {}),
@@ -413,8 +413,8 @@ export async function executeSendMessage(
           ...sendOptions,
         })
       : hasOptions
-        ? await openwa.sendText(device.openwaSessionId, chatId, finalText, sendOptions)
-        : await openwa.sendText(device.openwaSessionId, chatId, finalText);
+        ? await gateway.sendText(device.sessionId, chatId, finalText, sendOptions)
+        : await gateway.sendText(device.sessionId, chatId, finalText);
 
     const messageId = result?.messageId ?? result?.id ?? null;
     const response: Record<string, unknown> = {
@@ -484,7 +484,7 @@ export async function executeSendMessage(
 
     return { ok: true, status: 200, body: response };
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       // Catat kegagalan ke riwayat (status failed) agar terlihat di dashboard.
       await insertMessageLog({
         tenantId: ctx.tenantId,
@@ -510,10 +510,10 @@ export async function executeSendMessage(
         tenantId: ctx.tenantId,
         deviceId: device.id,
         chatId,
-        openwaStatus: e.status,
+        gatewayStatus: e.status,
         detail: e.message,
       });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/messages kirim") };
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/messages kirim") };
     }
     logEvent("error", "send_failed", ctx.requestId, {
       tenantId: ctx.tenantId,

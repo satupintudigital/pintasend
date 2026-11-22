@@ -1,6 +1,6 @@
-# Deployment OpenWA (Gateway WhatsApp PintaSend)
+# Deployment Gateway (Gateway WhatsApp PintaSend)
 
-Dokumentasi operasional server **OpenWA** yang dipakai PintaSend sebagai gateway WhatsApp.
+Dokumentasi operasional server **Gateway** yang dipakai PintaSend sebagai gateway WhatsApp.
 Terakhir diperbarui: **20 Agu 2026 — upgrade v0.18.0 → v0.22.0** (349 commit / 4 rilis).
 
 ## Ringkasan
@@ -9,14 +9,14 @@ Terakhir diperbarui: **20 Agu 2026 — upgrade v0.18.0 → v0.22.0** (349 commit
 |---|---|
 | Host | VPS `94.237.68.57` (AlmaLinux, 1 CPU / 1 GB, Singapura) |
 | SSH | `root@94.237.68.57`, key `~/.ssh/nalaniaga-vps` (port 22) |
-| Lokasi kode | `/opt/openwa` — git clone `https://github.com/rmyndharis/OpenWA` |
+| Lokasi kode | `/opt/gateway` — git clone `https://github.com/rmyndharis/Gateway` |
 | Versi berjalan | **v0.22.0** (cek: `/api/health` dengan API key) |
 | Runtime | podman (emulasi CLI docker) + `docker-compose` v5.4.0 |
-| Container | `openwa-api` (image `ghcr.io/rmyndharis/openwa:latest`) · `openwa-docker-proxy` (tecnativa/docker-socket-proxy:v0.4.2) |
+| Container | `gateway-api` (image `ghcr.io/rmyndharis/gateway:latest`) · `gateway-docker-proxy` (tecnativa/docker-socket-proxy:v0.4.2) |
 | Port | `127.0.0.1:2785` — **hanya localhost, tidak terbuka ke publik** |
 | Akses eksternal | Hanya via Cloudflare Tunnel → `https://owa.nalaniaga.id` (service `cloudflared`, token-based) |
-| Data | volume `openwa_openwa-data` → `/app/data` (SQLite, sessions, plugins, media, `.api-key`) |
-| Backup | `/root/openwa-backup-20260820/` (tar volume + `.env` + compose lama) |
+| Data | volume data gateway → `/app/data` (SQLite, sessions, plugins, media, `.api-key`) |
+| Backup | `/root/gateway-backup-20260820/` (tar volume + `.env` + compose lama) |
 
 ## Arsitektur
 
@@ -24,7 +24,7 @@ Terakhir diperbarui: **20 Agu 2026 — upgrade v0.18.0 → v0.22.0** (349 commit
 Browser/Worker ──► https://owa.nalaniaga.id  (Cloudflare Tunnel)
                         │
                         ▼
-        cloudflared  ──► 127.0.0.1:2785  ──►  openwa-api (podman container)
+        cloudflared  ──► 127.0.0.1:2785  ──►  gateway-api (podman container)
                                                      │
                         ┌────────────────────────────┤
                         ▼                            ▼
@@ -33,14 +33,14 @@ Browser/Worker ──► https://owa.nalaniaga.id  (Cloudflare Tunnel)
 ```
 
 - **PintaSend** (Cloudflare Workers) hanya memanggil via hostname tunnel `https://owa.nalaniaga.id` —
-  Worker memblokir fetch IP mentah (error 1003). Jangan ubah `OPENWA_BASE_URL` ke IP.
-- **Database:** SQLite (`main.sqlite` + `openwa.sqlite` di volume), bukan Postgres.
+  Worker memblokir fetch IP mentah (error 1003). Jangan ubah `GATEWAY_BASE_URL` ke IP.
+- **Database:** SQLite (`main.sqlite` + `gateway.sqlite` di volume), bukan Postgres.
 - **Storage media:** S3 (Backblaze B2, bucket `myopenwa`).
 - **Engine:** Baileys (`ENGINE_TYPE=baileys`), `AUTO_START_SESSIONS=true` (session auto-start saat boot).
 - **API key:** admin key auto-generated saat first boot, tersimpan di `/app/data/.api-key`
-  (`owa_k1_...`, 71 karakter). Digunakan PintaSend sebagai `OPENWA_ADMIN_KEY`.
+  (`owa_k1_...`, 71 karakter). Digunakan PintaSend sebagai `GATEWAY_ADMIN_KEY`.
 
-## Konfigurasi (`/opt/openwa/.env`)
+## Konfigurasi (`/opt/gateway/.env`)
 
 | Key | Nilai | Catatan |
 |---|---|---|
@@ -51,7 +51,7 @@ Browser/Worker ──► https://owa.nalaniaga.id  (Cloudflare Tunnel)
 | `S3_ENDPOINT` | `s3.eu-central-003.backblazeb2.com` | |
 | `S3_BUCKET` / `S3_REGION` | `myopenwa` / `eu-central-003` | |
 | `LOG_LEVEL` | `info` | |
-| `OPENWA_MEM_LIMIT` | (default `2g`) | |
+| `GATEWAY_MEM_LIMIT` | (default `2g`) | |
 
 Setting lain (DATABASE_TYPE, engine detail, dst.) dikelola via dashboard
 Infrastructure dan tersimpan di `/app/data/.env.generated`.
@@ -63,11 +63,11 @@ dengan deployment ini. Saat `git pull`, file ini akan konflik — reapply 4 hal 
 
 1. **`build:` → `image:`** — VPS 1 GB tidak bisa build image; pakai image prebuilt:
    ```yaml
-   image: ghcr.io/rmyndharis/openwa:latest   # ganti blok build: context+dockerfile
+   image: ghcr.io/rmyndharis/gateway:latest   # ganti blok build: context+dockerfile
    ```
 2. **Bind `127.0.0.1:2785`** — upstream default sudah benar; **jangan** ubah ke `0.0.0.0`
    (membuka API ke publik; insiden 20 Agu 2026).
-3. **Topologi network** — docker-proxy ikut `openwa-network` (tanpa network
+3. **Topologi network** — docker-proxy ikut `gateway-network` (tanpa network
    `internal-docker`). Hapus definisi `internal-docker` di bagian `networks:`.
 4. **Healthcheck bentuk `CMD-SHELL`** — podman memecah argumen flow-array
    `[ 'CMD', 'node', '-e', "…, …" ]` pada koma di dalam script. Gunakan bentuk:
@@ -84,11 +84,11 @@ dengan deployment ini. Saat `git pull`, file ini akan konflik — reapply 4 hal 
 
 ```bash
 # 1. Backup (di VPS)
-BK=/root/openwa-backup-$(date +%Y%m%d); mkdir -p $BK
-cd /opt/openwa
+BK=/root/gateway-backup-$(date +%Y%m%d); mkdir -p $BK
+cd /opt/gateway
 cp -a .env docker-compose.yml $BK/
-tar czf $BK/openwa-data-volume.tar.gz \
-  -C /var/lib/containers/storage/volumes openwa_openwa-data
+tar czf $BK/gateway-data-volume.tar.gz \
+  -C /var/lib/containers/storage/volumes <nama-volume-data>
 
 # 2. Tarik kode terbaru (discard dulu patch compose — sudah ter-backup)
 git checkout -- docker-compose.yml
@@ -104,8 +104,8 @@ docker-compose pull
 docker-compose up -d
 
 # 5. Verifikasi
-sleep 45 && docker ps --filter name=openwa-api --format "{{.Names}} {{.Status}}"
-KEY=$(cat /var/lib/containers/storage/volumes/openwa_openwa-data/_data/.api-key)
+sleep 45 && docker ps --filter name=gateway-api --format "{{.Names}} {{.Status}}"
+KEY=$(cat /var/lib/containers/storage/volumes/<nama-volume-data>/_data/.api-key)
 curl -s -H "X-API-Key: $KEY" http://127.0.0.1:2785/api/health   # cek "version"
 curl -s -H "X-API-Key: $KEY" https://owa.nalaniaga.id/api/sessions  # via tunnel
 ```
@@ -142,4 +142,4 @@ curl -s -H "X-API-Key: $KEY" https://owa.nalaniaga.id/api/sessions  # via tunnel
   ```
 - Admin key hanya ada di `/app/data/.api-key` (jangan dibagikan; backup volume mencakupnya).
 - Webhook ke PintaSend diverifikasi HMAC (`x-openwa-signature`) — secret diturunkan deterministik
-  dari `OPENWA_WEBHOOK_SECRET` + sessionId (lihat `pintasend/src/lib/openwa.ts`).
+  dari `GATEWAY_WEBHOOK_SECRET` + sessionId (lihat `pintasend/src/lib/gateway.ts`).

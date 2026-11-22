@@ -1,24 +1,24 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { executeClearChatMessages } from "./clearChatMessages";
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError } from "./openwa";
+import { gateway, GatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 
 vi.mock("./d1", () => ({ queryD1One: vi.fn() }));
-vi.mock("./openwa", () => {
-  class MockOpenwaError extends Error {
+vi.mock("./gateway", () => {
+  class MockGatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
-      this.name = "OpenwaError";
+      this.name = "GatewayError";
       this.status = status;
     }
   }
   return {
-    openwa: { deleteChatMessages: vi.fn() },
-    OpenwaError: MockOpenwaError,
-    publicOpenwaError: (e: unknown) =>
-      e instanceof MockOpenwaError ? "Gateway WhatsApp sedang bermasalah." : String(e),
+    gateway: { deleteChatMessages: vi.fn() },
+    GatewayError: MockGatewayError,
+    publicGatewayError: (e: unknown) =>
+      e instanceof MockGatewayError ? "Gateway WhatsApp sedang bermasalah." : String(e),
   };
 });
 vi.mock("./rate-limit", () => ({ checkRateLimit: vi.fn() }));
@@ -26,23 +26,23 @@ vi.mock("./rate-limit", () => ({ checkRateLimit: vi.fn() }));
 const ctx = { tenantId: "t1", keyId: "k1", requestId: "req-clr-1" };
 
 function readyDevice(over = {}) {
-  return { id: "dev1", label: "HP", openwaSessionId: "owa-1", status: "ready", ...over };
+  return { id: "dev1", label: "HP", sessionId: "owa-1", status: "ready", ...over };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(queryD1One).mockResolvedValue(readyDevice());
   vi.mocked(checkRateLimit).mockResolvedValue({ allowed: true });
-  vi.mocked(openwa.deleteChatMessages).mockResolvedValue({ success: true });
+  vi.mocked(gateway.deleteChatMessages).mockResolvedValue({ success: true });
 });
 
 afterEach(() => vi.restoreAllMocks());
 
 describe("executeClearChatMessages", () => {
-  it("clear messages → panggil openwa.deleteChatMessages", async () => {
+  it("clear messages → panggil gateway.deleteChatMessages", async () => {
     const r = await executeClearChatMessages({ chatId: "6281234567890@c.us" }, ctx);
     expect(r).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.deleteChatMessages).toHaveBeenCalledWith("owa-1", "6281234567890@c.us");
+    expect(gateway.deleteChatMessages).toHaveBeenCalledWith("owa-1", "6281234567890@c.us");
   });
 
   it("chatId tidak valid → 400", async () => {
@@ -62,8 +62,8 @@ describe("executeClearChatMessages", () => {
     expect(r).toMatchObject({ ok: false, status: 429 });
   });
 
-  it("OpenWA error → 502", async () => {
-    vi.mocked(openwa.deleteChatMessages).mockRejectedValue(new OpenwaError(502, "fail"));
+  it("Gateway error → 502", async () => {
+    vi.mocked(gateway.deleteChatMessages).mockRejectedValue(new GatewayError(502, "fail"));
     const r = await executeClearChatMessages({ chatId: "6281234567890@c.us" }, ctx);
     expect(r).toMatchObject({ ok: false, status: 502 });
   });

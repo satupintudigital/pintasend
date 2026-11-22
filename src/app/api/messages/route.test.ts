@@ -4,7 +4,7 @@ import { auth } from "@/lib/auth";
 import { assertTenantCanOperate } from "@/lib/tenantGate";
 import { listMessagesPaginated, insertMessageLog } from "@/lib/messageStore";
 import { resolveReadyDeviceForTenant } from "@/lib/devices";
-import { openwa } from "@/lib/openwa";
+import { gateway } from "@/lib/gateway";
 
 vi.mock("@/lib/auth", () => ({
   auth: vi.fn(),
@@ -23,8 +23,8 @@ vi.mock("@/lib/devices", () => ({
   resolveReadyDeviceForTenant: vi.fn(),
 }));
 
-vi.mock("@/lib/openwa", () => ({
-  openwa: {
+vi.mock("@/lib/gateway", () => ({
+  gateway: {
     sendText: vi.fn(),
   },
 }));
@@ -33,7 +33,7 @@ const mockedAuth = vi.mocked(auth);
 const mockedTenantGate = vi.mocked(assertTenantCanOperate);
 const mockedListMessages = vi.mocked(listMessagesPaginated);
 const mockedResolveDevice = vi.mocked(resolveReadyDeviceForTenant);
-const mockedOpenwaSendText = vi.mocked(openwa.sendText);
+const mockedGatewaySendText = vi.mocked(gateway.sendText);
 const mockedInsertLog = vi.mocked(insertMessageLog);
 
 const mockSession = {
@@ -93,10 +93,10 @@ describe("Dashboard Messages API route", () => {
     mockedResolveDevice.mockResolvedValue({
       id: "d1",
       label: "Kasir",
-      openwaSessionId: "owa_sess_1",
+      sessionId: "owa_sess_1",
       status: "ready",
     });
-    mockedOpenwaSendText.mockResolvedValue({
+    mockedGatewaySendText.mockResolvedValue({
       messageId: "owa_msg_123",
     });
     mockedInsertLog.mockResolvedValue();
@@ -117,7 +117,7 @@ describe("Dashboard Messages API route", () => {
     expect(body.ok).toBe(true);
     expect(body.to).toBe("6282243543715@c.us");
     expect(body.messageId).toBe("owa_msg_123");
-    expect(mockedOpenwaSendText).toHaveBeenCalledWith(
+    expect(mockedGatewaySendText).toHaveBeenCalledWith(
       "owa_sess_1",
       "6282243543715@c.us",
       "test"

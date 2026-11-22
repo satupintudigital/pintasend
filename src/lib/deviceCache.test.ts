@@ -37,7 +37,7 @@ const device: DeviceCacheValue = {
   id: "dev-1",
   tenantId: "tenant-1",
   label: "HP Kasir",
-  openwaSessionId: "owa-1",
+  sessionId: "owa-1",
   phone: "62812",
   restriction: null,
   status: "ready",

@@ -1,5 +1,5 @@
 // Smart filters webhook — lapisan pre-filter OPSIONAL di PintaSend sebelum event
-// diteruskan ke URL client. Skema & semantik selaras dengan OpenWA
+// diteruskan ke URL client. Skema & semantik selaras dengan Gateway
 // (docs/06-api-specification.md §webhook smart filters): semua kondisi digabung
 // dengan AND, filter kosong/absent = selalu lolos, field tidak dikenal di-skip.
 //
@@ -61,7 +61,7 @@ const BOOLEAN_OPERATORS: FilterOperator[] = ["is"];
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
-// Registry field (keluarga message) — sama dengan OpenWA FILTER_FIELDS.message.
+// Registry field (keluarga message) — sama dengan Gateway FILTER_FIELDS.message.
 export const FILTER_FIELDS: FieldDefinition[] = [
   {
     field: "sender",
@@ -182,7 +182,7 @@ export function evaluateFilters(
   return true;
 }
 
-// ── Validasi (pure; mirror OpenWA collectFilterErrors) ───────────────────────
+// ── Validasi (pure; mirror Gateway collectFilterErrors) ───────────────────────
 export function collectFilterErrors(value: unknown): string[] {
   if (value === null || value === undefined) return [];
   if (typeof value !== "object" || Array.isArray(value)) return ["filters harus berupa objek"];

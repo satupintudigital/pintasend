@@ -10,12 +10,12 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # 🧭 PintaSend (f.k.a. Wavio) — Panduan AI Agent & Memory
 
-> Platform WhatsApp Gateway multi-tenant terdistribusi (Cloudflare Workers + OpenWA Baileys on Ionos VPS).
+> Platform WhatsApp Gateway multi-tenant terdistribusi (Cloudflare Workers + Gateway Baileys on Ionos VPS).
 
 ## ⚡ Fakta Kunci & Arsitektur
 - **Frontend / API Gateway:** Next.js 16 (App Router) + OpenNext deployed as Cloudflare Worker (`pintasend.satupintudigital.co.id`).
 - **Database:** Neon PostgreSQL + Cloudflare D1 (`pintasend-auth`) + Cloudflare KV (`PINTSEND_CACHE`, `PINTSEND_RATE_LIMIT`).
-- **OpenWA Engine:** Container Docker Baileys di VPS Ionos (`165.22.100.x` / Frankfurt, Jerman) via Cloudflare Tunnel (`openwa.satupintudigital.co.id`).
+- **Gateway Engine:** Container Docker Baileys di VPS Ionos (`165.22.100.x` / Frankfurt, Jerman) via Cloudflare Tunnel (`gateway.satupintudigital.co.id`).
 - **Cloudflare Account:** `27dcf7fd21465b182eb50ef0e0474a12` (profil wrangler `satupintudigital`).
 - **Watermark Format:** `via PintaSend\nhttps://pintasend.satupintudigital.co.id` (menggunakan pemisah baris baru agar tidak terpotong di bubble chat WhatsApp).
 - **Latency Optimization:** Pemeriksaan pra-kirim (`checkRateLimit`, `getTenantConfig`, `resolveReadyDeviceForTenant`, `resolveWatermarkFootnote`) dan pencatatan pasca-kirim (`insertMessageLog`, `spendCredit`, `setIdempotencyRecord`) dieksekusi secara paralel (`Promise.all`).

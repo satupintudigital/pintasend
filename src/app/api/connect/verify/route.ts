@@ -21,8 +21,8 @@ export async function POST(req: Request) {
 
   const tenant = await findOrCreateTenantByNalaniaga(auth.claims.storeId, auth.claims.storeName);
   const devices = await listDevicesForTenant(tenant.id);
-  // Segarkan status dari OpenWA utk device belum ready — user yang sudah pernah
-  // scan (session ready di OpenWA) langsung dianggap tersambung tanpa buat
+  // Segarkan status dari Gateway utk device belum ready — user yang sudah pernah
+  // scan (session ready di Gateway) langsung dianggap tersambung tanpa buat
   // device baru / scan ulang. Baca-only utk yang sudah ready.
   let deviceReady: { id: string; label: string; phone: string | null; status: string } | null = null;
   for (const d of devices) {

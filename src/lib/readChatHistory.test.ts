@@ -10,20 +10,20 @@ vi.mock("./tenantConfig", () => ({ getTenantConfig: vi.fn() }));
 vi.mock("./rate-limit", () => ({
   checkRateLimit: (...a: unknown[]) => checkRateLimitMock(...a),
 }));
-vi.mock("./openwa", () => ({
-  openwa: { listMessages: (...a: unknown[]) => listMessagesMock(...a) },
-  OpenwaError: class OpenwaError extends Error {
+vi.mock("./gateway", () => ({
+  gateway: { listMessages: (...a: unknown[]) => listMessagesMock(...a) },
+  GatewayError: class GatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
       this.status = status;
     }
   },
-  publicOpenwaError: () => "Gateway WhatsApp sedang bermasalah. Coba lagi nanti.",
+  publicGatewayError: () => "Gateway WhatsApp sedang bermasalah. Coba lagi nanti.",
 }));
 
 const CTX = { tenantId: "t1", keyId: "k1", requestId: "req-1" };
-const DEVICE = { id: "dev1", label: "HP Kasir", openwaSessionId: "sess-1", status: "ready" };
+const DEVICE = { id: "dev1", label: "HP Kasir", sessionId: "sess-1", status: "ready" };
 
 const HISTORY = [
   { id: "m1", chatId: "6281234567890@c.us", body: "Halo", fromMe: false, timestamp: 1787220000 },
@@ -88,9 +88,9 @@ describe("executeReadChatHistory", () => {
     if (res.ok) expect(res.body.messages).toEqual([]);
   });
 
-  it("error OpenWA → 502 dengan pesan publik generik", async () => {
-    const { OpenwaError } = await import("./openwa");
-    listMessagesMock.mockRejectedValue(new OpenwaError(502, "gateway down"));
+  it("error Gateway → 502 dengan pesan publik generik", async () => {
+    const { GatewayError } = await import("./gateway");
+    listMessagesMock.mockRejectedValue(new GatewayError(502, "gateway down"));
     const res = await executeReadChatHistory({ chatId: "6281234567890@c.us" }, CTX);
     expect(res.ok).toBe(false);
     if (!res.ok) {

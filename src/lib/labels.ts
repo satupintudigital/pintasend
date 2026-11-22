@@ -1,8 +1,8 @@
-// Service layer untuk Labels CRUD — PintaSend-local labels + OpenWA sync.
-// Labels are per-tenant, stored in Neon, with optional sync to WhatsApp labels via OpenWA.
+// Service layer untuk Labels CRUD — PintaSend-local labels + Gateway sync.
+// Labels are per-tenant, stored in Neon, with optional sync to WhatsApp labels via Gateway.
 
 import { query, queryOne } from "./db";
-import { openwa } from "./openwa";
+import { gateway } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -19,8 +19,8 @@ export interface Label {
   tenantId: string;
   name: string;
   color: string;
-  openwaLabelId: string | null;
-  openwaSyncedAt: string | null;
+  gatewayLabelId: string | null;
+  syncedAt: string | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -59,14 +59,14 @@ export async function executeListLabels(ctx: LabelContext): Promise<LabelResult>
     tenantId: string;
     name: string;
     color: string;
-    openwaLabelId: string | null;
-    openwaSyncedAt: string | null;
+    gatewayLabelId: string | null;
+    syncedAt: string | null;
     isActive: boolean;
     createdAt: string;
     updatedAt: string;
     contactCount: number | string;
   }>(
-    `SELECT l.id, l."tenantId", l.name, l.color, l."openwaLabelId", l."openwaSyncedAt",
+    `SELECT l.id, l."tenantId", l.name, l.color, l."gatewayLabelId", l."syncedAt",
             l."isActive", l."createdAt", l."updatedAt",
             COALESCE(COUNT(lc.id), 0)::int as "contactCount"
      FROM "Label" l
@@ -82,7 +82,7 @@ export async function executeListLabels(ctx: LabelContext): Promise<LabelResult>
     name: label.name,
     color: label.color,
     contactCount: Number(label.contactCount) || 0,
-    openwaSynced: label.openwaLabelId !== null,
+    synced: label.gatewayLabelId !== null,
     isActive: label.isActive,
     createdAt: label.createdAt,
     updatedAt: label.updatedAt,
@@ -95,7 +95,7 @@ export async function executeListLabels(ctx: LabelContext): Promise<LabelResult>
 // ── Create Label ────────────────────────────────────────────────────────────
 
 export async function executeCreateLabel(
-  input: { name: string; color?: string; syncToOpenwa?: boolean; deviceId?: string },
+  input: { name: string; color?: string; sync?: boolean; deviceId?: string },
   ctx: LabelContext
 ): Promise<LabelResult> {
   if (!input.name || input.name.trim().length === 0) {
@@ -124,30 +124,30 @@ export async function executeCreateLabel(
     [id, ctx.tenantId, input.name.trim(), color]
   );
 
-  let openwaLabelId: string | null = null;
+  let gatewayLabelId: string | null = null;
 
-  // Sync to OpenWA if requested
-  if (input.syncToOpenwa && input.deviceId) {
+  // Sync to Gateway if requested
+  if (input.sync && input.deviceId) {
     try {
-      const device = await queryOne<{ id: string; openwaSessionId: string; status: string }>(
-        'SELECT id, "openwaSessionId", status FROM "Device" WHERE id = $1 AND "tenantId" = $2',
+      const device = await queryOne<{ id: string; sessionId: string; status: string }>(
+        'SELECT id, "sessionId", status FROM "Device" WHERE id = $1 AND "tenantId" = $2',
         [input.deviceId, ctx.tenantId]
       );
       if (device && device.status === "ready") {
-        const result = await openwa.createLabel(device.openwaSessionId, input.name.trim(), color);
-        openwaLabelId = result.id || null;
+        const result = await gateway.createLabel(device.sessionId, input.name.trim(), color);
+        gatewayLabelId = result.id || null;
 
-        // Update label with openwaLabelId
-        if (openwaLabelId) {
+        // Update label with gatewayLabelId
+        if (gatewayLabelId) {
           await query(
-            'UPDATE "Label" SET "openwaLabelId" = $1, "openwaSyncedAt" = now() WHERE id = $2',
-            [openwaLabelId, id]
+            'UPDATE "Label" SET "gatewayLabelId" = $1, "syncedAt" = now() WHERE id = $2',
+            [gatewayLabelId, id]
           );
         }
       }
     } catch (e) {
       // Log but don't fail — label is still created locally
-      logEvent("warn", "label_openwa_sync_failed", ctx.requestId, {
+      logEvent("warn", "label_gateway_sync_failed", ctx.requestId, {
         tenantId: ctx.tenantId,
         labelId: id,
         detail: e instanceof Error ? e.message : String(e),
@@ -159,7 +159,7 @@ export async function executeCreateLabel(
   return {
     ok: true,
     status: 200,
-    body: { ok: true, label: { id, name: input.name.trim(), color, openwaSynced: openwaLabelId !== null } },
+    body: { ok: true, label: { id, name: input.name.trim(), color, synced: gatewayLabelId !== null } },
   };
 }
 
@@ -214,22 +214,22 @@ export async function executeUpdateLabel(
     );
   }
 
-  // Sync to OpenWA if label is synced
-  if (label.openwaLabelId && input.deviceId) {
+  // Sync to Gateway if label is synced
+  if (label.gatewayLabelId && input.deviceId) {
     try {
-      const device = await queryOne<{ id: string; openwaSessionId: string; status: string }>(
-        'SELECT id, "openwaSessionId", status FROM "Device" WHERE id = $1 AND "tenantId" = $2',
+      const device = await queryOne<{ id: string; sessionId: string; status: string }>(
+        'SELECT id, "sessionId", status FROM "Device" WHERE id = $1 AND "tenantId" = $2',
         [input.deviceId, ctx.tenantId]
       );
       if (device && device.status === "ready") {
-        await openwa.updateLabel(device.openwaSessionId, label.openwaLabelId, {
+        await gateway.updateLabel(device.sessionId, label.gatewayLabelId, {
           name: input.name?.trim() ?? label.name,
           color: input.color ?? label.color,
         });
-        await query('UPDATE "Label" SET "openwaSyncedAt" = now() WHERE id = $1', [labelId]);
+        await query('UPDATE "Label" SET "syncedAt" = now() WHERE id = $1', [labelId]);
       }
     } catch (e) {
-      logEvent("warn", "label_openwa_update_failed", ctx.requestId, {
+      logEvent("warn", "label_gateway_update_failed", ctx.requestId, {
         tenantId: ctx.tenantId,
         labelId,
         detail: e instanceof Error ? e.message : String(e),
@@ -261,18 +261,18 @@ export async function executeDeleteLabel(
   // Soft delete (set isActive = false)
   await query('UPDATE "Label" SET "isActive" = false, "updatedAt" = now() WHERE id = $1', [labelId]);
 
-  // Delete from OpenWA if synced
-  if (label.openwaLabelId) {
+  // Delete from Gateway if synced
+  if (label.gatewayLabelId) {
     try {
-      const device = await queryOne<{ id: string; openwaSessionId: string; status: string }>(
-        'SELECT id, "openwaSessionId", status FROM "Device" WHERE "tenantId" = $1 AND status = $2 LIMIT 1',
+      const device = await queryOne<{ id: string; sessionId: string; status: string }>(
+        'SELECT id, "sessionId", status FROM "Device" WHERE "tenantId" = $1 AND status = $2 LIMIT 1',
         [ctx.tenantId, "ready"]
       );
       if (device) {
-        await openwa.deleteLabel(device.openwaSessionId, label.openwaLabelId);
+        await gateway.deleteLabel(device.sessionId, label.gatewayLabelId);
       }
     } catch (e) {
-      logEvent("warn", "label_openwa_delete_failed", ctx.requestId, {
+      logEvent("warn", "label_gateway_delete_failed", ctx.requestId, {
         tenantId: ctx.tenantId,
         labelId,
         detail: e instanceof Error ? e.message : String(e),
@@ -312,15 +312,15 @@ export async function executeAddChatToLabel(
   );
   const added = rows.length > 0;
   if (!added) return { ok: true, status: 200, body: { ok: true, added: false, reason: "already_added" } };
-  // Sync to OpenWA if label is synced
-  if (label.openwaLabelId && input.deviceId) {
+  // Sync to Gateway if label is synced
+  if (label.gatewayLabelId && input.deviceId) {
     try {
-      const device = await queryOne<{ id: string; openwaSessionId: string; status: string }>(
-        'SELECT id, "openwaSessionId", status FROM "Device" WHERE id = $1 AND "tenantId" = $2',
+      const device = await queryOne<{ id: string; sessionId: string; status: string }>(
+        'SELECT id, "sessionId", status FROM "Device" WHERE id = $1 AND "tenantId" = $2',
         [input.deviceId, ctx.tenantId]
       );
       if (device && device.status === "ready") {
-        await openwa.addChatToLabel(device.openwaSessionId, label.openwaLabelId, input.chatId);
+        await gateway.addChatToLabel(device.sessionId, label.gatewayLabelId, input.chatId);
       }
     } catch (e) {
       logEvent("warn", "label_chat_add_sync_failed", ctx.requestId, {
@@ -358,15 +358,15 @@ export async function executeRemoveChatFromLabel(
   // Delete from LabelContact
   await query('DELETE FROM "LabelContact" WHERE "labelId" = $1 AND "chatId" = $2', [labelId, chatId]);
 
-  // Sync to OpenWA if label is synced
-  if (label.openwaLabelId) {
+  // Sync to Gateway if label is synced
+  if (label.gatewayLabelId) {
     try {
-      const device = await queryOne<{ id: string; openwaSessionId: string; status: string }>(
-        'SELECT id, "openwaSessionId", status FROM "Device" WHERE "tenantId" = $1 AND status = $2 LIMIT 1',
+      const device = await queryOne<{ id: string; sessionId: string; status: string }>(
+        'SELECT id, "sessionId", status FROM "Device" WHERE "tenantId" = $1 AND status = $2 LIMIT 1',
         [ctx.tenantId, "ready"]
       );
       if (device) {
-        await openwa.removeChatFromLabel(device.openwaSessionId, label.openwaLabelId, chatId);
+        await gateway.removeChatFromLabel(device.sessionId, label.gatewayLabelId, chatId);
       }
     } catch (e) {
       logEvent("warn", "label_chat_remove_sync_failed", ctx.requestId, {
@@ -459,17 +459,17 @@ export async function executeBulkAddChatsToLabel(
   const added = addedChatIds.length;
   const skipped = input.chatIds.length - added;
 
-  // Sync to OpenWA only newly added chats if label is synced
-  if (label.openwaLabelId && input.deviceId && added > 0) {
+  // Sync to Gateway only newly added chats if label is synced
+  if (label.gatewayLabelId && input.deviceId && added > 0) {
     try {
-      const device = await queryOne<{ id: string; openwaSessionId: string; status: string }>(
-        'SELECT id, "openwaSessionId", status FROM "Device" WHERE id = $1 AND "tenantId" = $2',
+      const device = await queryOne<{ id: string; sessionId: string; status: string }>(
+        'SELECT id, "sessionId", status FROM "Device" WHERE id = $1 AND "tenantId" = $2',
         [input.deviceId, ctx.tenantId]
       );
       if (device && device.status === "ready") {
         for (const chatId of addedChatIds) {
           try {
-            await openwa.addChatToLabel(device.openwaSessionId, label.openwaLabelId, chatId);
+            await gateway.addChatToLabel(device.sessionId, label.gatewayLabelId, chatId);
           } catch {
             // Ignore individual failures in bulk
           }

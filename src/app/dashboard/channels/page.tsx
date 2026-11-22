@@ -31,6 +31,9 @@ export default function ChannelsPage() {
   const [loading, setLoading] = useState(true);
   const [channelsLoading, setChannelsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Engine Baileys tidak bisa list channel (501) — sembunyikan aksi create agar
+  // user tidak membuat channel yang tidak bisa dikelola dari PintaSend.
+  const [supported, setSupported] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
   const [formName, setFormName] = useState("");
   const [formDesc, setFormDesc] = useState("");
@@ -56,14 +59,16 @@ export default function ChannelsPage() {
       const res = await fetch(`/api/devices/${selectedDevice}/channels`);
       const data = await res.json();
       if (!res.ok) {
-        // 501 = engine limitation (Baileys doesn't support channels)
+        // 501 = engine aktif tidak punya operasi daftar channel (Baileys).
         if (res.status === 501) {
           setChannels([]);
-          setError("Fitur channels belum tersedia untuk device ini. Hubungi admin untuk info lebih lanjut.");
+          setSupported(false);
+          setError("Daftar channel tidak didukung oleh engine WhatsApp yang aktif.");
           return;
         }
         throw new Error(data.error ?? "Gagal memuat channels");
       }
+      setSupported(true);
       setChannels(data.channels ?? []);
     } catch (e) {
       setError((e as Error).message);
@@ -111,7 +116,7 @@ export default function ChannelsPage() {
             Kelola channel WhatsApp untuk broadcast konten.
           </p>
         </div>
-        {selectedDevice && (
+        {selectedDevice && supported && (
           <button
             onClick={() => { setFormName(""); setFormDesc(""); setCreateOpen(true); }}
             className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-accent-ink shadow-[0_0_28px_-10px_rgba(16,185,129,0.9)] transition-all hover:bg-accent-bright active:scale-[0.97]"
@@ -122,7 +127,7 @@ export default function ChannelsPage() {
         )}
       </div>
 
-      {error && (
+      {error && supported && (
         <p className="mt-6 flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
           <Warning size={16} className="mt-0.5 shrink-0" weight="fill" />
           {error}
@@ -170,6 +175,18 @@ export default function ChannelsPage() {
           <div className="flex items-center gap-3 text-fg-muted">
             <SpinnerGap size={20} className="animate-spin text-accent" />
             <span className="text-sm">Memuat channels…</span>
+          </div>
+        ) : !supported ? (
+          <div className="rounded-3xl border border-line bg-surface px-6 py-12 text-center">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-500/25 bg-amber-500/10 text-amber-300">
+              <Radio size={28} />
+            </div>
+            <p className="mt-6 font-mono text-xs uppercase tracking-[0.2em] text-amber-300">Tidak didukung engine</p>
+            <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight">Channels belum tersedia</h2>
+            <p className="mx-auto mt-2 max-w-md text-sm text-fg-muted">
+              Engine WhatsApp yang aktif tidak menyediakan daftar channel, sehingga PintaSend tidak bisa menampilkan
+              atau mengelolanya. Buat dan kelola channel langsung dari aplikasi WhatsApp di ponsel.
+            </p>
           </div>
         ) : channels.length === 0 ? (
           <div className="rounded-3xl border border-line bg-surface px-6 py-12 text-center">

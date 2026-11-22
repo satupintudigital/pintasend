@@ -1,12 +1,12 @@
 // Service layer untuk POST /v1/messages/location|contact|poll — kirim pesan
 // kaya (selain teks/media): lokasi, kartu kontak, poll WhatsApp. Pola sama
 // seperti sendTemplate.ts / blockContact.ts (SRP): validasi → rate limit →
-// kuota → pilih device ready → kirim via OpenWA → catat log. Route hanya
+// kuota → pilih device ready → kirim via Gateway → catat log. Route hanya
 // verifikasi API key lalu delegasi ke sini.
 
 import { normalizeChatId } from "./chat";
 import { resolveReadyDeviceForTenant } from "./devices";
-import { openwa, OpenwaError, publicOpenwaError, type OpenwaSendResult } from "./openwa";
+import { gateway, GatewayError, publicGatewayError, type GatewaySendResult } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { insertMessageLog } from "./messageStore";
 import { logEvent } from "./requestLogger";
@@ -182,14 +182,14 @@ export async function executeSendRichMessage(
     return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
   }
 
-  // 6. Kirim via OpenWA + catat log keluar (best-effort).
+  // 6. Kirim via Gateway + catat log keluar (best-effort).
   const sentAt = new Date();
   const log = kindLabel(kind, input);
   try {
-    const result: OpenwaSendResult = await (() => {
+    const result: GatewaySendResult = await (() => {
       switch (kind) {
         case "location":
-          return openwa.sendLocation(device.openwaSessionId, chatId, {
+          return gateway.sendLocation(device.sessionId, chatId, {
             latitude: input.latitude!,
             longitude: input.longitude!,
             ...(input.description ? { description: input.description.trim() } : {}),
@@ -197,13 +197,13 @@ export async function executeSendRichMessage(
             ...(input.replyTo ? { replyTo: input.replyTo } : {}),
           });
         case "contact":
-          return openwa.sendContact(device.openwaSessionId, chatId, {
+          return gateway.sendContact(device.sessionId, chatId, {
             contactName: input.contactName!.trim(),
             contactNumber: input.contactNumber!.trim(),
             ...(input.replyTo ? { replyTo: input.replyTo } : {}),
           });
         case "poll":
-          return openwa.sendPoll(device.openwaSessionId, chatId, {
+          return gateway.sendPoll(device.sessionId, chatId, {
             name: input.name!.trim(),
             options: input.options!.map((o) => o.trim()),
             ...(input.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: input.allowMultipleAnswers } : {}),
@@ -266,7 +266,7 @@ export async function executeSendRichMessage(
       body: { ok: true, deviceId: device.id, to: chatId, messageId, kind },
     };
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       await insertMessageLog({
         tenantId: ctx.tenantId,
         deviceId: device.id,
@@ -294,10 +294,10 @@ export async function executeSendRichMessage(
         deviceId: device.id,
         chatId,
         kind,
-        openwaStatus: e.status,
+        gatewayStatus: e.status,
         detail: e.message,
       });
-      return { ok: false, status: 502, error: publicOpenwaError(e, `v1/messages/${kind}`) };
+      return { ok: false, status: 502, error: publicGatewayError(e, `v1/messages/${kind}`) };
     }
     logEvent("error", "send_rich_failed", ctx.requestId, {
       tenantId: ctx.tenantId,

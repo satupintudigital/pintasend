@@ -6,7 +6,7 @@ import { getRequestId, logEvent } from "@/lib/requestLogger";
 // (bukan API key) — keyId diisi "dashboard:{userId}" agar bucket rate limit
 // terpisah dari bucket API key tenant. Logika bisnis dipakai ulang dari
 // `executeSendTemplate` (v1/messages/send-template): validasi, kuota, pilih
-// device, kirim via OpenWA, catat riwayat.
+// device, kirim via Gateway, catat riwayat.
 export async function POST(req: Request) {
   const requestId = getRequestId(req);
   const session = await auth();

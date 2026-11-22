@@ -1,6 +1,7 @@
 import { auth } from "@/lib/auth";
 import { query } from "@/lib/db";
-import { openwa, OpenwaError, publicOpenwaError } from "@/lib/openwa";
+import { queryD1 } from "@/lib/d1";
+import { gateway, GatewayError, publicGatewayError } from "@/lib/gateway";
 import { ensureDeviceWebhookEvents, getDeviceForTenant } from "@/lib/devices";
 import { checkRateLimit, clientIp, rateLimitResponse } from "@/lib/rate-limit";
 import { deleteCachedDeviceList } from "@/lib/deviceCache";
@@ -29,17 +30,45 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (reconcile.error) console.error("devices start: webhook reconcile gagal:", reconcile.error);
 
   try {
-    const owa = await openwa.startSession(device.openwaSessionId);
+    // Cek live status dari Gateway dulu — session mungkin sudah start (initializing/ready)
+    // jadi tidak perlu panggil startSession lagi (akan error 400 "already started").
+    const live = await gateway.getSession(device.sessionId);
+    let status = live.status;
+    // `failed` = QR kedaluwarsa / link ditolak / engine berhenti. Tanpanya,
+    // tombol "Mulai / Hubungkan" hanya mengembalikan status failed tanpa
+    // memulai ulang sesi (QR baru tidak pernah terbit).
+    if (status === "created" || status === "disconnected" || status === "failed") {
+      // Session benar-benar belum start / berhenti → panggil startSession
+      const started = await gateway.startSession(device.sessionId);
+      status = started.status;
+    }
+    // Kalau sudah initializing/ready → pakai status live langsung
+
     await query('UPDATE "Device" SET status = $1, "updatedAt" = now() WHERE id = $2', [
-      owa.status,
+      status,
+      id,
+    ]);
+    await queryD1('UPDATE "Device" SET status = ?, "updatedAt" = datetime(\'now\') WHERE id = ?', [
+      status,
       id,
     ]);
     await deleteCachedDeviceList(tenantId);
-    return Response.json({ status: owa.status });
+    return Response.json({ status });
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      return Response.json({ error: publicOpenwaError(e, "devices start") }, { status: 502 });
+    if (e instanceof GatewayError) {
+      console.error("[devices start] GatewayError:", e.status, e.message);
+      // 400 dari Gateway (validasi, sudah start, dll) → bukan gateway error
+      if (e.status === 400) {
+        return Response.json({ error: e.message }, { status: 400 });
+      }
+      // 404 = session tidak ditemukan di Gateway
+      if (e.status === 404) {
+        return Response.json({ error: "Sesi WhatsApp tidak ditemukan" }, { status: 404 });
+      }
+      // 5xx / timeout → gateway error
+      return Response.json({ error: publicGatewayError(e, "devices start") }, { status: 502 });
     }
+    console.error("[devices start] unexpected error:", e);
     return Response.json({ error: "Gagal memulai device" }, { status: 500 });
   }
 }

@@ -1,5 +1,5 @@
 import { auth } from "@/lib/auth";
-import { OpenwaError, publicOpenwaError } from "@/lib/openwa";
+import { GatewayError, publicGatewayError } from "@/lib/gateway";
 import { createDeviceAndStart, listDevicesForTenant } from "@/lib/devices";
 import { checkRateLimit, clientIp, rateLimitResponse } from "@/lib/rate-limit";
 import { checkDeviceQuota } from "@/lib/quota";
@@ -37,7 +37,7 @@ export async function POST(req: Request) {
   const rl = await checkRateLimit(`device-create:${tenantId}:${clientIp(req)}`, 10, 60_000);
   if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);
 
-  // Kuota device plan — hard block sebelum bikin session OpenWA (hindari tulis sia-sia).
+  // Kuota device plan — hard block sebelum bikin session Gateway (hindari tulis sia-sia).
   const quota = await checkDeviceQuota(tenantId);
   if (!quota.ok) {
     return Response.json(
@@ -68,7 +68,7 @@ export async function POST(req: Request) {
           id: created.id,
           tenantId,
           label,
-          openwaSessionId: created.openwaSessionId,
+          sessionId: created.sessionId,
           phone: null,
           status: created.status,
         },
@@ -76,9 +76,9 @@ export async function POST(req: Request) {
       { status: 201 },
     );
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       // Pesan publik generik — detail (status/message/host) hanya di log internal.
-      return Response.json({ error: publicOpenwaError(e, "devices buat") }, { status: 502 });
+      return Response.json({ error: publicGatewayError(e, "devices buat") }, { status: 502 });
     }
     return Response.json({ error: "Gagal membuat device" }, { status: 500 });
   }

@@ -1,10 +1,10 @@
 // Service layer untuk POST /v1/chats/read — menandai chat dibaca (read receipts).
 // Pola sama dengan checkContact.ts / blockContact.ts: normalisasi → rate limit →
-// pilih device ready → panggil OpenWA (sessions/:id/chats/read) → map hasil.
+// pilih device ready → panggil Gateway (sessions/:id/chats/read) → map hasil.
 
 import { normalizeChatId } from "./chat";
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -71,12 +71,12 @@ export async function executeMarkChatRead(
 
   // 4. Pilih device: deviceId tertentu, atau device ready pertama milik tenant.
   const device = input.deviceId
-    ? await queryD1One<{ id: string; label: string; openwaSessionId: string; status: string }>(
-        'SELECT id, label, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?',
+    ? await queryD1One<{ id: string; label: string; sessionId: string; status: string }>(
+        'SELECT id, label, sessionId, status FROM Device WHERE id = ? AND tenantId = ?',
         [input.deviceId, ctx.tenantId],
       )
-    : await queryD1One<{ id: string; label: string; openwaSessionId: string; status: string }>(
-        'SELECT id, label, openwaSessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1',
+    : await queryD1One<{ id: string; label: string; sessionId: string; status: string }>(
+        'SELECT id, label, sessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1',
         [ctx.tenantId, "ready"],
       );
 
@@ -93,9 +93,9 @@ export async function executeMarkChatRead(
     return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
   }
 
-  // 5. Mark-read via OpenWA.
+  // 5. Mark-read via Gateway.
   try {
-    await openwa.markChatRead(device.openwaSessionId, chatId, messageIds);
+    await gateway.markChatRead(device.sessionId, chatId, messageIds);
     logEvent("info", "chats_read_success", ctx.requestId, {
       tenantId: ctx.tenantId,
       deviceId: device.id,
@@ -108,16 +108,16 @@ export async function executeMarkChatRead(
       body: { ok: true, deviceId: device.id, chatId, read: true },
     };
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       // Detail internal (status/message) HANYA di log — pesan publik generik.
       logEvent("error", "chats_read_failed", ctx.requestId, {
         tenantId: ctx.tenantId,
         deviceId: device.id,
         chatId,
-        openwaStatus: e.status,
+        gatewayStatus: e.status,
         detail: e.message,
       });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/chats/read") };
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/chats/read") };
     }
     logEvent("error", "chats_read_failed", ctx.requestId, {
       tenantId: ctx.tenantId,

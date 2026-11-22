@@ -1,7 +1,7 @@
 // Service layer untuk POST /v1/messages/send-bulk — broadcast ke banyak
-// penerima via batch async OpenWA (SendBulkMessageDto). Pola sama sendTemplate.ts
+// penerima via batch async Gateway (SendBulkMessageDto). Pola sama sendTemplate.ts
 // (SRP): validasi → rate limit → KUOTA PER PENERIMA → pilih device ready → kirim
-// batch via OpenWA → catat log ringkasan.
+// batch via Gateway → catat log ringkasan.
 //
 // Catatan kuota: bulk menghitung kuota pesan bulanan PER PENERIMA (kirim ke N
 // nomor = N pesan kuota) — keputusan produk yang disepakati, agar broadcast
@@ -9,7 +9,7 @@
 
 import { normalizeChatId } from "./chat";
 import { resolveReadyDeviceForTenant } from "./devices";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { insertMessageLog } from "./messageStore";
 import { logEvent } from "./requestLogger";
@@ -33,7 +33,7 @@ export interface BulkItem {
 
 export interface BulkInput {
   messages: BulkItem[];
-  /** Delay antar pesan (ms) — OpenWA clamp 1000–60000. */
+  /** Delay antar pesan (ms) — Gateway clamp 1000–60000. */
   delayBetweenMessages?: number;
   randomizeDelay?: boolean;
   stopOnError?: boolean;
@@ -134,7 +134,7 @@ export async function executeSendBulk(
   }
 
   // 4c. Gate prepaid (Espresso): saldo harus cukup utk SELURUH batch
-  //     (kirim ke N penerima = N pesan pulsa) sebelum memanggil OpenWA.
+  //     (kirim ke N penerima = N pesan pulsa) sebelum memanggil Gateway.
   const creditGate = await prepaidSendGate(cfg.plan.kind, ctx.tenantId, count);
   if (!creditGate.ok) {
     logEvent("warn", "send_bulk_insufficient_credit", ctx.requestId, {
@@ -166,10 +166,10 @@ export async function executeSendBulk(
     return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
   }
 
-  // 6. Kirim batch async via OpenWA (202) + catat log ringkasan (best-effort).
+  // 6. Kirim batch async via Gateway (202) + catat log ringkasan (best-effort).
   const sentAt = new Date();
   try {
-    const result = await openwa.sendBulk(device.openwaSessionId, {
+    const result = await gateway.sendBulk(device.sessionId, {
       messages,
       ...(input.delayBetweenMessages !== undefined ||
       input.randomizeDelay !== undefined ||
@@ -218,8 +218,8 @@ export async function executeSendBulk(
     });
 
     // Prepaid: potong saldo total batch pasca-submit sukses (best-effort;
-    // refId = batchId OpenWA → idempoten di CreditLedger). Per-pesan tetap
-    // tidak dipotong di sini karena batch jalan async di OpenWA.
+    // refId = batchId Gateway → idempoten di CreditLedger). Per-pesan tetap
+    // tidak dipotong di sini karena batch jalan async di Gateway.
     if (cfg.plan.kind === "prepaid") {
       await spendCredit({
         tenantId: ctx.tenantId,
@@ -248,14 +248,14 @@ export async function executeSendBulk(
       },
     };
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       logEvent("error", "send_bulk_failed", ctx.requestId, {
         tenantId: ctx.tenantId,
         deviceId: device.id,
-        openwaStatus: e.status,
+        gatewayStatus: e.status,
         detail: e.message,
       });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/messages/send-bulk") };
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/messages/send-bulk") };
     }
     logEvent("error", "send_bulk_failed", ctx.requestId, {
       tenantId: ctx.tenantId,

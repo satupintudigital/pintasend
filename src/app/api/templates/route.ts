@@ -1,6 +1,6 @@
 import { auth } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
-import { openwa } from "@/lib/openwa";
+import { gateway } from "@/lib/gateway";
 
 interface CanonicalTemplateRow {
   id: string;
@@ -14,10 +14,10 @@ interface CanonicalTemplateRow {
 }
 
 // Daftar template untuk dashboard tenant. Canonical catalog PintaSend menjadi
-// sumber utama sehingga nama physical OpenWA (mis. nala_new_order_v4) tidak
+// sumber utama sehingga nama physical Gateway (mis. nala_new_order_v4) tidak
 // pernah bocor ke UI. Device baru/offline tetap terlihat sebagai pending.
 // Bila tenant belum memiliki catalog canonical, pertahankan fallback legacy
-// agar template OpenWA yang dibuat manual tetap bisa dikirim.
+// agar template Gateway yang dibuat manual tetap bisa dikirim.
 export async function GET(req: Request) {
   const session = await auth();
   const tenantId = session?.user?.tenantId;
@@ -27,8 +27,8 @@ export async function GET(req: Request) {
   const deviceId = (url.searchParams.get("deviceId") ?? "").trim();
   if (!deviceId) return Response.json({ error: "deviceId wajib diisi" }, { status: 400 });
 
-  const device = await queryOne<{ id: string; openwaSessionId: string }>(
-    'SELECT id, "openwaSessionId" FROM "Device" WHERE id = $1 AND "tenantId" = $2',
+  const device = await queryOne<{ id: string; sessionId: string }>(
+    'SELECT id, "sessionId" FROM "Device" WHERE id = $1 AND "tenantId" = $2',
     [deviceId, tenantId],
   );
   if (!device) return Response.json({ error: "Device tidak ditemukan" }, { status: 404 });
@@ -52,7 +52,7 @@ export async function GET(req: Request) {
     );
     if (canonical.length > 0) return Response.json({ templates: canonical });
 
-    const legacy = await openwa.listTemplates(device.openwaSessionId);
+    const legacy = await gateway.listTemplates(device.sessionId);
     return Response.json({ templates: Array.isArray(legacy) ? legacy : [] });
   } catch (e) {
     console.error("api/templates GET:", e);

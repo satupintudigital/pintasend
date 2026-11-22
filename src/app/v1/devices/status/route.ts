@@ -17,7 +17,7 @@ export async function GET(req: Request) {
     return Response.json({ connected: false, status: "disconnected", phone: null, deviceId: null });
   }
 
-  // Cari device terbaru dan rekonsiliasi live status dengan OpenWA
+  // Cari device terbaru dan rekonsiliasi live status dengan Gateway
   const latest = devices[0];
   const fresh = await reconcileDeviceStatus(latest);
   const isConnected = fresh.status === "ready";

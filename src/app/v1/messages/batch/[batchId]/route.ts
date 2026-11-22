@@ -1,9 +1,9 @@
 import { verifyApiKey } from "@/lib/authStore";
 import { queryOne } from "@/lib/db";
-import { openwa, publicOpenwaError } from "@/lib/openwa";
+import { gateway, publicGatewayError } from "@/lib/gateway";
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 
-// Status batch broadcast (async) — baca progress dari OpenWA via device tenant.
+// Status batch broadcast (async) — baca progress dari Gateway via device tenant.
 // Auth: Authorization: Bearer <API key> (sama seperti /v1/messages).
 
 export async function GET(
@@ -33,8 +33,8 @@ export async function GET(
 
   // Batch dibuat via device tenant — resolve device ready tenant (batch tidak
   // menyimpan deviceId; pakai device ready pertama seperti saat kirim).
-  const device = await queryOne<{ id: string; openwaSessionId: string }>(
-    'SELECT id, "openwaSessionId" FROM "Device" WHERE "tenantId" = $1 AND status = $2 ORDER BY "updatedAt" DESC LIMIT 1',
+  const device = await queryOne<{ id: string; sessionId: string }>(
+    'SELECT id, "sessionId" FROM "Device" WHERE "tenantId" = $1 AND status = $2 ORDER BY "updatedAt" DESC LIMIT 1',
     [verified.tenantId, "ready"],
   );
   if (!device) {
@@ -45,7 +45,7 @@ export async function GET(
   }
 
   try {
-    const batch = await openwa.getBatchStatus(device.openwaSessionId, batchId);
+    const batch = await gateway.getBatchStatus(device.sessionId, batchId);
     return Response.json({ batch }, { headers: { "x-request-id": requestId } });
   } catch (e) {
     logEvent("error", "batch_status_failed", requestId, {
@@ -54,7 +54,7 @@ export async function GET(
       detail: e instanceof Error ? e.message : String(e),
     });
     return Response.json(
-      { error: publicOpenwaError(e, "v1/messages/batch") },
+      { error: publicGatewayError(e, "v1/messages/batch") },
       { status: 502, headers: { "x-request-id": requestId } },
     );
   }

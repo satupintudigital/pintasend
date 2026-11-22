@@ -9,9 +9,9 @@ vi.mock("@/lib/authStore", () => ({
   verifyApiKey: (...args: unknown[]) => verifyApiKeyMock(...args),
 }));
 vi.mock("@/lib/db", () => ({ queryOne: (...a: unknown[]) => queryOneMock(...a) }));
-vi.mock("@/lib/openwa", () => ({
-  openwa: { getBatchStatus: (...a: unknown[]) => getBatchStatusMock(...a) },
-  publicOpenwaError: () => "Gateway WhatsApp sedang bermasalah. Coba lagi nanti.",
+vi.mock("@/lib/gateway", () => ({
+  gateway: { getBatchStatus: (...a: unknown[]) => getBatchStatusMock(...a) },
+  publicGatewayError: () => "Gateway WhatsApp sedang bermasalah. Coba lagi nanti.",
 }));
 
 beforeEach(() => {
@@ -19,7 +19,7 @@ beforeEach(() => {
   getBatchStatusMock.mockReset();
   queryOneMock.mockReset();
   verifyApiKeyMock.mockResolvedValue({ tenantId: "t1", keyId: "k1" });
-  queryOneMock.mockResolvedValue({ id: "dev1", openwaSessionId: "sess-1" });
+  queryOneMock.mockResolvedValue({ id: "dev1", sessionId: "sess-1" });
   getBatchStatusMock.mockResolvedValue({
     batchId: "batch-1",
     status: "processing",
@@ -54,14 +54,14 @@ describe("GET /v1/messages/batch/:batchId", () => {
     expect(res.status).toBe(404);
   });
 
-  it("200 — delegasi ke OpenWA dengan session device tenant", async () => {
+  it("200 — delegasi ke Gateway dengan session device tenant", async () => {
     const res = await get("batch-1", { authorization: "Bearer pintasend_abc" });
     expect(res.status).toBe(200);
     expect(getBatchStatusMock).toHaveBeenCalledWith("sess-1", "batch-1");
     expect(await res.json()).toEqual({ batch: { batchId: "batch-1", status: "processing", progress: { sent: 1, total: 2 } } });
   });
 
-  it("502 saat OpenWA gagal", async () => {
+  it("502 saat Gateway gagal", async () => {
     getBatchStatusMock.mockRejectedValue(new Error("gateway down"));
     const res = await get("batch-1");
     expect(res.status).toBe(502);

@@ -25,10 +25,12 @@ interface Device {
   id: string;
   tenantId: string;
   label: string;
-  openwaSessionId: string;
+  sessionId: string;
   phone: string | null;
   restriction: string | null;
   status: string;
+  /** Alasan kegagalan dari engine, sudah diterjemahkan (dari GET /api/devices/:id). */
+  lastError?: string | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -175,7 +177,7 @@ export default function DevicesPage() {
           const data = await res.json();
           const status: string | undefined = data.device?.status;
 
-          if (status === "qr_ready" && !qrShown) {
+          if ((status === "initializing" || status === "qr_ready") && !qrShown) {
             const qrRes = await fetch(`/api/devices/${deviceId}/qr`);
             const qrData = await qrRes.json().catch(() => ({}));
             if (qrRes.ok && qrData.qrCode) {
@@ -189,7 +191,12 @@ export default function DevicesPage() {
             loadDevices();
           } else if (status === "failed" || status === "action_required") {
             stopPolling();
-            setAddState({ phase: "error", message: `Device berhenti dengan status "${status}". Coba mulai ulang.` });
+            // Tampilkan alasan nyata dari engine (mis. nomor QR berbeda) bila ada.
+            const reason = typeof data.device?.lastError === "string" ? data.device.lastError : null;
+            setAddState({
+              phase: "error",
+              message: reason ?? `Device berhenti dengan status "${status}". Coba mulai ulang.`,
+            });
             loadDevices();
           } else if (Date.now() - startedAt > PAIR_TIMEOUT_MS) {
             stopPolling();
@@ -260,7 +267,7 @@ export default function DevicesPage() {
   }
 
   const readyCount = devices.filter((d) => d.status === "ready").length;
-  const qrCount = devices.filter((d) => d.status === "qr_ready").length;
+  const qrCount = devices.filter((d) => d.status === "initializing" || d.status === "qr_ready").length;
   const offlineCount = devices.length - readyCount - qrCount;
 
   const filteredDevices = devices.filter((d) => {
@@ -271,8 +278,8 @@ export default function DevicesPage() {
     const matchStatus =
       !statusFilter ||
       (statusFilter === "ready" && d.status === "ready") ||
-      (statusFilter === "qr_ready" && d.status === "qr_ready") ||
-      (statusFilter === "offline" && d.status !== "ready" && d.status !== "qr_ready");
+      (statusFilter === "qr_ready" && (d.status === "initializing" || d.status === "qr_ready")) ||
+      (statusFilter === "offline" && d.status !== "ready" && d.status !== "initializing" && d.status !== "qr_ready");
     return matchSearch && matchStatus;
   });
 
@@ -423,7 +430,7 @@ export default function DevicesPage() {
           {filteredDevices.map((d) => {
             const info = statusInfo(d.status);
             const isReady = d.status === "ready";
-            const isQrReady = d.status === "qr_ready";
+            const isQrReady = d.status === "initializing" || d.status === "qr_ready";
             const restriction = restrictionInfo(d.restriction);
 
             return (
@@ -440,7 +447,7 @@ export default function DevicesPage() {
                       <div className="min-w-0">
                         <p className="truncate font-semibold text-fg text-sm">{d.label}</p>
                         <p className="font-mono text-[11px] text-fg-faint">
-                          Session: {d.openwaSessionId.slice(0, 10)}…
+                          Session: {d.sessionId.slice(0, 10)}…
                         </p>
                       </div>
                     </div>
@@ -619,6 +626,14 @@ export default function DevicesPage() {
                     </div>
                   )}
                 </div>
+
+                {addState.device.phone && (
+                  <p className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-center text-[11px] text-amber-300">
+                    Device ini terikat ke nomor{" "}
+                    <span className="font-mono font-semibold">{addState.device.phone}</span>. Scan QR
+                    dengan nomor tersebut; nomor lain akan ditolak.
+                  </p>
+                )}
 
                 <p className="mt-4 text-center text-xs text-fg-faint">
                   Status akan otomatis tersambung begitu QR dipindai.

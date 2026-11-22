@@ -1,19 +1,19 @@
 // Validasi payload media untuk POST /v1/messages.
 //
-// Desain (MVP, tanpa storage baru): dua mode, sama seperti DTO OpenWA:
-//   1. mediaUrl   — URL publik; OpenWA yang fetch server-side (punya SSRF guard
+// Desain (MVP, tanpa storage baru): dua mode, sama seperti DTO Gateway:
+//   1. mediaUrl   — URL publik; Gateway yang fetch server-side (punya SSRF guard
 //                   sendiri). Kita tetap menolak skema non-http(s) lebih awal.
 //   2. mediaBase64 — data base64 inline + mimetype wajib.
-// Tidak ada upload ke R2 — OpenWA menerima keduanya langsung, jadi tidak perlu
+// Tidak ada upload ke R2 — Gateway menerima keduanya langsung, jadi tidak perlu
 // storage/binding baru. Ukuran dibatasi agar aman untuk body request Worker.
 
 // Import relatif (bukan @/) karena modul ini di-test langsung oleh vitest yang
 // tidak me-resolve alias tsconfig. Next.js menangani keduanya dengan baik.
-import { OPENWA_MEDIA_TYPES, type OpenwaMediaType } from "./openwa";
+import { GATEWAY_MEDIA_TYPES, type GatewayMediaType } from "./gateway";
 
-// Whitelist tipe media — dari openwa.ts (satu sumber kebenaran, dekat endpoint
+// Whitelist tipe media — dari gateway.ts (satu sumber kebenaran, dekat endpoint
 // send-${mediaType}). Re-export agar nama lama tetap dipakai pemanggil/test.
-export const MEDIA_TYPES = OPENWA_MEDIA_TYPES;
+export const MEDIA_TYPES = GATEWAY_MEDIA_TYPES;
 
 export const MEDIA_LIMITS = {
   // ~15 MB biner (base64 menambah 33%). Diatas WhatsApp/Worker yang nyaman.
@@ -24,7 +24,7 @@ export const MEDIA_LIMITS = {
 } as const;
 
 export interface MediaPayload {
-  mediaType: OpenwaMediaType;
+  mediaType: GatewayMediaType;
   url?: string;
   base64?: string;
   mimetype?: string;
@@ -55,7 +55,7 @@ export function parseMediaPayload(
   opts?: ParseMediaOptions,
 ): MediaValidation {
   const mediaType = typeof input.mediaType === "string" ? input.mediaType.trim().toLowerCase() : "";
-  if (!MEDIA_TYPES.includes(mediaType as OpenwaMediaType)) {
+  if (!MEDIA_TYPES.includes(mediaType as GatewayMediaType)) {
     return {
       ok: false,
       error: `mediaType harus salah satu dari: ${MEDIA_TYPES.join(", ")}`,
@@ -119,7 +119,7 @@ export function parseMediaPayload(
     return { ok: false, error: `Caption (text) untuk media maksimal ${MEDIA_LIMITS.captionMax} karakter` };
   }
 
-  const media: MediaPayload = { mediaType: mediaType as OpenwaMediaType };
+  const media: MediaPayload = { mediaType: mediaType as GatewayMediaType };
   if (url) media.url = url;
   if (base64) {
     media.base64 = base64;

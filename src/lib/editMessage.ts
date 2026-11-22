@@ -1,9 +1,9 @@
 // Service layer untuk POST /v1/messages/edit — edit teks pesan terkirim.
-// Pola sama markChatRead.ts: normalisasi → rate limit → pilih device → OpenWA.
+// Pola sama markChatRead.ts: normalisasi → rate limit → pilih device → Gateway.
 
 import { normalizeChatId } from "./chat";
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -61,12 +61,12 @@ export async function executeEditMessage(
 
   // 5. Pilih device.
   const device = input.deviceId
-    ? await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-        'SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?',
+    ? await queryD1One<{ id: string; sessionId: string; status: string }>(
+        'SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?',
         [input.deviceId, ctx.tenantId],
       )
-    : await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-        'SELECT id, openwaSessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1',
+    : await queryD1One<{ id: string; sessionId: string; status: string }>(
+        'SELECT id, sessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1',
         [ctx.tenantId, "ready"],
       );
 
@@ -81,18 +81,18 @@ export async function executeEditMessage(
     return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
   }
 
-  // 6. Edit via OpenWA.
+  // 6. Edit via Gateway.
   try {
-    await openwa.editMessage(device.openwaSessionId, chatId, messageId, {
+    await gateway.editMessage(device.sessionId, chatId, messageId, {
       text,
       ...(input.mentions?.length ? { mentions: input.mentions } : {}),
     });
     logEvent("info", "edit_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId: device.id, chatId, messageId });
     return { ok: true, status: 200, body: { ok: true, deviceId: device.id, chatId, messageId, edited: true } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "edit_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId: device.id, chatId, messageId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/messages/edit") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "edit_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId: device.id, chatId, messageId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/messages/edit") };
     }
     logEvent("error", "edit_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId: device.id, chatId, messageId, detail: String(e) });
     return { ok: false, status: 500, error: "Gagal mengedit pesan" };

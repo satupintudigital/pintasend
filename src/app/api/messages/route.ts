@@ -3,7 +3,7 @@ import { assertTenantCanOperate } from "@/lib/tenantGate";
 import { listMessagesPaginated, insertMessageLog } from "@/lib/messageStore";
 import { resolveReadyDeviceForTenant } from "@/lib/devices";
 import { normalizeChatId } from "@/lib/chat";
-import { openwa } from "@/lib/openwa";
+import { gateway } from "@/lib/gateway";
 
 // Riwayat pesan tenant — baca Neon (tabel MessageLog, source of truth).
 // Halaman dashboard /dashboard/pesan memakai endpoint ini.
@@ -88,7 +88,7 @@ export async function POST(req: Request) {
 
   const triggeredAt = new Date();
   try {
-    const res = await openwa.sendText(device.openwaSessionId, chatId, text);
+    const res = await gateway.sendText(device.sessionId, chatId, text);
     const messageId = res.messageId ?? `msg_${Date.now()}`;
     const sentAt = new Date();
 

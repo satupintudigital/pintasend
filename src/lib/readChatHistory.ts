@@ -1,11 +1,11 @@
 // Service layer untuk GET /v1/messages/:chatId/history — baca riwayat chat
 // langsung dari client WhatsApp (bukan DB lokal), berguna untuk mengambil
 // pesan yang tiba sebelum gateway berjalan. Pola sama checkContact.ts (SRP):
-// validasi → rate limit → pilih device ready → baca via OpenWA.
+// validasi → rate limit → pilih device ready → baca via Gateway.
 
 import { normalizeChatId } from "./chat";
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -52,7 +52,7 @@ export async function executeReadChatHistory(
     if (typeof input.limit !== "number" || Number.isNaN(input.limit)) {
       return { ok: false, status: 400, error: '"limit" harus berupa angka' };
     }
-    // limit < 1 diabaikan (pakai default OpenWA); > 100 di-clamp.
+    // limit < 1 diabaikan (pakai default Gateway); > 100 di-clamp.
     limit = input.limit >= 1 ? Math.min(input.limit, MAX_LIMIT) : undefined;
   }
   let offset: number | undefined;
@@ -88,12 +88,12 @@ export async function executeReadChatHistory(
 
   // 3. Pilih device: deviceId tertentu, atau device ready pertama milik tenant.
   const device = input.deviceId
-    ? await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-        'SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?',
+    ? await queryD1One<{ id: string; sessionId: string; status: string }>(
+        'SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?',
         [input.deviceId, ctx.tenantId],
       )
-    : await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-        'SELECT id, openwaSessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1',
+    : await queryD1One<{ id: string; sessionId: string; status: string }>(
+        'SELECT id, sessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1',
         [ctx.tenantId, "ready"],
       );
 
@@ -110,7 +110,7 @@ export async function executeReadChatHistory(
     return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
   }
 
-  // 4. Baca riwayat dari DB lokal OpenWA (didukung semua engine, termasuk
+  // 4. Baca riwayat dari DB lokal Gateway (didukung semua engine, termasuk
   //    Baileys — beda dari GET .../history engine-based yang 501 di Baileys).
   try {
     const options: { limit?: number; offset?: number; after?: string; inlineMedia?: boolean } = {};
@@ -118,7 +118,7 @@ export async function executeReadChatHistory(
     if (offset !== undefined) options.offset = offset;
     if (after !== undefined) options.after = after;
     if (inlineMedia !== undefined) options.inlineMedia = inlineMedia;
-    const result = await openwa.listMessages(device.openwaSessionId, chatId, options);
+    const result = await gateway.listMessages(device.sessionId, chatId, options);
     const messages = Array.isArray(result?.messages) ? result.messages : [];
     logEvent("info", "history_success", ctx.requestId, {
       tenantId: ctx.tenantId,
@@ -132,15 +132,15 @@ export async function executeReadChatHistory(
       body: { ok: true, deviceId: device.id, chatId, messages },
     };
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       logEvent("error", "history_failed", ctx.requestId, {
         tenantId: ctx.tenantId,
         deviceId: device.id,
         chatId,
-        openwaStatus: e.status,
+        gatewayStatus: e.status,
         detail: e.message,
       });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/messages/history") };
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/messages/history") };
     }
     logEvent("error", "history_failed", ctx.requestId, {
       tenantId: ctx.tenantId,

@@ -1,29 +1,29 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { executeSetOwnPresence, executeSubscribePresence, executeGetPresence } from "./presence";
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError } from "./openwa";
+import { gateway, GatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 
 vi.mock("./d1", () => ({ queryD1One: vi.fn() }));
-vi.mock("./openwa", () => {
-  class MockOpenwaError extends Error {
+vi.mock("./gateway", () => {
+  class MockGatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
-      this.name = "OpenwaError";
+      this.name = "GatewayError";
       this.status = status;
     }
   }
   return {
-    openwa: { setOwnPresence: vi.fn(), subscribePresence: vi.fn(), getPresence: vi.fn() },
-    OpenwaError: MockOpenwaError,
-    publicOpenwaError: () => "Gateway WhatsApp sedang bermasalah.",
+    gateway: { setOwnPresence: vi.fn(), subscribePresence: vi.fn(), getPresence: vi.fn() },
+    GatewayError: MockGatewayError,
+    publicGatewayError: () => "Gateway WhatsApp sedang bermasalah.",
   };
 });
 vi.mock("./rate-limit", () => ({ checkRateLimit: vi.fn() }));
 
 const ctx = { tenantId: "t1", keyId: "k1", requestId: "req-pres-1" };
-const mockDevice = { id: "dev1", openwaSessionId: "owa-1", status: "ready" };
+const mockDevice = { id: "dev1", sessionId: "owa-1", status: "ready" };
 
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(checkRateLimit).mockResolvedValue({ allowed: true }); });
 afterEach(() => vi.restoreAllMocks());
@@ -33,16 +33,16 @@ afterEach(() => vi.restoreAllMocks());
 describe("executeSetOwnPresence", () => {
   it("sets online presence", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.setOwnPresence).mockResolvedValue({ success: true });
+    vi.mocked(gateway.setOwnPresence).mockResolvedValue({ success: true });
 
     const r = await executeSetOwnPresence("dev1", true, ctx);
     expect(r).toMatchObject({ ok: true, status: 200, body: { available: true } });
-    expect(openwa.setOwnPresence).toHaveBeenCalledWith("owa-1", true);
+    expect(gateway.setOwnPresence).toHaveBeenCalledWith("owa-1", true);
   });
 
   it("sets offline presence", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.setOwnPresence).mockResolvedValue({ success: true });
+    vi.mocked(gateway.setOwnPresence).mockResolvedValue({ success: true });
 
     const r = await executeSetOwnPresence("dev1", false, ctx);
     expect(r).toMatchObject({ ok: true, status: 200, body: { available: false } });
@@ -65,9 +65,9 @@ describe("executeSetOwnPresence", () => {
     expect(r).toMatchObject({ ok: false, status: 429 });
   });
 
-  it("OpenWA error → 502", async () => {
+  it("Gateway error → 502", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.setOwnPresence).mockRejectedValue(new OpenwaError(502, "fail"));
+    vi.mocked(gateway.setOwnPresence).mockRejectedValue(new GatewayError(502, "fail"));
     const r = await executeSetOwnPresence("dev1", true, ctx);
     expect(r).toMatchObject({ ok: false, status: 502 });
   });
@@ -78,11 +78,11 @@ describe("executeSetOwnPresence", () => {
 describe("executeSubscribePresence", () => {
   it("subscribes to chat presence", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.subscribePresence).mockResolvedValue({ success: true });
+    vi.mocked(gateway.subscribePresence).mockResolvedValue({ success: true });
 
     const r = await executeSubscribePresence("dev1", "6281234567890@c.us", ctx);
     expect(r).toMatchObject({ ok: true, status: 200, body: { subscribed: true } });
-    expect(openwa.subscribePresence).toHaveBeenCalledWith("owa-1", "6281234567890@c.us");
+    expect(gateway.subscribePresence).toHaveBeenCalledWith("owa-1", "6281234567890@c.us");
   });
 
   it("chatId empty → 400", async () => {
@@ -96,9 +96,9 @@ describe("executeSubscribePresence", () => {
     expect(r).toMatchObject({ ok: false, status: 404 });
   });
 
-  it("OpenWA error → 502", async () => {
+  it("Gateway error → 502", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.subscribePresence).mockRejectedValue(new OpenwaError(502, "fail"));
+    vi.mocked(gateway.subscribePresence).mockRejectedValue(new GatewayError(502, "fail"));
     const r = await executeSubscribePresence("dev1", "6281234567890@c.us", ctx);
     expect(r).toMatchObject({ ok: false, status: 502 });
   });
@@ -109,7 +109,7 @@ describe("executeSubscribePresence", () => {
 describe("executeGetPresence", () => {
   it("returns presence data", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.getPresence).mockResolvedValue({
+    vi.mocked(gateway.getPresence).mockResolvedValue({
       chatId: "6281234567890@c.us",
       participants: [{ id: "6281234567890@c.us", state: "available" }],
       observedAt: "2026-09-04T00:00:00.000Z",
@@ -117,12 +117,12 @@ describe("executeGetPresence", () => {
 
     const r = await executeGetPresence("dev1", "6281234567890@c.us", ctx);
     expect(r).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.getPresence).toHaveBeenCalledWith("owa-1", "6281234567890@c.us");
+    expect(gateway.getPresence).toHaveBeenCalledWith("owa-1", "6281234567890@c.us");
   });
 
   it("returns null when no presence data", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.getPresence).mockResolvedValue(null);
+    vi.mocked(gateway.getPresence).mockResolvedValue(null);
 
     const r = await executeGetPresence("dev1", "6281234567890@c.us", ctx);
     expect(r).toMatchObject({ ok: true, status: 200 });
@@ -143,9 +143,9 @@ describe("executeGetPresence", () => {
     expect(r).toMatchObject({ ok: false, status: 404 });
   });
 
-  it("OpenWA error → 502", async () => {
+  it("Gateway error → 502", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.getPresence).mockRejectedValue(new OpenwaError(502, "fail"));
+    vi.mocked(gateway.getPresence).mockRejectedValue(new GatewayError(502, "fail"));
     const r = await executeGetPresence("dev1", "6281234567890@c.us", ctx);
     expect(r).toMatchObject({ ok: false, status: 502 });
   });

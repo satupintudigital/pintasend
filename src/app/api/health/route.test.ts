@@ -24,7 +24,8 @@ describe("GET /api/health — endpoint publik", () => {
   it("sehat: ok + hasUrl + userCount, TANPA host DB di respons", async () => {
     process.env.DATABASE_URL =
       "postgresql://user:pass@ep-silent-block-azloxik2-pooler.eu-central-1.aws.neon.tech/db?sslmode=require";
-    const res = await GET();
+    const req = new Request("https://example.com/api/health");
+    const res = await GET(req);
     const body = await res.json();
 
     expect(res.status).toBe(200);
@@ -41,7 +42,8 @@ describe("GET /api/health — endpoint publik", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     queryD1Mock.mockRejectedValue(new Error("D1 down: connection refused 10.0.0.5"));
 
-    const res = await GET();
+    const req = new Request("https://example.com/api/health");
+    const res = await GET(req);
     const body = await res.json();
 
     expect(body.ok).toBe(false);

@@ -2,7 +2,7 @@
 // Mengontrol autoRejectCalls, reconnect attempts, dan reconnect delay.
 
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -33,21 +33,21 @@ export async function executeGetDeviceConfig(
   const rl = await checkRateLimit(`v1-device-config:get:key:${ctx.keyId}`, 60, 60_000);
   if (!rl.allowed) return { ok: false, status: 429, error: "Terlalu banyak permintaan.", retryAfterSec: rl.retryAfterSec };
 
-  const device = await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-    "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",
+  const device = await queryD1One<{ id: string; sessionId: string; status: string }>(
+    "SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?",
     [deviceId, ctx.tenantId]
   );
   if (!device) return { ok: false, status: 404, error: "Device not found" };
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    const config = await openwa.getConfig(device.openwaSessionId);
+    const config = await gateway.getConfig(device.sessionId);
     logEvent("info", "device_config_get_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId });
     return { ok: true, status: 200, body: { ok: true, deviceId, config } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "device_config_get_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/config") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "device_config_get_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/config") };
     }
     return { ok: false, status: 500, error: "Gagal mengambil config" };
   }
@@ -69,8 +69,8 @@ export async function executePatchDeviceConfig(
   const rl = await checkRateLimit(`v1-device-config:patch:key:${ctx.keyId}`, 30, 60_000);
   if (!rl.allowed) return { ok: false, status: 429, error: "Terlalu banyak permintaan.", retryAfterSec: rl.retryAfterSec };
 
-  const device = await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-    "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",
+  const device = await queryD1One<{ id: string; sessionId: string; status: string }>(
+    "SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?",
     [deviceId, ctx.tenantId]
   );
   if (!device) return { ok: false, status: 404, error: "Device not found" };
@@ -85,13 +85,13 @@ export async function executePatchDeviceConfig(
   }
 
   try {
-    const config = await openwa.patchConfig(device.openwaSessionId, input);
+    const config = await gateway.patchConfig(device.sessionId, input);
     logEvent("info", "device_config_patch_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId, input });
     return { ok: true, status: 200, body: { ok: true, deviceId, config } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "device_config_patch_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/config") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "device_config_patch_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/config") };
     }
     return { ok: false, status: 500, error: "Gagal memperbarui config" };
   }

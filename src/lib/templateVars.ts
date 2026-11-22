@@ -1,6 +1,6 @@
-// Parser placeholder template OpenWA — dipakai dashboard (form dinamis vars)
+// Parser placeholder template Gateway — dipakai dashboard (form dinamis vars)
 // dan validasi. Template menyimpan token {placeholder} (mis. {recipientName},
-// {orderNumber}) yang disubstitusi OpenWA saat kirim. Token BUKAN regex bebas —
+// {orderNumber}) yang disubstitusi Gateway saat kirim. Token BUKAN regex bebas —
 // hanya huruf/angka/underscore (aman untuk dijadikan nama field form).
 
 const PLACEHOLDER_RE = /\{([A-Za-z0-9_]+)\}/g;

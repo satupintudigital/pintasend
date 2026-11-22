@@ -9,16 +9,16 @@ const deleteWebhookMock = vi.fn();
 const seedTemplatesMock = vi.fn();
 const enqueueCanonicalTemplatesMock = vi.fn();
 
-vi.mock("@/lib/openwa", () => ({
-  openwa: {
+vi.mock("@/lib/gateway", () => ({
+  gateway: {
     createSession: (...args: unknown[]) => createSessionMock(...args),
     startSession: (...args: unknown[]) => startSessionMock(...args),
     registerWebhook: (...args: unknown[]) => registerWebhookMock(...args),
     deleteSession: (...args: unknown[]) => deleteSessionMock(...args),
     deleteWebhook: (...args: unknown[]) => deleteWebhookMock(...args),
   },
-  openwaWebhookSecret: () => Promise.resolve("secret"),
-  OPENWA_WEBHOOK_EVENTS: ["message.received", "session.status"],
+  gatewayWebhookSecret: () => Promise.resolve("secret"),
+  GATEWAY_WEBHOOK_EVENTS: ["message.received", "session.status"],
 }));
 
 vi.mock("@/lib/templates", () => ({
@@ -87,7 +87,7 @@ describe("createDeviceAndStart — seed template otomatis", () => {
     seedTemplatesMock.mockRejectedValue(new Error("gateway down"));
     await expect(createDeviceAndStart("HP Kasir", "tenant-1")).resolves.toMatchObject({
       id: "01900000-0000-7000-8000-000000000001",
-      openwaSessionId: "sess-abc",
+      sessionId: "sess-abc",
     });
   });
 });

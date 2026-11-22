@@ -40,7 +40,7 @@ export async function POST(req: Request) {
   }
   logEvent("info", "api_key_auth", requestId, { ok: true, tenantId: verified.tenantId, keyId: verified.keyId });
 
-  let body: { name?: unknown; color?: unknown; syncToOpenwa?: unknown; deviceId?: unknown };
+  let body: { name?: unknown; color?: unknown; sync?: unknown; deviceId?: unknown };
   try {
     body = (await req.json()) as typeof body;
   } catch {
@@ -49,11 +49,11 @@ export async function POST(req: Request) {
 
   const name = typeof body?.name === "string" ? body.name.trim() : "";
   const color = typeof body?.color === "string" ? body.color : undefined;
-  const syncToOpenwa = typeof body?.syncToOpenwa === "boolean" ? body.syncToOpenwa : undefined;
+  const sync = typeof body?.sync === "boolean" ? body.sync : undefined;
   const deviceId = typeof body?.deviceId === "string" && body.deviceId.trim() ? body.deviceId.trim() : undefined;
 
   const result = await executeCreateLabel(
-    { name, color, syncToOpenwa, deviceId },
+    { name, color, sync, deviceId },
     { tenantId: verified.tenantId, keyId: verified.keyId, requestId },
   );
 

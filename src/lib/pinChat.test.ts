@@ -1,24 +1,24 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { executePinChat } from "./pinChat";
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError } from "./openwa";
+import { gateway, GatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 
 vi.mock("./d1", () => ({ queryD1One: vi.fn() }));
-vi.mock("./openwa", () => {
-  class MockOpenwaError extends Error {
+vi.mock("./gateway", () => {
+  class MockGatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
-      this.name = "OpenwaError";
+      this.name = "GatewayError";
       this.status = status;
     }
   }
   return {
-    openwa: { pinChat: vi.fn() },
-    OpenwaError: MockOpenwaError,
-    publicOpenwaError: (e: unknown) =>
-      e instanceof MockOpenwaError ? "Gateway WhatsApp sedang bermasalah." : String(e),
+    gateway: { pinChat: vi.fn() },
+    GatewayError: MockGatewayError,
+    publicGatewayError: (e: unknown) =>
+      e instanceof MockGatewayError ? "Gateway WhatsApp sedang bermasalah." : String(e),
   };
 });
 vi.mock("./rate-limit", () => ({ checkRateLimit: vi.fn() }));
@@ -26,29 +26,29 @@ vi.mock("./rate-limit", () => ({ checkRateLimit: vi.fn() }));
 const ctx = { tenantId: "t1", keyId: "k1", requestId: "req-pin-1" };
 
 function readyDevice(over = {}) {
-  return { id: "dev1", label: "HP", openwaSessionId: "owa-1", status: "ready", ...over };
+  return { id: "dev1", label: "HP", sessionId: "owa-1", status: "ready", ...over };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(queryD1One).mockResolvedValue(readyDevice());
   vi.mocked(checkRateLimit).mockResolvedValue({ allowed: true });
-  vi.mocked(openwa.pinChat).mockResolvedValue({ success: true });
+  vi.mocked(gateway.pinChat).mockResolvedValue({ success: true });
 });
 
 afterEach(() => vi.restoreAllMocks());
 
 describe("executePinChat", () => {
-  it("pin chat → panggil openwa.pinChat dengan pin=true", async () => {
+  it("pin chat → panggil gateway.pinChat dengan pin=true", async () => {
     const r = await executePinChat({ chatId: "6281234567890@c.us", pin: true }, ctx);
     expect(r).toMatchObject({ ok: true, status: 200, body: { ok: true, pinned: true } });
-    expect(openwa.pinChat).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", true);
+    expect(gateway.pinChat).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", true);
   });
 
-  it("unpin chat → panggil openwa.pinChat dengan pin=false", async () => {
+  it("unpin chat → panggil gateway.pinChat dengan pin=false", async () => {
     const r = await executePinChat({ chatId: "6281234567890@c.us", pin: false }, ctx);
     expect(r).toMatchObject({ ok: true, status: 200, body: { ok: true, pinned: false } });
-    expect(openwa.pinChat).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", false);
+    expect(gateway.pinChat).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", false);
   });
 
   it("chatId tidak valid → 400", async () => {
@@ -74,8 +74,8 @@ describe("executePinChat", () => {
     expect(r).toMatchObject({ ok: false, status: 429 });
   });
 
-  it("OpenWA error → 502", async () => {
-    vi.mocked(openwa.pinChat).mockRejectedValue(new OpenwaError(502, "fail"));
+  it("Gateway error → 502", async () => {
+    vi.mocked(gateway.pinChat).mockRejectedValue(new GatewayError(502, "fail"));
     const r = await executePinChat({ chatId: "6281234567890@c.us", pin: true }, ctx);
     expect(r).toMatchObject({ ok: false, status: 502 });
   });

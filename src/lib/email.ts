@@ -1,6 +1,6 @@
 // Klien email Resend — satu-satunya jalur pengiriman email di PintaSend.
 // API key dibaca dari env RESEND_API_KEY (bukan hardcode), mengikuti pola
-// modul integrasi lain (lihat openwa.ts). Import relatif agar ikut ter-test
+// modul integrasi lain (lihat gateway.ts). Import relatif agar ikut ter-test
 // di vitest (alias @/ tidak di-resolve di sana).
 import { Resend } from "resend";
 

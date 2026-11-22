@@ -25,24 +25,24 @@ vi.mock("./rate-limit", () => ({
 vi.mock("./messageStore", () => ({
   insertMessageLog: (...a: unknown[]) => insertMessageLogMock(...a),
 }));
-vi.mock("./openwa", () => ({
-  openwa: {
+vi.mock("./gateway", () => ({
+  gateway: {
     sendLocation: (...a: unknown[]) => sendLocationMock(...a),
     sendContact: (...a: unknown[]) => sendContactMock(...a),
     sendPoll: (...a: unknown[]) => sendPollMock(...a),
   },
-  OpenwaError: class OpenwaError extends Error {
+  GatewayError: class GatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
       this.status = status;
     }
   },
-  publicOpenwaError: () => "Gateway WhatsApp sedang bermasalah. Coba lagi nanti.",
+  publicGatewayError: () => "Gateway WhatsApp sedang bermasalah. Coba lagi nanti.",
 }));
 
 const CTX = { tenantId: "t1", keyId: "k1", requestId: "req-1" };
-const DEVICE = { id: "dev1", label: "HP Kasir", openwaSessionId: "sess-1", status: "ready" };
+const DEVICE = { id: "dev1", label: "HP Kasir", sessionId: "sess-1", status: "ready" };
 
 beforeEach(() => {
   resolveReadyDeviceForTenantMock.mockReset();
@@ -201,10 +201,10 @@ describe("executeSendRichMessage — common flow", () => {
     if (!res.ok) expect(res.status).toBe(429);
   });
 
-  it("error OpenWA → 502 dengan pesan publik generik", async () => {
+  it("error Gateway → 502 dengan pesan publik generik", async () => {
     queryD1OneMock.mockResolvedValue(DEVICE);
-    const { OpenwaError } = await import("./openwa");
-    sendPollMock.mockRejectedValue(new OpenwaError(502, "gateway down"));
+    const { GatewayError } = await import("./gateway");
+    sendPollMock.mockRejectedValue(new GatewayError(502, "gateway down"));
     const res = await executeSendRichMessage("poll", { to: "6281234567890", name: "Q", options: ["A", "B"] }, CTX);
     expect(res.ok).toBe(false);
     if (!res.ok) {

@@ -21,7 +21,7 @@ export interface PlatformDeviceRow {
   tenantName: string;
   status: string;
   phoneNumber: string | null;
-  openwaSessionId: string;
+  sessionId: string;
   messagesIn: number;
   messagesOut: number;
   messagesTotal: number;
@@ -199,7 +199,7 @@ export function DeviceInspectorTable({
                         </span>
                       </td>
                       <td className="px-4 py-3.5 font-mono text-xs text-fg-faint">
-                        {d.openwaSessionId}
+                        {d.sessionId}
                       </td>
                       <td className="px-4 py-3.5 text-right">
                         <div className="flex items-center justify-end gap-2">

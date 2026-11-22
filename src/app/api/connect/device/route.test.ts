@@ -22,7 +22,7 @@ const claims = { storeId: "store-1", storeName: "Toko A", callbackUrl: "https://
 beforeEach(() => {
   vi.clearAllMocks();
   authMock.mockResolvedValue({ claims });
-  createMock.mockResolvedValue({ id: "dev1", openwaSessionId: "owa-1", status: "created" });
+  createMock.mockResolvedValue({ id: "dev1", sessionId: "owa-1", status: "created" });
   rateMock.mockResolvedValue({ allowed: true });
   tenantMock.mockResolvedValue({ id: "ten-1" });
 });

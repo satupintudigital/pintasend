@@ -2,7 +2,7 @@
 // Presence = "typing...", "online", "last seen" indicators for WhatsApp chats.
 
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -21,9 +21,9 @@ export type PresenceResult =
 async function resolveDevice(
   deviceId: string,
   tenantId: string
-): Promise<{ id: string; openwaSessionId: string; status: string } | undefined> {
-  return queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-    "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",
+): Promise<{ id: string; sessionId: string; status: string } | undefined> {
+  return queryD1One<{ id: string; sessionId: string; status: string }>(
+    "SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?",
     [deviceId, tenantId]
   );
 }
@@ -45,13 +45,13 @@ export async function executeSetOwnPresence(
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    await openwa.setOwnPresence(device.openwaSessionId, available);
+    await gateway.setOwnPresence(device.sessionId, available);
     logEvent("info", "presence_set_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId, available });
     return { ok: true, status: 200, body: { ok: true, deviceId, available } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "presence_set_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/presence") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "presence_set_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/presence") };
     }
     return { ok: false, status: 500, error: "Gagal mengatur presence" };
   }
@@ -75,13 +75,13 @@ export async function executeSubscribePresence(
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    await openwa.subscribePresence(device.openwaSessionId, chatId);
+    await gateway.subscribePresence(device.sessionId, chatId);
     logEvent("info", "presence_subscribe_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId, chatId });
     return { ok: true, status: 200, body: { ok: true, deviceId, chatId, subscribed: true } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "presence_subscribe_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/presence/subscribe") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "presence_subscribe_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/presence/subscribe") };
     }
     return { ok: false, status: 500, error: "Gagal subscribe presence" };
   }
@@ -105,13 +105,13 @@ export async function executeGetPresence(
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    const presence = await openwa.getPresence(device.openwaSessionId, chatId);
+    const presence = await gateway.getPresence(device.sessionId, chatId);
     logEvent("info", "presence_get_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId, chatId });
     return { ok: true, status: 200, body: { ok: true, deviceId, presence } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "presence_get_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/presence") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "presence_get_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/presence") };
     }
     return { ok: false, status: 500, error: "Gagal mengambil presence" };
   }

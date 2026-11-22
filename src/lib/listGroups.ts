@@ -2,14 +2,14 @@
 // handler (SRP), sama seperti checkContact.ts untuk contacts/check.
 //
 // Tanggung jawab: rate limit per key → pilih device ready → list grup via
-// OpenWA (sessions/:id/groups) → map hasil. Route hanya verifikasi API key lalu
+// Gateway (sessions/:id/groups) → map hasil. Route hanya verifikasi API key lalu
 // delegasi ke sini.
 //
 // Catatan: ini BACA (bukan kirim pesan) — tidak menghitung kuota pesan, hanya
 // dibatasi rate limit per API key (bucket terpisah dari kirim pesan).
 
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -23,7 +23,7 @@ export interface ListGroupsContext {
 export interface ListGroupsInput {
   /** Device tertentu (opsional); tanpa ini → device ready pertama tenant. */
   deviceId?: string;
-  /** Maksimal grup yang dikembalikan (1-1000). Default 1000 (di-clamp OpenWA). */
+  /** Maksimal grup yang dikembalikan (1-1000). Default 1000 (di-clamp Gateway). */
   limit?: number;
   /** Jumlah grup yang dilewati (paging). Default 0. */
   offset?: number;
@@ -33,7 +33,7 @@ export type ListGroupsResult =
   | { ok: true; status: 200; body: Record<string, unknown> }
   | { ok: false; status: number; error: string; retryAfterSec?: number };
 
-// Batas atas pagination — selaras dengan OpenWA DEFAULT_LIST_LIMIT (1000).
+// Batas atas pagination — selaras dengan Gateway DEFAULT_LIST_LIMIT (1000).
 const MAX_LIMIT = 1000;
 
 function clampWindow(limit?: number, offset?: number): { limit?: number; offset?: number } {
@@ -68,12 +68,12 @@ export async function executeListGroups(
 
   // 2. Pilih device: deviceId tertentu, atau device ready pertama milik tenant.
   const device = input.deviceId
-    ? await queryD1One<{ id: string; label: string; openwaSessionId: string; status: string }>(
-        'SELECT id, label, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?',
+    ? await queryD1One<{ id: string; label: string; sessionId: string; status: string }>(
+        'SELECT id, label, sessionId, status FROM Device WHERE id = ? AND tenantId = ?',
         [input.deviceId, ctx.tenantId],
       )
-    : await queryD1One<{ id: string; label: string; openwaSessionId: string; status: string }>(
-        'SELECT id, label, openwaSessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1',
+    : await queryD1One<{ id: string; label: string; sessionId: string; status: string }>(
+        'SELECT id, label, sessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1',
         [ctx.tenantId, "ready"],
       );
 
@@ -90,10 +90,10 @@ export async function executeListGroups(
     return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
   }
 
-  // 3. List grup via OpenWA. Respons OpenWA = array mentah (proyeksi narrow).
+  // 3. List grup via Gateway. Respons Gateway = array mentah (proyeksi narrow).
   const { limit, offset } = clampWindow(input.limit, input.offset);
   try {
-    const groups = await openwa.listGroups(device.openwaSessionId, limit, offset);
+    const groups = await gateway.listGroups(device.sessionId, limit, offset);
     const list = Array.isArray(groups) ? groups : [];
     logEvent("info", "groups_list_success", ctx.requestId, {
       tenantId: ctx.tenantId,
@@ -106,15 +106,15 @@ export async function executeListGroups(
       body: { ok: true, deviceId: device.id, count: list.length, groups: list },
     };
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       // Detail internal (status/message) HANYA di log — pesan publik generik.
       logEvent("error", "groups_list_failed", ctx.requestId, {
         tenantId: ctx.tenantId,
         deviceId: device.id,
-        openwaStatus: e.status,
+        gatewayStatus: e.status,
         detail: e.message,
       });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/groups") };
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/groups") };
     }
     logEvent("error", "groups_list_failed", ctx.requestId, {
       tenantId: ctx.tenantId,

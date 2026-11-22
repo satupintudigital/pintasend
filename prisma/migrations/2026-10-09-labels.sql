@@ -1,11 +1,11 @@
--- Migrasi Label & LabelContact untuk CRM/segmentasi & sinkronisasi OpenWA
+-- Migrasi Label & LabelContact untuk CRM/segmentasi & sinkronisasi Gateway
 CREATE TABLE IF NOT EXISTS "Label" (
   "id" TEXT PRIMARY KEY,
   "tenantId" TEXT NOT NULL REFERENCES "Tenant"("id") ON DELETE CASCADE,
   "name" TEXT NOT NULL,
   "color" TEXT NOT NULL DEFAULT '#6366f1',
-  "openwaLabelId" TEXT,
-  "openwaSyncedAt" TIMESTAMP(3),
+  "gatewayLabelId" TEXT,
+  "syncedAt" TIMESTAMP(3),
   "isActive" BOOLEAN NOT NULL DEFAULT true,
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP

@@ -120,7 +120,7 @@ export default function PrivacyPage() {
               <strong>Neon</strong> — PostgreSQL (basis data, hanya untuk pengembangan/uji)
             </li>
             <li>
-              <strong>OpenWA</strong> — infrastruktur gateway WhatsApp (milik kami)
+              <strong>Gateway WhatsApp</strong> — infrastruktur pengiriman pesan WhatsApp (milik kami)
             </li>
             <li>
               <strong>Resend</strong> — email transaksional

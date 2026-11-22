@@ -8,7 +8,7 @@
 //   4. Hostname internal yang jelas (localhost, *.local, *.internal, *.lan, …)
 //
 // Catatan: hostname yang me-resolve ke IP private tetap lolos (tanpa DNS).
-// Ini risiko yang didokumentasikan — OpenWA juga punya guard serupa.
+// Ini risiko yang didokumentasikan — Gateway juga punya guard serupa.
 
 export function isSafeWebhookUrl(url: string): boolean {
   let u: URL;

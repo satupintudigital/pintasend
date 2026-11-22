@@ -5,10 +5,10 @@
 import { query } from "@/lib/db";
 import { queryD1, queryD1One } from "@/lib/d1";
 import { uuidv7 } from "@/lib/uuidv7";
-import { OPENWA_WEBHOOK_EVENTS } from "@/lib/openwa";
+import { GATEWAY_WEBHOOK_EVENTS } from "@/lib/gateway";
 import type { WebhookFilters } from "@/lib/webhookFilters";
 
-export const WEBHOOK_EVENT_LIST: string[] = [...OPENWA_WEBHOOK_EVENTS, "campaign.completed"];
+export const WEBHOOK_EVENT_LIST: string[] = [...GATEWAY_WEBHOOK_EVENTS, "campaign.completed"];
 
 export interface WebhookConfig {
   id: string;

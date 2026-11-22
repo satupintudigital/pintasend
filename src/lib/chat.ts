@@ -8,7 +8,7 @@
 //   - 81234567890          → 6281234567890@c.us (tanpa 0/62, ditambah 62)
 //   - selain itu (terlalu pendek/panjang, bukan angka) → "" (tidak valid)
 // Normalisasi nomor telepon Indonesia → digit internasional (62…) TANPA @c.us.
-// Dipakai normalizeChatId (chatId penuh) dan cek nomor contacts/check (OpenWA
+// Dipakai normalizeChatId (chatId penuh) dan cek nomor contacts/check (Gateway
 // butuh digit saja, tanpa suffix). Pure function — di-unit-test (chat.test.ts).
 export function normalizePhoneNumber(to: string): string {
   const digits = to.replace(/\D/g, "");

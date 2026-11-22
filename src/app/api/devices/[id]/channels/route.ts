@@ -1,6 +1,6 @@
 import { auth } from "@/lib/auth";
 import { queryD1One } from "@/lib/d1";
-import { openwa, OpenwaError } from "@/lib/openwa";
+import { gateway, GatewayError } from "@/lib/gateway";
 import { assertTenantCanOperate } from "@/lib/tenantGate";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -10,18 +10,18 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
   const { id: deviceId } = await params;
 
-  const device = await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-    "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",
+  const device = await queryD1One<{ id: string; sessionId: string; status: string }>(
+    "SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?",
     [deviceId, tenantId]
   );
   if (!device) return Response.json({ error: "Device tidak ditemukan" }, { status: 404 });
   if (device.status !== "ready") return Response.json({ error: "Device tidak siap" }, { status: 409 });
 
   try {
-    const channels = await openwa.listChannels(device.openwaSessionId);
+    const channels = await gateway.listChannels(device.sessionId);
     return Response.json({ channels });
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       if (e.status === 404 || e.status === 501) {
         return Response.json({ error: "Fitur channels belum tersedia untuk device ini" }, { status: 501 });
       }
@@ -47,8 +47,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return Response.json({ error: gate.error }, { status: 403 });
   }
 
-  const device = await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-    "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",
+  const device = await queryD1One<{ id: string; sessionId: string; status: string }>(
+    "SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?",
     [deviceId, tenantId]
   );
   if (!device) return Response.json({ error: "Device tidak ditemukan" }, { status: 404 });
@@ -57,10 +57,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     const input: { name: string; description?: string } = { name };
     if (typeof body?.description === "string" && body.description.trim()) input.description = body.description.trim();
-    const channel = await openwa.createChannel(device.openwaSessionId, input);
+    const channel = await gateway.createChannel(device.sessionId, input);
     return Response.json({ channel }, { status: 201 });
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       if (e.status === 404 || e.status === 501) {
         return Response.json({ error: "Fitur channels belum tersedia untuk device ini" }, { status: 501 });
       }

@@ -11,12 +11,12 @@ export async function GET() {
       id: string;
       name: string;
       color: string;
-      openwaLabelId: string | null;
+      gatewayLabelId: string | null;
       isActive: boolean;
       createdAt: string;
       contactCount: number | string;
     }>(
-      `SELECT l.id, l.name, l.color, l."openwaLabelId", l."isActive", l."createdAt",
+      `SELECT l.id, l.name, l.color, l."gatewayLabelId", l."isActive", l."createdAt",
               COALESCE(COUNT(lc.id), 0)::int as "contactCount"
        FROM "Label" l
        LEFT JOIN "LabelContact" lc ON lc."labelId" = l.id
@@ -31,7 +31,7 @@ export async function GET() {
       name: label.name,
       color: label.color,
       contactCount: Number(label.contactCount) || 0,
-      openwaSynced: label.openwaLabelId !== null,
+      synced: label.gatewayLabelId !== null,
     }));
 
     return Response.json({ labels: labelsWithCounts });
@@ -66,7 +66,7 @@ export async function POST(req: Request) {
       [id, tenantId, name, color]
     );
 
-    return Response.json({ label: { id, name, color, contactCount: 0, openwaSynced: false } }, { status: 201 });
+    return Response.json({ label: { id, name, color, contactCount: 0, synced: false } }, { status: 201 });
   } catch (e) {
     console.error("POST /api/labels error:", e);
     return Response.json({ error: "Gagal membuat label" }, { status: 500 });

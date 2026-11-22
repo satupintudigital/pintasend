@@ -1,14 +1,14 @@
 // Verifikasi E2E seed template — menjalankan KODE PINTSEND ASLI (bukan curl)
-// terhadap OpenWA live: seedTemplatesForSession → listTemplates → sendTemplate.
+// terhadap Gateway live: seedTemplatesForSession → listTemplates → sendTemplate.
 //
-// Catatan: endpoint templates OpenWA menerima sessionId berupa UUID (bukan nama
-// session) — PintaSend menyimpan UUID di Device.openwaSessionId, jadi di produksi
+// Catatan: endpoint templates Gateway menerima sessionId berupa UUID (bukan nama
+// session) — PintaSend menyimpan UUID di Device.sessionId, jadi di produksi
 // selalu UUID. Script ini menerima UUID session.
 //
 // Guna: npx tsx scripts/verify-seed.mts <sessionUuid> [nomorTujuanUji]
 import "dotenv/config";
 import { seedTemplatesForSession, NALA_TEMPLATES } from "../src/lib/templates";
-import { openwa } from "../src/lib/openwa";
+import { gateway } from "../src/lib/gateway";
 import { normalizeChatId } from "../src/lib/chat";
 
 async function main() {
@@ -22,8 +22,8 @@ async function main() {
   await seedTemplatesForSession(sessionId);
   console.log("      seed selesai (idempoten).");
 
-  console.log("[2/4] List templates via openwa.listTemplates...");
-  const templates = await openwa.listTemplates(sessionId);
+  console.log("[2/4] List templates via gateway.listTemplates...");
+  const templates = await gateway.listTemplates(sessionId);
   console.log(`      ${templates.length} template terdaftar:`, templates.map((t) => t.name).join(", "));
   if (templates.length !== NALA_TEMPLATES.length) {
     console.error("      ✗ JUMLAH template tidak sesuai katalog!");
@@ -55,7 +55,7 @@ async function main() {
       console.error("      ✗ Nomor tujuan tidak valid:", target);
       process.exit(1);
     }
-    const res = await openwa.sendTemplate(sessionId, chatId, {
+    const res = await gateway.sendTemplate(sessionId, chatId, {
       templateName: "sapaan_pelanggan",
     });
     console.log("      ✓ sendTemplate OK:", JSON.stringify(res));

@@ -2,12 +2,12 @@
 // bisnis dari route handler (SRP), sama seperti checkContact.ts.
 //
 // Tanggung jawab: normalisasi kontak → rate limit per key → pilih device ready →
-// block/unblock via OpenWA (contacts/:contactId/block) → map hasil. Route hanya
+// block/unblock via Gateway (contacts/:contactId/block) → map hasil. Route hanya
 // verifikasi API key lalu delegasi ke sini.
 
 import { normalizeChatId } from "./chat";
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -63,12 +63,12 @@ export async function executeBlockContact(
 
   // 3. Pilih device: deviceId tertentu, atau device ready pertama milik tenant.
   const device = input.deviceId
-    ? await queryD1One<{ id: string; label: string; openwaSessionId: string; status: string }>(
-        'SELECT id, label, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?',
+    ? await queryD1One<{ id: string; label: string; sessionId: string; status: string }>(
+        'SELECT id, label, sessionId, status FROM Device WHERE id = ? AND tenantId = ?',
         [input.deviceId, ctx.tenantId],
       )
-    : await queryD1One<{ id: string; label: string; openwaSessionId: string; status: string }>(
-        'SELECT id, label, openwaSessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1',
+    : await queryD1One<{ id: string; label: string; sessionId: string; status: string }>(
+        'SELECT id, label, sessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1',
         [ctx.tenantId, "ready"],
       );
 
@@ -85,12 +85,12 @@ export async function executeBlockContact(
     return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
   }
 
-  // 4. Block/unblock via OpenWA.
+  // 4. Block/unblock via Gateway.
   const blocking = input.action === "block";
   try {
     await (blocking
-      ? openwa.blockContact(device.openwaSessionId, contactId)
-      : openwa.unblockContact(device.openwaSessionId, contactId));
+      ? gateway.blockContact(device.sessionId, contactId)
+      : gateway.unblockContact(device.sessionId, contactId));
     logEvent("info", blocking ? "contacts_block_success" : "contacts_unblock_success", ctx.requestId, {
       tenantId: ctx.tenantId,
       deviceId: device.id,
@@ -102,16 +102,16 @@ export async function executeBlockContact(
       body: { ok: true, deviceId: device.id, contactId, blocked: blocking },
     };
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       // Detail internal (status/message) HANYA di log — pesan publik generik.
       logEvent("error", blocking ? "contacts_block_failed" : "contacts_unblock_failed", ctx.requestId, {
         tenantId: ctx.tenantId,
         deviceId: device.id,
         contactId,
-        openwaStatus: e.status,
+        gatewayStatus: e.status,
         detail: e.message,
       });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/contacts/block") };
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/contacts/block") };
     }
     logEvent("error", blocking ? "contacts_block_failed" : "contacts_unblock_failed", ctx.requestId, {
       tenantId: ctx.tenantId,

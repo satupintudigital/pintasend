@@ -18,11 +18,13 @@ export interface DeviceCacheValue {
   id: string;
   tenantId: string;
   label: string;
-  openwaSessionId: string;
+  sessionId: string;
   phone: string | null;
   /** JSON string { kind, code, expiresAt } (session.restriction); null = tidak ada. */
   restriction: string | null;
   status: string;
+  /** Alasan kegagalan sesi yang sudah diterjemahkan (null = tidak ada). */
+  lastError?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -33,7 +35,8 @@ interface StoredValue {
 }
 
 function cacheKey(tenantId: string, deviceId: string): string {
-  return `device:${tenantId}:${deviceId}:status`;
+  // v2: hindari cache lama yang masih memakai nama field session sebelum rename.
+  return `device:v2:${tenantId}:${deviceId}:status`;
 }
 
 export async function getCachedDevice(
@@ -70,12 +73,12 @@ export async function deleteCachedDevice(
   await kv.delete(cacheKey(tenantId, deviceId));
 }
 
-// ── Cooldown rekonsiliasi webhook OpenWA ─────────────────────────────────────
-// Rekonsiliasi (ensureDeviceWebhookEvents) memanggil listWebhooks OpenWA; dipicu
+// ── Cooldown rekonsiliasi webhook Gateway ─────────────────────────────────────
+// Rekonsiliasi (ensureDeviceWebhookEvents) memanggil listWebhooks Gateway; dipicu
 // dari polling status device (cache-miss ~tiap beberapa detik). Tanpa cooldown,
-// itu jadi spam ke OpenWA. Guard ini membatasi maksimal SATU upaya per device
+// itu jadi spam ke Gateway. Guard ini membatasi maksimal SATU upaya per device
 // per WEBHOOK_RECONCILE_COOLDOWN_MS (default 5 menit). Timestamp ditulis SEBELUM
-// upaya (bukan sesudah) agar OpenWA down tidak memicu retry tiap polling.
+// upaya (bukan sesudah) agar Gateway down tidak memicu retry tiap polling.
 export const WEBHOOK_RECONCILE_COOLDOWN_MS = 5 * 60_000;
 
 export async function shouldReconcileWebhook(deviceId: string): Promise<boolean> {
@@ -101,7 +104,7 @@ export async function shouldReconcileWebhook(deviceId: string): Promise<boolean>
 }
 
 function listCacheKey(tenantId: string): string {
-  return `devices:${tenantId}:list`;
+  return `devices:v2:${tenantId}:list`;
 }
 
 export async function getCachedDeviceList(tenantId: string): Promise<DeviceCacheValue[] | null> {

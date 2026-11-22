@@ -5,7 +5,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 type Step = "verify" | "device" | "success" | "error";
 
-// Batas tunggu QR (mirip PAIR_TIMEOUT_MS dashboard) — QR OpenWA biasanya
+// Batas tunggu QR (mirip PAIR_TIMEOUT_MS dashboard) — QR Gateway biasanya
 // tersedia beberapa detik setelah session start.
 const QR_TIMEOUT_MS = 180_000;
 
@@ -117,6 +117,18 @@ function ConnectWizard() {
       if (res.ok) {
         const data = await res.json();
         setStatus(data.status);
+        // Sesi yang ditolak (mis. QR dipindai nomor berbeda) berhenti di sini
+        // dengan alasan dari engine — jangan biarkan wizard memutar sampai timeout.
+        if (data.status === "failed" || data.status === "action_required") {
+          if (pollRef.current) clearInterval(pollRef.current);
+          setStep("error");
+          setError(
+            typeof data.lastError === "string" && data.lastError
+              ? data.lastError
+              : "Device gagal terhubung. Mulai ulang dari NalaNiaga.",
+          );
+          return;
+        }
         if (data.status === "ready") {
           if (pollRef.current) clearInterval(pollRef.current);
           const done = await call("/api/connect/complete", {

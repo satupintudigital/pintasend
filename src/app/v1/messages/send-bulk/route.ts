@@ -2,7 +2,7 @@ import { verifyApiKey } from "@/lib/authStore";
 import { executeSendBulk } from "@/lib/sendBulk";
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 
-// API publik pihak ketiga: broadcast ke banyak penerima (batch async OpenWA).
+// API publik pihak ketiga: broadcast ke banyak penerima (batch async Gateway).
 // Auth: Authorization: Bearer <API key>. Route THIN — delegasi logika ke
 // `src/lib/sendBulk.ts` (validasi, kuota per penerima, rate limit, kirim).
 

@@ -2,7 +2,7 @@
 
 import { normalizeChatId } from "./chat";
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -25,21 +25,21 @@ export async function executeReplyMessage(input: ReplyMessageInput, ctx: ReplyMe
   if (!rl.allowed) return { ok: false, status: 429, error: "Terlalu banyak permintaan.", retryAfterSec: rl.retryAfterSec };
 
   const device = input.deviceId
-    ? await queryD1One<{ id: string; openwaSessionId: string; status: string }>('SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?', [input.deviceId, ctx.tenantId])
-    : await queryD1One<{ id: string; openwaSessionId: string; status: string }>('SELECT id, openwaSessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1', [ctx.tenantId, "ready"]);
+    ? await queryD1One<{ id: string; sessionId: string; status: string }>('SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?', [input.deviceId, ctx.tenantId])
+    : await queryD1One<{ id: string; sessionId: string; status: string }>('SELECT id, sessionId, status FROM Device WHERE tenantId = ? AND status = ? ORDER BY updatedAt DESC LIMIT 1', [ctx.tenantId, "ready"]);
 
   if (!device) return { ok: false, status: input.deviceId ? 404 : 409, error: input.deviceId ? "Device tidak ditemukan" : "Belum ada device ready" };
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    const result = await openwa.replyMessage(device.openwaSessionId, chatId, quotedMessageId, { text, ...(input.mentions?.length ? { mentions: input.mentions } : {}) });
+    const result = await gateway.replyMessage(device.sessionId, chatId, quotedMessageId, { text, ...(input.mentions?.length ? { mentions: input.mentions } : {}) });
     logEvent("info", "reply_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId: device.id, chatId, quotedMessageId });
     const newMsgId = result?.messageId ?? result?.id ?? null;
     return { ok: true, status: 200, body: { ok: true, deviceId: device.id, chatId, messageId: newMsgId, replied: true } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "reply_failed", ctx.requestId, { tenantId: ctx.tenantId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/messages/reply") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "reply_failed", ctx.requestId, { tenantId: ctx.tenantId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/messages/reply") };
     }
     return { ok: false, status: 500, error: "Gagal membalas pesan" };
   }

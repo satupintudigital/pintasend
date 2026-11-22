@@ -591,7 +591,7 @@ export function WebhookPanel() {
               <ul className="mt-3 space-y-2.5 text-sm leading-relaxed text-fg-muted">
                 <li className="flex gap-2.5">
                   <span className="text-accent-bright">✓</span>
-                  Event masuk dari OpenWA diverifikasi HMAC sebelum diteruskan.
+                  Event masuk dari gateway WhatsApp diverifikasi HMAC sebelum diteruskan.
                 </li>
                 <li className="flex gap-2.5">
                   <span className="text-accent-bright">✓</span>

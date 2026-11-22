@@ -7,35 +7,35 @@ import {
   executeDeleteProfilePicture,
 } from "./profile";
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError } from "./openwa";
+import { gateway, GatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 
 vi.mock("./d1", () => ({ queryD1One: vi.fn() }));
-vi.mock("./openwa", () => {
-  class MockOpenwaError extends Error {
+vi.mock("./gateway", () => {
+  class MockGatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
-      this.name = "OpenwaError";
+      this.name = "GatewayError";
       this.status = status;
     }
   }
   return {
-    openwa: {
+    gateway: {
       getProfile: vi.fn(),
       patchProfile: vi.fn(),
       getProfilePicture: vi.fn(),
       setProfilePicture: vi.fn(),
       deleteProfilePicture: vi.fn(),
     },
-    OpenwaError: MockOpenwaError,
-    publicOpenwaError: () => "Gateway WhatsApp sedang bermasalah.",
+    GatewayError: MockGatewayError,
+    publicGatewayError: () => "Gateway WhatsApp sedang bermasalah.",
   };
 });
 vi.mock("./rate-limit", () => ({ checkRateLimit: vi.fn() }));
 
 const ctx = { tenantId: "t1", keyId: "k1", requestId: "req-prof-1" };
-const mockDevice = { id: "dev1", openwaSessionId: "owa-1", status: "ready" };
+const mockDevice = { id: "dev1", sessionId: "owa-1", status: "ready" };
 
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(checkRateLimit).mockResolvedValue({ allowed: true }); });
 afterEach(() => vi.restoreAllMocks());
@@ -45,11 +45,11 @@ afterEach(() => vi.restoreAllMocks());
 describe("executeGetProfile", () => {
   it("returns profile for ready device", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.getProfile).mockResolvedValue({ name: "PintaSend Bot", about: "Automated", phone: "6281234567890" });
+    vi.mocked(gateway.getProfile).mockResolvedValue({ name: "PintaSend Bot", about: "Automated", phone: "6281234567890" });
 
     const r = await executeGetProfile("dev1", ctx);
     expect(r).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.getProfile).toHaveBeenCalledWith("owa-1");
+    expect(gateway.getProfile).toHaveBeenCalledWith("owa-1");
   });
 
   it("deviceId empty → 400", async () => {
@@ -75,9 +75,9 @@ describe("executeGetProfile", () => {
     expect(r).toMatchObject({ ok: false, status: 429 });
   });
 
-  it("OpenWA error → 502", async () => {
+  it("Gateway error → 502", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.getProfile).mockRejectedValue(new OpenwaError(502, "fail"));
+    vi.mocked(gateway.getProfile).mockRejectedValue(new GatewayError(502, "fail"));
     const r = await executeGetProfile("dev1", ctx);
     expect(r).toMatchObject({ ok: false, status: 502 });
   });
@@ -88,16 +88,16 @@ describe("executeGetProfile", () => {
 describe("executePatchProfile", () => {
   it("updates name", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.patchProfile).mockResolvedValue({ name: "New Name", about: "Same" });
+    vi.mocked(gateway.patchProfile).mockResolvedValue({ name: "New Name", about: "Same", phone: "6281234567890" });
 
     const r = await executePatchProfile("dev1", { name: "New Name" }, ctx);
     expect(r).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.patchProfile).toHaveBeenCalledWith("owa-1", { name: "New Name" });
+    expect(gateway.patchProfile).toHaveBeenCalledWith("owa-1", { name: "New Name" });
   });
 
   it("updates about", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.patchProfile).mockResolvedValue({ name: "Same", about: "New about" });
+    vi.mocked(gateway.patchProfile).mockResolvedValue({ name: "Same", about: "New about", phone: "6281234567890" });
 
     const r = await executePatchProfile("dev1", { about: "New about" }, ctx);
     expect(r).toMatchObject({ ok: true, status: 200 });
@@ -105,7 +105,7 @@ describe("executePatchProfile", () => {
 
   it("updates both name and about", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.patchProfile).mockResolvedValue({ name: "New", about: "New" });
+    vi.mocked(gateway.patchProfile).mockResolvedValue({ name: "New", about: "New", phone: "6281234567890" });
 
     const r = await executePatchProfile("dev1", { name: "New", about: "New" }, ctx);
     expect(r).toMatchObject({ ok: true, status: 200 });
@@ -121,9 +121,9 @@ describe("executePatchProfile", () => {
     expect(r).toMatchObject({ ok: false, status: 400 });
   });
 
-  it("OpenWA error → 502", async () => {
+  it("Gateway error → 502", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.patchProfile).mockRejectedValue(new OpenwaError(502, "fail"));
+    vi.mocked(gateway.patchProfile).mockRejectedValue(new GatewayError(502, "fail"));
     const r = await executePatchProfile("dev1", { name: "Test" }, ctx);
     expect(r).toMatchObject({ ok: false, status: 502 });
   });
@@ -135,7 +135,7 @@ describe("executeGetProfilePicture", () => {
   it("returns picture stream", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
     const mockStream = new ReadableStream();
-    vi.mocked(openwa.getProfilePicture).mockResolvedValue({
+    vi.mocked(gateway.getProfilePicture).mockResolvedValue({
       ok: true,
       headers: new Headers({ "content-type": "image/jpeg" }),
       body: mockStream,
@@ -143,7 +143,7 @@ describe("executeGetProfilePicture", () => {
 
     const r = await executeGetProfilePicture("dev1", ctx);
     expect(r.ok).toBe(true);
-    expect(openwa.getProfilePicture).toHaveBeenCalledWith("owa-1");
+    expect(gateway.getProfilePicture).toHaveBeenCalledWith("owa-1");
   });
 
   it("device not found → 404", async () => {
@@ -152,9 +152,9 @@ describe("executeGetProfilePicture", () => {
     expect(r).toMatchObject({ ok: false, status: 404 });
   });
 
-  it("OpenWA error → 502", async () => {
+  it("Gateway error → 502", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.getProfilePicture).mockRejectedValue(new OpenwaError(502, "fail"));
+    vi.mocked(gateway.getProfilePicture).mockRejectedValue(new GatewayError(502, "fail"));
     const r = await executeGetProfilePicture("dev1", ctx);
     expect(r).toMatchObject({ ok: false, status: 502 });
   });
@@ -165,11 +165,11 @@ describe("executeGetProfilePicture", () => {
 describe("executeSetProfilePicture", () => {
   it("sets profile picture", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.setProfilePicture).mockResolvedValue({ success: true });
+    vi.mocked(gateway.setProfilePicture).mockResolvedValue({ success: true });
 
     const r = await executeSetProfilePicture("dev1", { imageBase64: "base64data", mimetype: "image/jpeg" }, ctx);
     expect(r).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.setProfilePicture).toHaveBeenCalledWith("owa-1", "base64data", "image/jpeg");
+    expect(gateway.setProfilePicture).toHaveBeenCalledWith("owa-1", "base64data", "image/jpeg");
   });
 
   it("missing imageBase64 → 400", async () => {
@@ -182,9 +182,9 @@ describe("executeSetProfilePicture", () => {
     expect(r).toMatchObject({ ok: false, status: 400 });
   });
 
-  it("OpenWA error → 502", async () => {
+  it("Gateway error → 502", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.setProfilePicture).mockRejectedValue(new OpenwaError(502, "fail"));
+    vi.mocked(gateway.setProfilePicture).mockRejectedValue(new GatewayError(502, "fail"));
     const r = await executeSetProfilePicture("dev1", { imageBase64: "data", mimetype: "image/jpeg" }, ctx);
     expect(r).toMatchObject({ ok: false, status: 502 });
   });
@@ -195,11 +195,11 @@ describe("executeSetProfilePicture", () => {
 describe("executeDeleteProfilePicture", () => {
   it("deletes profile picture", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.deleteProfilePicture).mockResolvedValue({ success: true });
+    vi.mocked(gateway.deleteProfilePicture).mockResolvedValue({ success: true });
 
     const r = await executeDeleteProfilePicture("dev1", ctx);
     expect(r).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.deleteProfilePicture).toHaveBeenCalledWith("owa-1");
+    expect(gateway.deleteProfilePicture).toHaveBeenCalledWith("owa-1");
   });
 
   it("device not found → 404", async () => {
@@ -208,9 +208,9 @@ describe("executeDeleteProfilePicture", () => {
     expect(r).toMatchObject({ ok: false, status: 404 });
   });
 
-  it("OpenWA error → 502", async () => {
+  it("Gateway error → 502", async () => {
     vi.mocked(queryD1One).mockResolvedValue(mockDevice);
-    vi.mocked(openwa.deleteProfilePicture).mockRejectedValue(new OpenwaError(502, "fail"));
+    vi.mocked(gateway.deleteProfilePicture).mockRejectedValue(new GatewayError(502, "fail"));
     const r = await executeDeleteProfilePicture("dev1", ctx);
     expect(r).toMatchObject({ ok: false, status: 502 });
   });

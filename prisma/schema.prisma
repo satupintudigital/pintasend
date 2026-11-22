@@ -276,8 +276,8 @@ model Device {
   tenantId          String
   tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   label             String
-  openwaSessionId   String   @unique
-  openwaWebhookId   String? // ID registrasi webhook di OpenWA (untuk unregister)
+  sessionId         String   @unique
+  webhookId         String? // ID registrasi webhook di Gateway (untuk unregister)
   phone             String?
   restriction       String? // JSON { kind, code, expiresAt } (session.restriction)
   status            String   @default("created")
@@ -343,7 +343,7 @@ model MessageLog {
   mimetype    String? // application/pdf, image/jpeg, …
   mediaKey    String? // R2 object key (upload multipart); null utk lainnya
   triggeredAt DateTime? // waktu trigger kirim (sebelum delay) — pesan keluar
-  sentAt      DateTime? // waktu kirim ke OpenWA (setelah delay) — pesan keluar
+  sentAt      DateTime? // waktu kirim ke Gateway (setelah delay) — pesan keluar
   reaction    String? // JSON map senderId → emoji (message.reaction)
   watermark   Boolean  @default(false) // true = footnote iklan platform disisipkan
   createdAt   DateTime @default(now())
@@ -403,7 +403,7 @@ model PlatformSetting {
 // ─── PLATFORM BROADCAST (pengumuman platform → nomor owner device) ──────────
 // Scope terpisah dari campaign tenant: broadcast dikirim ke `Device.phone`
 // (nomor pemilik perangkat yang siap), bukan ke kontak tenant. Dispatcher
-// (Task 11) mem-klaim job pending → kirim text via openwa → MessageLog tenant.
+// (Task 11) mem-klaim job pending → kirim text via gateway → MessageLog tenant.
 
 model PlatformBroadcast {
   id          String   @id @default(uuid(7))
@@ -520,11 +520,11 @@ model CampaignRecipient {
   @@index([campaignId, status])
 }
 
-// ─── LABELS (PintaSend-local + OpenWA sync) ───────────────────────────────────
+// ─── LABELS (PintaSend-local + Gateway sync) ───────────────────────────────────
 // Label lokal untuk CRM/campaign filtering + sinkronisasi optional ke
-// OpenWA labels (visible di WhatsApp dashboard).
+// Gateway labels (visible di WhatsApp dashboard).
 // Dual-layer: PintaSend = source of truth untuk nama/warna;
-//             OpenWA = source of truth untuk label-chat association.
+//             Gateway = source of truth untuk label-chat association.
 
 model Label {
   id              String   @id @default(uuid(7))
@@ -532,8 +532,8 @@ model Label {
   tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   name            String
   color           String   @default("#6366f1") // hex color untuk dashboard
-  openwaLabelId   String?  // synced OpenWA label ID (null = local-only)
-  openwaSyncedAt  DateTime? // timestamp sync terakhir
+  gatewayLabelId   String?  // synced Gateway label ID (null = local-only)
+  syncedAt  DateTime? // timestamp sync terakhir
   isActive        Boolean  @default(true)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt @default(now())

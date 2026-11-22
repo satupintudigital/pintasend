@@ -32,7 +32,7 @@ const statusCodes = [
   ["409", "Tidak ada device berstatus ready untuk tenant.", "Sambungkan ulang device (lihat bagian device), lalu kirim lagi."],
   ["429", "Rate limit (60 request/menit/API key) atau kuota bulanan/saldo habis.", "Baca Retry-After dan isi pesan error; jangan retry membabi buta."],
   ["500", "Kesalahan internal saat memproses request.", "Retry sekali dengan Idempotency-Key. Bila berulang, laporkan dengan x-request-id."],
-  ["502", "Gagal berkomunikasi dengan mesin WhatsApp / OpenWA.", "Periksa status device dan coba lagi beberapa saat; bukan masalah payload."],
+  ["502", "Gagal berkomunikasi dengan gateway WhatsApp.", "Periksa status device dan coba lagi beberapa saat; bukan masalah payload."],
 ];
 
 const limits: [string, string, string][] = [

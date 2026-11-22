@@ -8,7 +8,7 @@ import { queryD1 } from "@/lib/d1";
 // DATABASE_URL, kredensial, atau detail error internal. Yang keluar hanya:
 //   { ok, hasUrl, userCount }
 // Detail (host, pesan error) hanya dicatat di log server untuk debugging.
-export async function GET() {
+export async function GET(_req: Request) {
   const hasUrl = Boolean(process.env.DATABASE_URL);
   try {
     const rows = await queryD1<{ count: number }>("SELECT COUNT(*) AS count FROM User");

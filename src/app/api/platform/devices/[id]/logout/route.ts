@@ -1,6 +1,7 @@
 import { auth } from "@/lib/auth";
 import { queryOne } from "@/lib/db";
-import { openwa, OpenwaError, publicOpenwaError } from "@/lib/openwa";
+import { queryD1 } from "@/lib/d1";
+import { gateway, GatewayError, publicGatewayError } from "@/lib/gateway";
 import { recordAuditFromSession } from "@/lib/audit";
 import { isPlatformAdmin, parsePrincipal, unauthorized, forbidden, type SessionLike } from "@/lib/abac";
 import { deleteCachedDeviceList } from "@/lib/deviceCache";
@@ -22,20 +23,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     id: string;
     label: string;
     tenantId: string;
-    openwaSessionId: string;
+    sessionId: string;
   }>(
-    'SELECT id, label, "tenantId", "openwaSessionId" FROM "Device" WHERE id = $1',
+    'SELECT id, label, "tenantId", "sessionId" FROM "Device" WHERE id = $1',
     [id],
   );
   if (!device) return Response.json({ error: "Device tidak ditemukan" }, { status: 404 });
 
   try {
-    await openwa.logoutSession(device.openwaSessionId);
+    await gateway.logoutSession(device.sessionId);
   } catch (e) {
-    if (e instanceof OpenwaError && e.status === 404) {
-      // Session sudah tidak ada di OpenWA — logout idempoten, lanjutkan.
-    } else if (e instanceof OpenwaError) {
-      return Response.json({ error: publicOpenwaError(e, "platform devices logout") }, { status: 502 });
+    if (e instanceof GatewayError && e.status === 404) {
+      // Session sudah tidak ada di Gateway — logout idempoten, lanjutkan.
+    } else if (e instanceof GatewayError) {
+      return Response.json({ error: publicGatewayError(e, "platform devices logout") }, { status: 502 });
     } else {
       return Response.json({ error: "Gagal logout device" }, { status: 500 });
     }
@@ -45,6 +46,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     'UPDATE "Device" SET status = $1, "updatedAt" = now() WHERE id = $2 RETURNING id',
     ["disconnected", id],
   );
+  await queryD1('UPDATE "Device" SET status = ?, "updatedAt" = datetime(\'now\') WHERE id = ?', [
+    "disconnected",
+    id,
+  ]);
 
   await deleteCachedDeviceList(device.tenantId);
 

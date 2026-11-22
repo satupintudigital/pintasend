@@ -22,7 +22,7 @@ describe("listAllPlatformDevices", () => {
           tenantName: "Toko Sembako",
           status: "ready",
           phoneNumber: "62812345678",
-          openwaSessionId: "owa-1",
+          sessionId: "owa-1",
           messagesIn: 5,
           messagesOut: 20,
           messagesTotal: 25,

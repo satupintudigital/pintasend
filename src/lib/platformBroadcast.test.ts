@@ -46,8 +46,8 @@ describe("startPlatformBroadcast", () => {
     q.mockResolvedValueOnce([{ targetMode: "ready_devices", tenantIds: "[]" }]); // baca mode
     q.mockResolvedValueOnce([
       // device sasaran
-      { id: "d1", tenantId: "t1", label: "Kasir A", openwaSessionId: "s1", phone: "6281111111111" },
-      { id: "d2", tenantId: "t2", label: "Kasir B", openwaSessionId: "s2", phone: "6282222222222" },
+      { id: "d1", tenantId: "t1", label: "Kasir A", sessionId: "s1", phone: "6281111111111" },
+      { id: "d2", tenantId: "t2", label: "Kasir B", sessionId: "s2", phone: "6282222222222" },
     ]);
     q.mockResolvedValueOnce([{ id: "j1" }, { id: "j2" }]); // insert jobs (multi-row)
     q.mockResolvedValueOnce([{ id: "b1" }]); // update status running
@@ -82,7 +82,7 @@ describe("claimPendingBroadcastJobs", () => {
         tenantId: "t1",
         deviceId: "d1",
         deviceLabel: "Kasir A",
-        openwaSessionId: "s1",
+        sessionId: "s1",
         phone: "6281111111111",
         chatId: "6281111111111@c.us",
       },

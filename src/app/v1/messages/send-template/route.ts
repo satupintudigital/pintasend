@@ -2,12 +2,12 @@ import { verifyApiKey } from "@/lib/authStore";
 import { executeSendTemplate } from "@/lib/sendTemplate";
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 
-// API publik pihak ketiga: kirim template pesan yang disimpan di OpenWA.
+// API publik pihak ketiga: kirim template pesan yang disimpan di Gateway.
 // Auth: Authorization: Bearer <API key> (sama dengan /v1/messages).
 //
 // Route THIN (SRP): verifikasi API key → delegasi logika bisnis ke
 // `src/lib/sendTemplate.ts` (validasi, rate limit, kuota, pilih device, kirim
-// via OpenWA, catat log) → map hasil ke Response.
+// via Gateway, catat log) → map hasil ke Response.
 
 export async function POST(req: Request) {
   const requestId = getRequestId(req);

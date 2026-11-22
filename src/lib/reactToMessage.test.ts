@@ -14,20 +14,20 @@ vi.mock("./rate-limit", () => ({
 vi.mock("./messageStore", () => ({
   insertMessageLog: (...a: unknown[]) => insertMessageLogMock(...a),
 }));
-vi.mock("./openwa", () => ({
-  openwa: { react: (...a: unknown[]) => reactMock(...a) },
-  OpenwaError: class OpenwaError extends Error {
+vi.mock("./gateway", () => ({
+  gateway: { react: (...a: unknown[]) => reactMock(...a) },
+  GatewayError: class GatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
       this.status = status;
     }
   },
-  publicOpenwaError: () => "Gateway WhatsApp sedang bermasalah. Coba lagi nanti.",
+  publicGatewayError: () => "Gateway WhatsApp sedang bermasalah. Coba lagi nanti.",
 }));
 
 const CTX = { tenantId: "t1", keyId: "k1", requestId: "req-1" };
-const DEVICE = { id: "dev1", label: "HP Kasir", openwaSessionId: "sess-1", status: "ready" };
+const DEVICE = { id: "dev1", label: "HP Kasir", sessionId: "sess-1", status: "ready" };
 
 beforeEach(() => {
   queryD1OneMock.mockReset();
@@ -88,9 +88,9 @@ describe("executeReactToMessage", () => {
     if (!res.ok) expect(res.status).toBe(404);
   });
 
-  it("error OpenWA → 502 dengan pesan publik generik", async () => {
-    const { OpenwaError } = await import("./openwa");
-    reactMock.mockRejectedValue(new OpenwaError(502, "gateway down"));
+  it("error Gateway → 502 dengan pesan publik generik", async () => {
+    const { GatewayError } = await import("./gateway");
+    reactMock.mockRejectedValue(new GatewayError(502, "gateway down"));
     const res = await executeReactToMessage({ chatId: "6281234567890@c.us", messageId: "msg-1", emoji: "👍" }, CTX);
     expect(res.ok).toBe(false);
     if (!res.ok) {

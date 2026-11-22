@@ -85,7 +85,7 @@ export async function insertMessageLog(input: MessageLogInput): Promise<void> {
 }
 
 // ── Pelacakan status kirim (sent → delivered → read / failed) ──────────────
-// OpenWA mengirim ack asinkron lewat webhook `message.ack` (status delivered/
+// Gateway mengirim ack asinkron lewat webhook `message.ack` (status delivered/
 // read) dan `message.failed` (status failed). Kita memajukan kolom
 // MessageLog.status dengan guard FORWARD-ONLY agar ack yang datang terlambat/
 // tak berurutan tidak menurunkan status (mis. delivered tiba setelah read).
@@ -94,13 +94,13 @@ export async function insertMessageLog(input: MessageLogInput): Promise<void> {
 
 export type MessageDeliveryStatus = "delivered" | "read" | "failed";
 
-/** Status ack OpenWA yang memajukan status tersimpan (sent/pending = no-op). */
+/** Status ack Gateway yang memajukan status tersimpan (sent/pending = no-op). */
 export function isMessageDeliveryStatus(s: string): s is MessageDeliveryStatus {
   return s === "delivered" || s === "read" || s === "failed";
 }
 
 // Jeda reconcile — ack bisa tiba SEBELUM INSERT MessageLog (jalur kirim) commit;
-// retry sekali setelah jeda singkat (pola OpenWA ACK_RECONCILE_DELAY_MS = 750).
+// retry sekali setelah jeda singkat (pola Gateway ACK_RECONCILE_DELAY_MS = 750).
 export const ACK_RECONCILE_DELAY_MS = 750;
 
 /**
@@ -141,7 +141,7 @@ export async function updateMessageDeliveryStatus(
 
 // ── Reaksi pesan (message.reaction) ─────────────────────────────────────────
 // Kolom `reaction` = JSON map senderId → emoji (mis. {"62812@c.us":"👍"}).
-// OpenWA mengirim event `message.reaction` dengan data { messageId, senderId,
+// Gateway mengirim event `message.reaction` dengan data { messageId, senderId,
 // reaction ("" = hapus), reactions? (snapshot lengkap semua sender) }. Snapshot
 // dipakai bila tersedia; selain itu merge satu sender (read-modify-write).
 

@@ -1,6 +1,7 @@
 import { auth } from "@/lib/auth";
 import { query } from "@/lib/db";
-import { openwa, OpenwaError, publicOpenwaError } from "@/lib/openwa";
+import { queryD1 } from "@/lib/d1";
+import { gateway, GatewayError, publicGatewayError } from "@/lib/gateway";
 import { getDeviceForTenant } from "@/lib/devices";
 import { checkRateLimit, clientIp, rateLimitResponse } from "@/lib/rate-limit";
 import { deleteCachedDeviceList } from "@/lib/deviceCache";
@@ -25,18 +26,22 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!device) return Response.json({ error: "Device tidak ditemukan" }, { status: 404 });
 
   try {
-    await openwa.logoutSession(device.openwaSessionId);
+    await gateway.logoutSession(device.sessionId);
   } catch (e) {
-    if (e instanceof OpenwaError && e.status === 404) {
-      // Session sudah tidak ada di OpenWA — logout idempoten, lanjutkan.
-    } else if (e instanceof OpenwaError) {
-      return Response.json({ error: publicOpenwaError(e, "devices logout") }, { status: 502 });
+    if (e instanceof GatewayError && e.status === 404) {
+      // Session sudah tidak ada di Gateway — logout idempoten, lanjutkan.
+    } else if (e instanceof GatewayError) {
+      return Response.json({ error: publicGatewayError(e, "devices logout") }, { status: 502 });
     } else {
       return Response.json({ error: "Gagal logout device" }, { status: 500 });
     }
   }
 
   await query('UPDATE "Device" SET status = $1, "updatedAt" = now() WHERE id = $2', [
+    "disconnected",
+    id,
+  ]);
+  await queryD1('UPDATE "Device" SET status = ?, "updatedAt" = datetime(\'now\') WHERE id = ?', [
     "disconnected",
     id,
   ]);

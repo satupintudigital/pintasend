@@ -10,7 +10,7 @@
 //   1. Klaim batch job pending (atomic UPDATE … FROM broadcast running,
 //      staleness recovery: lockedAt > 10 menit diklaim ulang).
 //   2. Ambil messageBody broadcast per job.
-//   3. Kirim text via OpenWA (send-text). Watermark footnote platform
+//   3. Kirim text via Gateway (send-text). Watermark footnote platform
 //      disisipkan kecuali tenant punya addon remove_watermark (query per tenant
 //      di-cache dalam satu tick).
 //   4. Sukses → INSERT MessageLog tenant (outgoing, sent) + mark job sent.
@@ -18,7 +18,7 @@
 //   6. Finalisasi: tidak ada job pending/sending tersisa → broadcast completed
 //      (atau failed bila semua gagal).
 //
-// Secret: DATABASE_URL, OPENWA_BASE_URL, OPENWA_ADMIN_KEY, BROADCAST_DISPATCH_TOKEN.
+// Secret: DATABASE_URL, GATEWAY_BASE_URL, GATEWAY_ADMIN_KEY, BROADCAST_DISPATCH_TOKEN.
 import { Client } from "@neondatabase/serverless";
 import { postJson } from "../shared/http.js";
 
@@ -55,14 +55,14 @@ async function uuidv7() {
   );
 }
 
-async function openwaSendText(env, sessionId, chatId, text) {
-  const base = String(env.OPENWA_BASE_URL ?? "").replace(/\/$/, "");
+async function gatewaySendText(env, sessionId, chatId, text) {
+  const base = String(env.GATEWAY_BASE_URL ?? "").replace(/\/$/, "");
   // Serialisasi body + header JSON via helper bersama workers/shared/http.js.
   const res = await postJson(
     `${base}/api/sessions/${encodeURIComponent(sessionId)}/messages/send-text`,
     { chatId, text },
     {
-      headers: { "X-API-Key": String(env.OPENWA_ADMIN_KEY ?? "") },
+      headers: { "X-API-Key": String(env.GATEWAY_ADMIN_KEY ?? "") },
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     },
   );
@@ -72,7 +72,7 @@ async function openwaSendText(env, sessionId, chatId, text) {
       const textBody = await res.text();
       if (textBody) message = textBody.slice(0, 300);
     } catch { /* ignore */ }
-    throw new Error(`OpenWA ${res.status}: ${message}`);
+    throw new Error(`Gateway ${res.status}: ${message}`);
   }
   return res.json();
 }
@@ -97,7 +97,7 @@ async function claimBatch(client) {
        FOR UPDATE OF c SKIP LOCKED
      )
      RETURNING j.id, j."broadcastId", j."tenantId", j."deviceId", j."deviceLabel", j."chatId",
-               (SELECT d."openwaSessionId" FROM "Device" d WHERE d.id = j."deviceId") AS "openwaSessionId"`,
+               (SELECT d."sessionId" FROM "Device" d WHERE d.id = j."deviceId") AS "sessionId"`,
     [staleBefore, BATCH_LIMIT],
   );
   return claim.rows;
@@ -188,7 +188,7 @@ async function runDispatch(env) {
       const applyFootnote = !noWatermark.has(job.tenantId);
       const text = applyFootnote ? withFootnote(body, foot) : body;
       try {
-        const sendResult = await openwaSendText(env, job.openwaSessionId, job.chatId, text);
+        const sendResult = await gatewaySendText(env, job.sessionId, job.chatId, text);
         const messageId = sendResult?.messageId ?? sendResult?.id ?? null;
 
         // 3a. MessageLog tenant (outgoing) — riwayat tenant konsisten dengan

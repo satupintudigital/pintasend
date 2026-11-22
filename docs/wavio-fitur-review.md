@@ -29,7 +29,7 @@ Owner = pengguna dengan `role = "owner"` milik satu tenant.
 - **Messages**: kirim (text, media, location, poll, reply, forward, react, pin, star, edit, delete), history per chat, batch send, contact lookup, send-template.
 - **Contacts**: daftar, block/unblock, check nomor (`/v1/contacts/check/[number]`).
 - **Groups**: list groups.
-- **Labels**: buat, sync ke OpenWA, assign contact, bulk chat.
+- **Labels**: buat, sync ke Gateway, assign contact, bulk chat.
 - **Campaigns**: draft, schedule, start, pause, lihat progress.
 - **Webhooks**: register URL + secret, pilih event, smart filters, test delivery, lihat outbox/delivery status.
 - **Addon self-service**: toggle `remove_watermark` (`/v1/addons/remove-watermark`).
@@ -189,7 +189,7 @@ Platform admin = role `platform_admin`, tenantId = `00000000-0000-7000-8000-0000
 - [x] Add member user ke tenant (owner & tenant_admin via /dashboard/members)
 
 ### Device / WhatsApp
-- [x] Buat device (pairing session OpenWA)
+- [x] Buat device (pairing session Gateway)
 - [x] Daftar device + status
 - [x] Start/stop device
 - [x] Lihat phone, status, restriction
@@ -225,7 +225,7 @@ Platform admin = role `platform_admin`, tenantId = `00000000-0000-7000-8000-0000
 
 ### Labels
 - [x] Buat label
-- [x] Sync ke OpenWA
+- [x] Sync ke Gateway
 - [x] Assign chat ke label (manual + bulk)
 
 ### Campaigns
@@ -335,7 +335,7 @@ Platform admin = role `platform_admin`, tenantId = `00000000-0000-7000-8000-0000
 | **Addon berbayar** | `remove_watermark` kini addon dengan `activeUntil` (dibeli via Order); keputusan watermark di `src/lib/watermark.ts` (env override → PlatformSetting → DB). Self-service v1 ada di `src/app/v1/addons/remove-watermark`. |
 | **Platform UI/API** | Sidebar 9 menu: Ringkasan, Metrik, Plan, Tenant, Broadcast, **Orders**, Invoice, Audit, Pengaturan. Route platform: tenants (CRUD+status/plan/delay/addons/users/retention), plans (GET+PUT by id), metrics, invoices (GET/POST[paid-void]/generate), orders (platform lihat+resync), audit (export CSV), broadcasts, settings, users/[id]/password. |
 | **Dashboard tenant** | `/dashboard/langganan` (langganan+saldo+addon, renewal via checkout), members (`tenant_admin`), api-keys, webhook, kontak, labels, campaign, pesan, channels, devices, profile. |
-| **Webhook/event OpenWA** | event lengkap: message.received/sent/ack/failed/edited/reaction/revoked, session.status/restriction; delivery outbox + retry; smart filters. |
+| **Webhook/event Gateway** | event lengkap: message.received/sent/ack/failed/edited/reaction/revoked, session.status/restriction; delivery outbox + retry; smart filters. |
 | **Ops notes** | Migrasi billing idempotent sudah di-apply; D1 `activatedAt` backfill 3 tenant; d1-resync 4 kolom. |
 
 ### 8.2 GAP tersisa (terverifikasi di kode — belum ada)

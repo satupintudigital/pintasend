@@ -62,7 +62,7 @@ describe("POST /api/connect/verify", () => {
     expect(tenantMock).toHaveBeenCalledWith("store-1", "Toko A");
   });
 
-  it("tenant punya device ready dan live OpenWA ready → deviceReady terisi", async () => {
+  it("tenant punya device ready dan live Gateway ready → deviceReady terisi", async () => {
     deviceMock.mockResolvedValue([{ id: "dev1", label: "HP", phone: "6281", status: "ready" }]);
     reconcileMock.mockResolvedValue({ status: "ready", phone: "6281" });
     const body = await (await post()).json();
@@ -70,7 +70,7 @@ describe("POST /api/connect/verify", () => {
     expect(body.deviceReady).toMatchObject({ id: "dev1", status: "ready" });
   });
 
-  it("DB ready tapi OpenWA disconnected (user hapus koneksi di WA) → deviceReady null", async () => {
+  it("DB ready tapi Gateway disconnected (user hapus koneksi di WA) → deviceReady null", async () => {
     deviceMock.mockResolvedValue([{ id: "dev1", label: "HP", phone: "6281", status: "ready" }]);
     reconcileMock.mockResolvedValue({ status: "disconnected", phone: null });
     const body = await (await post()).json();
@@ -78,7 +78,7 @@ describe("POST /api/connect/verify", () => {
     expect(body.deviceReady).toBeNull();
   });
 
-  it("DB ketinggalan (initializing) padahal OpenWA ready → direkonsiliasi jadi deviceReady", async () => {
+  it("DB ketinggalan (initializing) padahal Gateway ready → direkonsiliasi jadi deviceReady", async () => {
     deviceMock.mockResolvedValue([{ id: "dev1", label: "HP", phone: null, status: "initializing" }]);
     reconcileMock.mockResolvedValue({ status: "ready", phone: "6281" });
     const body = await (await post()).json();

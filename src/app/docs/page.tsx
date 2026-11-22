@@ -265,7 +265,7 @@ export default function DocsIndex() {
               {
                 step: "03",
                 title: "Device WhatsApp",
-                body: "Sesi Baileys di VPS mengirim ke nomor tujuan",
+                body: "Sesi WhatsApp di server mengirim ke nomor tujuan",
               },
             ].map((b, i) => (
               <div key={b.step} className="contents">

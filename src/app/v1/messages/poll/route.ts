@@ -2,7 +2,7 @@ import { verifyApiKey } from "@/lib/authStore";
 import { executeSendRichMessage } from "@/lib/sendRichMessage";
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 
-// API publik pihak ketiga: kirim poll WhatsApp (SendPollDto OpenWA).
+// API publik pihak ketiga: kirim poll WhatsApp (SendPollDto Gateway).
 // Auth: Authorization: Bearer <API key>. Route THIN — delegasi logika ke
 // `src/lib/sendRichMessage.ts`.
 

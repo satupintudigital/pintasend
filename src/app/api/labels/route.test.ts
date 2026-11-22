@@ -40,7 +40,7 @@ describe("Labels API routes", () => {
         id: "lbl_1",
         name: "VIP",
         color: "#6366f1",
-        openwaLabelId: null,
+        gatewayLabelId: null,
         isActive: true,
         createdAt: "2026-10-09T00:00:00.000Z",
         contactCount: 3,

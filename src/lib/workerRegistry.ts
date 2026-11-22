@@ -36,7 +36,7 @@ export const WORKER_SPECS: WorkerSpec[] = [
     endpoint: endpoint("campaign-dispatch-pintasend"),
     cron: "* * * * *",
     bindings: ["KV PINTSEND_CACHE"],
-    requiredSecrets: ["DATABASE_URL", "OPENWA_BASE_URL", "OPENWA_ADMIN_KEY"],
+    requiredSecrets: ["DATABASE_URL", "GATEWAY_BASE_URL", "GATEWAY_ADMIN_KEY"],
     optionalSecrets: ["DISPATCH_TOKEN", "PINTSEND_WATERMARK_FOOTNOTE"],
   },
   {
@@ -62,11 +62,11 @@ export const WORKER_SPECS: WorkerSpec[] = [
   {
     id: "template-sync",
     name: "template-sync-pintasend",
-    purpose: "Sinkron template NalaNiaga → OpenWA per device (HTTP on-demand).",
+    purpose: "Sinkron template NalaNiaga → gateway WhatsApp per device (HTTP on-demand).",
     endpoint: endpoint("template-sync-pintasend"),
     cron: null,
-    bindings: ["vars OPENWA_BASE_URL"],
-    requiredSecrets: ["DATABASE_URL", "OPENWA_ADMIN_KEY", "TEMPLATE_SYNC_TOKEN"],
+    bindings: ["vars GATEWAY_BASE_URL"],
+    requiredSecrets: ["DATABASE_URL", "GATEWAY_ADMIN_KEY", "TEMPLATE_SYNC_TOKEN"],
   },
   {
     id: "platform-broadcast",
@@ -77,8 +77,8 @@ export const WORKER_SPECS: WorkerSpec[] = [
     bindings: [],
     requiredSecrets: [
       "DATABASE_URL",
-      "OPENWA_BASE_URL",
-      "OPENWA_ADMIN_KEY",
+      "GATEWAY_BASE_URL",
+      "GATEWAY_ADMIN_KEY",
       "BROADCAST_DISPATCH_TOKEN",
     ],
   },

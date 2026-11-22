@@ -1,12 +1,13 @@
 import { auth } from "@/lib/auth";
 import { query } from "@/lib/db";
-import { openwa, OpenwaError, publicOpenwaError } from "@/lib/openwa";
+import { queryD1 } from "@/lib/d1";
+import { describeSessionFailure, gateway, GatewayError, publicGatewayError } from "@/lib/gateway";
 import {
   cloneDeviceToD1,
   deleteDeviceFromD1,
   ensureDeviceWebhookEvents,
   getDeviceForTenant,
-  openwaRestrictionToJson,
+  gatewayRestrictionToJson,
 } from "@/lib/devices";
 import { checkRateLimit, clientIp, rateLimitResponse } from "@/lib/rate-limit";
 import {
@@ -32,11 +33,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     return Response.json({ device: cached });
   }
 
-  // 2. Cache miss → query Neon + OpenWA, lalu refresh cache.
+  // 2. Cache miss → query Neon + Gateway, lalu refresh cache.
   const device = await getDeviceForTenant(id, tenantId);
   if (!device) return Response.json({ error: "Device tidak ditemukan" }, { status: 404 });
 
-  // 2b. Rekonsiliasi webhook OpenWA (device lama → ack delivery aktif), dibatasi
+  // 2b. Rekonsiliasi webhook Gateway (device lama → ack delivery aktif), dibatasi
   //     cooldown 5 menit & best-effort — tidak boleh menggagalkan polling status.
   try {
     if (await shouldReconcileWebhook(device.id)) {
@@ -48,15 +49,18 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   }
 
   try {
-    const owa = await openwa.getSession(device.openwaSessionId);
+    const owa = await gateway.getSession(device.sessionId);
     const newStatus = owa.status;
     const newPhone = owa.phone ?? device.phone;
-    const newRestriction = openwaRestrictionToJson(owa.restriction);
+    const newRestriction = gatewayRestrictionToJson(owa.restriction);
     await query(
       'UPDATE "Device" SET status = $1, phone = $2, restriction = $3, "updatedAt" = now() WHERE id = $4',
       [newStatus, newPhone, newRestriction, id],
     );
-    const refreshed = { ...device, status: newStatus, phone: newPhone, restriction: newRestriction };
+    // Alasan penolakan (mis. QR dipindai nomor berbeda) ikut dikembalikan agar
+    // modal pairing bisa menjelaskan sebabnya, bukan hanya "Gagal".
+    const lastError = describeSessionFailure(owa.lastError);
+    const refreshed = { ...device, status: newStatus, phone: newPhone, restriction: newRestriction, lastError };
     await setCachedDevice(refreshed);
     await cloneDeviceToD1(refreshed).catch((e) =>
       console.error("devices: clone D1 gagal:", e),
@@ -64,9 +68,13 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     if (newStatus !== device.status) await deleteCachedDeviceList(tenantId);
     return Response.json({ device: refreshed });
   } catch (e) {
-    if (e instanceof OpenwaError && e.status === 404) {
-      // Session sudah dihapus di OpenWA → tandai terputus.
+    if (e instanceof GatewayError && e.status === 404) {
+      // Session sudah dihapus di Gateway → tandai terputus.
       await query('UPDATE "Device" SET status = $1, "updatedAt" = now() WHERE id = $2', [
+        "disconnected",
+        id,
+      ]);
+      await queryD1('UPDATE "Device" SET status = ?, "updatedAt" = datetime(\'now\') WHERE id = ?', [
         "disconnected",
         id,
       ]);
@@ -74,8 +82,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       await deleteCachedDeviceList(tenantId);
       return Response.json({ device: { ...device, status: "disconnected", phone: null } });
     }
-    if (e instanceof OpenwaError) {
-      return Response.json({ error: publicOpenwaError(e, "devices status") }, { status: 502 });
+    if (e instanceof GatewayError) {
+      return Response.json({ error: publicGatewayError(e, "devices status") }, { status: 502 });
     }
     return Response.json({ error: "Gagal mengambil status device" }, { status: 500 });
   }
@@ -100,12 +108,12 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   const device = await getDeviceForTenant(id, tenantId);
   if (!device) return Response.json({ error: "Device tidak ditemukan" }, { status: 404 });
 
-  // Unregister webhook OpenWA dulu (best-effort — baris DB tetap dihapus).
-  if (device.openwaWebhookId) {
-    await openwa.deleteWebhook(device.openwaSessionId, device.openwaWebhookId).catch(() => {});
+  // Unregister webhook Gateway dulu (best-effort — baris DB tetap dihapus).
+  if (device.webhookId) {
+    await gateway.deleteWebhook(device.sessionId, device.webhookId).catch(() => {});
   }
   try {
-    await openwa.deleteSession(device.openwaSessionId);
+    await gateway.deleteSession(device.sessionId);
   } catch {
     // Best effort — baris DB tetap dihapus.
   }

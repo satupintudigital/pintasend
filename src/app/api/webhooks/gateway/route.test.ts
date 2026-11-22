@@ -1,13 +1,13 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { POST } from "./route";
-import { OpenwaError } from "@/lib/openwa";
+import { GatewayError } from "@/lib/gateway";
 
 // ── Mocks ───────────────────────────────────────────────────────────────────
 // Mock fn untyped (pola queryD1Mock di health/route.test) — implementasi
 // default di-set di beforeEach; per-test bisa di-override.
 const mocks = {
-  openwaWebhookSecret: vi.fn(),
-  openwa: {
+  gatewayWebhookSecret: vi.fn(),
+  gateway: {
     getSession: vi.fn(),
     sendText: vi.fn(),
   },
@@ -18,7 +18,7 @@ const mocks = {
   changesD1: vi.fn(),
   cloneDeviceToD1: vi.fn(),
   getDeviceBySessionId: vi.fn(),
-  openwaRestrictionToJson: vi.fn(),
+  gatewayRestrictionToJson: vi.fn(),
   getWebhookForTenant: vi.fn(),
   isSafeWebhookUrl: vi.fn(),
   deleteCachedDevice: vi.fn(),
@@ -34,22 +34,22 @@ const mocks = {
   nextRetryDelayMs: vi.fn(),
 };
 
-vi.mock("@/lib/openwa", () => {
-  class MockOpenwaError extends Error {
+vi.mock("@/lib/gateway", () => {
+  class MockGatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
-      this.name = "OpenwaError";
+      this.name = "GatewayError";
       this.status = status;
     }
   }
   return {
-    openwaWebhookSecret: (...a: unknown[]) => mocks.openwaWebhookSecret(...a),
-    openwa: {
-      getSession: (...a: unknown[]) => mocks.openwa.getSession(...a),
-      sendText: (...a: unknown[]) => mocks.openwa.sendText(...a),
+    gatewayWebhookSecret: (...a: unknown[]) => mocks.gatewayWebhookSecret(...a),
+    gateway: {
+      getSession: (...a: unknown[]) => mocks.gateway.getSession(...a),
+      sendText: (...a: unknown[]) => mocks.gateway.sendText(...a),
     },
-    OpenwaError: MockOpenwaError,
+    GatewayError: MockGatewayError,
   };
 });
 vi.mock("@/lib/hmac", () => ({
@@ -66,7 +66,7 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/devices", () => ({
   cloneDeviceToD1: (...a: unknown[]) => mocks.cloneDeviceToD1(...a),
   getDeviceBySessionId: (...a: unknown[]) => mocks.getDeviceBySessionId(...a),
-  openwaRestrictionToJson: (...a: unknown[]) => mocks.openwaRestrictionToJson(...a),
+  gatewayRestrictionToJson: (...a: unknown[]) => mocks.gatewayRestrictionToJson(...a),
 }));
 vi.mock("@/lib/webhookStore", () => ({
   getWebhookForTenant: (...a: unknown[]) => mocks.getWebhookForTenant(...a),
@@ -98,8 +98,8 @@ const deviceRow = {
   id: "dev1",
   tenantId: "t1",
   label: "HP Kasir",
-  openwaSessionId: "owa-1",
-  openwaWebhookId: null,
+  sessionId: "owa-1",
+  webhookId: null,
   status: "ready",
 };
 
@@ -122,10 +122,10 @@ const UUIDV7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.openwaWebhookSecret.mockResolvedValue("secret");
+  mocks.gatewayWebhookSecret.mockResolvedValue("secret");
   // Default: engine tidak mengenal session tak dikenal (404).
-  mocks.openwa.getSession.mockRejectedValue(new OpenwaError(404, "Session not found"));
-  mocks.openwa.sendText.mockResolvedValue({});
+  mocks.gateway.getSession.mockRejectedValue(new GatewayError(404, "Session not found"));
+  mocks.gateway.sendText.mockResolvedValue({});
   mocks.verifySignature.mockResolvedValue(true);
   mocks.hmacSha256Hex.mockResolvedValue("sig");
   mocks.query.mockResolvedValue([]);
@@ -133,7 +133,7 @@ beforeEach(() => {
   mocks.changesD1.mockResolvedValue(undefined);
   mocks.cloneDeviceToD1.mockResolvedValue(undefined);
   mocks.getDeviceBySessionId.mockResolvedValue(undefined);
-  mocks.openwaRestrictionToJson.mockReturnValue(null);
+  mocks.gatewayRestrictionToJson.mockReturnValue(null);
   mocks.getWebhookForTenant.mockResolvedValue(webhookRow);
   mocks.isSafeWebhookUrl.mockReturnValue(true);
   mocks.deleteCachedDevice.mockResolvedValue(undefined);
@@ -155,7 +155,7 @@ afterEach(() => vi.restoreAllMocks());
 
 function post(headers: Record<string, string> = {}, raw = body): Promise<Response> {
   return POST(
-    new Request("http://x/api/webhooks/openwa", {
+    new Request("http://x/api/webhooks/gateway", {
       method: "POST",
       headers: { "content-type": "application/json", "x-openwa-signature": "sha256=abc", ...headers },
       body: raw,
@@ -164,7 +164,7 @@ function post(headers: Record<string, string> = {}, raw = body): Promise<Respons
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
-describe("POST /api/webhooks/openwa — X-Request-Id", () => {
+describe("POST /api/webhooks/gateway — X-Request-Id", () => {
   it("echo X-Request-Id masuk di header respons", async () => {
     const res = await post({ "x-request-id": "req-web-1" });
     expect(res.status).toBe(200);
@@ -192,7 +192,7 @@ describe("POST /api/webhooks/openwa — X-Request-Id", () => {
   });
 });
 
-describe("POST /api/webhooks/openwa — alur outbox + structured logging", () => {
+describe("POST /api/webhooks/gateway — alur outbox + structured logging", () => {
   it("sukses: enqueue outbox → deliver sekali → mark delivered, log info", async () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
 
@@ -214,8 +214,8 @@ describe("POST /api/webhooks/openwa — alur outbox + structured logging", () =>
     const lines = spy.mock.calls.map((c) => JSON.parse(c[0] as string));
     const enqueued = lines.find((l) => l.event === "webhook_enqueued");
     const delivered = lines.find((l) => l.event === "webhook_delivered");
-    expect(enqueued).toMatchObject({ requestId: "req-web-ok", tenantId: "t1", openwaEvent: "message.received", deliveryId: "del-1" });
-    expect(delivered).toMatchObject({ requestId: "req-web-ok", openwaEvent: "message.received", status: 200 });
+    expect(enqueued).toMatchObject({ requestId: "req-web-ok", tenantId: "t1", gatewayEvent: "message.received", deliveryId: "del-1" });
+    expect(delivered).toMatchObject({ requestId: "req-web-ok", gatewayEvent: "message.received", status: 200 });
   });
 
   it("delivery gagal → outbox pending + nextAttemptAt backoff, log error, tetap 200", async () => {
@@ -259,12 +259,12 @@ describe("POST /api/webhooks/openwa — alur outbox + structured logging", () =>
   it("session tak dikenal TAPI masih hidup di engine → log ERROR (device hilang dari DB)", async () => {
     mocks.queryD1One.mockResolvedValueOnce(undefined);
     mocks.getDeviceBySessionId.mockResolvedValueOnce(undefined);
-    mocks.openwa.getSession.mockResolvedValueOnce({ id: "owa-1", status: "ready" });
+    mocks.gateway.getSession.mockResolvedValueOnce({ id: "owa-1", status: "ready" });
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await post({ "x-request-id": "req-unknown-2" });
     expect(res.status).toBe(200);
-    expect(mocks.openwa.getSession).toHaveBeenCalledWith("owa-1");
+    expect(mocks.gateway.getSession).toHaveBeenCalledWith("owa-1");
 
     const lines = err.mock.calls.map((c) => JSON.parse(c[0] as string));
     expect(
@@ -277,7 +277,7 @@ describe("POST /api/webhooks/openwa — alur outbox + structured logging", () =>
   it("verifikasi engine gagal (bukan 404) → tetap WARN agar gangguan engine bukan error", async () => {
     mocks.queryD1One.mockResolvedValueOnce(undefined);
     mocks.getDeviceBySessionId.mockResolvedValueOnce(undefined);
-    mocks.openwa.getSession.mockRejectedValueOnce(new Error("engine timeout"));
+    mocks.gateway.getSession.mockRejectedValueOnce(new Error("engine timeout"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const res = await post({ "x-request-id": "req-unknown-3" });
@@ -323,7 +323,7 @@ describe("POST /api/webhooks/openwa — alur outbox + structured logging", () =>
   });
 });
 
-describe("POST /api/webhooks/openwa — smart filters", () => {
+describe("POST /api/webhooks/gateway — smart filters", () => {
   it("filter tidak cocok → 200 skipped, tanpa enqueue", async () => {
     mocks.getWebhookForTenant.mockResolvedValueOnce({
       ...webhookRow,
@@ -371,7 +371,7 @@ describe("POST /api/webhooks/openwa — smart filters", () => {
   });
 });
 
-describe("POST /api/webhooks/openwa — message.reaction (reaksi pesan)", () => {
+describe("POST /api/webhooks/gateway — message.reaction (reaksi pesan)", () => {
   it("snapshot reactions → setMessageReactions dengan map lengkap", async () => {
     const raw = JSON.stringify({
       event: "message.reaction",
@@ -417,9 +417,9 @@ describe("POST /api/webhooks/openwa — message.reaction (reaksi pesan)", () => 
   });
 });
 
-describe("POST /api/webhooks/openwa — session.restriction (pembatasan akun)", () => {
+describe("POST /api/webhooks/gateway — session.restriction (pembatasan akun)", () => {
   it("menulis restriction ke Neon + D1 & invalidasi cache", async () => {
-    mocks.openwaRestrictionToJson.mockReturnValueOnce('{"kind":"tos_block","code":"blocked","expiresAt":null}');
+    mocks.gatewayRestrictionToJson.mockReturnValueOnce('{"kind":"tos_block","code":"blocked","expiresAt":null}');
     const raw = JSON.stringify({
       event: "session.restriction",
       sessionId: "owa-1",
@@ -428,7 +428,7 @@ describe("POST /api/webhooks/openwa — session.restriction (pembatasan akun)", 
     });
     const res = await post({ "x-request-id": "req-restrict" }, raw);
     expect(res.status).toBe(200);
-    expect(mocks.openwaRestrictionToJson).toHaveBeenCalledWith(
+    expect(mocks.gatewayRestrictionToJson).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "tos_block" }),
     );
     expect(mocks.query).toHaveBeenCalledWith(
@@ -444,7 +444,7 @@ describe("POST /api/webhooks/openwa — session.restriction (pembatasan akun)", 
   });
 
   it("restriction dicabut (json null) → tetap menulis & tetap 200", async () => {
-    mocks.openwaRestrictionToJson.mockReturnValueOnce(null);
+    mocks.gatewayRestrictionToJson.mockReturnValueOnce(null);
     const raw = JSON.stringify({
       event: "session.restriction",
       sessionId: "owa-1",
@@ -457,7 +457,7 @@ describe("POST /api/webhooks/openwa — session.restriction (pembatasan akun)", 
   });
 
   it("gagal tulis Neon → best-effort (tetap 200, tanpa melempar)", async () => {
-    mocks.openwaRestrictionToJson.mockReturnValueOnce('{"kind":"proxy_block","code":"","expiresAt":null}');
+    mocks.gatewayRestrictionToJson.mockReturnValueOnce('{"kind":"proxy_block","code":"","expiresAt":null}');
     mocks.query.mockRejectedValueOnce(new Error("Neon down"));
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     const raw = JSON.stringify({
@@ -473,7 +473,7 @@ describe("POST /api/webhooks/openwa — session.restriction (pembatasan akun)", 
   });
 });
 
-describe("POST /api/webhooks/openwa — message.ack / message.failed (status kirim)", () => {
+describe("POST /api/webhooks/gateway — message.ack / message.failed (status kirim)", () => {
   function ackBody(event: string, status: string, messageId = "m-abc123") {
     const ack = status === "failed" ? -1 : status === "read" ? 3 : 2;
     return JSON.stringify({

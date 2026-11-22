@@ -2,7 +2,7 @@
 // Profile = display name, about text, profile picture for the WhatsApp account.
 
 import { queryD1One } from "./d1";
-import { openwa, OpenwaError, publicOpenwaError } from "./openwa";
+import { gateway, GatewayError, publicGatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 
@@ -27,21 +27,21 @@ export async function executeGetProfile(
   const rl = await checkRateLimit(`v1-device-profile:get:key:${ctx.keyId}`, 60, 60_000);
   if (!rl.allowed) return { ok: false, status: 429, error: "Terlalu banyak permintaan.", retryAfterSec: rl.retryAfterSec };
 
-  const device = await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-    "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",
+  const device = await queryD1One<{ id: string; sessionId: string; status: string }>(
+    "SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?",
     [deviceId, ctx.tenantId]
   );
   if (!device) return { ok: false, status: 404, error: "Device not found" };
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    const profile = await openwa.getProfile(device.openwaSessionId);
+    const profile = await gateway.getProfile(device.sessionId);
     logEvent("info", "profile_get_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId });
     return { ok: true, status: 200, body: { ok: true, deviceId, profile } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "profile_get_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/profile") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "profile_get_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/profile") };
     }
     return { ok: false, status: 500, error: "Gagal mengambil profil" };
   }
@@ -62,21 +62,21 @@ export async function executePatchProfile(
   const rl = await checkRateLimit(`v1-device-profile:patch:key:${ctx.keyId}`, 30, 60_000);
   if (!rl.allowed) return { ok: false, status: 429, error: "Terlalu banyak permintaan.", retryAfterSec: rl.retryAfterSec };
 
-  const device = await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-    "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",
+  const device = await queryD1One<{ id: string; sessionId: string; status: string }>(
+    "SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?",
     [deviceId, ctx.tenantId]
   );
   if (!device) return { ok: false, status: 404, error: "Device not found" };
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    const profile = await openwa.patchProfile(device.openwaSessionId, input);
+    const profile = await gateway.patchProfile(device.sessionId, input);
     logEvent("info", "profile_patch_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId, input });
     return { ok: true, status: 200, body: { ok: true, deviceId, profile } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "profile_patch_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/profile") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "profile_patch_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/profile") };
     }
     return { ok: false, status: 500, error: "Gagal memperbarui profil" };
   }
@@ -93,15 +93,15 @@ export async function executeGetProfilePicture(
   const rl = await checkRateLimit(`v1-device-profile-pic:get:key:${ctx.keyId}`, 30, 60_000);
   if (!rl.allowed) return { ok: false, status: 429, error: "Terlalu banyak permintaan.", retryAfterSec: rl.retryAfterSec };
 
-  const device = await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-    "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",
+  const device = await queryD1One<{ id: string; sessionId: string; status: string }>(
+    "SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?",
     [deviceId, ctx.tenantId]
   );
   if (!device) return { ok: false, status: 404, error: "Device not found" };
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    const res = await openwa.getProfilePicture(device.openwaSessionId);
+    const res = await gateway.getProfilePicture(device.sessionId);
     if (!res.ok) {
       logEvent("error", "profile_picture_get_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, httpStatus: res.status });
       return { ok: false, status: 502, error: "Gagal mengambil foto profil" };
@@ -110,9 +110,9 @@ export async function executeGetProfilePicture(
     logEvent("info", "profile_picture_get_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId });
     return { ok: true, stream: res.body!, contentType };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "profile_picture_get_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/profile/picture") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "profile_picture_get_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/profile/picture") };
     }
     return { ok: false, status: 500, error: "Gagal mengambil foto profil" };
   }
@@ -132,21 +132,21 @@ export async function executeSetProfilePicture(
   const rl = await checkRateLimit(`v1-device-profile-pic:set:key:${ctx.keyId}`, 10, 60_000);
   if (!rl.allowed) return { ok: false, status: 429, error: "Terlalu banyak permintaan.", retryAfterSec: rl.retryAfterSec };
 
-  const device = await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-    "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",
+  const device = await queryD1One<{ id: string; sessionId: string; status: string }>(
+    "SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?",
     [deviceId, ctx.tenantId]
   );
   if (!device) return { ok: false, status: 404, error: "Device not found" };
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    await openwa.setProfilePicture(device.openwaSessionId, input.imageBase64, input.mimetype);
+    await gateway.setProfilePicture(device.sessionId, input.imageBase64, input.mimetype);
     logEvent("info", "profile_picture_set_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId });
     return { ok: true, status: 200, body: { ok: true, deviceId, success: true } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "profile_picture_set_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/profile/picture") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "profile_picture_set_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/profile/picture") };
     }
     return { ok: false, status: 500, error: "Gagal mengatur foto profil" };
   }
@@ -163,21 +163,21 @@ export async function executeDeleteProfilePicture(
   const rl = await checkRateLimit(`v1-device-profile-pic:del:key:${ctx.keyId}`, 10, 60_000);
   if (!rl.allowed) return { ok: false, status: 429, error: "Terlalu banyak permintaan.", retryAfterSec: rl.retryAfterSec };
 
-  const device = await queryD1One<{ id: string; openwaSessionId: string; status: string }>(
-    "SELECT id, openwaSessionId, status FROM Device WHERE id = ? AND tenantId = ?",
+  const device = await queryD1One<{ id: string; sessionId: string; status: string }>(
+    "SELECT id, sessionId, status FROM Device WHERE id = ? AND tenantId = ?",
     [deviceId, ctx.tenantId]
   );
   if (!device) return { ok: false, status: 404, error: "Device not found" };
   if (device.status !== "ready") return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
 
   try {
-    await openwa.deleteProfilePicture(device.openwaSessionId);
+    await gateway.deleteProfilePicture(device.sessionId);
     logEvent("info", "profile_picture_delete_success", ctx.requestId, { tenantId: ctx.tenantId, deviceId });
     return { ok: true, status: 200, body: { ok: true, deviceId, success: true } };
   } catch (e) {
-    if (e instanceof OpenwaError) {
-      logEvent("error", "profile_picture_delete_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, openwaStatus: e.status, detail: e.message });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/devices/profile/picture") };
+    if (e instanceof GatewayError) {
+      logEvent("error", "profile_picture_delete_failed", ctx.requestId, { tenantId: ctx.tenantId, deviceId, gatewayStatus: e.status, detail: e.message });
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/devices/profile/picture") };
     }
     return { ok: false, status: 500, error: "Gagal menghapus foto profil" };
   }

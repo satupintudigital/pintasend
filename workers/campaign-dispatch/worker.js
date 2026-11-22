@@ -22,14 +22,14 @@
 //   4. Guard cap harian per device (CAMPAIGN_DAILY_CAP) — hitung CampaignRecipient
 //      terkirim hari ini (WIB) untuk device yang sama; tercapai → tick skip.
 //   5. Claim batch pending (atomic UPDATE … FOR UPDATE SKIP LOCKED LIMIT N).
-//   6. Kirim satu-per-satu via OpenWA (send-text/send-media) dengan jeda acak
+//   6. Kirim satu-per-satu via Gateway (send-text/send-media) dengan jeda acak
 //      [minDelaySec..maxDelaySec] antar pesan; watermark footnote platform
 //      disisipkan kecuali tenant punya addon remove_watermark.
 //   7. Finalisasi: refresh counter; tak ada pending tersisa → completed +
 //      enqueue event webhook 'campaign.completed' ke outbox WebhookDelivery
 //      (retry oleh workers/webhook-delivery).
 //
-// Secret: DATABASE_URL, OPENWA_BASE_URL, OPENWA_ADMIN_KEY, DISPATCH_TOKEN,
+// Secret: DATABASE_URL, GATEWAY_BASE_URL, GATEWAY_ADMIN_KEY, DISPATCH_TOKEN,
 //         PINTSEND_WATERMARK_FOOTNOTE (opsional).
 import { Client } from "@neondatabase/serverless";
 import { postJson, getJson } from "../shared/http.js";
@@ -90,14 +90,14 @@ async function hmacSha256Hex(secret, body) {
   return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function openwaSend(env, sessionId, action, payload) {
-  const base = String(env.OPENWA_BASE_URL ?? "").replace(/\/$/, "");
+async function gatewaySend(env, sessionId, action, payload) {
+  const base = String(env.GATEWAY_BASE_URL ?? "").replace(/\/$/, "");
   // Serialisasi body + header JSON ditangani helper bersama workers/shared/http.js.
   const res = await postJson(
     `${base}/api/sessions/${encodeURIComponent(sessionId)}/messages/${action}`,
     payload,
     {
-      headers: { "X-API-Key": String(env.OPENWA_ADMIN_KEY ?? "") },
+      headers: { "X-API-Key": String(env.GATEWAY_ADMIN_KEY ?? "") },
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     },
   );
@@ -107,7 +107,7 @@ async function openwaSend(env, sessionId, action, payload) {
       const text = await res.text();
       if (text) message = text.slice(0, 300);
     } catch { /* ignore */ }
-    throw new Error(`OpenWA ${res.status}: ${message}`);
+    throw new Error(`Gateway ${res.status}: ${message}`);
   }
   return res.json();
 }
@@ -242,7 +242,7 @@ async function runDispatch(env) {
 
     // 2. Guard device.
     const devices = await client.query(
-      `SELECT id, label, "openwaSessionId", status, restriction FROM "Device" WHERE id = $1`,
+      `SELECT id, label, "sessionId", status, restriction FROM "Device" WHERE id = $1`,
       [campaign.deviceId],
     );
     const device = devices.rows[0];
@@ -255,12 +255,12 @@ async function runDispatch(env) {
       return result;
     }
 
-    // 2b. Guard status sesi OpenWA langsung (Device.status di DB bisa basi bila
+    // 2b. Guard status sesi Gateway langsung (Device.status di DB bisa basi bila
     //     webhook session.status tidak masuk) — sesi tidak ready → pause, jangan
     //     membakar penerima dgn error berulang.
     const sess = await getJson(
-      `${String(env.OPENWA_BASE_URL ?? "").replace(/\/$/, "")}/api/sessions/${encodeURIComponent(device.openwaSessionId)}`,
-      { headers: { "X-API-Key": String(env.OPENWA_ADMIN_KEY ?? "") }, signal: AbortSignal.timeout(10_000) },
+      `${String(env.GATEWAY_BASE_URL ?? "").replace(/\/$/, "")}/api/sessions/${encodeURIComponent(device.sessionId)}`,
+      { headers: { "X-API-Key": String(env.GATEWAY_ADMIN_KEY ?? "") }, signal: AbortSignal.timeout(10_000) },
     ).catch(() => null);
     if (!sess || !sess.ok) {
       await client.query(
@@ -390,7 +390,7 @@ async function runDispatch(env) {
         let sendResult;
         if (campaign.mediaType && campaign.mediaUrl) {
           const mediaPath = `send-${campaign.mediaType}`;
-          sendResult = await openwaSend(env, device.openwaSessionId, mediaPath, {
+          sendResult = await gatewaySend(env, device.sessionId, mediaPath, {
             chatId: recipient.chatId,
             url: campaign.mediaUrl,
             ...(campaign.filename ? { filename: campaign.filename } : {}),
@@ -398,7 +398,7 @@ async function runDispatch(env) {
           });
         } else {
           const text = applyFootnote ? withFootnote(caption, footnote(env)) : caption;
-          sendResult = await openwaSend(env, device.openwaSessionId, "send-text", {
+          sendResult = await gatewaySend(env, device.sessionId, "send-text", {
             chatId: recipient.chatId,
             text,
           });

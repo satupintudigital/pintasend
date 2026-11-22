@@ -1,12 +1,12 @@
 // Service layer untuk POST /v1/messages/send-template — mengirim template pesan
-// yang disimpan di OpenWA (nama + vars). Pola sama seperti sendMessage.ts
+// yang disimpan di Gateway (nama + vars). Pola sama seperti sendMessage.ts
 // (SRP): parsing → rate limit → kuota pesan → pilih device ready → kirim via
-// OpenWA → catat log. Route hanya verifikasi API key lalu delegasi ke sini.
+// Gateway → catat log. Route hanya verifikasi API key lalu delegasi ke sini.
 
 import { normalizeChatId } from "./chat";
 import { resolveReadyDeviceForTenant } from "./devices";
 import { queryOne } from "./db";
-import { openwa, OpenwaError, publicOpenwaError, type OpenwaSendResult } from "./openwa";
+import { gateway, GatewayError, publicGatewayError, type GatewaySendResult } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 import { insertMessageLog } from "./messageStore";
 import { logEvent } from "./requestLogger";
@@ -25,7 +25,7 @@ export interface SendTemplateContext {
 export interface SendTemplateInput {
   /** Nomor (0812…, 62812…) atau JID lengkap. */
   to: string;
-  /** Nama template yang disimpan di OpenWA. */
+  /** Nama template yang disimpan di Gateway. */
   templateName: string;
   /** Variabel yang disubstitusi ke token {{placeholder}} (opsional). */
   vars?: Record<string, string>;
@@ -55,7 +55,7 @@ async function resolveTemplateName(
     'SELECT b."physicalTemplateName", b.status, b."canonicalVersion" FROM "TenantWhatsAppTemplateDevice" b JOIN "TenantWhatsAppTemplate" t ON t.id = b."templateId" WHERE b."tenantId" = $1 AND b."deviceId" = $2 AND t."canonicalName" = $3 ORDER BY b."canonicalVersion" DESC LIMIT 1',
     [tenantId, deviceId, canonicalName],
   );
-  // Legacy/manual OpenWA templates remain usable when no canonical catalog row
+  // Legacy/manual Gateway templates remain usable when no canonical catalog row
   // exists. Once a canonical binding exists, never silently send an older
   // physical version while sync is pending or failed.
   if (!binding) return { ok: true, name: canonicalName };
@@ -167,14 +167,14 @@ export async function executeSendTemplate(
     return { ok: false, status: 409, error: `Device tidak siap (status: ${device.status})` };
   }
 
-  // 6. Canonical template → physical immutable template OpenWA. Resolver hanya
+  // 6. Canonical template → physical immutable template Gateway. Resolver hanya
   //    membaca binding milik tenant+device; nama fisik tidak pernah keluar ke
   //    client. Template legacy tanpa catalog tetap kompatibel.
   const resolved = await resolveTemplateName(ctx.tenantId, device.id, templateName);
   if (!resolved.ok) return resolved;
   const physicalTemplateName = resolved.name;
 
-  // 7. Watermark footnote (media iklan platform) — template OpenWA menyimpan
+  // 7. Watermark footnote (media iklan platform) — template Gateway menyimpan
   //     placeholder `{{watermark}}` di akhir footer (lihat NALA_TEMPLATES),
   //     sehingga vars.watermark selalu dikirim: footnote saat apply, atau string
   //     kosong saat tenant punya addon remove_watermark (placeholder ter-render
@@ -188,10 +188,10 @@ export async function executeSendTemplate(
     watermark: watermark.apply ? `\n\n${watermark.footnote}` : "",
   };
 
-  // 8. Kirim template via OpenWA + catat log keluar (best-effort).
+  // 8. Kirim template via Gateway + catat log keluar (best-effort).
   const sentAt = new Date();
   try {
-    const result: OpenwaSendResult = await openwa.sendTemplate(device.openwaSessionId, chatId, {
+    const result: GatewaySendResult = await gateway.sendTemplate(device.sessionId, chatId, {
       templateName: physicalTemplateName,
       vars,
     });
@@ -257,7 +257,7 @@ export async function executeSendTemplate(
       },
     };
   } catch (e) {
-    if (e instanceof OpenwaError) {
+    if (e instanceof GatewayError) {
       await insertMessageLog({
         tenantId: ctx.tenantId,
         deviceId: device.id,
@@ -285,10 +285,10 @@ export async function executeSendTemplate(
         deviceId: device.id,
         chatId,
         templateName,
-        openwaStatus: e.status,
+        gatewayStatus: e.status,
         detail: e.message,
       });
-      return { ok: false, status: 502, error: publicOpenwaError(e, "v1/messages/send-template") };
+      return { ok: false, status: 502, error: publicGatewayError(e, "v1/messages/send-template") };
     }
     logEvent("error", "send_template_failed", ctx.requestId, {
       tenantId: ctx.tenantId,

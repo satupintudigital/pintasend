@@ -3,16 +3,16 @@ import { GET } from "./route";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/db", () => ({ query: vi.fn(), queryOne: vi.fn() }));
-vi.mock("@/lib/openwa", () => ({ openwa: { listTemplates: vi.fn() } }));
+vi.mock("@/lib/gateway", () => ({ gateway: { listTemplates: vi.fn() } }));
 
 import { auth } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
-import { openwa } from "@/lib/openwa";
+import { gateway } from "@/lib/gateway";
 
 const mockedAuth = vi.mocked(auth);
 const mockedQuery = vi.mocked(query);
 const mockedQueryOne = vi.mocked(queryOne);
-const mockedListTemplates = vi.mocked(openwa.listTemplates);
+const mockedListTemplates = vi.mocked(gateway.listTemplates);
 
 const SESSION = { user: { id: "u1", tenantId: "t1", role: "owner" } } as never;
 
@@ -35,7 +35,7 @@ beforeEach(() => {
   mockedListTemplates.mockReset();
   mockedAuth.mockResolvedValue(SESSION);
   mockedQuery.mockResolvedValue([]);
-  mockedQueryOne.mockResolvedValue({ id: "dev1", openwaSessionId: "sess-abc" });
+  mockedQueryOne.mockResolvedValue({ id: "dev1", sessionId: "sess-abc" });
   mockedListTemplates.mockResolvedValue(TPL);
 });
 
@@ -64,7 +64,7 @@ describe("GET /api/templates", () => {
     expect(mockedListTemplates).not.toHaveBeenCalled();
   });
 
-  it("200 — mengembalikan canonical catalog tanpa mengekspos nama physical OpenWA", async () => {
+  it("200 — mengembalikan canonical catalog tanpa mengekspos nama physical Gateway", async () => {
     mockedQuery.mockResolvedValueOnce([{
       id: "catalog-1",
       name: "pesanan_baru",
@@ -95,7 +95,7 @@ describe("GET /api/templates", () => {
     }] });
   });
 
-  it("200 — mengembalikan daftar template dari OpenWA sebagai fallback legacy", async () => {
+  it("200 — mengembalikan daftar template dari Gateway sebagai fallback legacy", async () => {
     const res = await get("dev1");
     expect(res.status).toBe(200);
     expect(mockedQueryOne).toHaveBeenCalledWith(
@@ -106,7 +106,7 @@ describe("GET /api/templates", () => {
     expect(await res.json()).toEqual({ templates: TPL });
   });
 
-  it("502 saat OpenWA gagal (listTemplates throw)", async () => {
+  it("502 saat Gateway gagal (listTemplates throw)", async () => {
     mockedListTemplates.mockRejectedValueOnce(new Error("gateway down"));
     const res = await get("dev1");
     expect(res.status).toBe(502);

@@ -96,7 +96,7 @@ export async function PUT(req: Request) {
     );
   }
 
-  // Validasi event: hanya yang dikenal & didukung OpenWA.
+  // Validasi event: hanya yang dikenal & didukung Gateway.
   let events = WEBHOOK_EVENT_LIST;
   if (Array.isArray(body?.events)) {
     const arr = body.events.filter((e): e is string => typeof e === "string");

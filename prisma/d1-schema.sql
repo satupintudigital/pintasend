@@ -33,13 +33,13 @@ CREATE INDEX IF NOT EXISTS idx_apikey_tenant ON ApiKey(tenantId);
 CREATE INDEX IF NOT EXISTS idx_apikey_hash ON ApiKey(keyHash);
 
 -- Replika Device (Neon source of truth → D1 via write-through + d1-resync).
--- Dipakai jalur baca cepat: ingest webhook (openwaSessionId → device) & dashboard.
+-- Dipakai jalur baca cepat: ingest webhook (sessionId → device) & dashboard.
 CREATE TABLE IF NOT EXISTS Device (
   id                TEXT PRIMARY KEY,
   tenantId          TEXT NOT NULL,
   label             TEXT NOT NULL,
-  openwaSessionId   TEXT NOT NULL,
-  openwaWebhookId   TEXT,
+  sessionId   TEXT NOT NULL,
+  webhookId   TEXT,
   phone             TEXT,
   restriction       TEXT,
   status            TEXT NOT NULL DEFAULT 'created',
@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS Device (
   updatedAt         TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_device_tenant ON Device(tenantId);
-CREATE INDEX IF NOT EXISTS idx_device_session ON Device(openwaSessionId);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_device_session_v2 ON Device(sessionId);
 
 -- Konfigurasi webhook per tenant (satu baris per tenant).
 CREATE TABLE IF NOT EXISTS Webhook (

@@ -1,41 +1,41 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { executeCheckContact } from "./checkContact";
 import { resolveReadyDeviceForTenant } from "./devices";
-import { openwa, OpenwaError } from "./openwa";
+import { gateway, GatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 
 // ── Mocks ───────────────────────────────────────────────────────────────────
 vi.mock("./devices", () => ({ resolveReadyDeviceForTenant: vi.fn() }));
 vi.mock("./tenantConfig", () => ({ getTenantConfig: vi.fn() }));
-vi.mock("./openwa", () => {
-  class MockOpenwaError extends Error {
+vi.mock("./gateway", () => {
+  class MockGatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
-      this.name = "OpenwaError";
+      this.name = "GatewayError";
       this.status = status;
     }
   }
   return {
-    openwa: { checkContact: vi.fn() },
-    OpenwaError: MockOpenwaError,
-    publicOpenwaError: (e: unknown) =>
-      e instanceof MockOpenwaError ? "Gateway WhatsApp sedang bermasalah. Coba lagi nanti." : String(e),
+    gateway: { checkContact: vi.fn() },
+    GatewayError: MockGatewayError,
+    publicGatewayError: (e: unknown) =>
+      e instanceof MockGatewayError ? "Gateway WhatsApp sedang bermasalah. Coba lagi nanti." : String(e),
   };
 });
 vi.mock("./rate-limit", () => ({ checkRateLimit: vi.fn() }));
 
 const ctx = { tenantId: "t1", keyId: "k1", requestId: "req-check-1" };
 
-function readyDevice(over: Partial<{ id: string; label: string; openwaSessionId: string; status: string }> = {}) {
-  return { id: "dev1", label: "HP Kasir", openwaSessionId: "owa-1", status: "ready", ...over };
+function readyDevice(over: Partial<{ id: string; label: string; sessionId: string; status: string }> = {}) {
+  return { id: "dev1", label: "HP Kasir", sessionId: "owa-1", status: "ready", ...over };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(resolveReadyDeviceForTenant).mockResolvedValue(readyDevice());
   vi.mocked(checkRateLimit).mockResolvedValue({ allowed: true });
-  vi.mocked(openwa.checkContact).mockResolvedValue({
+  vi.mocked(gateway.checkContact).mockResolvedValue({
     number: "6281234567890",
     exists: true,
     whatsappId: "6281234567890@c.us",
@@ -45,7 +45,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("executeCheckContact — sukses", () => {
-  it("nomor valid → cek via OpenWA & balas exists + whatsappId", async () => {
+  it("nomor valid → cek via Gateway & balas exists + whatsappId", async () => {
     const result = await executeCheckContact({ number: "081234567890" }, ctx);
 
     expect(result).toMatchObject({
@@ -53,11 +53,11 @@ describe("executeCheckContact — sukses", () => {
       status: 200,
       body: { ok: true, exists: true, whatsappId: "6281234567890@c.us", number: "6281234567890" },
     });
-    expect(openwa.checkContact).toHaveBeenCalledWith("owa-1", "6281234567890");
+    expect(gateway.checkContact).toHaveBeenCalledWith("owa-1", "6281234567890");
   });
 
   it("nomor tidak terdaftar → exists false + whatsappId null (tetap 200)", async () => {
-    vi.mocked(openwa.checkContact).mockResolvedValue({
+    vi.mocked(gateway.checkContact).mockResolvedValue({
       number: "6281234567890",
       exists: false,
       whatsappId: null,
@@ -67,19 +67,19 @@ describe("executeCheckContact — sukses", () => {
   });
 
   it("memakai deviceId bila diberikan", async () => {
-    vi.mocked(resolveReadyDeviceForTenant).mockResolvedValue(readyDevice({ id: "dev2", openwaSessionId: "owa-2" }));
+    vi.mocked(resolveReadyDeviceForTenant).mockResolvedValue(readyDevice({ id: "dev2", sessionId: "owa-2" }));
     await executeCheckContact({ number: "6281234567890", deviceId: "dev2" }, ctx);
 
     expect(resolveReadyDeviceForTenant).toHaveBeenCalledWith("t1", "dev2");
-    expect(openwa.checkContact).toHaveBeenCalledWith("owa-2", "6281234567890");
+    expect(gateway.checkContact).toHaveBeenCalledWith("owa-2", "6281234567890");
   });
 });
 
 describe("executeCheckContact — validasi & error", () => {
-  it("nomor tidak valid → 400 (tanpa panggil OpenWA)", async () => {
+  it("nomor tidak valid → 400 (tanpa panggil Gateway)", async () => {
     const result = await executeCheckContact({ number: "abc" }, ctx);
     expect(result).toMatchObject({ ok: false, status: 400 });
-    expect(openwa.checkContact).not.toHaveBeenCalled();
+    expect(gateway.checkContact).not.toHaveBeenCalled();
   });
 
   it("tanpa device ready → 409", async () => {
@@ -104,11 +104,11 @@ describe("executeCheckContact — validasi & error", () => {
     vi.mocked(checkRateLimit).mockResolvedValue({ allowed: false, retryAfterSec: 30 });
     const result = await executeCheckContact({ number: "6281234567890" }, ctx);
     expect(result).toMatchObject({ ok: false, status: 429, retryAfterSec: 30 });
-    expect(openwa.checkContact).not.toHaveBeenCalled();
+    expect(gateway.checkContact).not.toHaveBeenCalled();
   });
 
-  it("OpenWA error → 502, pesan publik generik (tanpa detail internal)", async () => {
-    vi.mocked(openwa.checkContact).mockRejectedValue(new OpenwaError(502, "Connection refused: 10.0.0.5:2785"));
+  it("Gateway error → 502, pesan publik generik (tanpa detail internal)", async () => {
+    vi.mocked(gateway.checkContact).mockRejectedValue(new GatewayError(502, "Connection refused: 10.0.0.5:2785"));
     const result = await executeCheckContact({ number: "6281234567890" }, ctx);
 
     expect(result).toMatchObject({ ok: false, status: 502 });

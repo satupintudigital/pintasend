@@ -10,21 +10,21 @@ import {
   executeBulkAddChatsToLabel,
 } from "./labels";
 import { query, queryOne } from "./db";
-import { openwa, OpenwaError } from "./openwa";
+import { gateway, GatewayError } from "./gateway";
 import { checkRateLimit } from "./rate-limit";
 
 vi.mock("./db", () => ({ queryOne: vi.fn(), query: vi.fn() }));
-vi.mock("./openwa", () => {
-  class MockOpenwaError extends Error {
+vi.mock("./gateway", () => {
+  class MockGatewayError extends Error {
     status: number;
     constructor(status: number, message: string) {
       super(message);
-      this.name = "OpenwaError";
+      this.name = "GatewayError";
       this.status = status;
     }
   }
   return {
-    openwa: {
+    gateway: {
       createLabel: vi.fn(),
       updateLabel: vi.fn(),
       deleteLabel: vi.fn(),
@@ -32,8 +32,8 @@ vi.mock("./openwa", () => {
       removeChatFromLabel: vi.fn(),
       listLabels: vi.fn(),
     },
-    OpenwaError: MockOpenwaError,
-    publicOpenwaError: () => "Gateway WhatsApp sedang bermasalah.",
+    GatewayError: MockGatewayError,
+    publicGatewayError: () => "Gateway WhatsApp sedang bermasalah.",
   };
 });
 vi.mock("./rate-limit", () => ({ checkRateLimit: vi.fn() }));
@@ -45,8 +45,8 @@ const mockLabel = {
   tenantId: "t1",
   name: "VIP Customer",
   color: "#6366f1",
-  openwaLabelId: null,
-  openwaSyncedAt: null,
+  gatewayLabelId: null,
+  syncedAt: null,
   isActive: true,
   createdAt: "2026-09-04T00:00:00.000Z",
   updatedAt: "2026-09-04T00:00:00.000Z",
@@ -55,7 +55,7 @@ const mockLabel = {
 
 const mockDevice = {
   id: "dev1",
-  openwaSessionId: "owa-1",
+  sessionId: "owa-1",
   status: "ready",
 };
 
@@ -123,19 +123,19 @@ describe("executeCreateLabel", () => {
     expect(r).toMatchObject({ ok: false, status: 409 });
   });
 
-  it("syncs to OpenWA when requested", async () => {
+  it("syncs to Gateway when requested", async () => {
     vi.mocked(queryOne).mockResolvedValueOnce(undefined); // check name
     vi.mocked(query).mockResolvedValueOnce([]); // insert
     vi.mocked(queryOne).mockResolvedValueOnce(mockDevice); // device lookup
-    vi.mocked(query).mockResolvedValueOnce([]); // update openwaLabelId
-    vi.mocked(openwa.createLabel).mockResolvedValue({ id: "owa_lbl_123", name: "Synced Label", color: "#6366f1" });
+    vi.mocked(query).mockResolvedValueOnce([]); // update gatewayLabelId
+    vi.mocked(gateway.createLabel).mockResolvedValue({ id: "owa_lbl_123", name: "Synced Label", color: "#6366f1" });
 
     const r = await executeCreateLabel(
-      { name: "Synced Label", syncToOpenwa: true, deviceId: "dev1" },
+      { name: "Synced Label", sync: true, deviceId: "dev1" },
       ctx
     );
     expect(r).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.createLabel).toHaveBeenCalledWith("owa-1", "Synced Label", "#6366f1");
+    expect(gateway.createLabel).toHaveBeenCalledWith("owa-1", "Synced Label", "#6366f1");
   });
 
   it("empty name → 400", async () => {
@@ -176,8 +176,8 @@ describe("executeUpdateLabel", () => {
     expect(r).toMatchObject({ ok: false, status: 404 });
   });
 
-  it("syncs to OpenWA when label is synced", async () => {
-    const syncedLabel = { ...mockLabel, openwaLabelId: "owa_lbl_123" };
+  it("syncs to Gateway when label is synced", async () => {
+    const syncedLabel = { ...mockLabel, gatewayLabelId: "owa_lbl_123" };
     vi.mocked(queryOne).mockResolvedValueOnce(syncedLabel); // get label
     vi.mocked(queryOne).mockResolvedValueOnce(undefined); // check name
     vi.mocked(query).mockResolvedValueOnce([]); // update
@@ -186,7 +186,7 @@ describe("executeUpdateLabel", () => {
 
     const r = await executeUpdateLabel("lbl_1", { name: "Updated", deviceId: "dev1" }, ctx);
     expect(r).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.updateLabel).toHaveBeenCalledWith("owa-1", "owa_lbl_123", {
+    expect(gateway.updateLabel).toHaveBeenCalledWith("owa-1", "owa_lbl_123", {
       name: "Updated",
       color: "#6366f1",
     });
@@ -204,16 +204,16 @@ describe("executeDeleteLabel", () => {
     expect(r).toMatchObject({ ok: true, status: 200 });
   });
 
-  it("deletes from OpenWA when synced", async () => {
-    const syncedLabel = { ...mockLabel, openwaLabelId: "owa_lbl_123" };
+  it("deletes from Gateway when synced", async () => {
+    const syncedLabel = { ...mockLabel, gatewayLabelId: "owa_lbl_123" };
     vi.mocked(queryOne).mockResolvedValueOnce(syncedLabel); // get label
     vi.mocked(query).mockResolvedValueOnce([]); // soft delete
     vi.mocked(queryOne).mockResolvedValueOnce(mockDevice); // device lookup
-    vi.mocked(openwa.deleteLabel).mockResolvedValue({ success: true });
+    vi.mocked(gateway.deleteLabel).mockResolvedValue({ success: true });
 
     const r = await executeDeleteLabel("lbl_1", ctx);
     expect(r).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.deleteLabel).toHaveBeenCalledWith("owa-1", "owa_lbl_123");
+    expect(gateway.deleteLabel).toHaveBeenCalledWith("owa-1", "owa_lbl_123");
   });
 
   it("label not found → 404", async () => {
@@ -248,12 +248,12 @@ describe("executeAddChatToLabel", () => {
     }
   });
 
-  it("syncs to OpenWA when label is synced", async () => {
-    const syncedLabel = { ...mockLabel, openwaLabelId: "owa_lbl_123" };
+  it("syncs to Gateway when label is synced", async () => {
+    const syncedLabel = { ...mockLabel, gatewayLabelId: "owa_lbl_123" };
     vi.mocked(queryOne).mockResolvedValueOnce(syncedLabel); // get label
     vi.mocked(query).mockResolvedValueOnce([{ chatId: "628123456789@c.us" }]); // insert with returning
     vi.mocked(queryOne).mockResolvedValueOnce(mockDevice); // device
-    vi.mocked(openwa.addChatToLabel).mockResolvedValue({ success: true });
+    vi.mocked(gateway.addChatToLabel).mockResolvedValue({ success: true });
 
     const r = await executeAddChatToLabel(
       "lbl_1",
@@ -261,7 +261,7 @@ describe("executeAddChatToLabel", () => {
       ctx
     );
     expect(r).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.addChatToLabel).toHaveBeenCalledWith("owa-1", "owa_lbl_123", "628123456789@c.us");
+    expect(gateway.addChatToLabel).toHaveBeenCalledWith("owa-1", "owa_lbl_123", "628123456789@c.us");
   });
 
   it("label not found → 404", async () => {
@@ -290,16 +290,16 @@ describe("executeRemoveChatFromLabel", () => {
     }
   });
 
-  it("syncs removal to OpenWA when label is synced", async () => {
-    const syncedLabel = { ...mockLabel, openwaLabelId: "owa_lbl_123" };
+  it("syncs removal to Gateway when label is synced", async () => {
+    const syncedLabel = { ...mockLabel, gatewayLabelId: "owa_lbl_123" };
     vi.mocked(queryOne).mockResolvedValueOnce(syncedLabel); // get label
     vi.mocked(query).mockResolvedValueOnce([]); // delete
     vi.mocked(queryOne).mockResolvedValueOnce(mockDevice); // device lookup
-    vi.mocked(openwa.removeChatFromLabel).mockResolvedValue({ success: true });
+    vi.mocked(gateway.removeChatFromLabel).mockResolvedValue({ success: true });
 
     const r = await executeRemoveChatFromLabel("lbl_1", "628123456789@c.us", ctx);
     expect(r).toMatchObject({ ok: true, status: 200 });
-    expect(openwa.removeChatFromLabel).toHaveBeenCalledWith("owa-1", "owa_lbl_123", "628123456789@c.us");
+    expect(gateway.removeChatFromLabel).toHaveBeenCalledWith("owa-1", "owa_lbl_123", "628123456789@c.us");
   });
 
   it("label not found → 404", async () => {
