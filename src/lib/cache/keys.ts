@@ -8,7 +8,6 @@ export const cacheKeys = {
   deviceById: (tenantId: string, deviceId: string) => `device:id:${tenantId}:${deviceId}`,
   deviceBySession: (sessionId: string) => `device:session:${sessionId}`,
   deviceList: (tenantId: string) => `devices:${tenantId}:list`,
-  msgCount: (tenantId: string, month: string) => `quota:msgcount:${tenantId}:${month}`,
   planAll: () => `plan:all`,
   platformSettings: () => `platform:settings`,
 };

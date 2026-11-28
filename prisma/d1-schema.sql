@@ -32,6 +32,18 @@ CREATE TABLE IF NOT EXISTS ApiKey (
 CREATE INDEX IF NOT EXISTS idx_apikey_tenant ON ApiKey(tenantId);
 CREATE INDEX IF NOT EXISTS idx_apikey_hash ON ApiKey(keyHash);
 
+-- Counter kuota pesan per tenant per bulan (WIB) — pengganti kunci KV
+-- `quota:msgcount:*`. Ditambah secara atomik oleh app & worker campaign
+-- (`used = used + ?`), jadi tidak ada read-modify-write yang kehilangan
+-- hitungan. Tanpa TTL: satu baris per tenant per bulan.
+CREATE TABLE IF NOT EXISTS MessageQuota (
+  tenantId  TEXT NOT NULL,
+  month     TEXT NOT NULL,           -- YYYY-MM (Asia/Jakarta)
+  used      INTEGER NOT NULL DEFAULT 0,
+  updatedAt TEXT NOT NULL,
+  PRIMARY KEY (tenantId, month)
+);
+
 -- Replika Device (Neon source of truth → D1 via write-through + d1-resync).
 -- Dipakai jalur baca cepat: ingest webhook (sessionId → device) & dashboard.
 CREATE TABLE IF NOT EXISTS Device (

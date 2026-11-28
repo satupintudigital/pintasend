@@ -17,9 +17,6 @@ describe("cache/keys", () => {
   it("deviceList", () => {
     expect(cacheKeys.deviceList("t1")).toBe("devices:t1:list");
   });
-  it("msgCount menyertakan bulan YYYY-MM", () => {
-    expect(cacheKeys.msgCount("t1", "2026-10")).toBe("quota:msgcount:t1:2026-10");
-  });
   it("planAll", () => {
     expect(cacheKeys.planAll()).toBe("plan:all");
   });

@@ -12,7 +12,15 @@
   "triggers": {
     "crons": ["* * * * *"]
   },
-  // Counter kuota bulanan (kunci sama dengan app: quota:msgcount:*).
+  // Counter kuota bulanan (tabel MessageQuota — sama dengan app).
+  "d1_databases": [
+    {
+      "binding": "PINTSEND_AUTH_DB",
+      "database_name": "pintasend-auth",
+      "database_id": "8a111083-8341-4964-9705-0b1e678d1cfa"
+    }
+  ],
+  // Sinyal pekerjaan (work:campaign-dispatch) tetap di KV.
   "kv_namespaces": [
     {
       "binding": "PINTSEND_CACHE",

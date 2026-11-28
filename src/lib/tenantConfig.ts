@@ -115,7 +115,7 @@ async function writeCache(tenantId: string, config: CachedTenantConfig): Promise
 
 async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
   // Satu query gabungan: Tenant→Plan + addons + delay (tanpa COUNT MessageLog).
-  // Quota message count dibaca dari counter KV (lihat quotaCounter.readMessageCount).
+  // Quota message count dibaca dari counter D1 (lihat quotaCounter.readMessageCount).
 
 
   const rows = await query<{
@@ -160,7 +160,7 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
     features: {
       delayEnabled: row.delayEnabled ?? false,
     },
-    // Self-healing: KV hit = 0 query Neon; KV miss = COUNT dari Neon + seed.
+    // Self-healing: baris D1 ada = 0 query Neon; belum ada = COUNT dari Neon + seed.
     messageCount: await readMessageCount(tenantId),
     ts: Date.now(),
   };

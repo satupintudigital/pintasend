@@ -75,7 +75,7 @@ export async function insertMessageLog(input: MessageLogInput): Promise<void> {
   );
   // Best-effort: hanya pesan keluar non-gagal yang memakan kuota bulanan.
   // Pesan masuk (balasan pelanggan) dan kiriman gagal tidak boleh mengurangi
-  // jatah tenant. Counter disimpan di KV dengan TTL akhir bulan (quotaCounter).
+  // jatah tenant. Counter disimpan di D1 (tabel MessageQuota, quotaCounter).
   const quotaCount = input.quotaCount ?? 1;
   if (input.direction === "outgoing" && input.status !== "failed" && quotaCount > 0) {
     void incrementMessageCount(input.tenantId, quotaCount).catch((e) =>

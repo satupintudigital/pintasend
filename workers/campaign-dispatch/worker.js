@@ -280,10 +280,10 @@ async function runDispatch(env) {
       return result;
     }
 
-    // 3. Guard kuota bulanan (WIB) per tenant — memakai counter KV yang SAMA
+    // 3. Guard kuota bulanan (WIB) per tenant — memakai counter D1 yang SAMA
     //    dengan API (src/lib/quotaCounter.ts): pesan keluar non-gagal saja.
-    //    KV miss (counter belum pernah ditulis) → hitung dari Neon lalu seed.
-    const kv = env.PINTSEND_CACHE ?? null;
+    //    Baris D1 belum ada → hitung dari Neon lalu seed (INSERT OR IGNORE).
+    const db = env.PINTSEND_AUTH_DB ?? null;
     const quotaRows = await client.query(
       `SELECT p."maxMessagesPerMonth" AS max
          FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId"
@@ -291,7 +291,7 @@ async function runDispatch(env) {
       [campaign.tenantId],
     );
     const maxMsg = quotaRows.rows[0]?.max ?? null;
-    let usedMsg = await readQuotaUsed(kv, campaign.tenantId).catch(() => null);
+    let usedMsg = await readQuotaUsed(db, campaign.tenantId).catch(() => null);
     if (usedMsg === null) {
       const usedRows = await client.query(
         `SELECT COUNT(*)::int AS used FROM "MessageLog" m
@@ -301,8 +301,10 @@ async function runDispatch(env) {
             AND m."createdAt" >= (date_trunc('month', now() AT TIME ZONE 'Asia/Jakarta') AT TIME ZONE 'Asia/Jakarta')`,
         [campaign.tenantId],
       );
-      usedMsg = Number(usedRows.rows[0]?.used ?? 0);
-      await seedQuota(kv, campaign.tenantId, usedMsg).catch(() => {});
+      const fromNeon = Number(usedRows.rows[0]?.used ?? 0);
+      // Seed idempoten: bila baris D1 sudah dibuat tick lain, pakai nilai itu.
+      usedMsg =
+        (await seedQuota(db, campaign.tenantId, fromNeon).catch(() => null)) ?? fromNeon;
     }
     if (maxMsg !== null && usedMsg >= maxMsg) {
       await client.query(
@@ -408,8 +410,6 @@ async function runDispatch(env) {
           `UPDATE "CampaignRecipient" SET status = 'sent', "messageId" = $3, "sentAt" = now(), "updatedAt" = now() WHERE id = $2 AND "campaignId" = $1`,
           [campaign.id, recipient.id, messageId],
         );
-        // Pesan campaign juga memakan kuota bulanan tenant (dulu tidak tercatat).
-        await bumpQuota(kv, campaign.tenantId, 1).catch(() => {});
         result.sent++;
       } catch (e) {
         await client.query(
@@ -422,6 +422,10 @@ async function runDispatch(env) {
       // Jeda acak ANTAR pesan (bukan setelah terakhir).
       if (i < batch.length - 1) await sleep(jitterMs(campaign));
     }
+
+    // Pesan campaign juga memakan kuota bulanan tenant (dulu tidak tercatat).
+    // Satu UPDATE atomik per batch, bukan satu per pesan.
+    if (result.sent > 0) await bumpQuota(db, campaign.tenantId, result.sent).catch(() => {});
 
     // 7. Finalisasi + event completion.
     const finished = await finalizeCampaign(client, env, campaign.id);

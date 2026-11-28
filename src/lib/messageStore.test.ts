@@ -12,8 +12,7 @@ import {
 const queryMock = vi.fn();
 const queryOneMock = vi.fn();
 const sleepMock = vi.fn();
-const kvGetMock = vi.fn();
-const kvPutMock = vi.fn();
+const incrementMessageCountMock = vi.fn();
 
 vi.mock("@/lib/db", () => ({
   query: (...a: unknown[]) => queryMock(...a),
@@ -22,18 +21,15 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/delay", () => ({
   sleep: (...a: unknown[]) => sleepMock(...a),
 }));
-vi.mock("@/lib/cache", () => ({
-  kvGetRaw: (...a: unknown[]) => kvGetMock(...a),
-  kvPutRaw: (...a: unknown[]) => kvPutMock(...a),
-  kvDelete: vi.fn(),
+vi.mock("./quotaCounter", () => ({
+  incrementMessageCount: (...a: unknown[]) => incrementMessageCountMock(...a),
 }));
 
 beforeEach(() => {
   vi.clearAllMocks();
   queryMock.mockResolvedValue([]);
   queryOneMock.mockResolvedValue(undefined);
-  kvGetMock.mockResolvedValue(null);
-  kvPutMock.mockResolvedValue(undefined);
+  incrementMessageCountMock.mockResolvedValue(undefined);
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -168,7 +164,7 @@ describe("insertMessageLog — akuntansi kuota", () => {
       status: "received",
     });
     await flushAsync();
-    expect(kvPutMock).not.toHaveBeenCalled();
+    expect(incrementMessageCountMock).not.toHaveBeenCalled();
   });
 
   it("pesan keluar gagal tidak menambah kuota", async () => {
@@ -180,7 +176,7 @@ describe("insertMessageLog — akuntansi kuota", () => {
       status: "failed",
     });
     await flushAsync();
-    expect(kvPutMock).not.toHaveBeenCalled();
+    expect(incrementMessageCountMock).not.toHaveBeenCalled();
   });
 
   it("pesan keluar sukses menambah 1", async () => {
@@ -192,9 +188,7 @@ describe("insertMessageLog — akuntansi kuota", () => {
       status: "sent",
     });
     await flushAsync();
-    const [key, value] = kvPutMock.mock.calls.at(-1) as [string, string];
-    expect(key).toContain("quota:msgcount:t1:");
-    expect(value).toBe("1");
+    expect(incrementMessageCountMock).toHaveBeenCalledWith("t1", 1);
   });
 
   it("batch bulk menambah sebesar jumlah penerima", async () => {
@@ -208,8 +202,7 @@ describe("insertMessageLog — akuntansi kuota", () => {
       quotaCount: 25,
     });
     await flushAsync();
-    const [, value] = kvPutMock.mock.calls.at(-1) as [string, string];
-    expect(value).toBe("25");
+    expect(incrementMessageCountMock).toHaveBeenCalledWith("t1", 25);
   });
 });
 
