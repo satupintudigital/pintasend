@@ -11,6 +11,7 @@
 // volume pesan. Hapus data lama di luar fitur bila diperlukan.
 
 import { query, queryOne } from "@/lib/db";
+import { runAfterResponse } from "@/lib/cf";
 import { incrementMessageCount } from "./quotaCounter";
 import { sleep } from "@/lib/delay";
 import { uuidv7 } from "@/lib/uuidv7";
@@ -78,9 +79,14 @@ export async function insertMessageLog(input: MessageLogInput): Promise<void> {
   // jatah tenant. Counter disimpan di D1 (tabel MessageQuota, quotaCounter).
   const quotaCount = input.quotaCount ?? 1;
   if (input.direction === "outgoing" && input.status !== "failed" && quotaCount > 0) {
-    void incrementMessageCount(input.tenantId, quotaCount).catch((e) =>
+    // Increment TIDAK boleh menambah latensi kirim, tapi juga tidak boleh
+    // hilang: `void` saja dibatalkan Worker saat response selesai, sehingga
+    // counter D1 tidak pernah bertambah. runAfterResponse mendaftarkannya ke
+    // ctx.waitUntil (fallback: ditunggu langsung di luar runtime Worker).
+    const increment = incrementMessageCount(input.tenantId, quotaCount).catch((e) =>
       console.error("messageStore: incrementMessageCount gagal:", e),
     );
+    await runAfterResponse(increment);
   }
 }
 

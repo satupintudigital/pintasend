@@ -18,6 +18,29 @@ export async function getBinding<T>(name: string): Promise<T> {
   return binding;
 }
 
+/**
+ * Jalankan efek samping "setelah response" tanpa menambah latensi kirim.
+ *
+ * Worker membatalkan promise yang tidak di-await dan tidak didaftarkan ke
+ * `ctx.waitUntil` begitu invocation selesai, jadi `void somePromise()` bisa
+ * hilang tanpa jejak (mis. increment counter kuota D1 tidak pernah ditulis).
+ * Helper ini mendaftarkan pekerjaan ke `waitUntil`; di lingkungan tanpa ctx
+ * (unit test, runtime non-Worker) pekerjaan ditunggu langsung agar hasilnya
+ * tetap pasti.
+ */
+export async function runAfterResponse(work: Promise<unknown>): Promise<void> {
+  try {
+    const { ctx } = await getCloudflareContext({ async: true });
+    if (typeof ctx?.waitUntil === "function") {
+      ctx.waitUntil(work);
+      return;
+    }
+  } catch {
+    // Bukan runtime Worker — jatuh ke await di bawah.
+  }
+  await work;
+}
+
 /** Binding opsional (mis. token opsional untuk halaman status worker). */
 export async function getOptionalBinding<T>(name: string): Promise<T | null> {
   try {

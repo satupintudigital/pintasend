@@ -13,6 +13,8 @@ const queryMock = vi.fn();
 const queryOneMock = vi.fn();
 const sleepMock = vi.fn();
 const incrementMessageCountMock = vi.fn();
+const waitUntilMock = vi.fn();
+const getCloudflareContextMock = vi.fn();
 
 vi.mock("@/lib/db", () => ({
   query: (...a: unknown[]) => queryMock(...a),
@@ -24,12 +26,19 @@ vi.mock("@/lib/delay", () => ({
 vi.mock("./quotaCounter", () => ({
   incrementMessageCount: (...a: unknown[]) => incrementMessageCountMock(...a),
 }));
+vi.mock("@opennextjs/cloudflare", () => ({
+  getCloudflareContext: (...a: unknown[]) => getCloudflareContextMock(...a),
+}));
 
 beforeEach(() => {
   vi.clearAllMocks();
   queryMock.mockResolvedValue([]);
   queryOneMock.mockResolvedValue(undefined);
   incrementMessageCountMock.mockResolvedValue(undefined);
+  // Default: runtime Worker dengan ctx.waitUntil tersedia.
+  getCloudflareContextMock.mockResolvedValue({
+    ctx: { waitUntil: (...a: unknown[]) => waitUntilMock(...a) },
+  });
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -203,6 +212,47 @@ describe("insertMessageLog — akuntansi kuota", () => {
     });
     await flushAsync();
     expect(incrementMessageCountMock).toHaveBeenCalledWith("t1", 25);
+  });
+
+  it("increment didaftarkan ke ctx.waitUntil, bukan ditunggu di jalur kirim", async () => {
+    // Increment yang tidak pernah selesai membuktikan insertMessageLog tidak
+    // menunggunya: kalau ia meng-await, tes ini akan menggantung.
+    let selesai = false;
+    incrementMessageCountMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => setTimeout(() => { selesai = true; resolve(); }, 5)),
+    );
+
+    await insertMessageLog({
+      tenantId: "t1",
+      direction: "outgoing",
+      chatId: "62812@c.us",
+      body: "Halo",
+      status: "sent",
+    });
+
+    expect(incrementMessageCountMock).toHaveBeenCalledWith("t1", 1);
+    expect(waitUntilMock).toHaveBeenCalledTimes(1);
+    expect(waitUntilMock.mock.calls[0][0]).toBeInstanceOf(Promise);
+    expect(selesai).toBe(false); // belum selesai, tapi insert sudah return
+  });
+
+  it("tanpa ctx (non-Worker) increment ditunggu langsung, jadi tidak hilang", async () => {
+    getCloudflareContextMock.mockRejectedValueOnce(new Error("no ctx"));
+    let selesai = false;
+    incrementMessageCountMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => setTimeout(() => { selesai = true; resolve(); }, 5)),
+    );
+
+    await insertMessageLog({
+      tenantId: "t1",
+      direction: "outgoing",
+      chatId: "62812@c.us",
+      body: "Halo",
+      status: "sent",
+    });
+
+    expect(waitUntilMock).not.toHaveBeenCalled();
+    expect(selesai).toBe(true);
   });
 });
 
