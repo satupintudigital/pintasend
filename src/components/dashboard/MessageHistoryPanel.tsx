@@ -140,11 +140,24 @@ function truncateChatId(chatId: string): string {
 }
 
 const STATUS_META: Record<string, { label: string; cls: string; dot: string }> = {
+  received: { label: "Diterima", cls: "border-emerald-500/25 text-emerald-400", dot: "bg-emerald-400" },
   sent: { label: "Terkirim", cls: "border-line-soft text-fg-muted", dot: "bg-fg-faint" },
   delivered: { label: "Tersampaikan", cls: "border-sky-500/25 text-sky-400", dot: "bg-sky-400" },
   read: { label: "Terbaca", cls: "border-emerald-500/25 text-emerald-400", dot: "bg-emerald-400" },
   failed: { label: "Gagal", cls: "border-red-500/25 text-red-400", dot: "bg-red-400" },
 };
+
+// Pesan masuk lama tercatat tanpa status; tampilkan sebagai "received".
+function effectiveStatus(m: MessageRow): string | null {
+  if (m.status) return m.status;
+  return m.direction === "incoming" ? "received" : null;
+}
+
+function statusLabel(m: MessageRow): string {
+  const s = effectiveStatus(m);
+  if (!s) return "—";
+  return STATUS_META[s]?.label ?? s;
+}
 
 function messageDelaySec(m: MessageRow): number | null {
   if (m.direction !== "outgoing" || !m.triggeredAt || !m.sentAt) return null;
@@ -424,6 +437,7 @@ export function MessageHistoryPanel() {
               const delaySec = messageDelaySec(m);
               const reactions = reactionSummary(m.reaction);
               const cleanPhone = truncateChatId(m.chatId);
+              const statusKey = effectiveStatus(m);
 
               return (
                 <li
@@ -464,12 +478,12 @@ export function MessageHistoryPanel() {
                             {m.deviceLabel}
                           </span>
                         )}
-                        {m.status && STATUS_META[m.status] && (
+                        {statusKey && STATUS_META[statusKey] && (
                           <span
-                            className={`flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider ${STATUS_META[m.status].cls}`}
+                            className={`flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider ${STATUS_META[statusKey].cls}`}
                           >
-                            <span className={`h-1.5 w-1.5 rounded-full ${STATUS_META[m.status].dot}`} />
-                            {STATUS_META[m.status].label}
+                            <span className={`h-1.5 w-1.5 rounded-full ${STATUS_META[statusKey].dot}`} />
+                            {STATUS_META[statusKey].label}
                           </span>
                         )}
                         {delaySec !== null && delaySec >= 1 && (
@@ -627,7 +641,7 @@ export function MessageHistoryPanel() {
                 </div>
                 <div>
                   <p className="text-fg-faint">Status</p>
-                  <p className="font-medium text-fg capitalize mt-0.5">{inspectMessage.status ?? "unknown"}</p>
+                  <p className="font-medium text-fg mt-0.5">{statusLabel(inspectMessage)}</p>
                 </div>
                 <div>
                   <p className="text-fg-faint">Waktu Dibuat</p>

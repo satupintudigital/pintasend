@@ -23,6 +23,8 @@ const mocks = {
   isSafeWebhookUrl: vi.fn(),
   deleteCachedDevice: vi.fn(),
   deleteCachedDeviceList: vi.fn(),
+  getBotRulesCached: vi.fn(),
+  matchBotRule: vi.fn(),
   insertMessageLog: vi.fn(),
   updateMessageDeliveryStatus: vi.fn(),
   isMessageDeliveryStatus: vi.fn(),
@@ -85,6 +87,10 @@ vi.mock("@/lib/messageStore", () => ({
   setMessageReactions: (...a: unknown[]) => mocks.setMessageReactions(...a),
   mergeMessageReaction: (...a: unknown[]) => mocks.mergeMessageReaction(...a),
 }));
+vi.mock("@/lib/botRules", () => ({
+  getBotRulesCached: (...a: unknown[]) => mocks.getBotRulesCached(...a),
+  matchBotRule: (...a: unknown[]) => mocks.matchBotRule(...a),
+}));
 vi.mock("@/lib/webhookDelivery", () => ({
   enqueueWebhookDelivery: (...a: unknown[]) => mocks.enqueueWebhookDelivery(...a),
   deliverWebhookOnce: (...a: unknown[]) => mocks.deliverWebhookOnce(...a),
@@ -138,6 +144,8 @@ beforeEach(() => {
   mocks.isSafeWebhookUrl.mockReturnValue(true);
   mocks.deleteCachedDevice.mockResolvedValue(undefined);
   mocks.deleteCachedDeviceList.mockResolvedValue(undefined);
+  mocks.getBotRulesCached.mockResolvedValue([]);
+  mocks.matchBotRule.mockReturnValue(null);
   mocks.insertMessageLog.mockResolvedValue(undefined);
   mocks.updateMessageDeliveryStatus.mockResolvedValue(true);
   mocks.isMessageDeliveryStatus.mockImplementation(
@@ -209,6 +217,10 @@ describe("POST /api/webhooks/gateway — alur outbox + structured logging", () =
       "message.received",
     );
     expect(mocks.markWebhookDelivery).toHaveBeenCalledWith("del-1", expect.objectContaining({ status: "delivered" }));
+    // Pesan masuk tanpa status dari engine tetap tercatat sebagai "received".
+    expect(mocks.insertMessageLog).toHaveBeenCalledWith(
+      expect.objectContaining({ direction: "incoming", status: "received" }),
+    );
 
     // Structured log: enqueued + delivered, requestId konsisten.
     const lines = spy.mock.calls.map((c) => JSON.parse(c[0] as string));
@@ -216,6 +228,33 @@ describe("POST /api/webhooks/gateway — alur outbox + structured logging", () =
     const delivered = lines.find((l) => l.event === "webhook_delivered");
     expect(enqueued).toMatchObject({ requestId: "req-web-ok", tenantId: "t1", gatewayEvent: "message.received", deliveryId: "del-1" });
     expect(delivered).toMatchObject({ requestId: "req-web-ok", gatewayEvent: "message.received", status: 200 });
+  });
+
+  it("auto-reply cocok → balasan bot tercatat sebagai pesan keluar di riwayat", async () => {
+    mocks.getBotRulesCached.mockResolvedValueOnce([
+      { id: "r1", tenantId: "t1", name: "Sapa", keyword: "halo", matchType: "contains", response: "Halo juga!", isActive: true },
+    ]);
+    mocks.matchBotRule.mockReturnValueOnce({ id: "r1", name: "Sapa", response: "Halo juga!" });
+    mocks.gateway.sendText.mockResolvedValueOnce({ messageId: "bot-msg-1", status: "sent" });
+
+    const botBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: { from: "62812@c.us", chatId: "62812@c.us", body: "Halo", type: "chat" },
+    });
+    const res = await post({ "x-request-id": "req-bot" }, botBody);
+    expect(res.status).toBe(200);
+
+    expect(mocks.gateway.sendText).toHaveBeenCalledWith("owa-1", "62812@c.us", "Halo juga!");
+    expect(mocks.insertMessageLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        direction: "outgoing",
+        chatId: "62812@c.us",
+        body: "Halo juga!",
+        status: "sent",
+        messageId: "bot-msg-1",
+      }),
+    );
   });
 
   it("delivery gagal → outbox pending + nextAttemptAt backoff, log error, tetap 200", async () => {

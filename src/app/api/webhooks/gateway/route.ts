@@ -192,7 +192,9 @@ export async function POST(req: Request) {
         "",
       body: bodyText, // insertMessageLog memotong ke MAX_BODY_LENGTH
       type: typeof d.type === "string" ? d.type : null,
-      status: typeof d.status === "string" ? d.status : null,
+      // Pesan masuk tidak punya ack pengiriman; engine biasanya tidak mengirim
+      // `status`, jadi catat `received` agar riwayat tidak tampil "unknown".
+      status: typeof d.status === "string" && d.status ? d.status : "received",
       messageId: typeof d.id === "string" ? d.id : null,
       // Tidak ada URL publik dari event — hanya mimetype (+ filename via body).
       mediaUrl: null,
@@ -213,7 +215,26 @@ export async function POST(req: Request) {
         if (matched) {
           const chatId = typeof d.chatId === "string" ? d.chatId : (typeof d.from === "string" ? d.from : "");
           if (chatId) {
-            await gateway.sendText(sessionId, chatId, matched.response);
+            const botResult = await gateway.sendText(sessionId, chatId, matched.response);
+            // Balasan bot juga pesan keluar — catat ke riwayat agar terlihat di
+            // dashboard (jalur ini tidak lewat sendMessage, jadi log manual).
+            await insertMessageLog({
+              tenantId: device.tenantId,
+              deviceId: device.id,
+              deviceLabel: device.label ?? null,
+              direction: "outgoing",
+              chatId,
+              body: matched.response,
+              type: "text",
+              status: typeof botResult?.status === "string" ? botResult.status : "sent",
+              messageId: botResult?.messageId ?? botResult?.id ?? null,
+              sentAt: new Date(),
+            }).catch((logErr) =>
+              logEvent("error", "bot_reply_log_failed", requestId, {
+                tenantId: device.tenantId,
+                detail: String(logErr),
+              }),
+            );
             logEvent("info", "bot_rule_matched", requestId, {
               tenantId: device.tenantId,
               ruleId: matched.id,
