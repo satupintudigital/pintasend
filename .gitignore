@@ -27,6 +27,8 @@
 # misc
 .DS_Store
 *.pem
+# ekspor cookie browser lokal — kredensial sesi, jangan pernah di-commit
+cookies.txt
 
 # debug
 npm-debug.log*
