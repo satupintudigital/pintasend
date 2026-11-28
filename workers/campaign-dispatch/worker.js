@@ -36,10 +36,11 @@ import { postJson, getJson } from "../shared/http.js";
 import { bumpQuota, readQuotaUsed, seedQuota } from "../shared/quota.js";
 import {
   WORK_KEYS,
-  clearWorkSignal,
+  applyWorkSignal,
   isWorkSignalDue,
   markWorkSignal,
-  readWorkSignal,
+  markWorkIdle,
+  readWorkSignalState,
 } from "../shared/work.js";
 
 // Free plan: invocation HTTP dibatasi ±30 dtk wall-clock & limits.* tidak
@@ -161,7 +162,10 @@ async function enqueueCampaignCompleted(client, env, campaign, stats) {
        VALUES ($1, $2, $3, 'campaign.completed', $4, $5, $6, 'pending', 0, now(), now(), now())`,
       [await uuidv7(), campaign.tenantId, wh.id, wh.url, envelope, signature],
     );
-    // Beri tahu worker delivery bahwa ada outbox baru (cron-nya hanya baca KV).
+  }
+  // Beri tahu worker delivery bahwa ada outbox baru (cron-nya hanya baca KV).
+  // Satu penulisan untuk semua webhook tenant, bukan satu per baris.
+  if (webhooks.rows.length > 0) {
     await markWorkSignal(env.PINTSEND_CACHE ?? null, WORK_KEYS.webhookDelivery, Date.now());
   }
 }
@@ -473,24 +477,22 @@ function nextWibMidnightMs(now = new Date()) {
 
 /**
  * Terjemahkan hasil tick menjadi sinyal cron: tulis waktu bangun berikutnya,
- * atau hapus sinyal bila tidak ada pekerjaan (Neon boleh tidur).
+ * atau tandai idle bila tidak ada pekerjaan (Neon boleh tidur). Tidak pernah
+ * delete — lihat kebijakan kuota KV di workers/shared/work.js.
  */
-async function applyWakeSignal(kv, result) {
+async function applyWakeSignal(kv, result, seen = null) {
   if (!kv) return;
   if (result.configError) {
     console.error("campaign-dispatch: cron berhenti — secret worker belum lengkap", result.errors?.[0] ?? "");
-    await clearWorkSignal(kv, WORK_KEYS.campaignDispatch);
+    await markWorkIdle(kv, WORK_KEYS.campaignDispatch);
     return;
   }
+  const now = Date.now();
   let at = result.nextWakeAt;
   // Error tak terduga (mis. Neon sesaat tidak terjangkau) → coba lagi 5 menit
   // lagi alih-alih menyerah dan menggantung campaign.
-  if (!result.ok && (at === null || at === undefined)) at = Date.now() + 5 * 60_000;
-  if (at === null || at === undefined) {
-    await clearWorkSignal(kv, WORK_KEYS.campaignDispatch);
-    return;
-  }
-  await markWorkSignal(kv, WORK_KEYS.campaignDispatch, at);
+  if (!result.ok && (at === null || at === undefined)) at = now + 5 * 60_000;
+  await applyWorkSignal(kv, WORK_KEYS.campaignDispatch, at, seen, now);
 }
 
 const worker = {
@@ -518,15 +520,14 @@ const worker = {
   // ada koneksi Neon sama sekali.
   async scheduled(_controller, env) {
     const kv = env.PINTSEND_CACHE ?? null;
-    const at = await readWorkSignal(kv, WORK_KEYS.campaignDispatch);
-    if (at === null) return { skipped: "idle" };
-    if (!isWorkSignalDue(at)) {
-      // Perpanjang TTL agar sinyal tidak kedaluwarsa sebelum waktu bangunnya.
-      await markWorkSignal(kv, WORK_KEYS.campaignDispatch, at);
-      return { skipped: "not-due", at };
-    }
+    const state = await readWorkSignalState(kv, WORK_KEYS.campaignDispatch);
+    if (state === null) return { skipped: "idle" };
+    // Belum waktunya → cukup baca. TTL yang ditulis saat mark sudah menutupi
+    // `at` + kelonggaran, jadi menulis ulang TTL tiap menit hanya membakar
+    // kuota write.
+    if (!isWorkSignalDue(state.at)) return { skipped: "not-due", at: state.at };
     const result = await runDispatch(env);
-    await applyWakeSignal(kv, result);
+    await applyWakeSignal(kv, result, state);
     return result;
   },
 };

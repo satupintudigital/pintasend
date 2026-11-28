@@ -44,7 +44,7 @@ describe("campaign-dispatch scheduled", () => {
     expect(kv.state.puts).toHaveLength(0);
   });
 
-  it("sinyal belum jatuh tempo → tidak query Neon, TTL sinyal diperpanjang", async () => {
+  it("sinyal belum jatuh tempo → tidak query Neon dan tidak menulis KV", async () => {
     vi.useFakeTimers();
     const now = new Date("2026-11-15T01:00:00Z").getTime();
     vi.setSystemTime(now);
@@ -54,7 +54,8 @@ describe("campaign-dispatch scheduled", () => {
     const result = await campaignWorker.scheduled({ cron: "* * * * *" }, { PINTSEND_CACHE: kv });
 
     expect(result).toMatchObject({ skipped: "not-due" });
-    expect(JSON.parse(kv.state.puts.at(-1).value)).toEqual({ at });
+    // TTL saat mark sudah menutupi at + kelonggaran → tick ini cukup baca.
+    expect(kv.state.puts).toHaveLength(0);
   });
 
   it("sinyal jatuh tempo → menjalankan dispatch (terbukti sampai cek DATABASE_URL)", async () => {
@@ -64,11 +65,13 @@ describe("campaign-dispatch scheduled", () => {
     expect(String(result.errors?.[0] ?? "")).toContain("DATABASE_URL");
   });
 
-  it("secret belum lengkap → sinyal dihapus (tidak retry 5 menit tanpa akhir)", async () => {
+  it("secret belum lengkap → sinyal jadi idle (tidak retry 5 menit tanpa akhir, tanpa delete)", async () => {
     const kv = kvStub(JSON.stringify({ at: Date.now() - 1_000 }));
     await campaignWorker.scheduled({ cron: "* * * * *" }, { PINTSEND_CACHE: kv });
-    expect(kv.state.deletes).toBe(1);
-    expect(await kv.get()).toBeNull();
+    expect(kv.state.deletes).toBe(0);
+    // Key tetap ada, tapi tidak jatuh tempo → cron berikutnya tidak menyentuh Neon.
+    expect(await kv.get()).not.toBeNull();
+    expect(JSON.parse(await kv.get()).at).toBeGreaterThan(Date.now());
   });
 });
 
@@ -85,11 +88,12 @@ describe("webhook-delivery scheduled", () => {
     expect(kv.state.puts).toHaveLength(0);
   });
 
-  it("sinyal belum jatuh tempo → tidak query Neon", async () => {
+  it("sinyal belum jatuh tempo → tidak query Neon, tidak menulis KV", async () => {
     const at = Date.now() + 30_000;
     const kv = kvStub(JSON.stringify({ at }));
     const result = await deliveryWorker.scheduled({ cron: "* * * * *" }, { PINTSEND_CACHE: kv });
     expect(result).toMatchObject({ skipped: "not-due" });
+    expect(kv.state.puts).toHaveLength(0);
   });
 
   it("sinyal jatuh tempo → menjalankan retry delivery (terbukti sampai cek DATABASE_URL)", async () => {
@@ -99,11 +103,11 @@ describe("webhook-delivery scheduled", () => {
     expect(String(result.errors?.[0] ?? "")).toContain("DATABASE_URL");
   });
 
-  it("secret belum lengkap → sinyal dihapus, bukan dijadwalkan ulang", async () => {
+  it("secret belum lengkap → idle, bukan dijadwalkan ulang & bukan delete", async () => {
     const kv = kvStub(JSON.stringify({ at: Date.now() - 1_000 }));
     await deliveryWorker.scheduled({ cron: "* * * * *" }, { PINTSEND_CACHE: kv });
-    expect(kv.state.deletes).toBe(1);
-    expect(await kv.get()).toBeNull();
+    expect(kv.state.deletes).toBe(0);
+    expect(JSON.parse(await kv.get()).at).toBeGreaterThan(Date.now());
   });
 });
 

@@ -2,19 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const kvGetMock = vi.fn();
 const kvPutMock = vi.fn();
-const kvDeleteMock = vi.fn();
 
 vi.mock("@/lib/cache", () => ({
   kvGetRaw: (...a: unknown[]) => kvGetMock(...a),
   kvPutRaw: (...a: unknown[]) => kvPutMock(...a),
-  kvDelete: (...a: unknown[]) => kvDeleteMock(...a),
 }));
 
 import {
   WORK_KEYS,
-  clearWorkSignal,
   markWorkSignal,
   readWorkSignal,
+  workSignalExpirySeconds,
   workSignalTtlSeconds,
 } from "./workSignal";
 
@@ -22,7 +20,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   kvGetMock.mockResolvedValue(null);
   kvPutMock.mockResolvedValue(undefined);
-  kvDeleteMock.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -37,7 +34,7 @@ describe("kunci sinyal", () => {
 });
 
 describe("markWorkSignal", () => {
-  it("menulis timestamp bangun + TTL sampai 1 jam setelahnya", async () => {
+  it("menulis { at, exp } dengan TTL sampai 1 jam setelah waktu bangun", async () => {
     vi.useFakeTimers();
     const now = new Date("2026-11-15T01:00:00Z").getTime();
     vi.setSystemTime(now);
@@ -46,7 +43,7 @@ describe("markWorkSignal", () => {
     expect(kvPutMock).toHaveBeenCalledTimes(1);
     const [key, value, ttl] = kvPutMock.mock.calls[0] as [string, string, number];
     expect(key).toBe("work:campaign-dispatch");
-    expect(JSON.parse(value)).toEqual({ at: now + 90_000 });
+    expect(JSON.parse(value)).toEqual({ at: now + 90_000, exp: now + (90 + 3600) * 1000 });
     expect(ttl).toBe(90 + 3600);
   });
 
@@ -55,6 +52,11 @@ describe("markWorkSignal", () => {
     expect(workSignalTtlSeconds(Date.now() - 2 * 3600 * 1000)).toBe(60);
     // Sedikit di masa lalu → masih ada kelonggaran 1 jam.
     expect(workSignalTtlSeconds(Date.now() - 5_000)).toBeGreaterThan(3500);
+  });
+
+  it("sinyal yang sudah jatuh tempo diberi umur panjang (tidak ditulis ulang tiap menit)", () => {
+    const now = Date.now();
+    expect(workSignalExpirySeconds(now - 1_000, now)).toBe(6 * 3600);
   });
 });
 
@@ -68,12 +70,5 @@ describe("readWorkSignal", () => {
   it("mengembalikan timestamp at", async () => {
     kvGetMock.mockResolvedValue(JSON.stringify({ at: 123 }));
     expect(await readWorkSignal("webhook-delivery")).toBe(123);
-  });
-});
-
-describe("clearWorkSignal", () => {
-  it("menghapus kunci", async () => {
-    await clearWorkSignal("campaign-dispatch");
-    expect(kvDeleteMock).toHaveBeenCalledWith("work:campaign-dispatch");
   });
 });

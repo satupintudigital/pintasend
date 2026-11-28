@@ -24,10 +24,10 @@
 import { Client } from "@neondatabase/serverless";
 import {
   WORK_KEYS,
-  clearWorkSignal,
+  applyWorkSignal,
   isWorkSignalDue,
-  markWorkSignal,
-  readWorkSignal,
+  markWorkIdle,
+  readWorkSignalState,
 } from "../shared/work.js";
 
 const MAX_ATTEMPTS = 3;
@@ -122,34 +122,33 @@ const worker = {
   // Cron tiap menit: cek sinyal KV sebelum menyentuh Neon.
   async scheduled(_controller, env) {
     const kv = env.PINTSEND_CACHE ?? null;
-    const at = await readWorkSignal(kv, WORK_KEYS.webhookDelivery);
-    if (at === null) return { skipped: "idle" };
-    if (!isWorkSignalDue(at)) {
-      await markWorkSignal(kv, WORK_KEYS.webhookDelivery, at);
-      return { skipped: "not-due", at };
-    }
+    const state = await readWorkSignalState(kv, WORK_KEYS.webhookDelivery);
+    if (state === null) return { skipped: "idle" };
+    // Belum waktunya → cukup baca, jangan tulis ulang TTL tiap menit.
+    if (!isWorkSignalDue(state.at)) return { skipped: "not-due", at: state.at };
     const result = await runDelivery(env);
-    await applyWakeSignal(kv, result);
+    await applyWakeSignal(kv, result, state);
     return result;
   },
 };
 
 /**
  * Sinyal cron berikutnya: bangun saat baris pending paling awal jatuh tempo,
- * atau hapus sinyal bila outbox kosong.
+ * atau tandai idle bila outbox kosong. Tidak pernah delete — kunci yang tidak
+ * ada tetap ditagih sebagai operasi delete oleh KV.
  */
-async function applyWakeSignal(kv, stats) {
+async function applyWakeSignal(kv, stats, seen = null) {
   if (!kv) return;
   if (stats.configError) {
     console.error("webhook-delivery: cron berhenti — secret worker belum lengkap", stats.errors?.[0] ?? "");
-    await clearWorkSignal(kv, WORK_KEYS.webhookDelivery);
+    await markWorkIdle(kv, WORK_KEYS.webhookDelivery);
     return;
   }
-  if (stats.nextDueAt === null || stats.nextDueAt === undefined) {
-    await clearWorkSignal(kv, WORK_KEYS.webhookDelivery);
-    return;
-  }
-  await markWorkSignal(kv, WORK_KEYS.webhookDelivery, Math.max(Date.now(), stats.nextDueAt));
+  const now = Date.now();
+  const nextAt = stats.nextDueAt === null || stats.nextDueAt === undefined
+    ? null
+    : Math.max(now, stats.nextDueAt);
+  await applyWorkSignal(kv, WORK_KEYS.webhookDelivery, nextAt, seen, now);
 }
 
 export default worker;

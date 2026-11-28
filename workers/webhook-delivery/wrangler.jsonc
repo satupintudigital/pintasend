@@ -12,7 +12,8 @@
   "triggers": {
     "crons": ["* * * * *"]
   },
-  // KV bersama app: sinyal pekerjaan (work:*) + counter kuota (quota:msgcount:*).
+  // KV bersama app: sinyal pekerjaan (work:*). Counter kuota kini di D1
+  // (tabel MessageQuota) dan tidak dipakai worker ini.
   "kv_namespaces": [
     {
       "binding": "PINTSEND_CACHE",
