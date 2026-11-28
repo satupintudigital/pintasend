@@ -60,7 +60,7 @@ const PAGE_SIZE = 20;
 const DEBOUNCE_MS = 350;
 
 type DirectionFilter = "" | "incoming" | "outgoing";
-type StatusFilter = "" | "sent" | "delivered" | "read" | "failed";
+type StatusFilter = "" | "received" | "sent" | "delivered" | "read" | "failed";
 
 const KIND_STYLE: Record<
   MediaKind,
@@ -146,6 +146,20 @@ const STATUS_META: Record<string, { label: string; cls: string; dot: string }> =
   read: { label: "Terbaca", cls: "border-emerald-500/25 text-emerald-400", dot: "bg-emerald-400" },
   failed: { label: "Gagal", cls: "border-red-500/25 text-red-400", dot: "bg-red-400" },
 };
+
+/**
+ * Opsi dropdown filter status — satu sumber untuk nilai query `status` dan
+ * labelnya. Label sengaja sama dengan badge STATUS_META (mis. `received` →
+ * "Diterima") supaya filter dan badge tidak pernah menyebut status yang sama
+ * dengan nama berbeda.
+ */
+export const STATUS_FILTER_OPTIONS: { value: Exclude<StatusFilter, "">; label: string }[] = [
+  { value: "received", label: "Diterima" },
+  { value: "sent", label: "Terkirim" },
+  { value: "delivered", label: "Tersampaikan" },
+  { value: "read", label: "Terbaca" },
+  { value: "failed", label: "Gagal" },
+];
 
 // Pesan masuk lama tercatat tanpa status; tampilkan sebagai "received".
 function effectiveStatus(m: MessageRow): string | null {
@@ -368,10 +382,11 @@ export function MessageHistoryPanel() {
               className="h-10 w-full rounded-xl border border-line bg-ink-2 px-3 text-xs text-fg focus:border-accent focus:outline-none"
             >
               <option value="">Semua Status</option>
-              <option value="sent">Terkirim</option>
-              <option value="delivered">Tersampaikan</option>
-              <option value="read">Terbaca</option>
-              <option value="failed">Gagal</option>
+              {STATUS_FILTER_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
 
