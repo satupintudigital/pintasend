@@ -168,6 +168,10 @@ npx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma 
 node prisma/apply-schema.mjs   # menerapkan SQL ke DATABASE_URL
 ```
 
+**Status pesan masuk.** Event inbound dari gateway tidak membawa ack pengiriman, jadi webhook mencatatnya sebagai `status = 'received'`; balasan bot auto-reply dicatat sebagai pesan keluar (`direction = 'outgoing'`, lengkap dengan `messageId` dari gateway) agar ikut tampil di riwayat. Baris lama tanpa status dinormalkan oleh `prisma/migrations/2026-11-22-backfill-received-status.sql` (idempoten: `NULL`/kosong/`unknown` → `received`), dan migrasi itu **sudah diterapkan ke Neon production pada 2026-11-28**: 21 baris `incoming` berubah sehingga tidak ada lagi baris masuk tanpa status. Panel riwayat tetap memetakan baris lama tanpa status sebagai "Diterima" sebagai jaring pengaman.
+
+Migrasi incremental diterapkan dengan `node prisma/apply-migration.mjs prisma/migrations/<file>.sql`.
+
 ## Env & secret
 
 `.env` (lokal) dan `wrangler secret put` (Worker): `DATABASE_URL`, `AUTH_SECRET`, `GATEWAY_BASE_URL` (`https://owa.nalaniaga.id`), `GATEWAY_ADMIN_KEY`, `RESEND_API_KEY` + `EMAIL_FROM` (email via Resend, sender `PintaSend <noreply@pintasend.satupintudigital.co.id>`), plus `TRIPAY_MODE`/`TRIPAY_API_KEY`/`TRIPAY_PRIVATE_KEY`/`TRIPAY_MERCHANT_CODE` (self-serve billing) — lihat `.env.example`.
