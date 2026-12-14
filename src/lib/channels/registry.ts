@@ -1,7 +1,11 @@
 import type { ChannelAdapter } from "./adapter";
+import { livechatAdapter } from "./livechat";
 import { whatsappBaileysAdapter } from "./whatsappBaileys";
 
-const adapters = new Map<string, ChannelAdapter>([[whatsappBaileysAdapter.type, whatsappBaileysAdapter]]);
+const adapters = new Map<string, ChannelAdapter>([
+  [whatsappBaileysAdapter.type, whatsappBaileysAdapter],
+  [livechatAdapter.type, livechatAdapter],
+]);
 
 /** Mendaftarkan implementasi `ChannelAdapter` baru ke registry runtime. */
 export function registerChannelAdapter(adapter: ChannelAdapter): void {
