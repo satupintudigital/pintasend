@@ -54,4 +54,27 @@ describe("livechatAdapter", () => {
     });
     expect(await verifyVisitorToken("invalid.token")).toBeNull();
   });
+
+  it("throws in production when neither LIVECHAT_JWT_SECRET nor AUTH_SECRET is set", async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevLcSecret = process.env.LIVECHAT_JWT_SECRET;
+    const prevAuthSecret = process.env.AUTH_SECRET;
+    try {
+      (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+      delete process.env.LIVECHAT_JWT_SECRET;
+      delete process.env.AUTH_SECRET;
+      await expect(
+        signVisitorToken({
+          visitorSessionId: "vs_1",
+          widgetKey: "lc_1",
+          tenantId: "t1",
+          channelAccountId: "ca1",
+        }),
+      ).rejects.toThrow(/LIVECHAT_JWT_SECRET/);
+    } finally {
+      (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
+      if (prevLcSecret !== undefined) process.env.LIVECHAT_JWT_SECRET = prevLcSecret;
+      if (prevAuthSecret !== undefined) process.env.AUTH_SECRET = prevAuthSecret;
+    }
+  });
 });

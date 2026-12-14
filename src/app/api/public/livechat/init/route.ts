@@ -1,6 +1,16 @@
-import { signVisitorToken } from "@/lib/channels/livechat";
+import { signVisitorToken, verifyVisitorToken } from "@/lib/channels/livechat";
 import { buildLivechatCorsHeaders, getLivechatWidgetByKey, isOriginAllowed } from "@/lib/inbox/livechatStore";
 import { uuidv7 } from "@/lib/uuidv7";
+
+function extractPresentedToken(req: Request, bodyToken: unknown): string {
+  const auth = req.headers.get("authorization") ?? "";
+  if (auth.toLowerCase().startsWith("bearer ")) {
+    return auth.slice(7).trim();
+  }
+  const headerToken = req.headers.get("x-visitor-token")?.trim();
+  if (headerToken) return headerToken;
+  return typeof bodyToken === "string" ? bodyToken.trim() : "";
+}
 
 export async function OPTIONS(req: Request) {
   const origin = req.headers.get("origin");
@@ -17,6 +27,7 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as {
     widgetKey?: unknown;
     visitorSessionId?: unknown;
+    visitorToken?: unknown;
   } | null;
 
   const widgetKey = typeof body?.widgetKey === "string" ? body.widgetKey.trim() : "";
@@ -35,7 +46,22 @@ export async function POST(req: Request) {
 
   const requestedSessionId =
     typeof body?.visitorSessionId === "string" ? body.visitorSessionId.trim() : "";
-  const visitorSessionId = requestedSessionId || uuidv7();
+  const presentedToken = extractPresentedToken(req, body?.visitorToken);
+
+  let visitorSessionId = "";
+  if (requestedSessionId && presentedToken) {
+    const existingClaims = await verifyVisitorToken(presentedToken);
+    if (
+      existingClaims &&
+      existingClaims.widgetKey === widget.widgetKey &&
+      existingClaims.visitorSessionId === requestedSessionId
+    ) {
+      visitorSessionId = requestedSessionId;
+    }
+  }
+  if (!visitorSessionId) {
+    visitorSessionId = uuidv7();
+  }
 
   const visitorToken = await signVisitorToken({
     visitorSessionId,

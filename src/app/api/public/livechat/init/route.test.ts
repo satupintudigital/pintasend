@@ -82,4 +82,65 @@ describe("POST /api/public/livechat/init", () => {
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://toko.id");
     expect(res.headers.get("Access-Control-Allow-Methods")).toContain("POST");
   });
+
+  it("ignores unverified visitorSessionId and generates a fresh session ID", async () => {
+    vi.mocked(getLivechatWidgetByKey).mockResolvedValue({
+      tenantId: "t1",
+      channelAccountId: "ca-lc-1",
+      widgetKey: "lc_live_1",
+      allowedDomains: ["https://toko.id"],
+      theme: {},
+      preChatForm: {},
+      offlineMessage: "",
+      isActive: true,
+    });
+    const req = new Request("http://localhost/api/public/livechat/init", {
+      method: "POST",
+      headers: { origin: "https://toko.id" },
+      body: JSON.stringify({ widgetKey: "lc_live_1", visitorSessionId: "victim-session-123" }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as Record<string, unknown>;
+    expect(json.visitorSessionId).not.toBe("victim-session-123");
+    expect(typeof json.visitorSessionId).toBe("string");
+  });
+
+  it("reuses visitorSessionId when matching valid visitorToken is presented", async () => {
+    vi.mocked(getLivechatWidgetByKey).mockResolvedValue({
+      tenantId: "t1",
+      channelAccountId: "ca-lc-1",
+      widgetKey: "lc_live_1",
+      allowedDomains: ["https://toko.id"],
+      theme: {},
+      preChatForm: {},
+      offlineMessage: "",
+      isActive: true,
+    });
+    const firstReq = new Request("http://localhost/api/public/livechat/init", {
+      method: "POST",
+      headers: { origin: "https://toko.id" },
+      body: JSON.stringify({ widgetKey: "lc_live_1" }),
+    });
+    const firstJson = (await (await POST(firstReq)).json()) as {
+      visitorSessionId: string;
+      visitorToken: string;
+    };
+
+    const secondReq = new Request("http://localhost/api/public/livechat/init", {
+      method: "POST",
+      headers: {
+        origin: "https://toko.id",
+        authorization: `Bearer ${firstJson.visitorToken}`,
+      },
+      body: JSON.stringify({
+        widgetKey: "lc_live_1",
+        visitorSessionId: firstJson.visitorSessionId,
+      }),
+    });
+    const secondRes = await POST(secondReq);
+    expect(secondRes.status).toBe(200);
+    const secondJson = (await secondRes.json()) as { visitorSessionId: string };
+    expect(secondJson.visitorSessionId).toBe(firstJson.visitorSessionId);
+  });
 });

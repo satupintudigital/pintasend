@@ -111,7 +111,7 @@ export function buildLivechatCorsHeaders(origin: string | null): Record<string, 
   return {
     "Access-Control-Allow-Origin": origin || "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Visitor-Token",
     ...(origin ? { Vary: "Origin" } : {}),
   };
 }

@@ -1,10 +1,6 @@
-import { verifyVisitorToken } from "@/lib/channels/livechat";
+import { recordLivechatInboundMessage, verifyVisitorToken } from "@/lib/channels/livechat";
 import { query } from "@/lib/db";
-import { resolveOrCreateContact, resolveOrCreateConversation } from "@/lib/inbox/conversationStore";
 import { buildLivechatCorsHeaders, getLivechatWidgetByKey, isOriginAllowed } from "@/lib/inbox/livechatStore";
-import { insertMessageLog } from "@/lib/messageStore";
-import { publishRealtimeEvent } from "@/lib/realtime/publisher";
-import { uuidv7 } from "@/lib/uuidv7";
 
 const ALLOWED_TYPES = new Set(["text", "image", "document", "video", "audio"]);
 
@@ -14,6 +10,21 @@ function extractBearerToken(req: Request): string {
     return auth.slice(7).trim();
   }
   return req.headers.get("x-visitor-token")?.trim() ?? "";
+}
+
+async function authorizeWidgetAndOrigin(
+  widgetKey: string,
+  origin: string | null,
+  corsHeaders: Record<string, string>,
+): Promise<Response | null> {
+  const widget = await getLivechatWidgetByKey(widgetKey);
+  if (!widget || !widget.isActive) {
+    return Response.json({ error: "Widget tidak ditemukan" }, { status: 404, headers: corsHeaders });
+  }
+  if (!isOriginAllowed(origin ?? "", widget.allowedDomains)) {
+    return Response.json({ error: "Origin tidak diizinkan" }, { status: 403, headers: corsHeaders });
+  }
+  return null;
 }
 
 export async function OPTIONS(req: Request) {
@@ -33,6 +44,9 @@ export async function GET(req: Request) {
   if (!claims) {
     return Response.json({ error: "Token visitor tidak valid" }, { status: 401, headers: corsHeaders });
   }
+
+  const widgetErr = await authorizeWidgetAndOrigin(claims.widgetKey, origin, corsHeaders);
+  if (widgetErr) return widgetErr;
 
   const rows = await query<Record<string, unknown>>(
     'SELECT m.id, m.direction, m.body, m.type, m."mediaUrl", m."senderType", m."messageId", m."createdAt" ' +
@@ -57,10 +71,8 @@ export async function POST(req: Request) {
     return Response.json({ error: "Token visitor tidak valid" }, { status: 401, headers: corsHeaders });
   }
 
-  const widget = await getLivechatWidgetByKey(claims.widgetKey);
-  if (widget && !isOriginAllowed(origin ?? "", widget.allowedDomains)) {
-    return Response.json({ error: "Origin tidak diizinkan" }, { status: 403, headers: corsHeaders });
-  }
+  const widgetErr = await authorizeWidgetAndOrigin(claims.widgetKey, origin, corsHeaders);
+  if (widgetErr) return widgetErr;
 
   const rawBody = (await req.json().catch(() => null)) as {
     body?: unknown;
@@ -83,63 +95,26 @@ export async function POST(req: Request) {
     return Response.json({ error: "Pesan tidak boleh kosong" }, { status: 400, headers: corsHeaders });
   }
 
-  const contact = await resolveOrCreateContact({
-    tenantId: claims.tenantId,
-    channelType: "livechat",
-    externalUserId: claims.visitorSessionId,
-    name: senderName,
-  });
-
-  const conversation = await resolveOrCreateConversation({
+  const saved = await recordLivechatInboundMessage({
     tenantId: claims.tenantId,
     channelAccountId: claims.channelAccountId,
-    contactId: contact.id,
-    externalThreadId: claims.visitorSessionId,
-  });
-
-  const messageId = `lc_${uuidv7()}`;
-  const now = new Date();
-
-  await insertMessageLog({
-    tenantId: claims.tenantId,
-    direction: "incoming",
-    chatId: claims.visitorSessionId,
+    visitorSessionId: claims.visitorSessionId,
     body: text,
     type: msgType,
-    status: "received",
-    messageId,
     mediaUrl,
-    sentAt: now,
-    conversationId: conversation.id,
-    channelAccountId: claims.channelAccountId,
-    senderType: "contact",
-    externalMessageId: messageId,
-    quotaCount: 0,
+    senderName,
   });
-
-  await publishRealtimeEvent({
-    tenantId: claims.tenantId,
-    type: "message.created",
-    payload: {
-      conversationId: conversation.id,
-      messageId,
-      body: text,
-      type: msgType,
-      senderType: "contact",
-      createdAt: now.toISOString(),
-    },
-  }).catch((e) => console.error("livechat publishRealtimeEvent error:", e));
 
   return Response.json(
     {
       ok: true,
       data: {
-        messageId,
-        conversationId: conversation.id,
+        messageId: saved.messageId,
+        conversationId: saved.conversationId,
         body: text,
         type: msgType,
         senderType: "contact",
-        createdAt: now.toISOString(),
+        createdAt: saved.createdAt,
       },
     },
     { status: 201, headers: corsHeaders },

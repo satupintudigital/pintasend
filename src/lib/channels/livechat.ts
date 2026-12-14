@@ -1,5 +1,7 @@
 import { jwtVerify, SignJWT } from "jose";
 import { getOptionalBinding } from "@/lib/cf";
+import { resolveOrCreateContact, resolveOrCreateConversation } from "@/lib/inbox/conversationStore";
+import { insertMessageLog } from "@/lib/messageStore";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
 import { uuidv7 } from "@/lib/uuidv7";
 import type { ChannelAdapter, NormalizedInboundMessage, OutboundSendPayload } from "./adapter";
@@ -11,13 +13,30 @@ export interface VisitorTokenClaims {
   channelAccountId: string;
 }
 
+export interface LivechatInboundInput {
+  tenantId: string;
+  channelAccountId: string;
+  visitorSessionId: string;
+  body: string;
+  type: string;
+  mediaUrl?: string | null;
+  mimetype?: string | null;
+  senderName?: string | null;
+  externalMessageId?: string | null;
+}
+
 async function getVisitorJwtSecret(): Promise<Uint8Array> {
   const secret =
     process.env.LIVECHAT_JWT_SECRET ??
     process.env.AUTH_SECRET ??
     (await getOptionalBinding<string>("LIVECHAT_JWT_SECRET")) ??
-    (await getOptionalBinding<string>("AUTH_SECRET")) ??
-    "dev-livechat-jwt-secret";
+    (await getOptionalBinding<string>("AUTH_SECRET"));
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("LIVECHAT_JWT_SECRET atau AUTH_SECRET wajib dikonfigurasi di production");
+    }
+    return new TextEncoder().encode("dev-livechat-jwt-secret");
+  }
   return new TextEncoder().encode(secret);
 }
 
@@ -52,6 +71,70 @@ export async function verifyVisitorToken(token: string): Promise<VisitorTokenCla
   } catch {
     return null;
   }
+}
+
+/**
+ * Menyimpan pesan masuk livechat (Contact + Conversation + MessageLog tanpa kuota WA)
+ * dan mempublikasikan event realtime ke `TenantHubDO`.
+ */
+export async function recordLivechatInboundMessage(input: LivechatInboundInput): Promise<{
+  messageId: string;
+  conversationId: string;
+  createdAt: string;
+}> {
+  const contact = await resolveOrCreateContact({
+    tenantId: input.tenantId,
+    channelType: "livechat",
+    externalUserId: input.visitorSessionId,
+    name: input.senderName ?? null,
+  });
+
+  const conversation = await resolveOrCreateConversation({
+    tenantId: input.tenantId,
+    channelAccountId: input.channelAccountId,
+    contactId: contact.id,
+    externalThreadId: input.visitorSessionId,
+  });
+
+  const messageId = input.externalMessageId ?? `lc_${uuidv7()}`;
+  const now = new Date();
+
+  await insertMessageLog({
+    tenantId: input.tenantId,
+    direction: "incoming",
+    chatId: input.visitorSessionId,
+    body: input.body,
+    type: input.type,
+    status: "received",
+    messageId,
+    mediaUrl: input.mediaUrl ?? null,
+    mimetype: input.mimetype ?? null,
+    sentAt: now,
+    conversationId: conversation.id,
+    channelAccountId: input.channelAccountId,
+    senderType: "contact",
+    externalMessageId: messageId,
+    quotaCount: 0,
+  });
+
+  await publishRealtimeEvent({
+    tenantId: input.tenantId,
+    type: "message.created",
+    payload: {
+      conversationId: conversation.id,
+      messageId,
+      body: input.body,
+      type: input.type,
+      senderType: "contact",
+      createdAt: now.toISOString(),
+    },
+  }).catch((e) => console.error("livechat publishRealtimeEvent error:", e));
+
+  return {
+    messageId,
+    conversationId: conversation.id,
+    createdAt: now.toISOString(),
+  };
 }
 
 /**

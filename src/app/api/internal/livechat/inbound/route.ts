@@ -1,10 +1,6 @@
 import { getOptionalBinding } from "@/lib/cf";
-import { livechatAdapter } from "@/lib/channels/livechat";
+import { livechatAdapter, recordLivechatInboundMessage } from "@/lib/channels/livechat";
 import { verifySignature } from "@/lib/hmac";
-import { resolveOrCreateContact, resolveOrCreateConversation } from "@/lib/inbox/conversationStore";
-import { insertMessageLog } from "@/lib/messageStore";
-import { publishRealtimeEvent } from "@/lib/realtime/publisher";
-import { uuidv7 } from "@/lib/uuidv7";
 
 export async function POST(req: Request) {
   const secret =
@@ -48,60 +44,24 @@ export async function POST(req: Request) {
     return Response.json({ error: "Pesan tidak boleh kosong" }, { status: 400 });
   }
 
-  const contact = await resolveOrCreateContact({
-    tenantId,
-    channelType: "livechat",
-    externalUserId: normalized.externalUserId,
-    name: normalized.senderName,
-  });
-
-  const conversation = await resolveOrCreateConversation({
+  const saved = await recordLivechatInboundMessage({
     tenantId,
     channelAccountId,
-    contactId: contact.id,
-    externalThreadId: normalized.externalThreadId,
-  });
-
-  const messageId = normalized.externalMessageId ?? `lc_${uuidv7()}`;
-  const now = new Date();
-
-  await insertMessageLog({
-    tenantId,
-    direction: "incoming",
-    chatId: normalized.externalThreadId,
+    visitorSessionId: normalized.externalThreadId,
     body: normalized.body,
     type: normalized.type,
-    status: "received",
-    messageId,
     mediaUrl: normalized.mediaUrl,
     mimetype: normalized.mimetype,
-    sentAt: now,
-    conversationId: conversation.id,
-    channelAccountId,
-    senderType: "contact",
-    externalMessageId: messageId,
-    quotaCount: 0,
+    senderName: normalized.senderName,
+    externalMessageId: normalized.externalMessageId,
   });
-
-  await publishRealtimeEvent({
-    tenantId,
-    type: "message.created",
-    payload: {
-      conversationId: conversation.id,
-      messageId,
-      body: normalized.body,
-      type: normalized.type,
-      senderType: "contact",
-      createdAt: now.toISOString(),
-    },
-  }).catch((e) => console.error("internal livechat inbound publishRealtimeEvent error:", e));
 
   return Response.json(
     {
       ok: true,
       data: {
-        messageId,
-        conversationId: conversation.id,
+        messageId: saved.messageId,
+        conversationId: saved.conversationId,
       },
     },
     { status: 201 },
