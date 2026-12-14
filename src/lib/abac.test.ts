@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import type { Role } from "./abac";
+import type { Role, Principal } from "./abac";
 import {
   normalizeRole,
   canAccessTenant,
@@ -10,6 +10,8 @@ import {
   parsePrincipal,
   unauthorized,
   forbidden,
+  canViewConversation,
+  canManageInboxSettings,
 } from "./abac";
 
 describe("normalizeRole", () => {
@@ -125,5 +127,43 @@ describe("helper response", () => {
   it("forbidden → 403", async () => {
     const r = forbidden();
     expect(r.status).toBe(403);
+  });
+});
+
+describe("ABAC inbox helpers", () => {
+  const member: Principal = { id: "u1", email: "a@t.com", name: "A", role: "member", tenantId: "t1" };
+  const tenantAdmin: Principal = { id: "u3", email: "ta@t.com", name: "TA", role: "tenant_admin", tenantId: "t1" };
+  const owner: Principal = { id: "u2", email: "o@t.com", name: "O", role: "owner", tenantId: "t1" };
+  const platformAdmin: Principal = { id: "u9", email: "p@p.com", name: "P", role: "platform_admin", tenantId: "t0" };
+
+  it("member with assigned_only can see unassigned or own conversations, not others", () => {
+    expect(canViewConversation(member, "assigned_only", { tenantId: "t1", assignedAgentId: null, teamId: null }, [])).toBe(true);
+    expect(canViewConversation(member, "assigned_only", { tenantId: "t1", assignedAgentId: "u1", teamId: null }, [])).toBe(true);
+    expect(canViewConversation(member, "assigned_only", { tenantId: "t1", assignedAgentId: "u9", teamId: null }, [])).toBe(false);
+  });
+
+  it("member with team scope can see team conversations", () => {
+    expect(canViewConversation(member, "team", { tenantId: "t1", assignedAgentId: "u9", teamId: "team-1" }, ["team-1"])).toBe(true);
+    expect(canViewConversation(member, "team", { tenantId: "t1", assignedAgentId: "u9", teamId: "team-2" }, ["team-1"])).toBe(false);
+  });
+
+  it("member with all scope can see any tenant conversation, but never cross-tenant", () => {
+    expect(canViewConversation(member, "all", { tenantId: "t1", assignedAgentId: "u9", teamId: null }, [])).toBe(true);
+    expect(canViewConversation(member, "all", { tenantId: "t2", assignedAgentId: "u1", teamId: null }, [])).toBe(false);
+  });
+
+  it("owner and tenant_admin can always view tenant conversations and manage inbox settings", () => {
+    expect(canViewConversation(owner, "assigned_only", { tenantId: "t1", assignedAgentId: "u9", teamId: null }, [])).toBe(true);
+    expect(canViewConversation(tenantAdmin, "assigned_only", { tenantId: "t1", assignedAgentId: "u9", teamId: null }, [])).toBe(true);
+    expect(canViewConversation(owner, "all", { tenantId: "t2", assignedAgentId: null, teamId: null }, [])).toBe(false);
+    expect(canManageInboxSettings(owner, "t1")).toBe(true);
+    expect(canManageInboxSettings(tenantAdmin, "t1")).toBe(true);
+    expect(canManageInboxSettings(owner, "t2")).toBe(false);
+    expect(canManageInboxSettings(member, "t1")).toBe(false);
+  });
+
+  it("platform_admin can view and manage across tenants", () => {
+    expect(canViewConversation(platformAdmin, "assigned_only", { tenantId: "t1", assignedAgentId: "u9", teamId: null }, [])).toBe(true);
+    expect(canManageInboxSettings(platformAdmin, "t1")).toBe(true);
   });
 });
