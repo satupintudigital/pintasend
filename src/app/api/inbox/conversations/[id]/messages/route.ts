@@ -1,0 +1,236 @@
+import { canViewConversation, forbidden } from "@/lib/abac";
+import { getChannelAdapter } from "@/lib/channels/registry";
+import { query, queryOne } from "@/lib/db";
+import { insertMessageLog } from "@/lib/messageStore";
+import { publishRealtimeEvent } from "@/lib/realtime/publisher";
+import { assertTenantCanOperate } from "@/lib/tenantGate";
+import { uuidv7 } from "@/lib/uuidv7";
+import { loadMemberInboxAccess, requireInboxPrincipal } from "../../../_access";
+
+interface ConversationDetailRow {
+  id: string;
+  tenantId: string;
+  channelAccountId: string;
+  contactId: string;
+  externalThreadId: string;
+  status: string;
+  assignedAgentId: string | null;
+  teamId: string | null;
+  botPaused: boolean;
+  channelType: string;
+  channelExternalId: string;
+  channelConfigJson: string;
+  channelDeviceId: string | null;
+  channelName: string;
+  contactName: string | null;
+  contactChatId: string | null;
+}
+
+const ALLOWED_TYPES = new Set(["text", "image", "document", "video", "audio"]);
+
+async function loadAuthorizedConversation(
+  conversationId: string,
+  principal: Parameters<typeof loadMemberInboxAccess>[0],
+): Promise<{ ok: true; conv: ConversationDetailRow } | { ok: false; response: Response }> {
+  const conv = await queryOne<ConversationDetailRow>(
+    'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
+      'c.status, c."assignedAgentId", c."teamId", c."botPaused", ' +
+      'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
+      'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId", ca.name AS "channelName", ' +
+      'ct.name AS "contactName", ct."chatId" AS "contactChatId" ' +
+      'FROM "Conversation" c ' +
+      'JOIN "ChannelAccount" ca ON ca.id = c."channelAccountId" ' +
+      'JOIN "Contact" ct ON ct.id = c."contactId" ' +
+      'WHERE c.id = $1 AND c."tenantId" = $2 LIMIT 1',
+    [conversationId, principal.tenantId],
+  );
+  if (!conv) {
+    return { ok: false, response: Response.json({ error: "Percakapan tidak ditemukan" }, { status: 404 }) };
+  }
+
+  const { scope, memberTeamIds } = await loadMemberInboxAccess(principal);
+  const allowed = canViewConversation(
+    principal,
+    scope,
+    {
+      tenantId: conv.tenantId,
+      assignedAgentId: conv.assignedAgentId,
+      teamId: conv.teamId,
+    },
+    memberTeamIds,
+  );
+  if (!allowed) {
+    return { ok: false, response: forbidden() };
+  }
+  return { ok: true, conv };
+}
+
+export async function GET(
+  _req: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const authResult = await requireInboxPrincipal();
+  if (!authResult.ok) return authResult.response;
+  const { principal } = authResult;
+  const { id } = await context.params;
+
+  const loaded = await loadAuthorizedConversation(id, principal);
+  if (!loaded.ok) return loaded.response;
+  const { conv } = loaded;
+
+  try {
+    const [messages] = await Promise.all([
+      query<Record<string, unknown>>(
+        'SELECT id, "tenantId", direction, "chatId", body, type, status, "messageId", ' +
+          '"mediaUrl", mimetype, "senderType", "senderUserId", "isInternalNote", "externalMessageId", "createdAt" ' +
+          'FROM "MessageLog" WHERE "conversationId" = $1 AND "tenantId" = $2 ' +
+          'ORDER BY "createdAt" ASC LIMIT 200',
+        [conv.id, conv.tenantId],
+      ),
+      query(
+        'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
+        [conv.id, conv.tenantId],
+      ),
+    ]);
+
+    return Response.json({ ok: true, data: messages, conversation: conv });
+  } catch (err) {
+    console.error("api/inbox/conversations/[id]/messages GET:", err);
+    return Response.json({ error: "Gagal memuat pesan percakapan" }, { status: 500 });
+  }
+}
+
+export async function POST(
+  req: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const authResult = await requireInboxPrincipal();
+  if (!authResult.ok) return authResult.response;
+  const { principal } = authResult;
+  const { id } = await context.params;
+
+  const gate = await assertTenantCanOperate(principal.tenantId);
+  if (!gate.ok) {
+    return Response.json({ error: gate.error }, { status: 403 });
+  }
+
+  const rawBody = (await req.json().catch(() => null)) as {
+    body?: unknown;
+    type?: unknown;
+    mediaUrl?: unknown;
+    filename?: unknown;
+    isInternalNote?: unknown;
+  } | null;
+
+  if (!rawBody) {
+    return Response.json({ error: "Body harus berupa JSON" }, { status: 400 });
+  }
+
+  const text = typeof rawBody.body === "string" ? rawBody.body.trim() : "";
+  const mediaUrl = typeof rawBody.mediaUrl === "string" ? rawBody.mediaUrl.trim() || null : null;
+  const filename = typeof rawBody.filename === "string" ? rawBody.filename.trim() || null : null;
+  const isInternalNote = Boolean(rawBody.isInternalNote);
+  const rawType = typeof rawBody.type === "string" ? rawBody.type : "text";
+  const msgType = ALLOWED_TYPES.has(rawType)
+    ? (rawType as "text" | "image" | "document" | "video" | "audio")
+    : "text";
+
+  if (!text && !mediaUrl) {
+    return Response.json({ error: "Pesan tidak boleh kosong" }, { status: 400 });
+  }
+
+  const loaded = await loadAuthorizedConversation(id, principal);
+  if (!loaded.ok) return loaded.response;
+  const { conv } = loaded;
+
+  let externalMessageId: string | null = null;
+  if (!isInternalNote) {
+    const adapter = getChannelAdapter(conv.channelType);
+    if (!adapter) {
+      return Response.json({ error: `Channel adapter '${conv.channelType}' tidak tersedia` }, { status: 400 });
+    }
+
+    const sendRes = await adapter.sendMessage(
+      {
+        id: conv.channelAccountId,
+        tenantId: conv.tenantId,
+        type: conv.channelType,
+        externalId: conv.channelExternalId,
+        configJson: conv.channelConfigJson,
+      },
+      { id: conv.id, externalThreadId: conv.externalThreadId },
+      { body: text, type: msgType, mediaUrl, filename },
+    );
+
+    if (sendRes.status === "failed") {
+      return Response.json({ error: sendRes.error ?? "Gagal mengirim pesan ke kanal" }, { status: 502 });
+    }
+    externalMessageId = sendRes.externalMessageId;
+  }
+
+  const messageId = externalMessageId ?? `inbox_${uuidv7()}`;
+  const now = new Date();
+
+  await insertMessageLog({
+    tenantId: conv.tenantId,
+    deviceId: conv.channelDeviceId,
+    direction: "outgoing",
+    chatId: conv.externalThreadId,
+    body: text,
+    type: msgType,
+    status: "sent",
+    messageId,
+    mediaUrl,
+    sentAt: now,
+    conversationId: conv.id,
+    channelAccountId: conv.channelAccountId,
+    senderType: "agent",
+    senderUserId: principal.id,
+    isInternalNote,
+    externalMessageId,
+  });
+
+  if (isInternalNote) {
+    await query(
+      'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
+      [conv.id, conv.tenantId],
+    );
+  } else {
+    await query(
+      'UPDATE "Conversation" SET "unreadCount" = 0, "botPaused" = true, "firstResponseAt" = COALESCE("firstResponseAt", NOW()), "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
+      [conv.id, conv.tenantId],
+    );
+  }
+
+  await publishRealtimeEvent({
+    tenantId: conv.tenantId,
+    type: isInternalNote ? "message.note" : "message.created",
+    payload: {
+      conversationId: conv.id,
+      messageId,
+      body: text,
+      type: msgType,
+      senderType: "agent",
+      senderUserId: principal.id,
+      isInternalNote,
+      createdAt: now.toISOString(),
+    },
+  }).catch((e) => console.error("publishRealtimeEvent error:", e));
+
+  return Response.json(
+    {
+      ok: true,
+      data: {
+        messageId,
+        conversationId: conv.id,
+        body: text,
+        type: msgType,
+        isInternalNote,
+        senderType: "agent",
+        senderUserId: principal.id,
+        createdAt: now.toISOString(),
+      },
+    },
+    { status: 201 },
+  );
+}

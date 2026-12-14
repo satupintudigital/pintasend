@@ -1,0 +1,86 @@
+import { query, queryOne } from "@/lib/db";
+import { uuidv7 } from "@/lib/uuidv7";
+import { requireInboxPrincipal } from "../_access";
+
+interface CannedResponseRow {
+  id: string;
+  tenantId: string;
+  shortcut: string;
+  title: string;
+  body: string;
+  channelTypesJson: string;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function GET(req: Request) {
+  const authResult = await requireInboxPrincipal();
+  if (!authResult.ok) return authResult.response;
+  const { principal } = authResult;
+
+  const url = new URL(req.url);
+  const q = (url.searchParams.get("q") ?? "").trim();
+
+  const params: unknown[] = [principal.tenantId];
+  let where = '"tenantId" = $1';
+  if (q) {
+    params.push(`%${q}%`);
+    where += ` AND (shortcut ILIKE $${params.length} OR title ILIKE $${params.length})`;
+  }
+
+  try {
+    const rows = await query<CannedResponseRow>(
+      `SELECT id, "tenantId", shortcut, title, body, "channelTypesJson", "createdBy", "createdAt", "updatedAt" ` +
+        `FROM "CannedResponse" WHERE ${where} ORDER BY shortcut ASC LIMIT 200`,
+      params,
+    );
+    return Response.json({ ok: true, data: rows });
+  } catch (err) {
+    console.error("api/inbox/canned-responses GET:", err);
+    return Response.json({ error: "Gagal memuat canned responses" }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  const authResult = await requireInboxPrincipal();
+  if (!authResult.ok) return authResult.response;
+  const { principal } = authResult;
+
+  const raw = (await req.json().catch(() => null)) as {
+    shortcut?: unknown;
+    title?: unknown;
+    body?: unknown;
+    channelTypes?: unknown;
+  } | null;
+
+  if (!raw) {
+    return Response.json({ error: "Body harus berupa JSON" }, { status: 400 });
+  }
+
+  const shortcut = typeof raw.shortcut === "string" ? raw.shortcut.trim().replace(/^\/+/, "") : "";
+  const title = typeof raw.title === "string" ? raw.title.trim() : "";
+  const body = typeof raw.body === "string" ? raw.body.trim() : "";
+  const channelTypes = Array.isArray(raw.channelTypes)
+    ? raw.channelTypes.filter((x): x is string => typeof x === "string")
+    : [];
+
+  if (!shortcut || !title || !body) {
+    return Response.json({ error: "shortcut, title, dan body wajib diisi" }, { status: 400 });
+  }
+
+  try {
+    const row = await queryOne<CannedResponseRow>(
+      'INSERT INTO "CannedResponse" (id, "tenantId", shortcut, title, body, "channelTypesJson", "createdBy") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7) " +
+        'ON CONFLICT ("tenantId", shortcut) DO UPDATE SET ' +
+        'title = EXCLUDED.title, body = EXCLUDED.body, "channelTypesJson" = EXCLUDED."channelTypesJson", "updatedAt" = NOW() ' +
+        'RETURNING id, "tenantId", shortcut, title, body, "channelTypesJson", "createdBy", "createdAt", "updatedAt"',
+      [uuidv7(), principal.tenantId, shortcut, title, body, JSON.stringify(channelTypes), principal.id],
+    );
+    return Response.json({ ok: true, data: row }, { status: 201 });
+  } catch (err) {
+    console.error("api/inbox/canned-responses POST:", err);
+    return Response.json({ error: "Gagal menyimpan canned response" }, { status: 500 });
+  }
+}

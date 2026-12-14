@@ -1,0 +1,247 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { jwtVerify } from "jose";
+import { GET as getMessages, POST as postMessage } from "./conversations/[id]/messages/route";
+import { PATCH as patchAssign } from "./conversations/[id]/assign/route";
+import { GET as getWsToken } from "./ws-token/route";
+import { GET as getCanned, POST as postCanned } from "./canned-responses/route";
+import { auth } from "@/lib/auth";
+import { query, queryOne } from "@/lib/db";
+import { assertTenantCanOperate } from "@/lib/tenantGate";
+import { getChannelAdapter } from "@/lib/channels/registry";
+import { insertMessageLog } from "@/lib/messageStore";
+import { publishRealtimeEvent } from "@/lib/realtime/publisher";
+
+vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
+vi.mock("@/lib/db", () => ({ query: vi.fn(), queryOne: vi.fn() }));
+vi.mock("@/lib/tenantGate", () => ({ assertTenantCanOperate: vi.fn() }));
+vi.mock("@/lib/channels/registry", () => ({ getChannelAdapter: vi.fn() }));
+vi.mock("@/lib/messageStore", () => ({ insertMessageLog: vi.fn() }));
+vi.mock("@/lib/realtime/publisher", () => ({ publishRealtimeEvent: vi.fn() }));
+
+const OWNER_SESSION = { user: { id: "u1", tenantId: "t1", role: "owner" } } as never;
+
+describe("Inbox REST API routes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(assertTenantCanOperate).mockResolvedValue({ ok: true });
+    vi.mocked(insertMessageLog).mockResolvedValue(undefined);
+    vi.mocked(publishRealtimeEvent).mockResolvedValue({ ok: true, skipped: false });
+  });
+
+  it("GET /conversations/[id]/messages returns messages and resets unreadCount", async () => {
+    vi.mocked(auth).mockResolvedValue(OWNER_SESSION);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1",
+      tenantId: "t1",
+      channelAccountId: "ca-1",
+      contactId: "ct-1",
+      externalThreadId: "62812@c.us",
+      status: "open",
+      assignedAgentId: null,
+      teamId: null,
+      botPaused: false,
+      channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1",
+      channelConfigJson: "{}",
+      channelDeviceId: "dev-1",
+      channelName: "WA Utama",
+      contactName: "Budi",
+      contactChatId: "62812@c.us",
+    });
+    vi.mocked(query)
+      .mockResolvedValueOnce([{ id: "m1", body: "Halo", direction: "incoming" }])
+      .mockResolvedValueOnce([]);
+
+    const res = await getMessages(new Request("http://localhost/api/inbox/conversations/conv-1/messages"), {
+      params: Promise.resolve({ id: "conv-1" }),
+    });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { ok: boolean; data: unknown[] };
+    expect(json.ok).toBe(true);
+    expect(json.data).toHaveLength(1);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('"unreadCount" = 0'),
+      ["conv-1", "t1"],
+    );
+  });
+
+  it("POST /conversations/[id]/messages dispatches outbound via adapter, sets botPaused, and publishes event", async () => {
+    vi.mocked(auth).mockResolvedValue(OWNER_SESSION);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1",
+      tenantId: "t1",
+      channelAccountId: "ca-1",
+      contactId: "ct-1",
+      externalThreadId: "62812@c.us",
+      status: "open",
+      assignedAgentId: null,
+      teamId: null,
+      botPaused: false,
+      channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1",
+      channelConfigJson: "{}",
+      channelDeviceId: "dev-1",
+      channelName: "WA Utama",
+      contactName: "Budi",
+      contactChatId: "62812@c.us",
+    });
+    const sendMessage = vi.fn().mockResolvedValue({ externalMessageId: "ext-123", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys",
+      normalizeInbound: vi.fn(),
+      sendMessage,
+    });
+    vi.mocked(query).mockResolvedValueOnce([]);
+
+    const res = await postMessage(
+      new Request("http://localhost/api/inbox/conversations/conv-1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "Halo kak, ada yang bisa dibantu?" }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+
+    expect(res.status).toBe(201);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(insertMessageLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: "conv-1",
+        isInternalNote: false,
+        senderType: "agent",
+        senderUserId: "u1",
+      }),
+    );
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('"botPaused" = true'),
+      ["conv-1", "t1"],
+    );
+    expect(publishRealtimeEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "t1", type: "message.created" }),
+    );
+  });
+
+  it("POST /conversations/[id]/messages with isInternalNote skips channel adapter", async () => {
+    vi.mocked(auth).mockResolvedValue(OWNER_SESSION);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1",
+      tenantId: "t1",
+      channelAccountId: "ca-1",
+      contactId: "ct-1",
+      externalThreadId: "62812@c.us",
+      status: "open",
+      assignedAgentId: null,
+      teamId: null,
+      botPaused: false,
+      channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1",
+      channelConfigJson: "{}",
+      channelDeviceId: "dev-1",
+      channelName: "WA Utama",
+      contactName: "Budi",
+      contactChatId: "62812@c.us",
+    });
+    vi.mocked(query).mockResolvedValueOnce([]);
+
+    const res = await postMessage(
+      new Request("http://localhost/api/inbox/conversations/conv-1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "Catatan internal", isInternalNote: true }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+
+    expect(res.status).toBe(201);
+    expect(getChannelAdapter).not.toHaveBeenCalled();
+    expect(insertMessageLog).toHaveBeenCalledWith(
+      expect.objectContaining({ isInternalNote: true }),
+    );
+    expect(publishRealtimeEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "t1", type: "message.note" }),
+    );
+  });
+
+  it("PATCH /conversations/[id]/assign updates assignment, records ConversationEvent, and publishes event", async () => {
+    vi.mocked(auth).mockResolvedValue(OWNER_SESSION);
+    vi.mocked(queryOne)
+      .mockResolvedValueOnce({
+        id: "conv-1",
+        tenantId: "t1",
+        assignedAgentId: null,
+        teamId: null,
+        status: "open",
+      })
+      .mockResolvedValueOnce({
+        id: "conv-1",
+        tenantId: "t1",
+        assignedAgentId: "u2",
+        teamId: "team-1",
+        status: "pending",
+      });
+    vi.mocked(query).mockResolvedValueOnce([]);
+
+    const res = await patchAssign(
+      new Request("http://localhost/api/inbox/conversations/conv-1/assign", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ assignedAgentId: "u2", teamId: "team-1", status: "pending" }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+
+    expect(res.status).toBe(200);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO "ConversationEvent"'),
+      expect.arrayContaining(["t1", "conv-1", "u1"]),
+    );
+    expect(publishRealtimeEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "t1", type: "conversation.updated" }),
+    );
+  });
+
+  it("GET /ws-token returns valid 15m JWT signed with jose", async () => {
+    vi.mocked(auth).mockResolvedValue(OWNER_SESSION);
+    process.env.REALTIME_JWT_SECRET = "test-realtime-secret-key-32-chars!";
+    const res = await getWsToken();
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { ok: boolean; token: string; expiresIn: number; tenantId: string };
+    expect(json.ok).toBe(true);
+    expect(json.expiresIn).toBe(900);
+    expect(json.tenantId).toBe("t1");
+
+    const verified = await jwtVerify(json.token, new TextEncoder().encode(process.env.REALTIME_JWT_SECRET));
+    expect(verified.payload.sub).toBe("u1");
+    expect(verified.payload.tenantId).toBe("t1");
+    expect(verified.payload.role).toBe("owner");
+  });
+
+  it("GET and POST /canned-responses list and upsert shortcuts", async () => {
+    vi.mocked(auth).mockResolvedValue(OWNER_SESSION);
+    vi.mocked(query).mockResolvedValueOnce([{ id: "cr-1", shortcut: "salam", title: "Salam", body: "Halo!" }]);
+    const getRes = await getCanned(new Request("http://localhost/api/inbox/canned-responses"));
+    expect(getRes.status).toBe(200);
+    const getJson = (await getRes.json()) as { ok: boolean; data: unknown[] };
+    expect(getJson.data).toHaveLength(1);
+
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "cr-2",
+      tenantId: "t1",
+      shortcut: "ongkir",
+      title: "Info Ongkir",
+      body: "Gratis ongkir min 100rb",
+      channelTypesJson: "[]",
+      createdBy: "u1",
+      createdAt: "2026-12-14T00:00:00Z",
+      updatedAt: "2026-12-14T00:00:00Z",
+    });
+    const postRes = await postCanned(
+      new Request("http://localhost/api/inbox/canned-responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ shortcut: "/ongkir", title: "Info Ongkir", body: "Gratis ongkir min 100rb" }),
+      }),
+    );
+    expect(postRes.status).toBe(201);
+  });
+});
