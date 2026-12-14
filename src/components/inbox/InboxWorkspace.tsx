@@ -78,6 +78,10 @@ export function InboxWorkspace({ currentUser, agents }: InboxWorkspaceProps) {
     [],
   );
 
+  const handleRefreshList = useCallback(() => {
+    void fetchConversations(true);
+  }, [fetchConversations]);
+
   const selectedConversation = useMemo(
     () => conversations.find((c) => c.id === selectedId) ?? null,
     [conversations, selectedId],
@@ -104,7 +108,7 @@ export function InboxWorkspace({ currentUser, agents }: InboxWorkspaceProps) {
           currentUser={currentUser}
           agents={agents}
           onConversationUpdated={handleConversationUpdated}
-          onRefreshList={() => void fetchConversations(true)}
+          onRefreshList={handleRefreshList}
         />
 
         <ContactSidebar conversation={selectedConversation} />

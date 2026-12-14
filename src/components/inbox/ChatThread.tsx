@@ -61,10 +61,19 @@ export function ChatThread({
   const lastTypingSentRef = useRef<number>(0);
   const endOfMessagesRef = useRef<HTMLDivElement>(null);
   const activeConvIdRef = useRef<string | null>(null);
+  const activeUnreadCountRef = useRef<number>(0);
+  const onConversationUpdatedRef = useRef(onConversationUpdated);
+  const onRefreshListRef = useRef(onRefreshList);
 
   useEffect(() => {
     activeConvIdRef.current = conversation?.id ?? null;
-  }, [conversation?.id]);
+    activeUnreadCountRef.current = conversation?.unreadCount ?? 0;
+  }, [conversation?.id, conversation?.unreadCount]);
+
+  useEffect(() => {
+    onConversationUpdatedRef.current = onConversationUpdated;
+    onRefreshListRef.current = onRefreshList;
+  }, [onConversationUpdated, onRefreshList]);
 
   // Periodically expire stale peer presence banners
   useEffect(() => {
@@ -78,15 +87,19 @@ export function ChatThread({
     try {
       const res = await fetch(`/api/inbox/conversations/${convId}/messages`);
       const json = await res.json().catch(() => ({}));
+      if (activeConvIdRef.current !== convId) return;
       if (!res.ok) throw new Error(json.error ?? "Gagal memuat pesan");
       setMessages(Array.isArray(json.data) ? json.data : []);
-      onConversationUpdated({ id: convId, unreadCount: 0 });
+      if (!silent || activeUnreadCountRef.current > 0) {
+        onConversationUpdatedRef.current({ id: convId, unreadCount: 0 });
+      }
     } catch (e) {
+      if (activeConvIdRef.current !== convId) return;
       if (!silent) setError(e instanceof Error ? e.message : "Gagal memuat pesan");
     } finally {
-      if (!silent) setLoadingMessages(false);
+      if (!silent && activeConvIdRef.current === convId) setLoadingMessages(false);
     }
-  }, [onConversationUpdated]);
+  }, []);
 
   // Load messages when conversation changes
   useEffect(() => {
@@ -224,21 +237,21 @@ export function ChatThread({
                   ];
                 });
               }
-              onRefreshList();
+              onRefreshListRef.current();
               return;
             }
 
             if (msg.type === "conversation.updated") {
               const p = msg.payload ?? {};
               if (p.conversationId) {
-                onConversationUpdated({
+                onConversationUpdatedRef.current({
                   id: String(p.conversationId),
                   status: p.status ? String(p.status) : undefined,
                   assignedAgentId:
                     p.assignedAgentId !== undefined ? (p.assignedAgentId as string | null) : undefined,
                 });
               }
-              onRefreshList();
+              onRefreshListRef.current();
             }
           } catch {}
         };
@@ -259,7 +272,7 @@ export function ChatThread({
       }
       wsRef.current = null;
     };
-  }, [currentUser.id, currentUser.name, currentUser.email, onConversationUpdated, onRefreshList]);
+  }, [currentUser.id, currentUser.name, currentUser.email]);
 
   // Broadcast conversation.focus whenever active conversation changes
   useEffect(() => {
