@@ -32,6 +32,12 @@
       "preview_bucket_name": "pintasend-media-preview"
     }
   ],
+  "services": [
+    {
+      "binding": "REALTIME_HUB",
+      "service": "realtime-hub-pintasend"
+    }
+  ],
   "workers_dev": true,
   "observability": {
     "enabled": true

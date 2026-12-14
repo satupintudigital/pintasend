@@ -1,0 +1,28 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "realtime-hub-pintasend",
+  "main": "worker.js",
+  "compatibility_date": "2026-08-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "TENANT_HUB_DO",
+        "class_name": "TenantHubDO"
+      },
+      {
+        "name": "LIVECHAT_SESSION_DO",
+        "class_name": "LivechatSessionDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["TenantHubDO", "LivechatSessionDO"]
+    }
+  ]
+}
