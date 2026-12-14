@@ -34,6 +34,9 @@ const mocks = {
   deliverWebhookOnce: vi.fn(),
   markWebhookDelivery: vi.fn(),
   nextRetryDelayMs: vi.fn(),
+  ensureDeviceChannelAccount: vi.fn(),
+  resolveOrCreateContact: vi.fn(),
+  resolveOrCreateConversation: vi.fn(),
 };
 
 vi.mock("@/lib/gateway", () => {
@@ -90,6 +93,11 @@ vi.mock("@/lib/messageStore", () => ({
 vi.mock("@/lib/botRules", () => ({
   getBotRulesCached: (...a: unknown[]) => mocks.getBotRulesCached(...a),
   matchBotRule: (...a: unknown[]) => mocks.matchBotRule(...a),
+}));
+vi.mock("@/lib/inbox/conversationStore", () => ({
+  ensureDeviceChannelAccount: (...a: unknown[]) => mocks.ensureDeviceChannelAccount(...a),
+  resolveOrCreateContact: (...a: unknown[]) => mocks.resolveOrCreateContact(...a),
+  resolveOrCreateConversation: (...a: unknown[]) => mocks.resolveOrCreateConversation(...a),
 }));
 vi.mock("@/lib/webhookDelivery", () => ({
   enqueueWebhookDelivery: (...a: unknown[]) => mocks.enqueueWebhookDelivery(...a),
@@ -157,6 +165,24 @@ beforeEach(() => {
   mocks.deliverWebhookOnce.mockResolvedValue({ ok: true, status: 200 });
   mocks.markWebhookDelivery.mockResolvedValue(undefined);
   mocks.nextRetryDelayMs.mockReturnValue(30_000);
+  mocks.ensureDeviceChannelAccount.mockResolvedValue({
+    id: "ca-1",
+    tenantId: "t1",
+    type: "whatsapp_baileys",
+    externalId: "owa-1",
+    configJson: "{}",
+  });
+  mocks.resolveOrCreateContact.mockResolvedValue({ id: "c-1", name: null });
+  mocks.resolveOrCreateConversation.mockResolvedValue({
+    id: "conv-1",
+    tenantId: "t1",
+    channelAccountId: "ca-1",
+    contactId: "c-1",
+    externalThreadId: "62812@c.us",
+    status: "open",
+    assignedAgentId: null,
+    botPaused: false,
+  });
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -548,5 +574,72 @@ describe("POST /api/webhooks/gateway — message.ack / message.failed (status ki
     });
     await post({ "x-request-id": "req-noid" }, body);
     expect(mocks.updateMessageDeliveryStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/webhooks/gateway — omnichannel conversation linking", () => {
+  it("mengaitkan pesan masuk ke conversationId & channelAccountId", async () => {
+    const msgBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: { id: "wamid-1", from: "62812@c.us", chatId: "62812@c.us", body: "Halo", type: "chat" },
+    });
+    const res = await post({ "x-request-id": "req-conv-1" }, msgBody);
+    expect(res.status).toBe(200);
+    expect(mocks.insertMessageLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: "conv-1",
+        channelAccountId: "ca-1",
+        senderType: "contact",
+        externalMessageId: "wamid-1",
+      }),
+    );
+  });
+
+  it("conv.botPaused = true → BotRule tidak dijalankan", async () => {
+    mocks.resolveOrCreateConversation.mockResolvedValueOnce({
+      id: "conv-1",
+      tenantId: "t1",
+      channelAccountId: "ca-1",
+      contactId: "c-1",
+      externalThreadId: "62812@c.us",
+      status: "open",
+      assignedAgentId: "u-agent",
+      botPaused: true,
+    });
+    mocks.getBotRulesCached.mockResolvedValueOnce([
+      { id: "r1", tenantId: "t1", name: "Sapa", keyword: "halo", matchType: "contains", response: "Halo!", isActive: true },
+    ]);
+    mocks.matchBotRule.mockReturnValueOnce({ id: "r1", name: "Sapa", response: "Halo!" });
+
+    const msgBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: { from: "62812@c.us", chatId: "62812@c.us", body: "Halo", type: "chat" },
+    });
+    const res = await post({ "x-request-id": "req-bot-paused" }, msgBody);
+    expect(res.status).toBe(200);
+    expect(mocks.getBotRulesCached).not.toHaveBeenCalled();
+    expect(mocks.gateway.sendText).not.toHaveBeenCalled();
+  });
+
+  it("conversation resolution error → best-effort, webhook tetap 200 dan insertMessageLog tetap jalan", async () => {
+    mocks.ensureDeviceChannelAccount.mockRejectedValueOnce(new Error("db hiccup"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const msgBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: { from: "62812@c.us", chatId: "62812@c.us", body: "Halo", type: "chat" },
+    });
+    const res = await post({ "x-request-id": "req-conv-err" }, msgBody);
+    expect(res.status).toBe(200);
+    expect(mocks.insertMessageLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        direction: "incoming",
+        conversationId: null,
+        channelAccountId: null,
+      }),
+    );
   });
 });

@@ -43,6 +43,12 @@ import {
 } from "@/lib/messageStore";
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 import { getBotRulesCached, matchBotRule } from "@/lib/botRules";
+import {
+  ensureDeviceChannelAccount,
+  resolveOrCreateContact,
+  resolveOrCreateConversation,
+  type ConversationRow,
+} from "@/lib/inbox/conversationStore";
 import { gateway, GatewayError } from "@/lib/gateway";
 import {
   deliverWebhookOnce,
@@ -181,41 +187,88 @@ export async function POST(req: Request) {
     const mediaFilename = typeof media.filename === "string" ? media.filename : "";
     const bodyText =
       (typeof d.body === "string" && d.body ? d.body : caption) || (isMedia ? mediaFilename : "");
+    const chatId =
+      (typeof d.chatId === "string" ? d.chatId : "") ||
+      (typeof d.from === "string" ? d.from : "") ||
+      "";
+    const externalMessageId = typeof d.id === "string" ? d.id : null;
+
+    let channelAccountId: string | null = null;
+    let conv: ConversationRow | null = null;
+    if (chatId && !chatId.includes("@g.us") && !chatId.includes("status")) {
+      try {
+        const ca = await ensureDeviceChannelAccount({
+          tenantId: device.tenantId,
+          deviceId: device.id,
+          sessionId: device.sessionId,
+          label: device.label ?? device.sessionId,
+        });
+        channelAccountId = ca.id;
+        const contactName =
+          typeof d.pushName === "string"
+            ? d.pushName
+            : typeof d.notifyName === "string"
+              ? d.notifyName
+              : null;
+        const contact = await resolveOrCreateContact({
+          tenantId: device.tenantId,
+          channelType: "whatsapp_baileys",
+          externalUserId: chatId,
+          name: contactName,
+          chatId,
+        });
+        conv = await resolveOrCreateConversation({
+          tenantId: device.tenantId,
+          channelAccountId: ca.id,
+          contactId: contact.id,
+          externalThreadId: chatId,
+        });
+      } catch (e) {
+        logEvent("warn", "webhook_conversation_resolve_failed", requestId, {
+          tenantId: device.tenantId,
+          detail: String(e),
+        });
+      }
+    }
+
     await insertMessageLog({
       tenantId: device.tenantId,
       deviceId: device.id,
       deviceLabel: device.label ?? null,
       direction: "incoming",
-      chatId:
-        (typeof d.chatId === "string" ? d.chatId : "") ||
-        (typeof d.from === "string" ? d.from : "") ||
-        "",
+      chatId,
       body: bodyText, // insertMessageLog memotong ke MAX_BODY_LENGTH
       type: typeof d.type === "string" ? d.type : null,
       // Pesan masuk tidak punya ack pengiriman; engine biasanya tidak mengirim
       // `status`, jadi catat `received` agar riwayat tidak tampil "unknown".
       status: typeof d.status === "string" && d.status ? d.status : "received",
-      messageId: typeof d.id === "string" ? d.id : null,
+      messageId: externalMessageId,
       // Tidak ada URL publik dari event — hanya mimetype (+ filename via body).
       mediaUrl: null,
       mimetype:
         (typeof media.mimetype === "string" ? media.mimetype : "") ||
         (typeof d.mimetype === "string" ? d.mimetype : null),
+      conversationId: conv?.id ?? null,
+      channelAccountId,
+      senderType: Boolean(d.fromMe) ? "agent" : "contact",
+      externalMessageId,
     }).catch((e) => logEvent("error", "webhook_log_failed", requestId, { tenantId: device.tenantId, detail: String(e) }));
 
     if (
       !Boolean(d.fromMe) &&
       typeof d.chatId === "string" &&
       !d.chatId.includes("@g.us") &&
-      !d.chatId.includes("status")
+      !d.chatId.includes("status") &&
+      !conv?.botPaused
     ) {
       try {
         const rules = await getBotRulesCached(device.tenantId);
         const matched = matchBotRule(rules, bodyText);
         if (matched) {
-          const chatId = typeof d.chatId === "string" ? d.chatId : (typeof d.from === "string" ? d.from : "");
-          if (chatId) {
-            const botResult = await gateway.sendText(sessionId, chatId, matched.response);
+          const replyChatId = typeof d.chatId === "string" ? d.chatId : (typeof d.from === "string" ? d.from : "");
+          if (replyChatId) {
+            const botResult = await gateway.sendText(sessionId, replyChatId, matched.response);
+            const botMessageId = botResult?.messageId ?? botResult?.id ?? null;
             // Balasan bot juga pesan keluar — catat ke riwayat agar terlihat di
             // dashboard (jalur ini tidak lewat sendMessage, jadi log manual).
             await insertMessageLog({
@@ -223,12 +276,16 @@ export async function POST(req: Request) {
               deviceId: device.id,
               deviceLabel: device.label ?? null,
               direction: "outgoing",
-              chatId,
+              chatId: replyChatId,
               body: matched.response,
               type: "text",
               status: typeof botResult?.status === "string" ? botResult.status : "sent",
-              messageId: botResult?.messageId ?? botResult?.id ?? null,
+              messageId: botMessageId,
               sentAt: new Date(),
+              conversationId: conv?.id ?? null,
+              channelAccountId,
+              senderType: "bot",
+              externalMessageId: botMessageId,
             }).catch((logErr) =>
               logEvent("error", "bot_reply_log_failed", requestId, {
                 tenantId: device.tenantId,
@@ -239,7 +296,7 @@ export async function POST(req: Request) {
               tenantId: device.tenantId,
               ruleId: matched.id,
               ruleName: matched.name,
-              chatId,
+              chatId: replyChatId,
             });
           }
         }

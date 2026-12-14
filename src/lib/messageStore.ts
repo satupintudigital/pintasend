@@ -15,6 +15,7 @@ import { runAfterResponse } from "@/lib/cf";
 import { incrementMessageCount } from "./quotaCounter";
 import { sleep } from "@/lib/delay";
 import { uuidv7 } from "@/lib/uuidv7";
+import { recordConversationMessage } from "@/lib/inbox/conversationStore";
 
 // Kompatibilitas impor lama (tenantConfig, dll.) — sumber asli di quotaCounter.
 export { currentMonthKey } from "./quotaCounter";
@@ -48,13 +49,20 @@ export interface MessageLogInput {
    * pesan keluar non-gagal; pesan masuk/gagal tidak memakan kuota.
    */
   quotaCount?: number;
+  conversationId?: string | null;
+  channelAccountId?: string | null;
+  senderType?: string | null;
+  senderUserId?: string | null;
+  isInternalNote?: boolean | null;
+  externalMessageId?: string | null;
 }
 
 /** Catat satu pesan (masuk/keluar) — best-effort oleh pemanggil. */
 export async function insertMessageLog(input: MessageLogInput): Promise<void> {
+  const isInternalNote = input.isInternalNote ?? false;
   await query(
-    'INSERT INTO "MessageLog" (id, "tenantId", "deviceId", "deviceLabel", direction, "chatId", body, type, status, "messageId", "mediaUrl", mimetype, "mediaKey", "triggeredAt", "sentAt", watermark) ' +
-      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+    'INSERT INTO "MessageLog" (id, "tenantId", "deviceId", "deviceLabel", direction, "chatId", body, type, status, "messageId", "mediaUrl", mimetype, "mediaKey", "triggeredAt", "sentAt", watermark, "conversationId", "channelAccountId", "senderType", "senderUserId", "isInternalNote", "externalMessageId") ' +
+      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)",
     [
       uuidv7(),
       input.tenantId,
@@ -72,12 +80,26 @@ export async function insertMessageLog(input: MessageLogInput): Promise<void> {
       input.triggeredAt ? new Date(input.triggeredAt) : null,
       input.sentAt ? new Date(input.sentAt) : null,
       input.watermark ?? false,
+      input.conversationId ?? null,
+      input.channelAccountId ?? null,
+      input.senderType ?? null,
+      input.senderUserId ?? null,
+      isInternalNote,
+      input.externalMessageId ?? null,
     ],
   );
+  if (input.conversationId) {
+    await recordConversationMessage({
+      tenantId: input.tenantId,
+      conversationId: input.conversationId,
+      direction: input.direction,
+      preview: input.body,
+    });
+  }
   // Best-effort: hanya pesan keluar non-gagal yang memakan kuota bulanan.
   // Pesan masuk (balasan pelanggan) dan kiriman gagal tidak boleh mengurangi
-  // jatah tenant. Counter disimpan di D1 (tabel MessageQuota, quotaCounter).
-  const quotaCount = input.quotaCount ?? 1;
+  // jatah tenant. Internal note juga tidak memakan kuota.
+  const quotaCount = isInternalNote ? 0 : (input.quotaCount ?? 1);
   if (input.direction === "outgoing" && input.status !== "failed" && quotaCount > 0) {
     // Increment TIDAK boleh menambah latensi kirim, tapi juga tidak boleh
     // hilang: `void` saja dibatalkan Worker saat response selesai, sehingga

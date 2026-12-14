@@ -254,6 +254,39 @@ describe("insertMessageLog — akuntansi kuota", () => {
     expect(waitUntilMock).not.toHaveBeenCalled();
     expect(selesai).toBe(true);
   });
+
+  it("internal note tidak menambah kuota meskipun direction outgoing", async () => {
+    await insertMessageLog({
+      tenantId: "t1",
+      direction: "outgoing",
+      chatId: "62812@c.us",
+      body: "Catatan internal agen",
+      status: "sent",
+      isInternalNote: true,
+      conversationId: "conv-1",
+    });
+    await flushAsync();
+    expect(incrementMessageCountMock).not.toHaveBeenCalled();
+  });
+
+  it("conversationId terisi → update Conversation.lastMessageAt & unreadCount (+1 incoming, +0 outgoing)", async () => {
+    await insertMessageLog({
+      tenantId: "t1",
+      direction: "incoming",
+      chatId: "62812@c.us",
+      body: "Pesan masuk",
+      status: "received",
+      conversationId: "conv-1",
+      channelAccountId: "ca-1",
+      senderType: "contact",
+      externalMessageId: "ext-1",
+    });
+
+    expect(queryMock).toHaveBeenCalledTimes(2);
+    const [updateSql, updateParams] = queryMock.mock.calls[1];
+    expect(updateSql).toContain('UPDATE "Conversation"');
+    expect(updateParams).toEqual(["conv-1", "Pesan masuk", "incoming", 1, "t1"]);
+  });
 });
 
 describe("mergeMessageReaction — satu sender (read-modify-write)", () => {
