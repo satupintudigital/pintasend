@@ -27,7 +27,10 @@ export function ContactSidebar({ conversation }: ContactSidebarProps) {
     );
   }
 
-  const isWa = conversation.channelType === "whatsapp";
+  const isWa =
+    conversation.channelType === "whatsapp_baileys" ||
+    conversation.channelType === "whatsapp_cloud" ||
+    conversation.channelType === "whatsapp";
   const displayName =
     conversation.contactName?.trim() ||
     conversation.contactChatId ||

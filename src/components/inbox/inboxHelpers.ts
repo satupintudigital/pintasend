@@ -59,7 +59,13 @@ export function filterActivePeerPresence(
 }
 
 export function channelBadgeLabel(channelType?: string | null): string {
-  if (channelType === "whatsapp") return "WA";
+  if (
+    channelType === "whatsapp_baileys" ||
+    channelType === "whatsapp_cloud" ||
+    channelType === "whatsapp"
+  ) {
+    return "WA";
+  }
   if (channelType === "livechat") return "Livechat";
   return "Channel";
 }

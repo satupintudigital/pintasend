@@ -361,7 +361,7 @@
   }
 
   function connectWebSocket() {
-    if (state.ws || !state.visitorSessionId) return;
+    if (state.ws || !state.visitorSessionId || !state.visitorToken) return;
     var tenantId = state.tenantId || decodeTenantFromJwt(state.visitorToken);
     if (!tenantId) {
       startPolling();
@@ -372,7 +372,13 @@
       wsBase = apiBase.replace(/^http/i, "ws") + "/ws/livechat";
     }
     var sessionKey = tenantId + ":" + state.visitorSessionId;
-    var url = wsBase + (wsBase.indexOf("?") >= 0 ? "&" : "?") + "sessionKey=" + encodeURIComponent(sessionKey);
+    var url =
+      wsBase +
+      (wsBase.indexOf("?") >= 0 ? "&" : "?") +
+      "sessionKey=" +
+      encodeURIComponent(sessionKey) +
+      "&token=" +
+      encodeURIComponent(state.visitorToken);
     try {
       var ws = new WebSocket(url);
       state.ws = ws;

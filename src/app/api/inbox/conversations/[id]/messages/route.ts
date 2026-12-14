@@ -32,37 +32,42 @@ async function loadAuthorizedConversation(
   conversationId: string,
   principal: Parameters<typeof loadMemberInboxAccess>[0],
 ): Promise<{ ok: true; conv: ConversationDetailRow } | { ok: false; response: Response }> {
-  const conv = await queryOne<ConversationDetailRow>(
-    'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
-      'c.status, c."assignedAgentId", c."teamId", c."botPaused", ' +
-      'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
-      'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId", ca.name AS "channelName", ' +
-      'ct.name AS "contactName", ct."chatId" AS "contactChatId" ' +
-      'FROM "Conversation" c ' +
-      'JOIN "ChannelAccount" ca ON ca.id = c."channelAccountId" ' +
-      'JOIN "Contact" ct ON ct.id = c."contactId" ' +
-      'WHERE c.id = $1 AND c."tenantId" = $2 LIMIT 1',
-    [conversationId, principal.tenantId],
-  );
-  if (!conv) {
-    return { ok: false, response: Response.json({ error: "Percakapan tidak ditemukan" }, { status: 404 }) };
-  }
+  try {
+    const conv = await queryOne<ConversationDetailRow>(
+      'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
+        'c.status, c."assignedAgentId", c."teamId", c."botPaused", ' +
+        'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
+        'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId", ca.name AS "channelName", ' +
+        'ct.name AS "contactName", ct."chatId" AS "contactChatId" ' +
+        'FROM "Conversation" c ' +
+        'JOIN "ChannelAccount" ca ON ca.id = c."channelAccountId" ' +
+        'JOIN "Contact" ct ON ct.id = c."contactId" ' +
+        'WHERE c.id = $1 AND c."tenantId" = $2 LIMIT 1',
+      [conversationId, principal.tenantId],
+    );
+    if (!conv) {
+      return { ok: false, response: Response.json({ error: "Percakapan tidak ditemukan" }, { status: 404 }) };
+    }
 
-  const { scope, memberTeamIds } = await loadMemberInboxAccess(principal);
-  const allowed = canViewConversation(
-    principal,
-    scope,
-    {
-      tenantId: conv.tenantId,
-      assignedAgentId: conv.assignedAgentId,
-      teamId: conv.teamId,
-    },
-    memberTeamIds,
-  );
-  if (!allowed) {
-    return { ok: false, response: forbidden() };
+    const { scope, memberTeamIds } = await loadMemberInboxAccess(principal);
+    const allowed = canViewConversation(
+      principal,
+      scope,
+      {
+        tenantId: conv.tenantId,
+        assignedAgentId: conv.assignedAgentId,
+        teamId: conv.teamId,
+      },
+      memberTeamIds,
+    );
+    if (!allowed) {
+      return { ok: false, response: forbidden() };
+    }
+    return { ok: true, conv };
+  } catch (err) {
+    console.error("loadAuthorizedConversation error:", err);
+    return { ok: false, response: Response.json({ error: "Gagal memuat percakapan" }, { status: 500 }) };
   }
-  return { ok: true, conv };
 }
 
 export async function GET(
@@ -182,6 +187,7 @@ export async function POST(
     messageId,
     mediaUrl,
     sentAt: now,
+    quotaCount: !isInternalNote && conv.channelType === "whatsapp_baileys" ? 1 : 0,
     conversationId: conv.id,
     channelAccountId: conv.channelAccountId,
     senderType: "agent",

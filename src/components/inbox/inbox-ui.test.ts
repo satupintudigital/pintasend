@@ -46,7 +46,8 @@ describe("inboxHelpers", () => {
   });
 
   it("channelBadgeLabel mengembalikan WA atau Livechat", () => {
-    expect(channelBadgeLabel("whatsapp")).toBe("WA");
+    expect(channelBadgeLabel("whatsapp_baileys")).toBe("WA");
+    expect(channelBadgeLabel("whatsapp_cloud")).toBe("WA");
     expect(channelBadgeLabel("livechat")).toBe("Livechat");
     expect(channelBadgeLabel(undefined)).toBe("Channel");
   });

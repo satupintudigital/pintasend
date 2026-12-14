@@ -54,7 +54,7 @@ export function ConversationList({
             className="rounded-lg border border-line bg-ink-2 px-2 py-1 text-xs font-medium text-fg-muted focus:border-accent focus:outline-none"
           >
             <option value="">Semua Channel</option>
-            <option value="whatsapp">WhatsApp</option>
+            <option value="whatsapp_baileys">WhatsApp</option>
             <option value="livechat">Livechat</option>
           </select>
         </div>
@@ -113,7 +113,10 @@ export function ConversationList({
               conv.contactName?.trim() ||
               conv.contactChatId ||
               conv.externalThreadId;
-            const isWa = conv.channelType === "whatsapp";
+            const isWa =
+              conv.channelType === "whatsapp_baileys" ||
+              conv.channelType === "whatsapp_cloud" ||
+              conv.channelType === "whatsapp";
             return (
               <button
                 key={conv.id}

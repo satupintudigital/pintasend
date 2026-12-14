@@ -110,6 +110,7 @@ describe("Inbox REST API routes", () => {
         isInternalNote: false,
         senderType: "agent",
         senderUserId: "u1",
+        quotaCount: 1,
       }),
     );
     expect(query).toHaveBeenCalledWith(
@@ -118,6 +119,52 @@ describe("Inbox REST API routes", () => {
     );
     expect(publishRealtimeEvent).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: "t1", type: "message.created" }),
+    );
+  });
+
+  it("POST /conversations/[id]/messages with livechat channel passes quotaCount: 0", async () => {
+    vi.mocked(auth).mockResolvedValue(OWNER_SESSION);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-lc-1",
+      tenantId: "t1",
+      channelAccountId: "ca-lc-1",
+      contactId: "ct-lc-1",
+      externalThreadId: "vs-1",
+      status: "open",
+      assignedAgentId: null,
+      teamId: null,
+      botPaused: false,
+      channelType: "livechat",
+      channelExternalId: "wk-1",
+      channelConfigJson: "{}",
+      channelDeviceId: null,
+      channelName: "Livechat Web",
+      contactName: "Pengunjung",
+      contactChatId: "vs-1",
+    });
+    const sendMessage = vi.fn().mockResolvedValue({ externalMessageId: "lc-ext-1", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "livechat",
+      normalizeInbound: vi.fn(),
+      sendMessage,
+    });
+    vi.mocked(query).mockResolvedValueOnce([]);
+
+    const res = await postMessage(
+      new Request("http://localhost/api/inbox/conversations/conv-lc-1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "Halo dari agen livechat" }),
+      }),
+      { params: Promise.resolve({ id: "conv-lc-1" }) },
+    );
+
+    expect(res.status).toBe(201);
+    expect(insertMessageLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: "conv-lc-1",
+        quotaCount: 0,
+      }),
     );
   });
 
@@ -172,6 +219,8 @@ describe("Inbox REST API routes", () => {
         teamId: null,
         status: "open",
       })
+      .mockResolvedValueOnce({ id: "u2" })
+      .mockResolvedValueOnce({ id: "team-1" })
       .mockResolvedValueOnce({
         id: "conv-1",
         tenantId: "t1",
@@ -198,6 +247,31 @@ describe("Inbox REST API routes", () => {
     expect(publishRealtimeEvent).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: "t1", type: "conversation.updated" }),
     );
+  });
+
+  it("PATCH /conversations/[id]/assign rejects cross-tenant assignedAgentId with 400", async () => {
+    vi.mocked(auth).mockResolvedValue(OWNER_SESSION);
+    vi.mocked(queryOne)
+      .mockResolvedValueOnce({
+        id: "conv-1",
+        tenantId: "t1",
+        assignedAgentId: null,
+        teamId: null,
+        status: "open",
+      })
+      .mockResolvedValueOnce(undefined);
+
+    const res = await patchAssign(
+      new Request("http://localhost/api/inbox/conversations/conv-1/assign", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ assignedAgentId: "foreign-user-999" }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+
+    expect(res.status).toBe(400);
+    expect(publishRealtimeEvent).not.toHaveBeenCalled();
   });
 
   it("GET /ws-token returns valid 15m JWT signed with jose", async () => {

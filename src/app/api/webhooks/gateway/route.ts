@@ -49,6 +49,7 @@ import {
   resolveOrCreateConversation,
   type ConversationRow,
 } from "@/lib/inbox/conversationStore";
+import { publishRealtimeEvent } from "@/lib/realtime/publisher";
 import { gateway, GatewayError } from "@/lib/gateway";
 import {
   deliverWebhookOnce,
@@ -254,6 +255,27 @@ export async function POST(req: Request) {
       externalMessageId,
     }).catch((e) => logEvent("error", "webhook_log_failed", requestId, { tenantId: device.tenantId, detail: String(e) }));
 
+    if (conv) {
+      try {
+        await publishRealtimeEvent({
+          tenantId: device.tenantId,
+          type: "message.created",
+          payload: {
+            conversationId: conv.id,
+            body: bodyText,
+            type: typeof d.type === "string" ? d.type : null,
+            direction: "incoming",
+            senderType: Boolean(d.fromMe) ? "agent" : "contact",
+          },
+        });
+      } catch (rtErr) {
+        logEvent("warn", "webhook_realtime_publish_failed", requestId, {
+          tenantId: device.tenantId,
+          detail: String(rtErr),
+        });
+      }
+    }
+
     if (
       !Boolean(d.fromMe) &&
       typeof d.chatId === "string" &&
@@ -292,6 +314,26 @@ export async function POST(req: Request) {
                 detail: String(logErr),
               }),
             );
+            if (conv) {
+              try {
+                await publishRealtimeEvent({
+                  tenantId: device.tenantId,
+                  type: "message.created",
+                  payload: {
+                    conversationId: conv.id,
+                    body: matched.response,
+                    type: "text",
+                    direction: "outgoing",
+                    senderType: "bot",
+                  },
+                });
+              } catch (rtErr) {
+                logEvent("warn", "webhook_realtime_publish_failed", requestId, {
+                  tenantId: device.tenantId,
+                  detail: String(rtErr),
+                });
+              }
+            }
             logEvent("info", "bot_rule_matched", requestId, {
               tenantId: device.tenantId,
               ruleId: matched.id,

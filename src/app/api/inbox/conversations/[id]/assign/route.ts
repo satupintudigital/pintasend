@@ -29,98 +29,123 @@ export async function PATCH(
     return Response.json({ error: "Status percakapan tidak valid" }, { status: 400 });
   }
 
-  const conv = await queryOne<{
-    id: string;
-    tenantId: string;
-    assignedAgentId: string | null;
-    teamId: string | null;
-    status: string;
-  }>(
-    'SELECT id, "tenantId", "assignedAgentId", "teamId", status FROM "Conversation" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
-    [id, principal.tenantId],
-  );
-  if (!conv) {
-    return Response.json({ error: "Percakapan tidak ditemukan" }, { status: 404 });
-  }
-
-  const { scope, memberTeamIds } = await loadMemberInboxAccess(principal);
-  if (
-    !canViewConversation(
-      principal,
-      scope,
-      { tenantId: conv.tenantId, assignedAgentId: conv.assignedAgentId, teamId: conv.teamId },
-      memberTeamIds,
-    )
-  ) {
-    return forbidden();
-  }
-
-  const sets: string[] = [];
-  const params: unknown[] = [conv.id, conv.tenantId];
-
-  if ("assignedAgentId" in body) {
-    params.push(body.assignedAgentId ?? null);
-    sets.push(`"assignedAgentId" = $${params.length}`);
-  }
-  if ("teamId" in body) {
-    params.push(body.teamId ?? null);
-    sets.push(`"teamId" = $${params.length}`);
-  }
-  if (body.status !== undefined) {
-    params.push(body.status);
-    sets.push(`status = $${params.length}`);
-    if (body.status === "resolved") {
-      sets.push('"resolvedAt" = NOW()');
-    } else if (body.status === "open") {
-      sets.push('"resolvedAt" = NULL');
+  try {
+    const conv = await queryOne<{
+      id: string;
+      tenantId: string;
+      assignedAgentId: string | null;
+      teamId: string | null;
+      status: string;
+    }>(
+      'SELECT id, "tenantId", "assignedAgentId", "teamId", status FROM "Conversation" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
+      [id, principal.tenantId],
+    );
+    if (!conv) {
+      return Response.json({ error: "Percakapan tidak ditemukan" }, { status: 404 });
     }
+
+    const { scope, memberTeamIds } = await loadMemberInboxAccess(principal);
+    if (
+      !canViewConversation(
+        principal,
+        scope,
+        { tenantId: conv.tenantId, assignedAgentId: conv.assignedAgentId, teamId: conv.teamId },
+        memberTeamIds,
+      )
+    ) {
+      return forbidden();
+    }
+
+    if (typeof body.assignedAgentId === "string" && body.assignedAgentId) {
+      const agent = await queryOne<{ id: string }>(
+        'SELECT id FROM "User" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
+        [body.assignedAgentId, principal.tenantId],
+      );
+      if (!agent) {
+        return Response.json({ error: "Agen tidak ditemukan pada tenant ini" }, { status: 400 });
+      }
+    }
+
+    if (typeof body.teamId === "string" && body.teamId) {
+      const team = await queryOne<{ id: string }>(
+        'SELECT id FROM "Team" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
+        [body.teamId, principal.tenantId],
+      );
+      if (!team) {
+        return Response.json({ error: "Tim tidak ditemukan pada tenant ini" }, { status: 400 });
+      }
+    }
+
+    const sets: string[] = [];
+    const params: unknown[] = [conv.id, conv.tenantId];
+
+    if ("assignedAgentId" in body) {
+      params.push(body.assignedAgentId ?? null);
+      sets.push(`"assignedAgentId" = $${params.length}`);
+    }
+    if ("teamId" in body) {
+      params.push(body.teamId ?? null);
+      sets.push(`"teamId" = $${params.length}`);
+    }
+    if (body.status !== undefined) {
+      params.push(body.status);
+      sets.push(`status = $${params.length}`);
+      if (body.status === "resolved") {
+        sets.push('"resolvedAt" = NOW()');
+      } else if (body.status === "open") {
+        sets.push('"resolvedAt" = NULL');
+      }
+    }
+
+    if (sets.length === 0) {
+      return Response.json({ error: "Tidak ada perubahan yang diberikan" }, { status: 400 });
+    }
+    sets.push('"updatedAt" = NOW()');
+
+    const updated = await queryOne<{
+      id: string;
+      tenantId: string;
+      assignedAgentId: string | null;
+      teamId: string | null;
+      status: string;
+    }>(
+      `UPDATE "Conversation" SET ${sets.join(", ")} WHERE id = $1 AND "tenantId" = $2 ` +
+        'RETURNING id, "tenantId", "assignedAgentId", "teamId", status',
+      params,
+    );
+
+    const eventType = body.status !== undefined ? "conversation.status_changed" : "conversation.assigned";
+    await query(
+      'INSERT INTO "ConversationEvent" (id, "tenantId", "conversationId", "actorUserId", "eventType", "metaJson") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6)",
+      [
+        uuidv7(),
+        conv.tenantId,
+        conv.id,
+        principal.id,
+        eventType,
+        JSON.stringify({
+          assignedAgentId: body.assignedAgentId,
+          teamId: body.teamId,
+          status: body.status,
+        }),
+      ],
+    );
+
+    await publishRealtimeEvent({
+      tenantId: conv.tenantId,
+      type: "conversation.updated",
+      payload: {
+        conversationId: conv.id,
+        assignedAgentId: updated?.assignedAgentId ?? null,
+        teamId: updated?.teamId ?? null,
+        status: updated?.status ?? conv.status,
+      },
+    }).catch((e) => console.error("publishRealtimeEvent error:", e));
+
+    return Response.json({ ok: true, data: updated });
+  } catch (err) {
+    console.error("api/inbox/conversations/[id]/assign PATCH:", err);
+    return Response.json({ error: "Gagal memperbarui percakapan" }, { status: 500 });
   }
-
-  if (sets.length === 0) {
-    return Response.json({ error: "Tidak ada perubahan yang diberikan" }, { status: 400 });
-  }
-  sets.push('"updatedAt" = NOW()');
-
-  const updated = await queryOne<{
-    id: string;
-    tenantId: string;
-    assignedAgentId: string | null;
-    teamId: string | null;
-    status: string;
-  }>(
-    `UPDATE "Conversation" SET ${sets.join(", ")} WHERE id = $1 AND "tenantId" = $2 ` +
-      'RETURNING id, "tenantId", "assignedAgentId", "teamId", status',
-    params,
-  );
-
-  const eventType = body.status !== undefined ? "conversation.status_changed" : "conversation.assigned";
-  await query(
-    'INSERT INTO "ConversationEvent" (id, "tenantId", "conversationId", "actorUserId", "eventType", "metaJson") ' +
-      "VALUES ($1, $2, $3, $4, $5, $6)",
-    [
-      uuidv7(),
-      conv.tenantId,
-      conv.id,
-      principal.id,
-      eventType,
-      JSON.stringify({
-        assignedAgentId: body.assignedAgentId,
-        teamId: body.teamId,
-        status: body.status,
-      }),
-    ],
-  );
-
-  await publishRealtimeEvent({
-    tenantId: conv.tenantId,
-    type: "conversation.updated",
-    payload: {
-      conversationId: conv.id,
-      assignedAgentId: updated?.assignedAgentId ?? null,
-      teamId: updated?.teamId ?? null,
-      status: updated?.status ?? conv.status,
-    },
-  }).catch((e) => console.error("publishRealtimeEvent error:", e));
-
-  return Response.json({ ok: true, data: updated });
 }

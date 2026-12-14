@@ -1,5 +1,48 @@
 import { DurableObject } from "cloudflare:workers";
 
+function base64UrlDecode(str) {
+  let b64 = str.replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4) b64 += "=";
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function verifyJwtHs256(token, secret) {
+  if (!token || typeof token !== "string" || !secret) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(new TextDecoder().decode(base64UrlDecode(headerB64)));
+    payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(payloadB64)));
+  } catch {
+    return null;
+  }
+  if (!header || header.alg !== "HS256" || !payload || typeof payload !== "object") {
+    return null;
+  }
+  if (typeof payload.exp !== "number" || Math.floor(Date.now() / 1000) >= payload.exp) {
+    return null;
+  }
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  const sigBytes = base64UrlDecode(sigB64);
+  const signingInput = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
+  const ok = await crypto.subtle.verify("HMAC", key, sigBytes, signingInput);
+  return ok ? payload : null;
+}
+
 async function verifyHmac(secret, rawBody, signatureHeader) {
   if (!secret || !signatureHeader) return false;
   const key = await crypto.subtle.importKey(
@@ -100,8 +143,15 @@ const worker = {
       } catch {
         return new Response("Invalid JSON", { status: 400 });
       }
-      if (!evt || (!evt.livechatSessionKey && !evt.tenantId)) {
-        return new Response("Missing target identifier", { status: 400 });
+      if (!evt || typeof evt !== "object") {
+        return new Response("Invalid payload", { status: 400 });
+      }
+      if (evt.livechatSessionKey !== undefined) {
+        if (typeof evt.livechatSessionKey !== "string" || !evt.livechatSessionKey) {
+          return new Response("Invalid livechatSessionKey", { status: 400 });
+        }
+      } else if (typeof evt.tenantId !== "string" || !evt.tenantId) {
+        return new Response("Missing or invalid tenantId", { status: 400 });
       }
 
       const target = evt.livechatSessionKey
@@ -111,16 +161,60 @@ const worker = {
     }
 
     if (url.pathname === "/ws/agent") {
-      const tenantId = url.searchParams.get("tenantId");
-      if (!tenantId) return new Response("Missing tenantId", { status: 400 });
-      const stub = env.TENANT_HUB_DO.get(env.TENANT_HUB_DO.idFromName(tenantId));
-      return stub.fetch(request);
+      const secret =
+        env.REALTIME_JWT_SECRET ||
+        env.AUTH_SECRET ||
+        env.REALTIME_INTERNAL_SECRET ||
+        (env.ENVIRONMENT === "production" ? "" : "dev-inbox-ws-secret");
+      if (!secret) return new Response("Server misconfigured", { status: 500 });
+
+      const token = url.searchParams.get("token");
+      if (!token) return new Response("Unauthorized", { status: 401 });
+
+      const claims = await verifyJwtHs256(token, secret);
+      if (!claims || typeof claims.tenantId !== "string" || !claims.tenantId) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+
+      const tenantIdParam = url.searchParams.get("tenantId");
+      if (tenantIdParam && tenantIdParam !== claims.tenantId) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+
+      const doUrl = new URL(request.url);
+      doUrl.searchParams.set("userId", typeof claims.sub === "string" && claims.sub ? claims.sub : "unknown");
+      const stub = env.TENANT_HUB_DO.get(env.TENANT_HUB_DO.idFromName(claims.tenantId));
+      return stub.fetch(new Request(doUrl.toString(), request));
     }
 
     if (url.pathname === "/ws/livechat") {
-      const sessionKey = url.searchParams.get("sessionKey");
-      if (!sessionKey) return new Response("Missing sessionKey", { status: 400 });
-      const stub = env.LIVECHAT_SESSION_DO.get(env.LIVECHAT_SESSION_DO.idFromName(sessionKey));
+      const secret =
+        env.LIVECHAT_JWT_SECRET ||
+        env.AUTH_SECRET ||
+        (env.ENVIRONMENT === "production" ? "" : "dev-livechat-jwt-secret");
+      if (!secret) return new Response("Server misconfigured", { status: 500 });
+
+      const token = url.searchParams.get("token");
+      if (!token) return new Response("Unauthorized", { status: 401 });
+
+      const claims = await verifyJwtHs256(token, secret);
+      if (
+        !claims ||
+        typeof claims.tenantId !== "string" ||
+        !claims.tenantId ||
+        typeof claims.visitorSessionId !== "string" ||
+        !claims.visitorSessionId
+      ) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+
+      const derivedSessionKey = `${claims.tenantId}:${claims.visitorSessionId}`;
+      const sessionKeyParam = url.searchParams.get("sessionKey");
+      if (sessionKeyParam && sessionKeyParam !== derivedSessionKey) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+
+      const stub = env.LIVECHAT_SESSION_DO.get(env.LIVECHAT_SESSION_DO.idFromName(derivedSessionKey));
       return stub.fetch(request);
     }
 
