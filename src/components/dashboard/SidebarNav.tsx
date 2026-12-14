@@ -16,10 +16,12 @@ import {
   Radio,
   UserCircle,
   Robot,
+  Tray,
 } from "@phosphor-icons/react";
 
 const items = [
   { href: "/dashboard", label: "Beranda", icon: House },
+  { href: "/dashboard/inbox", label: "Inbox", icon: Tray },
   { href: "/dashboard/devices", label: "Device", icon: Devices },
   { href: "/dashboard/pesan", label: "Riwayat Pesan", icon: ChatCircleText },
   { href: "/dashboard/kontak", label: "Kontak", icon: Users },

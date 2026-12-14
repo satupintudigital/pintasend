@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildAgentWsUrl,
+  channelBadgeLabel,
+  extractSlashQuery,
+  filterCannedResponses,
+  filterActivePeerPresence,
+} from "./inboxHelpers";
+
+describe("inboxHelpers", () => {
+  it("buildAgentWsUrl menyusun URL WebSocket dengan tenantId, token, dan userId", () => {
+    expect(buildAgentWsUrl("wss://rt.example.com/", "t1", "tok123", "u1")).toBe(
+      "wss://rt.example.com/ws/agent?tenantId=t1&token=tok123&userId=u1",
+    );
+    expect(buildAgentWsUrl(null, "t1", "tok123", "u1")).toBeNull();
+    expect(buildAgentWsUrl("", "t1", "tok123", "u1")).toBeNull();
+  });
+
+  it("extractSlashQuery mendeteksi /shortcut di awal input", () => {
+    expect(extractSlashQuery("/halo")).toBe("halo");
+    expect(extractSlashQuery("/")).toBe("");
+    expect(extractSlashQuery("halo dunia")).toBeNull();
+    expect(extractSlashQuery("/halo dunia")).toBeNull();
+  });
+
+  it("filterCannedResponses memfilter berdasarkan shortcut atau title", () => {
+    const list = [
+      { id: "1", shortcut: "salam", title: "Salam Pembuka", body: "Halo kak!" },
+      { id: "2", shortcut: "ongkir", title: "Cek Ongkir", body: "Ongkir gratis." },
+    ];
+    expect(filterCannedResponses(list, "sal").map((x) => x.id)).toEqual(["1"]);
+    expect(filterCannedResponses(list, "ongkir").map((x) => x.id)).toEqual(["2"]);
+    expect(filterCannedResponses(list, "").length).toBe(2);
+  });
+
+  it("filterActivePeerPresence menyaring agen lain pada percakapan aktif yang belum kadaluarsa", () => {
+    const now = 100_000;
+    const peers = [
+      { userId: "me", userName: "Saya", conversationId: "c1", mode: "typing" as const, updatedAt: now - 1000 },
+      { userId: "other1", userName: "Budi", conversationId: "c1", mode: "typing" as const, updatedAt: now - 2000 },
+      { userId: "other2", userName: "Siti", conversationId: "c1", mode: "focus" as const, updatedAt: now - 20_000 },
+      { userId: "other3", userName: "Andi", conversationId: "c2", mode: "focus" as const, updatedAt: now - 1000 },
+    ];
+    const active = filterActivePeerPresence(peers, "c1", "me", now, 10_000);
+    expect(active.map((p) => p.userId)).toEqual(["other1"]);
+  });
+
+  it("channelBadgeLabel mengembalikan WA atau Livechat", () => {
+    expect(channelBadgeLabel("whatsapp")).toBe("WA");
+    expect(channelBadgeLabel("livechat")).toBe("Livechat");
+    expect(channelBadgeLabel(undefined)).toBe("Channel");
+  });
+});

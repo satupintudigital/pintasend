@@ -1,0 +1,66 @@
+export type InboxFilterTab = "mine" | "unassigned" | "all" | "resolved";
+
+export type ChannelFilter = "" | "whatsapp" | "livechat";
+
+export interface ConversationItem {
+  id: string;
+  tenantId?: string;
+  channelAccountId: string;
+  contactId: string;
+  externalThreadId: string;
+  status: string;
+  priority: string;
+  assignedAgentId: string | null;
+  teamId: string | null;
+  unreadCount: number;
+  botPaused: boolean;
+  lastMessageAt: string;
+  lastMessagePreview: string;
+  lastDirection: string;
+  channelType?: string;
+  channelName?: string;
+  contactName?: string | null;
+  contactChatId?: string | null;
+  assignedAgentName?: string | null;
+}
+
+export interface InboxMessageItem {
+  id: string;
+  tenantId?: string;
+  direction: string;
+  chatId?: string;
+  body: string;
+  type: string;
+  status?: string | null;
+  messageId?: string | null;
+  mediaUrl?: string | null;
+  mimetype?: string | null;
+  senderType?: string | null;
+  senderUserId?: string | null;
+  isInternalNote?: boolean;
+  externalMessageId?: string | null;
+  createdAt: string;
+}
+
+export interface CannedResponseItem {
+  id: string;
+  shortcut: string;
+  title: string;
+  body: string;
+  channelTypesJson?: string;
+}
+
+export interface AgentOption {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+}
+
+export interface PeerPresence {
+  userId: string;
+  userName: string;
+  conversationId: string;
+  mode: "focus" | "typing";
+  updatedAt: number;
+}

@@ -1,0 +1,687 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  CheckCircle,
+  LockSimple,
+  PaperPlaneTilt,
+  SpinnerGap,
+  UserCheck,
+  Users,
+  Warning,
+  WifiHigh,
+  WifiSlash,
+} from "@phosphor-icons/react";
+import {
+  buildAgentWsUrl,
+  extractSlashQuery,
+  filterActivePeerPresence,
+  filterCannedResponses,
+} from "./inboxHelpers";
+import type {
+  AgentOption,
+  CannedResponseItem,
+  ConversationItem,
+  InboxMessageItem,
+  PeerPresence,
+} from "./types";
+
+interface ChatThreadProps {
+  conversation: ConversationItem | null;
+  currentUser: AgentOption;
+  agents: AgentOption[];
+  onConversationUpdated: (updated: Partial<ConversationItem> & { id: string }) => void;
+  onRefreshList: () => void;
+}
+
+export function ChatThread({
+  conversation,
+  currentUser,
+  agents,
+  onConversationUpdated,
+  onRefreshList,
+}: ChatThreadProps) {
+  const [messages, setMessages] = useState<InboxMessageItem[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [assigning, setAssigning] = useState(false);
+  const [error, setError] = useState("");
+  const [composerText, setComposerText] = useState("");
+  const [isInternalNote, setIsInternalNote] = useState(false);
+
+  // Canned responses (/shortcut)
+  const [cannedList, setCannedList] = useState<CannedResponseItem[]>([]);
+  const [cannedLoaded, setCannedLoaded] = useState(false);
+
+  // Realtime WebSocket & collision presence
+  const [wsConnected, setWsConnected] = useState(false);
+  const [peers, setPeers] = useState<PeerPresence[]>([]);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const wsRef = useRef<WebSocket | null>(null);
+  const lastTypingSentRef = useRef<number>(0);
+  const endOfMessagesRef = useRef<HTMLDivElement>(null);
+  const activeConvIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    activeConvIdRef.current = conversation?.id ?? null;
+  }, [conversation?.id]);
+
+  // Periodically expire stale peer presence banners
+  useEffect(() => {
+    const id = setInterval(() => setNowTick(Date.now()), 3000);
+    return () => clearInterval(id);
+  }, []);
+
+  const loadMessages = useCallback(async (convId: string, silent = false) => {
+    if (!silent) setLoadingMessages(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/inbox/conversations/${convId}/messages`);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? "Gagal memuat pesan");
+      setMessages(Array.isArray(json.data) ? json.data : []);
+      onConversationUpdated({ id: convId, unreadCount: 0 });
+    } catch (e) {
+      if (!silent) setError(e instanceof Error ? e.message : "Gagal memuat pesan");
+    } finally {
+      if (!silent) setLoadingMessages(false);
+    }
+  }, [onConversationUpdated]);
+
+  // Load messages when conversation changes
+  useEffect(() => {
+    const convId = conversation?.id;
+    const t = setTimeout(() => {
+      if (!convId) {
+        setMessages([]);
+        return;
+      }
+      void loadMessages(convId);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [conversation?.id, loadMessages]);
+
+  // Auto-scroll to bottom when messages change
+  useEffect(() => {
+    endOfMessagesRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length]);
+
+  // Load canned responses once when composer is mounted
+  useEffect(() => {
+    if (cannedLoaded) return;
+    fetch("/api/inbox/canned-responses")
+      .then((r) => r.json())
+      .then((json) => {
+        if (json?.ok && Array.isArray(json.data)) {
+          setCannedList(json.data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setCannedLoaded(true));
+  }, [cannedLoaded]);
+
+  const sendWsEvent = useCallback((payload: Record<string, unknown>) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify(payload));
+      } catch {}
+    }
+  }, []);
+
+  // Connect WebSocket via /api/inbox/ws-token; graceful fallback to polling when disconnected
+  useEffect(() => {
+    let closed = false;
+    let ws: WebSocket | null = null;
+
+    async function connect() {
+      try {
+        const res = await fetch("/api/inbox/ws-token");
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.token || !data?.tenantId || closed) return;
+
+        const baseWsUrl =
+          data.wsUrl ?? process.env.NEXT_PUBLIC_REALTIME_WS_URL ?? null;
+        const fullUrl = buildAgentWsUrl(
+          baseWsUrl,
+          data.tenantId,
+          data.token,
+          currentUser.id,
+        );
+        if (!fullUrl || closed) return;
+
+        ws = new WebSocket(fullUrl);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          if (closed) return;
+          setWsConnected(true);
+          if (activeConvIdRef.current) {
+            ws?.send(
+              JSON.stringify({
+                type: "conversation.focus",
+                conversationId: activeConvIdRef.current,
+                userId: currentUser.id,
+                userName: currentUser.name || currentUser.email,
+              }),
+            );
+          }
+        };
+
+        ws.onclose = () => {
+          if (!closed) setWsConnected(false);
+        };
+
+        ws.onerror = () => {
+          if (!closed) setWsConnected(false);
+        };
+
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(String(evt.data ?? "{}"));
+            if (
+              (msg.type === "conversation.focus" || msg.type === "conversation.typing") &&
+              msg.conversationId &&
+              msg.userId
+            ) {
+              setPeers((prev) => {
+                const next = prev.filter(
+                  (p) => !(p.userId === msg.userId && p.conversationId === msg.conversationId),
+                );
+                next.push({
+                  userId: String(msg.userId),
+                  userName: String(msg.userName || "Agen lain"),
+                  conversationId: String(msg.conversationId),
+                  mode: msg.type === "conversation.typing" ? "typing" : "focus",
+                  updatedAt: Date.now(),
+                });
+                return next;
+              });
+              return;
+            }
+
+            if (msg.type === "message.created" || msg.type === "message.note") {
+              const p = msg.payload ?? {};
+              if (p.conversationId && p.conversationId === activeConvIdRef.current) {
+                setMessages((prev) => {
+                  const idToCheck = String(p.messageId ?? "");
+                  if (idToCheck && prev.some((m) => m.messageId === idToCheck || m.id === idToCheck)) {
+                    return prev;
+                  }
+                  return [
+                    ...prev,
+                    {
+                      id: idToCheck || `ws_${Date.now()}`,
+                      messageId: idToCheck || null,
+                      direction: p.senderType === "contact" ? "incoming" : "outgoing",
+                      body: String(p.body ?? ""),
+                      type: String(p.type ?? "text"),
+                      senderType: p.senderType ? String(p.senderType) : null,
+                      senderUserId: p.senderUserId ? String(p.senderUserId) : null,
+                      isInternalNote: Boolean(p.isInternalNote),
+                      createdAt: String(p.createdAt ?? new Date().toISOString()),
+                    },
+                  ];
+                });
+              }
+              onRefreshList();
+              return;
+            }
+
+            if (msg.type === "conversation.updated") {
+              const p = msg.payload ?? {};
+              if (p.conversationId) {
+                onConversationUpdated({
+                  id: String(p.conversationId),
+                  status: p.status ? String(p.status) : undefined,
+                  assignedAgentId:
+                    p.assignedAgentId !== undefined ? (p.assignedAgentId as string | null) : undefined,
+                });
+              }
+              onRefreshList();
+            }
+          } catch {}
+        };
+      } catch {
+        setWsConnected(false);
+      }
+    }
+
+    void connect();
+
+    return () => {
+      closed = true;
+      setWsConnected(false);
+      if (ws) {
+        try {
+          ws.close();
+        } catch {}
+      }
+      wsRef.current = null;
+    };
+  }, [currentUser.id, currentUser.name, currentUser.email, onConversationUpdated, onRefreshList]);
+
+  // Broadcast conversation.focus whenever active conversation changes
+  useEffect(() => {
+    if (!conversation?.id || !wsConnected) return;
+    sendWsEvent({
+      type: "conversation.focus",
+      conversationId: conversation.id,
+      userId: currentUser.id,
+      userName: currentUser.name || currentUser.email,
+    });
+  }, [conversation?.id, wsConnected, currentUser.id, currentUser.name, currentUser.email, sendWsEvent]);
+
+  // Graceful polling fallback when WebSocket is not connected
+  useEffect(() => {
+    if (wsConnected || !conversation?.id) return;
+    const convId = conversation.id;
+    const timer = setInterval(() => {
+      void loadMessages(convId, true);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [wsConnected, conversation?.id, loadMessages]);
+
+  const activeConvId = conversation?.id ?? null;
+  const activePeers = useMemo(() => {
+    if (!activeConvId) return [];
+    return filterActivePeerPresence(peers, activeConvId, currentUser.id, nowTick);
+  }, [peers, activeConvId, currentUser.id, nowTick]);
+
+  const slashQuery = useMemo(() => extractSlashQuery(composerText), [composerText]);
+  const slashMatches = useMemo(() => {
+    if (slashQuery === null) return [];
+    return filterCannedResponses(cannedList, slashQuery).slice(0, 6);
+  }, [cannedList, slashQuery]);
+
+  async function handleSend(e: React.FormEvent) {
+    e.preventDefault();
+    if (!conversation || !composerText.trim() || sending) return;
+
+    setSending(true);
+    setError("");
+    const text = composerText.trim();
+    try {
+      const res = await fetch(`/api/inbox/conversations/${conversation.id}/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          body: text,
+          type: "text",
+          isInternalNote,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? "Gagal mengirim pesan");
+
+      setComposerText("");
+      const created = json.data;
+      if (created) {
+        setMessages((prev) => {
+          const msgId = String(created.messageId ?? "");
+          if (msgId && prev.some((m) => m.messageId === msgId || m.id === msgId)) {
+            return prev;
+          }
+          return [
+            ...prev,
+            {
+              id: msgId || `local_${Date.now()}`,
+              messageId: msgId || null,
+              direction: "outgoing",
+              body: String(created.body ?? text),
+              type: String(created.type ?? "text"),
+              senderType: "agent",
+              senderUserId: currentUser.id,
+              isInternalNote: Boolean(created.isInternalNote),
+              createdAt: String(created.createdAt ?? new Date().toISOString()),
+            },
+          ];
+        });
+      }
+      onRefreshList();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal mengirim pesan");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleAssignPatch(payload: { assignedAgentId?: string | null; status?: string }) {
+    if (!conversation || assigning) return;
+    setAssigning(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/inbox/conversations/${conversation.id}/assign`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? "Gagal memperbarui percakapan");
+
+      const assignedAgent =
+        payload.assignedAgentId !== undefined
+          ? agents.find((a) => a.id === payload.assignedAgentId)
+          : undefined;
+      onConversationUpdated({
+        id: conversation.id,
+        ...(payload.assignedAgentId !== undefined
+          ? {
+              assignedAgentId: payload.assignedAgentId,
+              assignedAgentName: assignedAgent ? assignedAgent.name : null,
+            }
+          : {}),
+        ...(payload.status !== undefined ? { status: payload.status } : {}),
+      });
+      onRefreshList();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal memperbarui percakapan");
+    } finally {
+      setAssigning(false);
+    }
+  }
+
+  function handleComposerChange(val: string) {
+    setComposerText(val);
+    if (conversation?.id && wsConnected && Date.now() - lastTypingSentRef.current > 2000) {
+      lastTypingSentRef.current = Date.now();
+      sendWsEvent({
+        type: "conversation.typing",
+        conversationId: conversation.id,
+        userId: currentUser.id,
+        userName: currentUser.name || currentUser.email,
+      });
+    }
+  }
+
+  if (!conversation) {
+    return (
+      <section className="flex h-full flex-col items-center justify-center bg-ink-2 p-8 text-center">
+        <div className="max-w-sm space-y-2">
+          <p className="font-display text-base font-semibold text-fg">
+            Pilih percakapan untuk mulai membalas
+          </p>
+          <p className="text-xs text-fg-muted">
+            Semua pesan masuk dari WhatsApp dan Livechat tampil real-time di sini.
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  const contactTitle =
+    conversation.contactName?.trim() ||
+    conversation.contactChatId ||
+    conversation.externalThreadId;
+  const isResolved = conversation.status === "resolved";
+  const isMine = conversation.assignedAgentId === currentUser.id;
+
+  return (
+    <section className="flex h-full flex-col bg-ink-2">
+      {/* Thread Header */}
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-4 py-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h2 className="truncate font-display text-sm font-semibold text-fg">
+              {contactTitle}
+            </h2>
+            <span
+              title={wsConnected ? "Realtime WebSocket terhubung" : "Mode polling (fallback)"}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                wsConnected
+                  ? "bg-emerald-500/10 text-emerald-700"
+                  : "bg-slate-200/70 text-slate-600"
+              }`}
+            >
+              {wsConnected ? <WifiHigh size={11} /> : <WifiSlash size={11} />}
+              {wsConnected ? "Live" : "Polling"}
+            </span>
+          </div>
+          <p className="truncate font-mono text-[11px] text-fg-faint">
+            {conversation.channelName || conversation.channelType} · {conversation.externalThreadId}
+          </p>
+        </div>
+
+        {/* Claim / Assign / Resolve actions */}
+        <div className="flex flex-wrap items-center gap-2">
+          {!isMine && (
+            <button
+              type="button"
+              disabled={assigning}
+              onClick={() => void handleAssignPatch({ assignedAgentId: currentUser.id })}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-50"
+            >
+              <UserCheck size={14} />
+              Claim
+            </button>
+          )}
+
+          <select
+            aria-label="Assign agen"
+            disabled={assigning}
+            value={conversation.assignedAgentId ?? ""}
+            onChange={(e) =>
+              void handleAssignPatch({
+                assignedAgentId: e.target.value ? e.target.value : null,
+              })
+            }
+            className="rounded-xl border border-line bg-ink-2 px-2.5 py-1.5 text-xs font-medium text-fg focus:border-accent focus:outline-none disabled:opacity-50"
+          >
+            <option value="">Unassigned</option>
+            {agents.map((ag) => (
+              <option key={ag.id} value={ag.id}>
+                {ag.name || ag.email}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            disabled={assigning}
+            onClick={() =>
+              void handleAssignPatch({ status: isResolved ? "open" : "resolved" })
+            }
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-opacity disabled:opacity-50 ${
+              isResolved
+                ? "border border-line bg-surface text-fg hover:bg-surface-2"
+                : "bg-accent text-accent-ink hover:opacity-90"
+            }`}
+          >
+            <CheckCircle size={14} weight="bold" />
+            {isResolved ? "Buka Lagi" : "Resolve"}
+          </button>
+        </div>
+      </header>
+
+      {/* Collision Detection Banner */}
+      {activePeers.length > 0 && (
+        <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+          <Users size={15} className="shrink-0 text-amber-700" />
+          <span>
+            {activePeers
+              .map((p) =>
+                p.mode === "typing"
+                  ? `${p.userName} sedang mengetik...`
+                  : `${p.userName} sedang melihat percakapan ini`,
+              )
+              .join(" · ")}
+          </span>
+        </div>
+      )}
+
+      {/* Error banner */}
+      {error && (
+        <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
+          <Warning size={15} className="shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Message Stream */}
+      <div className="flex-1 space-y-3 overflow-y-auto p-4">
+        {loadingMessages ? (
+          <div className="flex items-center justify-center gap-2 py-10 text-xs text-fg-muted">
+            <SpinnerGap size={16} className="animate-spin text-accent" />
+            Memuat pesan...
+          </div>
+        ) : messages.length === 0 ? (
+          <div className="py-10 text-center text-xs text-fg-muted">
+            Belum ada riwayat pesan pada percakapan ini.
+          </div>
+        ) : (
+          messages.map((msg) => {
+            const isIncoming = msg.direction === "incoming";
+            const isNote = Boolean(msg.isInternalNote);
+            const timeStr = new Date(msg.createdAt).toLocaleTimeString("id-ID", {
+              hour: "2-digit",
+              minute: "2-digit",
+            });
+
+            return (
+              <div
+                key={msg.id}
+                className={`flex flex-col ${
+                  isIncoming ? "items-start" : "items-end"
+                }`}
+              >
+                <div
+                  className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-sm shadow-2xs ${
+                    isNote
+                      ? "border border-amber-300 bg-amber-50 text-amber-950"
+                      : isIncoming
+                        ? "border border-line bg-surface text-fg"
+                        : "bg-accent text-accent-ink"
+                  }`}
+                >
+                  {isNote && (
+                    <div className="mb-1 flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-700">
+                      <LockSimple size={11} weight="bold" />
+                      Catatan Internal
+                    </div>
+                  )}
+                  <p className="whitespace-pre-wrap break-words leading-relaxed">
+                    {msg.body}
+                  </p>
+                  <div
+                    className={`mt-1 text-right font-mono text-[10px] ${
+                      isNote
+                        ? "text-amber-700/80"
+                        : isIncoming
+                          ? "text-fg-faint"
+                          : "text-emerald-50/80"
+                    }`}
+                  >
+                    {timeStr}
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+        <div ref={endOfMessagesRef} />
+      </div>
+
+      {/* Composer */}
+      <form
+        onSubmit={(e) => void handleSend(e)}
+        className="relative border-t border-line bg-surface p-3.5"
+      >
+        {/* /shortcut Autocomplete Popover */}
+        {slashMatches.length > 0 && (
+          <div className="absolute bottom-full left-3.5 right-3.5 mb-2 max-h-52 overflow-y-auto rounded-xl border border-line bg-surface p-1.5 shadow-lg">
+            <p className="px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-fg-faint">
+              Canned Responses
+            </p>
+            {slashMatches.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setComposerText(item.body)}
+                className="flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-surface-2"
+              >
+                <div className="min-w-0">
+                  <span className="font-mono font-semibold text-accent-bright">
+                    /{item.shortcut}
+                  </span>{" "}
+                  <span className="font-medium text-fg">{item.title}</span>
+                  <p className="truncate text-fg-muted">{item.body}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Mode Toggle: Reply vs Internal Note */}
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="inline-flex rounded-xl bg-surface-2 p-1">
+            <button
+              type="button"
+              onClick={() => setIsInternalNote(false)}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                !isInternalNote ? "bg-surface text-fg shadow-xs" : "text-fg-muted"
+              }`}
+            >
+              Reply
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsInternalNote(true)}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                isInternalNote
+                  ? "bg-amber-100 text-amber-900 shadow-xs"
+                  : "text-fg-muted"
+              }`}
+            >
+              <LockSimple size={12} />
+              Internal Note
+            </button>
+          </div>
+
+          <span className="font-mono text-[10px] text-fg-faint">
+            Ketik <code className="rounded bg-surface-2 px-1">/shortcut</code> untuk template cepat
+          </span>
+        </div>
+
+        <div className="flex items-end gap-2">
+          <textarea
+            rows={2}
+            value={composerText}
+            onChange={(e) => handleComposerChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void handleSend(e);
+              }
+            }}
+            placeholder={
+              isInternalNote
+                ? "Tulis catatan internal untuk tim (tidak dikirim ke kontak)..."
+                : "Tulis balasan pesan..."
+            }
+            className={`min-h-[44px] flex-1 resize-none rounded-xl border px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-faint focus:outline-none ${
+              isInternalNote
+                ? "border-amber-300 bg-amber-50/50 focus:border-amber-500"
+                : "border-line bg-ink-2 focus:border-accent"
+            }`}
+          />
+          <button
+            type="submit"
+            disabled={sending || !composerText.trim()}
+            className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-opacity disabled:opacity-50 ${
+              isInternalNote
+                ? "bg-amber-500 text-white hover:opacity-90"
+                : "bg-accent text-accent-ink hover:opacity-90"
+            }`}
+          >
+            {sending ? (
+              <SpinnerGap size={16} className="animate-spin" />
+            ) : (
+              <PaperPlaneTilt size={16} weight="fill" />
+            )}
+            {isInternalNote ? "Simpan Note" : "Kirim"}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}

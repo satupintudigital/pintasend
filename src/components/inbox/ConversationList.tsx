@@ -1,0 +1,181 @@
+"use client";
+
+import {
+  ChatCircleDots,
+  MagnifyingGlass,
+  SpinnerGap,
+  WhatsappLogo,
+} from "@phosphor-icons/react";
+import { channelBadgeLabel, formatRelativeTime } from "./inboxHelpers";
+import type { ChannelFilter, ConversationItem, InboxFilterTab } from "./types";
+
+interface ConversationListProps {
+  conversations: ConversationItem[];
+  selectedId: string | null;
+  onSelect: (conv: ConversationItem) => void;
+  activeTab: InboxFilterTab;
+  onTabChange: (tab: InboxFilterTab) => void;
+  channelFilter: ChannelFilter;
+  onChannelFilterChange: (channel: ChannelFilter) => void;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  loading?: boolean;
+}
+
+const TABS: { id: InboxFilterTab; label: string }[] = [
+  { id: "mine", label: "Mine" },
+  { id: "unassigned", label: "Unassigned" },
+  { id: "all", label: "All" },
+  { id: "resolved", label: "Resolved" },
+];
+
+export function ConversationList({
+  conversations,
+  selectedId,
+  onSelect,
+  activeTab,
+  onTabChange,
+  channelFilter,
+  onChannelFilterChange,
+  searchQuery,
+  onSearchChange,
+  loading = false,
+}: ConversationListProps) {
+  return (
+    <aside className="flex h-full flex-col border-r border-line bg-surface">
+      {/* Header & Search */}
+      <div className="space-y-3 border-b border-line p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-base font-semibold text-fg">Percakapan</h2>
+          <select
+            aria-label="Filter channel"
+            value={channelFilter}
+            onChange={(e) => onChannelFilterChange(e.target.value as ChannelFilter)}
+            className="rounded-lg border border-line bg-ink-2 px-2 py-1 text-xs font-medium text-fg-muted focus:border-accent focus:outline-none"
+          >
+            <option value="">Semua Channel</option>
+            <option value="whatsapp">WhatsApp</option>
+            <option value="livechat">Livechat</option>
+          </select>
+        </div>
+
+        <div className="relative">
+          <MagnifyingGlass
+            size={15}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-faint"
+          />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Cari nama, nomor, pesan..."
+            className="w-full rounded-xl border border-line bg-ink-2 py-2 pl-8 pr-3 text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+          />
+        </div>
+
+        {/* Filter Tabs */}
+        <div className="grid grid-cols-4 gap-1 rounded-xl bg-surface-2 p-1">
+          {TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onTabChange(tab.id)}
+                className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                  active
+                    ? "bg-surface text-fg shadow-xs"
+                    : "text-fg-muted hover:text-fg"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Conversation items */}
+      <div className="flex-1 divide-y divide-line-soft overflow-y-auto">
+        {loading && conversations.length === 0 ? (
+          <div className="flex items-center justify-center gap-2 py-12 text-xs text-fg-muted">
+            <SpinnerGap size={16} className="animate-spin text-accent" />
+            Memuat percakapan...
+          </div>
+        ) : conversations.length === 0 ? (
+          <div className="px-4 py-12 text-center text-xs text-fg-muted">
+            Tidak ada percakapan pada filter ini.
+          </div>
+        ) : (
+          conversations.map((conv) => {
+            const selected = conv.id === selectedId;
+            const title =
+              conv.contactName?.trim() ||
+              conv.contactChatId ||
+              conv.externalThreadId;
+            const isWa = conv.channelType === "whatsapp";
+            return (
+              <button
+                key={conv.id}
+                type="button"
+                onClick={() => onSelect(conv)}
+                className={`flex w-full flex-col gap-1.5 px-3.5 py-3 text-left transition-colors ${
+                  selected
+                    ? "bg-accent/8 border-l-2 border-l-accent"
+                    : "hover:bg-surface-2/70"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                        isWa
+                          ? "bg-emerald-500/15 text-emerald-700"
+                          : "bg-sky-500/15 text-sky-700"
+                      }`}
+                    >
+                      {isWa ? <WhatsappLogo size={11} weight="fill" /> : <ChatCircleDots size={11} weight="fill" />}
+                      {channelBadgeLabel(conv.channelType)}
+                    </span>
+                    <span className="truncate text-sm font-semibold text-fg">
+                      {title}
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[10px] text-fg-faint">
+                    {formatRelativeTime(conv.lastMessageAt)}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <p className="truncate text-xs text-fg-muted">
+                    {conv.lastMessagePreview || "(Belum ada pesan)"}
+                  </p>
+                  {conv.unreadCount > 0 && (
+                    <span className="bk-tabular inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1.5 font-mono text-[10px] font-bold text-accent-ink">
+                      {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-[10px] text-fg-faint">
+                  <span className="truncate">
+                    {conv.assignedAgentName ? `Agen: ${conv.assignedAgentName}` : "Belum di-assign"}
+                  </span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 font-mono uppercase ${
+                      conv.status === "resolved"
+                        ? "bg-slate-200/80 text-slate-600"
+                        : "bg-emerald-500/10 text-emerald-700"
+                    }`}
+                  >
+                    {conv.status}
+                  </span>
+                </div>
+              </button>
+            );
+          })
+        )}
+      </div>
+    </aside>
+  );
+}
