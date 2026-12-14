@@ -1,0 +1,543 @@
+(function () {
+  "use strict";
+
+  var script =
+    document.currentScript ||
+    document.querySelector("script[data-widget-key]");
+  if (!script) return;
+
+  var widgetKey = (script.getAttribute("data-widget-key") || "").trim();
+  if (!widgetKey) {
+    console.warn("[PintaSendChat] data-widget-key tidak ditemukan.");
+    return;
+  }
+
+  var apiBase = (script.getAttribute("data-api-base") || "").trim().replace(/\/+$/, "");
+  if (!apiBase) {
+    try {
+      apiBase = new URL(script.src, window.location.href).origin;
+    } catch {
+      apiBase = window.location.origin;
+    }
+  }
+
+  var customWsUrl = (script.getAttribute("data-ws-url") || "").trim().replace(/\/+$/, "");
+  var storageKey = "pintasend_lc_" + widgetKey;
+
+  var state = {
+    initialized: false,
+    initializing: false,
+    open: false,
+    visitorSessionId: "",
+    visitorToken: "",
+    tenantId: "",
+    theme: {
+      primaryColor: "#10b981",
+      title: "Chat dengan Kami",
+      greeting: "Halo! Ada yang bisa kami bantu?",
+      position: "right",
+    },
+    preChatForm: { enabled: false, fields: ["name", "phone"] },
+    offlineMessage: "",
+    contact: {},
+    context: {},
+    preChatDone: false,
+    messages: [],
+    ws: null,
+    wsConnected: false,
+    pollTimer: null,
+    sending: false,
+  };
+
+  function loadStorage() {
+    try {
+      var raw = window.localStorage.getItem(storageKey);
+      if (!raw) return;
+      var parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        if (typeof parsed.visitorSessionId === "string") state.visitorSessionId = parsed.visitorSessionId;
+        if (typeof parsed.visitorToken === "string") state.visitorToken = parsed.visitorToken;
+        if (parsed.contact && typeof parsed.contact === "object") state.contact = parsed.contact;
+        if (parsed.preChatDone) state.preChatDone = true;
+      }
+    } catch {}
+  }
+
+  function saveStorage() {
+    try {
+      window.localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          visitorSessionId: state.visitorSessionId,
+          visitorToken: state.visitorToken,
+          contact: state.contact,
+          preChatDone: state.preChatDone,
+        })
+      );
+    } catch {}
+  }
+
+  function decodeTenantFromJwt(token) {
+    try {
+      var parts = token.split(".");
+      if (parts.length < 2) return "";
+      var b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      var payload = JSON.parse(window.atob(b64));
+      return typeof payload.tenantId === "string" ? payload.tenantId : "";
+    } catch {
+      return "";
+    }
+  }
+
+  loadStorage();
+
+  // ── Shadow DOM Host ────────────────────────────────────────────────────────
+  var host = document.createElement("div");
+  host.id = "pintasend-livechat-host";
+  var shadow = host.attachShadow({ mode: "open" });
+
+  var style = document.createElement("style");
+  style.textContent = [
+    ":host{--ps-primary:#10b981;--ps-ink:#0b0f17;--ps-surface:#111827;--ps-card:#1f2937;--ps-text:#f9fafb;--ps-muted:#9ca3af;--ps-border:rgba(255,255,255,0.1);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;position:fixed;bottom:20px;right:20px;z-index:2147483000;}",
+    ":host([data-pos='left']){right:auto;left:20px;}",
+    "*{box-sizing:border-box;margin:0;padding:0;}",
+    ".ps-launcher{width:56px;height:56px;border-radius:999px;border:none;background:var(--ps-primary);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 28px rgba(0,0,0,0.32);transition:transform .15s ease,opacity .15s ease;}",
+    ".ps-launcher:hover{transform:scale(1.06);}",
+    ".ps-win{position:absolute;bottom:70px;right:0;width:360px;max-width:calc(100vw - 32px);height:500px;max-height:calc(100vh - 108px);background:var(--ps-surface);color:var(--ps-text);border:1px solid var(--ps-border);border-radius:18px;box-shadow:0 20px 50px rgba(0,0,0,0.45);display:none;flex-direction:column;overflow:hidden;}",
+    ":host([data-pos='left']) .ps-win{right:auto;left:0;}",
+    ".ps-win.open{display:flex;}",
+    ".ps-hdr{background:var(--ps-primary);color:#fff;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;}",
+    ".ps-hdr-title{font-size:15px;font-weight:600;line-height:1.3;}",
+    ".ps-hdr-sub{font-size:12px;opacity:.9;margin-top:2px;}",
+    ".ps-close{background:rgba(255,255,255,0.18);border:none;color:#fff;width:28px;height:28px;border-radius:8px;cursor:pointer;font-size:16px;line-height:1;display:flex;align-items:center;justify-content:center;}",
+    ".ps-body{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--ps-ink);}",
+    ".ps-msg{max-width:82%;padding:9px 12px;border-radius:14px;font-size:13.5px;line-height:1.45;word-break:break-word;white-space:pre-wrap;}",
+    ".ps-msg.contact{align-self:flex-end;background:var(--ps-primary);color:#fff;border-bottom-right-radius:4px;}",
+    ".ps-msg.agent{align-self:flex-start;background:var(--ps-card);color:var(--ps-text);border:1px solid var(--ps-border);border-bottom-left-radius:4px;}",
+    ".ps-empty{margin:auto;text-align:center;color:var(--ps-muted);font-size:13px;padding:16px;}",
+    ".ps-prechat{display:flex;flex-direction:column;gap:10px;padding:8px 2px;}",
+    ".ps-prechat p{font-size:13px;color:var(--ps-muted);margin-bottom:4px;}",
+    ".ps-input{width:100%;padding:9px 12px;border-radius:10px;border:1px solid var(--ps-border);background:var(--ps-card);color:var(--ps-text);font-size:13.5px;outline:none;}",
+    ".ps-input:focus{border-color:var(--ps-primary);}",
+    ".ps-btn{padding:10px 14px;border-radius:10px;border:none;background:var(--ps-primary);color:#fff;font-weight:600;font-size:13.5px;cursor:pointer;}",
+    ".ps-btn:disabled{opacity:.55;cursor:not-allowed;}",
+    ".ps-ftr{padding:10px 12px;border-top:1px solid var(--ps-border);background:var(--ps-surface);display:flex;gap:8px;align-items:center;}",
+    ".ps-ftr input{flex:1;}",
+    ".ps-brand{text-align:center;font-size:10.5px;color:var(--ps-muted);padding:4px 0 6px;background:var(--ps-surface);}",
+    ".ps-brand a{color:var(--ps-muted);text-decoration:none;}",
+  ].join("");
+  shadow.appendChild(style);
+
+  var win = document.createElement("div");
+  win.className = "ps-win";
+  win.setAttribute("role", "dialog");
+  win.setAttribute("aria-label", "Livechat");
+
+  var hdr = document.createElement("div");
+  hdr.className = "ps-hdr";
+  var hdrText = document.createElement("div");
+  var hdrTitle = document.createElement("div");
+  hdrTitle.className = "ps-hdr-title";
+  var hdrSub = document.createElement("div");
+  hdrSub.className = "ps-hdr-sub";
+  hdrText.appendChild(hdrTitle);
+  hdrText.appendChild(hdrSub);
+  var closeBtn = document.createElement("button");
+  closeBtn.className = "ps-close";
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "Tutup chat");
+  closeBtn.textContent = "×";
+  hdr.appendChild(hdrText);
+  hdr.appendChild(closeBtn);
+
+  var bodyEl = document.createElement("div");
+  bodyEl.className = "ps-body";
+
+  var ftr = document.createElement("form");
+  ftr.className = "ps-ftr";
+  var msgInput = document.createElement("input");
+  msgInput.className = "ps-input";
+  msgInput.type = "text";
+  msgInput.placeholder = "Tulis pesan...";
+  var sendBtn = document.createElement("button");
+  sendBtn.className = "ps-btn";
+  sendBtn.type = "submit";
+  sendBtn.textContent = "Kirim";
+  ftr.appendChild(msgInput);
+  ftr.appendChild(sendBtn);
+
+  var brand = document.createElement("div");
+  brand.className = "ps-brand";
+  var brandLink = document.createElement("a");
+  brandLink.href = "https://pintasend.satupintudigital.co.id";
+  brandLink.target = "_blank";
+  brandLink.rel = "noopener noreferrer";
+  brandLink.textContent = "via PintaSend";
+  brand.appendChild(brandLink);
+
+  win.appendChild(hdr);
+  win.appendChild(bodyEl);
+  win.appendChild(ftr);
+  win.appendChild(brand);
+
+  var launcher = document.createElement("button");
+  launcher.className = "ps-launcher";
+  launcher.type = "button";
+  launcher.setAttribute("aria-label", "Buka Livechat");
+  launcher.innerHTML =
+    '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+
+  shadow.appendChild(win);
+  shadow.appendChild(launcher);
+
+  function mountHost() {
+    if (document.body && !host.parentNode) {
+      document.body.appendChild(host);
+    }
+  }
+  if (document.body) {
+    mountHost();
+  } else {
+    document.addEventListener("DOMContentLoaded", mountHost);
+  }
+
+  function applyTheme() {
+    var t = state.theme || {};
+    var color = typeof t.primaryColor === "string" && t.primaryColor ? t.primaryColor : "#10b981";
+    host.style.setProperty("--ps-primary", color);
+    if (t.position === "left") {
+      host.setAttribute("data-pos", "left");
+    } else {
+      host.removeAttribute("data-pos");
+    }
+    hdrTitle.textContent = typeof t.title === "string" && t.title ? t.title : "Chat dengan Kami";
+    hdrSub.textContent =
+      typeof t.greeting === "string" && t.greeting
+        ? t.greeting
+        : state.offlineMessage || "Kami siap membantu Anda";
+  }
+
+  function shouldShowPreChat() {
+    return Boolean(
+      state.preChatForm &&
+        state.preChatForm.enabled &&
+        !state.preChatDone &&
+        state.messages.length === 0
+    );
+  }
+
+  function renderBody() {
+    bodyEl.innerHTML = "";
+    if (shouldShowPreChat()) {
+      ftr.style.display = "none";
+      var form = document.createElement("form");
+      form.className = "ps-prechat";
+      var intro = document.createElement("p");
+      intro.textContent = "Silakan isi data singkat sebelum memulai chat:";
+      form.appendChild(intro);
+
+      var fields = Array.isArray(state.preChatForm.fields)
+        ? state.preChatForm.fields
+        : ["name", "phone"];
+      var inputs = {};
+      var labels = {
+        name: "Nama Anda",
+        phone: "Nomor WhatsApp / HP",
+        email: "Alamat Email",
+      };
+
+      fields.forEach(function (f) {
+        if (typeof f !== "string") return;
+        var inp = document.createElement("input");
+        inp.className = "ps-input";
+        inp.type = f === "email" ? "email" : "text";
+        inp.placeholder = labels[f] || f;
+        inp.required = f === "name";
+        if (state.contact && typeof state.contact[f] === "string") {
+          inp.value = state.contact[f];
+        }
+        inputs[f] = inp;
+        form.appendChild(inp);
+      });
+
+      var submit = document.createElement("button");
+      submit.className = "ps-btn";
+      submit.type = "submit";
+      submit.textContent = "Mulai Chat";
+      form.appendChild(submit);
+
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        Object.keys(inputs).forEach(function (k) {
+          state.contact[k] = inputs[k].value.trim();
+        });
+        state.preChatDone = true;
+        saveStorage();
+        renderBody();
+        msgInput.focus();
+      });
+
+      bodyEl.appendChild(form);
+      return;
+    }
+
+    ftr.style.display = "flex";
+    if (state.messages.length === 0) {
+      var empty = document.createElement("div");
+      empty.className = "ps-empty";
+      empty.textContent =
+        (state.theme && state.theme.greeting) ||
+        state.offlineMessage ||
+        "Kirim pesan untuk memulai percakapan.";
+      bodyEl.appendChild(empty);
+      return;
+    }
+
+    state.messages.forEach(function (m) {
+      var bubble = document.createElement("div");
+      var isContact = m.senderType === "contact" || m.direction === "incoming";
+      bubble.className = "ps-msg " + (isContact ? "contact" : "agent");
+      bubble.textContent = m.body || "";
+      bodyEl.appendChild(bubble);
+    });
+    bodyEl.scrollTop = bodyEl.scrollHeight;
+  }
+
+  function addMessageUnique(msg) {
+    if (!msg || !msg.body) return;
+    var exists = state.messages.some(function (m) {
+      if (msg.messageId && m.messageId && m.messageId === msg.messageId) return true;
+      return m._optimistic && m.body === msg.body && m.senderType === msg.senderType;
+    });
+    if (exists) {
+      state.messages = state.messages.map(function (m) {
+        if (m._optimistic && m.body === msg.body && msg.messageId) {
+          return msg;
+        }
+        return m;
+      });
+    } else {
+      state.messages.push(msg);
+    }
+    renderBody();
+  }
+
+  function fetchMessages() {
+    if (!state.visitorToken) return Promise.resolve();
+    return fetch(apiBase + "/api/public/livechat/messages", {
+      method: "GET",
+      headers: {
+        Authorization: "Bearer " + state.visitorToken,
+      },
+    })
+      .then(function (r) {
+        return r.ok ? r.json() : null;
+      })
+      .then(function (res) {
+        if (res && res.ok && Array.isArray(res.data)) {
+          state.messages = res.data;
+          if (state.messages.length > 0) state.preChatDone = true;
+          renderBody();
+        }
+      })
+      .catch(function () {});
+  }
+
+  function startPolling() {
+    if (state.pollTimer || !state.open || state.wsConnected) return;
+    state.pollTimer = window.setInterval(function () {
+      if (state.open && !state.wsConnected) {
+        fetchMessages();
+      }
+    }, 5000);
+  }
+
+  function stopPolling() {
+    if (state.pollTimer) {
+      window.clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
+
+  function connectWebSocket() {
+    if (state.ws || !state.visitorSessionId) return;
+    var tenantId = state.tenantId || decodeTenantFromJwt(state.visitorToken);
+    if (!tenantId) {
+      startPolling();
+      return;
+    }
+    var wsBase = customWsUrl;
+    if (!wsBase) {
+      wsBase = apiBase.replace(/^http/i, "ws") + "/ws/livechat";
+    }
+    var sessionKey = tenantId + ":" + state.visitorSessionId;
+    var url = wsBase + (wsBase.indexOf("?") >= 0 ? "&" : "?") + "sessionKey=" + encodeURIComponent(sessionKey);
+    try {
+      var ws = new WebSocket(url);
+      state.ws = ws;
+      ws.onopen = function () {
+        state.wsConnected = true;
+        stopPolling();
+      };
+      ws.onmessage = function (ev) {
+        try {
+          var evt = JSON.parse(ev.data);
+          if (evt && evt.type === "message.created" && evt.payload) {
+            addMessageUnique(evt.payload);
+          }
+        } catch {}
+      };
+      ws.onerror = function () {
+        state.wsConnected = false;
+        startPolling();
+      };
+      ws.onclose = function () {
+        state.ws = null;
+        state.wsConnected = false;
+        if (state.open) startPolling();
+      };
+    } catch {
+      state.wsConnected = false;
+      startPolling();
+    }
+  }
+
+  function initWidget() {
+    if (state.initialized || state.initializing) return Promise.resolve();
+    state.initializing = true;
+    var headers = { "Content-Type": "application/json" };
+    if (state.visitorToken) {
+      headers["X-Visitor-Token"] = state.visitorToken;
+    }
+    return fetch(apiBase + "/api/public/livechat/init", {
+      method: "POST",
+      headers: headers,
+      body: JSON.stringify({
+        widgetKey: widgetKey,
+        visitorSessionId: state.visitorSessionId || undefined,
+        visitorToken: state.visitorToken || undefined,
+      }),
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error("Init gagal: " + r.status);
+        return r.json();
+      })
+      .then(function (res) {
+        if (!res || !res.ok) return;
+        state.initialized = true;
+        state.visitorSessionId = res.visitorSessionId || state.visitorSessionId;
+        state.visitorToken = res.visitorToken || state.visitorToken;
+        state.tenantId = decodeTenantFromJwt(state.visitorToken);
+        if (res.theme && typeof res.theme === "object") state.theme = res.theme;
+        if (res.preChatForm && typeof res.preChatForm === "object") state.preChatForm = res.preChatForm;
+        if (typeof res.offlineMessage === "string") state.offlineMessage = res.offlineMessage;
+        saveStorage();
+        applyTheme();
+        return fetchMessages().then(function () {
+          connectWebSocket();
+          if (!state.wsConnected) startPolling();
+        });
+      })
+      .catch(function (err) {
+        console.warn("[PintaSendChat]", err && err.message ? err.message : err);
+      })
+      .finally(function () {
+        state.initializing = false;
+      });
+  }
+
+  function sendMessage(text) {
+    var trimmed = (text || "").trim();
+    if (!trimmed || state.sending) return;
+    state.sending = true;
+    sendBtn.disabled = true;
+
+    addMessageUnique({
+      body: trimmed,
+      senderType: "contact",
+      _optimistic: true,
+    });
+    msgInput.value = "";
+
+    var ready = state.initialized ? Promise.resolve() : initWidget();
+    ready
+      .then(function () {
+        return fetch(apiBase + "/api/public/livechat/messages", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + state.visitorToken,
+          },
+          body: JSON.stringify({
+            body: trimmed,
+            type: "text",
+            name: state.contact && state.contact.name ? state.contact.name : undefined,
+          }),
+        });
+      })
+      .then(function (r) {
+        return r.ok ? r.json() : null;
+      })
+      .then(function (res) {
+        if (res && res.ok && res.data) {
+          addMessageUnique(res.data);
+        }
+      })
+      .catch(function () {})
+      .finally(function () {
+        state.sending = false;
+        sendBtn.disabled = false;
+        msgInput.focus();
+      });
+  }
+
+  function openChat() {
+    state.open = true;
+    win.classList.add("open");
+    applyTheme();
+    renderBody();
+    initWidget().then(function () {
+      if (!state.wsConnected) startPolling();
+    });
+  }
+
+  function closeChat() {
+    state.open = false;
+    win.classList.remove("open");
+    stopPolling();
+  }
+
+  function toggleChat() {
+    if (state.open) closeChat();
+    else openChat();
+  }
+
+  launcher.addEventListener("click", toggleChat);
+  closeBtn.addEventListener("click", closeChat);
+  ftr.addEventListener("submit", function (e) {
+    e.preventDefault();
+    sendMessage(msgInput.value);
+  });
+
+  window.PintaSendChat = {
+    open: openChat,
+    close: closeChat,
+    toggle: toggleChat,
+    identify: function (user) {
+      if (user && typeof user === "object") {
+        state.contact = Object.assign({}, state.contact, user);
+        if (user.name) state.preChatDone = true;
+        saveStorage();
+        if (state.open) renderBody();
+      }
+    },
+    setContext: function (ctx) {
+      if (ctx && typeof ctx === "object") {
+        state.context = Object.assign({}, state.context, ctx);
+      }
+    },
+  };
+
+  initWidget();
+})();

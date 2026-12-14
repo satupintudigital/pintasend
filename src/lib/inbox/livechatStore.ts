@@ -1,4 +1,4 @@
-import { queryD1One } from "@/lib/d1";
+import { queryD1, queryD1One } from "@/lib/d1";
 import { queryOne } from "@/lib/db";
 
 export interface LivechatWidgetConfig {
@@ -114,4 +114,40 @@ export function buildLivechatCorsHeaders(origin: string | null): Record<string, 
     "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Visitor-Token",
     ...(origin ? { Vary: "Origin" } : {}),
   };
+}
+
+/**
+ * Menyinkronkan konfigurasi widget livechat ke replika D1 (`LivechatWidgetCache`)
+ * agar endpoint publik widget membaca data terbaru tanpa menunggu resync.
+ */
+export async function syncLivechatWidgetToD1(config: LivechatWidgetConfig): Promise<void> {
+  try {
+    await queryD1(
+      'INSERT INTO "LivechatWidgetCache" ("widgetKey", "tenantId", "channelAccountId", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive", "updatedAt") ' +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        'ON CONFLICT ("widgetKey") DO UPDATE SET ' +
+        '"tenantId" = excluded."tenantId", ' +
+        '"channelAccountId" = excluded."channelAccountId", ' +
+        '"allowedDomainsJson" = excluded."allowedDomainsJson", ' +
+        '"themeJson" = excluded."themeJson", ' +
+        '"preChatFormJson" = excluded."preChatFormJson", ' +
+        '"offlineMessage" = excluded."offlineMessage", ' +
+        '"isActive" = excluded."isActive", ' +
+        '"updatedAt" = excluded."updatedAt"',
+      [
+        config.widgetKey,
+        config.tenantId,
+        config.channelAccountId,
+        JSON.stringify(config.allowedDomains),
+        JSON.stringify(config.theme),
+        JSON.stringify(config.preChatForm),
+        config.offlineMessage,
+        config.isActive ? 1 : 0,
+        new Date().toISOString(),
+      ],
+    );
+  } catch (err) {
+    // Jangan gagalkan simpan Neon bila binding D1 belum siap (mis. environment test/dev).
+    console.warn("syncLivechatWidgetToD1 skipped:", err instanceof Error ? err.message : err);
+  }
 }
