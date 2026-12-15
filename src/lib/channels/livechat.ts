@@ -130,6 +130,23 @@ export async function recordLivechatInboundMessage(input: LivechatInboundInput):
     },
   }).catch((e) => console.error("livechat publishRealtimeEvent error:", e));
 
+  if (conversation.assignedAgentId === null && !conversation.botPaused && input.body.trim()) {
+    const { maybeRunAiAutoReply } = await import("@/lib/ai/autoResponder");
+    await maybeRunAiAutoReply({
+      tenantId: input.tenantId,
+      conversationId: conversation.id,
+      assignedAgentId: conversation.assignedAgentId,
+      botPaused: conversation.botPaused,
+      channelAccountId: input.channelAccountId,
+      channelType: "livechat",
+      channelExternalId: input.channelAccountId,
+      channelConfigJson: "{}",
+      externalThreadId: input.visitorSessionId,
+      incomingText: input.body,
+      contactName: contact.name,
+    }).catch((e) => console.error("livechat ai auto-reply error:", e));
+  }
+
   return {
     messageId,
     conversationId: conversation.id,

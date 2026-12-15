@@ -8,6 +8,7 @@ import {
   Lightning,
   LockSimple,
   PaperPlaneTilt,
+  Robot,
   SidebarSimple,
   SpinnerGap,
   UserCheck,
@@ -408,7 +409,11 @@ export function ChatThread({
     await sendMessageText(composerText);
   }
 
-  async function handleAssignPatch(payload: { assignedAgentId?: string | null; status?: string }) {
+  async function handleAssignPatch(payload: {
+    assignedAgentId?: string | null;
+    status?: string;
+    botPaused?: boolean;
+  }) {
     if (!conversation || assigning) return;
     setAssigning(true);
     setError("");
@@ -434,6 +439,9 @@ export function ChatThread({
             }
           : {}),
         ...(payload.status !== undefined ? { status: payload.status } : {}),
+        ...(typeof json.data?.botPaused === "boolean"
+          ? { botPaused: json.data.botPaused }
+          : {}),
       });
       onRefreshList();
     } catch (err) {
@@ -550,6 +558,25 @@ export function ChatThread({
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            disabled={assigning}
+            onClick={() => void handleAssignPatch({ botPaused: !conversation.botPaused })}
+            title={
+              conversation.botPaused
+                ? "AI dijeda — klik untuk mengaktifkan kembali AI auto-reply"
+                : "AI aktif — akan membalas otomatis jika chat Unassigned"
+            }
+            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+              conversation.botPaused
+                ? "border-line bg-surface text-fg-muted hover:bg-surface-2"
+                : "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+            }`}
+          >
+            <Robot size={14} weight={conversation.botPaused ? "regular" : "fill"} />
+            {conversation.botPaused ? "AI Dijeda" : "AI Aktif"}
+          </button>
 
           <button
             type="button"

@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { parsePrincipal } from "@/lib/abac";
 import { listBotRules, type BotRule } from "@/lib/botRules";
-import { BotRulePanel } from "@/components/dashboard/BotRulePanel";
+import { AiKnowledgePanel } from "@/components/bot/AiKnowledgePanel";
 import { Robot } from "@phosphor-icons/react/dist/ssr";
 
 export const metadata = {
@@ -39,7 +39,7 @@ export default async function BotRulesPage() {
           Otomatisasi balasan pesan WhatsApp berdasarkan keyword masuk. Bot akan mencocokkan pesan pelanggan secara real-time.
         </p>
       </div>
-      <BotRulePanel initialRules={initialRules} />
+      <AiKnowledgePanel initialRules={initialRules} />
     </div>
   );
 }

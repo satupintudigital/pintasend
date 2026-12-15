@@ -1,0 +1,146 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { maybeRunAiAutoReply } from "./autoResponder";
+import { getAiBotConfig, listKnowledgeEntries } from "./knowledgeStore";
+import { callGeminiJson, recordAiUsage } from "./gemini";
+import { getChannelAdapter } from "@/lib/channels/registry";
+import { insertMessageLog } from "@/lib/messageStore";
+import { query } from "@/lib/db";
+
+vi.mock("./knowledgeStore", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./knowledgeStore")>();
+  return {
+    ...actual,
+    getAiBotConfig: vi.fn(),
+    listKnowledgeEntries: vi.fn(),
+  };
+});
+
+vi.mock("./gemini", () => ({
+  callGeminiJson: vi.fn(),
+  recordAiUsage: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/lib/channels/registry", () => ({
+  getChannelAdapter: vi.fn(),
+}));
+
+vi.mock("@/lib/messageStore", () => ({
+  insertMessageLog: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/lib/realtime/publisher", () => ({
+  publishRealtimeEvent: vi.fn().mockResolvedValue({ ok: true, skipped: false }),
+}));
+
+vi.mock("@/lib/db", () => ({
+  query: vi.fn().mockResolvedValue([]),
+  queryOne: vi.fn(),
+}));
+
+const baseInput = {
+  tenantId: "t1",
+  conversationId: "conv-1",
+  assignedAgentId: null,
+  botPaused: false,
+  channelAccountId: "ca-1",
+  channelType: "livechat",
+  channelExternalId: "lc_1",
+  channelConfigJson: "{}",
+  externalThreadId: "vs-1",
+  incomingText: "Bagaimana cara bayar?",
+  contactName: "Budi",
+};
+
+describe("maybeRunAiAutoReply", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("skips when conversation is assigned to an operator or botPaused", async () => {
+    const r1 = await maybeRunAiAutoReply({ ...baseInput, assignedAgentId: "u1" });
+    const r2 = await maybeRunAiAutoReply({ ...baseInput, botPaused: true });
+    expect(r1.handled).toBe(false);
+    expect(r2.handled).toBe(false);
+    expect(getAiBotConfig).not.toHaveBeenCalled();
+  });
+
+  it("escalates immediately when escalation keyword matches", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Saya hubungkan ke CS ya.",
+      escalationKeywords: ["cs", "admin"],
+      channels: ["livechat"],
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m1", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "livechat",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({ ...baseInput, incomingText: "Tolong sambungkan ke CS" });
+    expect(res).toEqual({ handled: true, escalated: true });
+    expect(sendMock).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('SET "botPaused" = true'),
+      ["conv-1", "t1"],
+    );
+  });
+
+  it("replies using KB and records AiUsageLog with quotaCount=0 for livechat", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Hubungkan CS",
+      escalationKeywords: [],
+      channels: ["livechat"],
+    });
+    vi.mocked(listKnowledgeEntries).mockResolvedValue([
+      {
+        id: "kb1",
+        tenantId: "t1",
+        title: "Pembayaran",
+        category: "Billing",
+        content: "Bisa pakai QRIS.",
+        keywords: "bayar",
+        isActive: true,
+        createdBy: "u1",
+        createdAt: "",
+        updatedAt: "",
+      },
+    ]);
+    vi.mocked(callGeminiJson).mockResolvedValue({
+      ok: true,
+      data: { reply: "Pembayaran bisa menggunakan QRIS kak.", shouldEscalate: false },
+      model: "gemini-3.5-flash-lite",
+      usage: { promptTokens: 120, candidatesTokens: 30, totalTokens: 150 },
+      latencyMs: 320,
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m2", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "livechat",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply(baseInput);
+    expect(res).toEqual({ handled: true, escalated: false });
+    expect(recordAiUsage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "t1",
+        feature: "auto_reply",
+        usage: { promptTokens: 120, candidatesTokens: 30, totalTokens: 150 },
+        status: "success",
+      }),
+    );
+    expect(insertMessageLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        senderType: "bot",
+        quotaCount: 0,
+      }),
+    );
+  });
+});

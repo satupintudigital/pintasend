@@ -19,6 +19,7 @@ export async function PATCH(
     assignedAgentId?: string | null;
     teamId?: string | null;
     status?: string;
+    botPaused?: boolean;
   } | null;
 
   if (!body) {
@@ -97,6 +98,19 @@ export async function PATCH(
       }
     }
 
+    // Jika operator melepas chat (assignedAgentId=null) atau menandai resolved,
+    // aktifkan kembali AI auto-reply (botPaused=false) kecuali diatur manual.
+    if (typeof body.botPaused === "boolean") {
+      params.push(body.botPaused);
+      sets.push(`"botPaused" = $${params.length}`);
+    } else if (
+      ("assignedAgentId" in body && body.assignedAgentId === null) ||
+      body.status === "resolved"
+    ) {
+      params.push(false);
+      sets.push(`"botPaused" = $${params.length}`);
+    }
+
     if (sets.length === 0) {
       return Response.json({ error: "Tidak ada perubahan yang diberikan" }, { status: 400 });
     }
@@ -108,9 +122,10 @@ export async function PATCH(
       assignedAgentId: string | null;
       teamId: string | null;
       status: string;
+      botPaused: boolean;
     }>(
       `UPDATE "Conversation" SET ${sets.join(", ")} WHERE id = $1 AND "tenantId" = $2 ` +
-        'RETURNING id, "tenantId", "assignedAgentId", "teamId", status',
+        'RETURNING id, "tenantId", "assignedAgentId", "teamId", status, "botPaused"',
       params,
     );
 
@@ -140,6 +155,7 @@ export async function PATCH(
         assignedAgentId: updated?.assignedAgentId ?? null,
         teamId: updated?.teamId ?? null,
         status: updated?.status ?? conv.status,
+        botPaused: updated?.botPaused ?? false,
       },
     }).catch((e) => console.error("publishRealtimeEvent error:", e));
 

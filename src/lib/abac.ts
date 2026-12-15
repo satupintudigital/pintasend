@@ -147,6 +147,7 @@ export type Permission =
   | "template:publish_shared"
   | "template:view_all"
   | "template:manage_any"
+  | "bot:manage"
   | "livechat:manage"
   | "members:manage";
 
@@ -165,6 +166,7 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "template:publish_shared",
     "template:view_all",
     "template:manage_any",
+    "bot:manage",
   ]),
   tenant_admin: new Set<Permission>([
     "inbox:read",
@@ -174,6 +176,7 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "template:publish_shared",
     "template:view_all",
     "template:manage_any",
+    "bot:manage",
     "livechat:manage",
     "members:manage",
   ]),
@@ -185,6 +188,7 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "template:publish_shared",
     "template:view_all",
     "template:manage_any",
+    "bot:manage",
     "livechat:manage",
     "members:manage",
   ]),
@@ -196,6 +200,7 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "template:publish_shared",
     "template:view_all",
     "template:manage_any",
+    "bot:manage",
     "livechat:manage",
     "members:manage",
   ]),

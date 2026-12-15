@@ -43,6 +43,7 @@ import {
 } from "@/lib/messageStore";
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 import { getBotRulesCached, matchBotRule } from "@/lib/botRules";
+import { maybeRunAiAutoReply } from "@/lib/ai/autoResponder";
 import {
   ensureDeviceChannelAccount,
   resolveOrCreateContact,
@@ -345,6 +346,25 @@ export async function POST(req: Request) {
               ruleName: matched.name,
               chatId: replyChatId,
             });
+          } else if (conv && channelAccountId) {
+            await maybeRunAiAutoReply({
+              tenantId: device.tenantId,
+              conversationId: conv.id,
+              assignedAgentId: conv.assignedAgentId,
+              botPaused: conv.botPaused,
+              channelAccountId,
+              channelType: "whatsapp_baileys",
+              channelExternalId: device.sessionId,
+              channelConfigJson: "{}",
+              externalThreadId: conv.externalThreadId,
+              incomingText: bodyText,
+              contactName: null,
+            }).catch((aiErr) =>
+              logEvent("warn", "ai_auto_reply_failed", requestId, {
+                tenantId: device.tenantId,
+                detail: String(aiErr),
+              }),
+            );
           }
         }
       } catch (botErr) {
