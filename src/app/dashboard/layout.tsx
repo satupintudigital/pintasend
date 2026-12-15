@@ -5,6 +5,7 @@ import { tenantHasCampaignAddon } from "@/lib/campaigns";
 import { getTenantActivation } from "@/lib/tenantGate";
 import { SignOutButton } from "@/components/dashboard/SignOutButton";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
+import { DashboardMainFrame } from "@/components/dashboard/DashboardMainFrame";
 import { Logo } from "@/components/Logo";
 import { ImpersonationBanner } from "@/components/dashboard/ImpersonationBanner";
 import { queryOne } from "@/lib/db";
@@ -83,26 +84,31 @@ export default async function DashboardLayout({
           />
         </div>
 
-        <main className="min-w-0 flex-1 bg-ink-2 p-6 md:p-10">
-          <div className="mx-auto max-w-6xl space-y-6">
-            {impersonatedId && <ImpersonationBanner tenantName={tenantInfo?.name} />}
-            {isPlatformAdmin && !impersonatedId && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/25 bg-accent/10 px-4 py-3 text-sm text-fg">
-                <span>
-                  Anda sedang membuka <strong>User Dashboard</strong> dengan role{" "}
-                  <strong className="text-accent-bright">Platform Admin</strong>.
-                </span>
-                <Link
-                  href="/platform"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
-                >
-                  Buka Panel Platform →
-                </Link>
-              </div>
-            )}
-            {children}
-          </div>
-        </main>
+        <DashboardMainFrame
+          banners={
+            (impersonatedId || (isPlatformAdmin && !impersonatedId)) ? (
+              <>
+                {impersonatedId && <ImpersonationBanner tenantName={tenantInfo?.name} />}
+                {isPlatformAdmin && !impersonatedId && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/25 bg-accent/10 px-4 py-2.5 text-sm text-fg">
+                    <span>
+                      Anda sedang membuka <strong>User Dashboard</strong> dengan role{" "}
+                      <strong className="text-accent-bright">Platform Admin</strong>.
+                    </span>
+                    <Link
+                      href="/platform"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                    >
+                      Buka Panel Platform →
+                    </Link>
+                  </div>
+                )}
+              </>
+            ) : null
+          }
+        >
+          {children}
+        </DashboardMainFrame>
       </div>
     </div>
   );

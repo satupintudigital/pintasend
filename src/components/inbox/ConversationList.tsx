@@ -6,6 +6,7 @@ import {
   SpinnerGap,
   WhatsappLogo,
 } from "@phosphor-icons/react";
+import { motion } from "motion/react";
 import { channelBadgeLabel, formatRelativeTime } from "./inboxHelpers";
 import type { ChannelFilter, ConversationItem, InboxFilterTab } from "./types";
 
@@ -42,9 +43,9 @@ export function ConversationList({
   loading = false,
 }: ConversationListProps) {
   return (
-    <aside className="flex h-full flex-col border-r border-line bg-surface">
+    <aside className="flex h-full min-h-0 flex-col overflow-hidden border-r border-line bg-surface">
       {/* Header & Search */}
-      <div className="space-y-3 border-b border-line p-3.5">
+      <div className="shrink-0 space-y-3 border-b border-line p-3.5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-base font-semibold text-fg">Percakapan</h2>
           <select
@@ -82,13 +83,18 @@ export function ConversationList({
                 key={tab.id}
                 type="button"
                 onClick={() => onTabChange(tab.id)}
-                className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
-                  active
-                    ? "bg-surface text-fg shadow-xs"
-                    : "text-fg-muted hover:text-fg"
+                className={`relative rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                  active ? "text-fg" : "text-fg-muted hover:text-fg"
                 }`}
               >
-                {tab.label}
+                {active && (
+                  <motion.span
+                    layoutId="inbox-tab-pill"
+                    transition={{ type: "spring", stiffness: 450, damping: 34 }}
+                    className="absolute inset-0 rounded-lg bg-surface shadow-xs"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
               </button>
             );
           })}
@@ -96,7 +102,7 @@ export function ConversationList({
       </div>
 
       {/* Conversation items */}
-      <div className="flex-1 divide-y divide-line-soft overflow-y-auto">
+      <div className="min-h-0 flex-1 divide-y divide-line-soft overflow-y-auto overscroll-contain">
         {loading && conversations.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-12 text-xs text-fg-muted">
             <SpinnerGap size={16} className="animate-spin text-accent" />
@@ -122,10 +128,10 @@ export function ConversationList({
                 key={conv.id}
                 type="button"
                 onClick={() => onSelect(conv)}
-                className={`flex w-full flex-col gap-1.5 px-3.5 py-3 text-left transition-colors ${
+                className={`flex w-full flex-col gap-1.5 px-3.5 py-3 text-left transition-all duration-150 ${
                   selected
-                    ? "bg-accent/8 border-l-2 border-l-accent"
-                    : "hover:bg-surface-2/70"
+                    ? "bg-accent/10 ring-1 ring-inset ring-accent/25"
+                    : "hover:bg-surface-2/70 active:scale-[0.995]"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">

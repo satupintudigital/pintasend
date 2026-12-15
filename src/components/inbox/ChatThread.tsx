@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowLeft,
   CheckCircle,
   LockSimple,
   PaperPlaneTilt,
+  SidebarSimple,
   SpinnerGap,
   UserCheck,
   Users,
@@ -12,6 +15,7 @@ import {
   WifiHigh,
   WifiSlash,
 } from "@phosphor-icons/react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   buildAgentWsUrl,
   extractSlashQuery,
@@ -32,6 +36,24 @@ interface ChatThreadProps {
   agents: AgentOption[];
   onConversationUpdated: (updated: Partial<ConversationItem> & { id: string }) => void;
   onRefreshList: () => void;
+  onBackMobile?: () => void;
+  showContactPanel?: boolean;
+  onToggleContactPanel?: () => void;
+}
+
+function formatDateDivider(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  if (sameDay(d, now)) return "Hari Ini";
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(d, yesterday)) return "Kemarin";
+  return d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
 }
 
 export function ChatThread({
@@ -40,6 +62,9 @@ export function ChatThread({
   agents,
   onConversationUpdated,
   onRefreshList,
+  onBackMobile,
+  showContactPanel = true,
+  onToggleContactPanel,
 }: ChatThreadProps) {
   const [messages, setMessages] = useState<InboxMessageItem[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -48,6 +73,8 @@ export function ChatThread({
   const [error, setError] = useState("");
   const [composerText, setComposerText] = useState("");
   const [isInternalNote, setIsInternalNote] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Canned responses (/shortcut)
   const [cannedList, setCannedList] = useState<CannedResponseItem[]>([]);
@@ -430,29 +457,41 @@ export function ChatThread({
   const isMine = conversation.assignedAgentId === currentUser.id;
 
   return (
-    <section className="flex h-full flex-col bg-ink-2">
+    <section className="relative flex h-full min-h-0 flex-col overflow-hidden bg-ink-2">
       {/* Thread Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-4 py-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="truncate font-display text-sm font-semibold text-fg">
-              {contactTitle}
-            </h2>
-            <span
-              title={wsConnected ? "Realtime WebSocket terhubung" : "Mode polling (fallback)"}
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] ${
-                wsConnected
-                  ? "bg-emerald-500/10 text-emerald-700"
-                  : "bg-slate-200/70 text-slate-600"
-              }`}
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {onBackMobile && (
+            <button
+              type="button"
+              onClick={onBackMobile}
+              aria-label="Kembali ke daftar percakapan"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg md:hidden"
             >
-              {wsConnected ? <WifiHigh size={11} /> : <WifiSlash size={11} />}
-              {wsConnected ? "Live" : "Polling"}
-            </span>
+              <ArrowLeft size={16} />
+            </button>
+          )}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="truncate font-display text-sm font-semibold text-fg">
+                {contactTitle}
+              </h2>
+              <span
+                title={wsConnected ? "Realtime WebSocket terhubung" : "Mode polling (fallback)"}
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                  wsConnected
+                    ? "bg-emerald-500/10 text-emerald-700"
+                    : "bg-slate-200/70 text-slate-600"
+                }`}
+              >
+                {wsConnected ? <WifiHigh size={11} /> : <WifiSlash size={11} />}
+                {wsConnected ? "Live" : "Polling"}
+              </span>
+            </div>
+            <p className="truncate font-mono text-[11px] text-fg-faint">
+              {conversation.channelName || conversation.channelType} · {conversation.externalThreadId}
+            </p>
           </div>
-          <p className="truncate font-mono text-[11px] text-fg-faint">
-            {conversation.channelName || conversation.channelType} · {conversation.externalThreadId}
-          </p>
         </div>
 
         {/* Claim / Assign / Resolve actions */}
@@ -494,7 +533,7 @@ export function ChatThread({
             onClick={() =>
               void handleAssignPatch({ status: isResolved ? "open" : "resolved" })
             }
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-opacity disabled:opacity-50 ${
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all active:scale-[0.98] disabled:opacity-50 ${
               isResolved
                 ? "border border-line bg-surface text-fg hover:bg-surface-2"
                 : "bg-accent text-accent-ink hover:opacity-90"
@@ -503,90 +542,148 @@ export function ChatThread({
             <CheckCircle size={14} weight="bold" />
             {isResolved ? "Buka Lagi" : "Resolve"}
           </button>
+
+          {onToggleContactPanel && (
+            <button
+              type="button"
+              onClick={onToggleContactPanel}
+              title={showContactPanel ? "Sembunyikan panel kontak" : "Tampilkan panel kontak"}
+              aria-label="Toggle panel kontak"
+              className={`hidden h-8 w-8 items-center justify-center rounded-xl border transition-colors lg:inline-flex ${
+                showContactPanel
+                  ? "border-accent/30 bg-accent/10 text-accent-bright"
+                  : "border-line bg-surface text-fg-muted hover:bg-surface-2 hover:text-fg"
+              }`}
+            >
+              <SidebarSimple size={16} />
+            </button>
+          )}
         </div>
       </header>
 
       {/* Collision Detection Banner */}
-      {activePeers.length > 0 && (
-        <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
-          <Users size={15} className="shrink-0 text-amber-700" />
-          <span>
-            {activePeers
-              .map((p) =>
-                p.mode === "typing"
-                  ? `${p.userName} sedang mengetik...`
-                  : `${p.userName} sedang melihat percakapan ini`,
-              )
-              .join(" · ")}
-          </span>
-        </div>
-      )}
+      <AnimatePresence>
+        {activePeers.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            className="shrink-0 overflow-hidden border-b border-amber-200 bg-amber-50"
+          >
+            <div className="flex items-center gap-2 px-4 py-2 text-xs text-amber-900">
+              <Users size={15} className="shrink-0 text-amber-700" />
+              <span>
+                {activePeers
+                  .map((p) =>
+                    p.mode === "typing"
+                      ? `${p.userName} sedang mengetik...`
+                      : `${p.userName} sedang melihat percakapan ini`,
+                  )
+                  .join(" · ")}
+              </span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Error banner */}
-      {error && (
-        <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
-          <Warning size={15} className="shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
+      <AnimatePresence>
+        {error && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            className="shrink-0 overflow-hidden border-b border-rose-200 bg-rose-50"
+          >
+            <div className="flex items-center gap-2 px-4 py-2 text-xs text-rose-700">
+              <Warning size={15} className="shrink-0" />
+              <span>{error}</span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Message Stream */}
-      <div className="flex-1 space-y-3 overflow-y-auto p-4">
+      <div
+        ref={scrollContainerRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+          setShowScrollBottom(distFromBottom > 160);
+        }}
+        className="relative min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-5 py-4"
+      >
         {loadingMessages ? (
-          <div className="flex items-center justify-center gap-2 py-10 text-xs text-fg-muted">
+          <div className="flex items-center justify-center gap-2 py-12 text-xs text-fg-muted">
             <SpinnerGap size={16} className="animate-spin text-accent" />
             Memuat pesan...
           </div>
         ) : messages.length === 0 ? (
-          <div className="py-10 text-center text-xs text-fg-muted">
+          <div className="py-12 text-center text-xs text-fg-muted">
             Belum ada riwayat pesan pada percakapan ini.
           </div>
         ) : (
-          messages.map((msg) => {
+          messages.map((msg, idx) => {
             const isIncoming = msg.direction === "incoming";
             const isNote = Boolean(msg.isInternalNote);
+            const dateLabel = formatDateDivider(msg.createdAt);
+            const prevDateLabel = idx > 0 ? formatDateDivider(messages[idx - 1].createdAt) : "";
+            const showDate = dateLabel && dateLabel !== prevDateLabel;
             const timeStr = new Date(msg.createdAt).toLocaleTimeString("id-ID", {
               hour: "2-digit",
               minute: "2-digit",
             });
 
             return (
-              <div
-                key={msg.id}
-                className={`flex flex-col ${
-                  isIncoming ? "items-start" : "items-end"
-                }`}
-              >
-                <div
-                  className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-sm shadow-2xs ${
-                    isNote
-                      ? "border border-amber-300 bg-amber-50 text-amber-950"
-                      : isIncoming
-                        ? "border border-line bg-surface text-fg"
-                        : "bg-accent text-accent-ink"
+              <div key={msg.id} className="space-y-3">
+                {showDate && (
+                  <div className="flex items-center justify-center py-1">
+                    <span className="rounded-full border border-line bg-surface px-3 py-0.5 font-mono text-[10px] font-medium text-fg-faint shadow-2xs">
+                      {dateLabel}
+                    </span>
+                  </div>
+                )}
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  className={`flex flex-col ${
+                    isIncoming ? "items-start" : "items-end"
                   }`}
                 >
-                  {isNote && (
-                    <div className="mb-1 flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-700">
-                      <LockSimple size={11} weight="bold" />
-                      Catatan Internal
-                    </div>
-                  )}
-                  <p className="whitespace-pre-wrap break-words leading-relaxed">
-                    {msg.body}
-                  </p>
                   <div
-                    className={`mt-1 text-right font-mono text-[10px] ${
+                    className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-sm shadow-2xs ${
                       isNote
-                        ? "text-amber-700/80"
+                        ? "border border-amber-300 bg-amber-50 text-amber-950"
                         : isIncoming
-                          ? "text-fg-faint"
-                          : "text-emerald-50/80"
+                          ? "border border-line bg-surface text-fg"
+                          : "bg-accent text-accent-ink"
                     }`}
                   >
-                    {timeStr}
+                    {isNote && (
+                      <div className="mb-1 flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-700">
+                        <LockSimple size={11} weight="bold" />
+                        Catatan Internal
+                      </div>
+                    )}
+                    <p className="whitespace-pre-wrap break-words leading-relaxed">
+                      {msg.body}
+                    </p>
+                    <div
+                      className={`mt-1 text-right font-mono text-[10px] ${
+                        isNote
+                          ? "text-amber-700/80"
+                          : isIncoming
+                            ? "text-fg-faint"
+                            : "text-emerald-50/80"
+                      }`}
+                    >
+                      {timeStr}
+                    </div>
                   </div>
-                </div>
+                </motion.div>
               </div>
             );
           })
@@ -594,35 +691,61 @@ export function ChatThread({
         <div ref={endOfMessagesRef} />
       </div>
 
+      {/* Floating Scroll to Bottom */}
+      <AnimatePresence>
+        {showScrollBottom && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: 10, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.94 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            onClick={() => endOfMessagesRef.current?.scrollIntoView({ behavior: "smooth" })}
+            className="absolute bottom-36 right-6 z-10 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-fg shadow-md transition-colors hover:bg-surface-2"
+          >
+            <ArrowDown size={13} weight="bold" className="text-accent-bright" />
+            Pesan terbaru
+          </motion.button>
+        )}
+      </AnimatePresence>
+
       {/* Composer */}
       <form
         onSubmit={(e) => void handleSend(e)}
-        className="relative border-t border-line bg-surface p-3.5"
+        className="relative shrink-0 border-t border-line bg-surface p-3.5"
       >
         {/* /shortcut Autocomplete Popover */}
-        {slashMatches.length > 0 && (
-          <div className="absolute bottom-full left-3.5 right-3.5 mb-2 max-h-52 overflow-y-auto rounded-xl border border-line bg-surface p-1.5 shadow-lg">
-            <p className="px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-fg-faint">
-              Canned Responses
-            </p>
-            {slashMatches.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setComposerText(item.body)}
-                className="flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-surface-2"
-              >
-                <div className="min-w-0">
-                  <span className="font-mono font-semibold text-accent-bright">
-                    /{item.shortcut}
-                  </span>{" "}
-                  <span className="font-medium text-fg">{item.title}</span>
-                  <p className="truncate text-fg-muted">{item.body}</p>
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
+        <AnimatePresence>
+          {slashMatches.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
+              className="absolute bottom-full left-3.5 right-3.5 mb-2 max-h-52 overflow-y-auto rounded-xl border border-line bg-surface p-1.5 shadow-lg"
+            >
+              <p className="px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-fg-faint">
+                Canned Responses
+              </p>
+              {slashMatches.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setComposerText(item.body)}
+                  className="flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-surface-2"
+                >
+                  <div className="min-w-0">
+                    <span className="font-mono font-semibold text-accent-bright">
+                      /{item.shortcut}
+                    </span>{" "}
+                    <span className="font-medium text-fg">{item.title}</span>
+                    <p className="truncate text-fg-muted">{item.body}</p>
+                  </div>
+                </button>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Mode Toggle: Reply vs Internal Note */}
         <div className="mb-2 flex items-center justify-between gap-2">
@@ -630,28 +753,42 @@ export function ChatThread({
             <button
               type="button"
               onClick={() => setIsInternalNote(false)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
-                !isInternalNote ? "bg-surface text-fg shadow-xs" : "text-fg-muted"
+              className={`relative rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                !isInternalNote ? "text-fg" : "text-fg-muted"
               }`}
             >
-              Reply
+              {!isInternalNote && (
+                <motion.span
+                  layoutId="composer-mode-pill"
+                  transition={{ type: "spring", stiffness: 450, damping: 34 }}
+                  className="absolute inset-0 rounded-lg bg-surface shadow-xs"
+                />
+              )}
+              <span className="relative z-10">Reply</span>
             </button>
             <button
               type="button"
               onClick={() => setIsInternalNote(true)}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
-                isInternalNote
-                  ? "bg-amber-100 text-amber-900 shadow-xs"
-                  : "text-fg-muted"
+              className={`relative inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                isInternalNote ? "text-amber-900" : "text-fg-muted"
               }`}
             >
-              <LockSimple size={12} />
-              Internal Note
+              {isInternalNote && (
+                <motion.span
+                  layoutId="composer-mode-pill"
+                  transition={{ type: "spring", stiffness: 450, damping: 34 }}
+                  className="absolute inset-0 rounded-lg bg-amber-100 shadow-xs"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-1">
+                <LockSimple size={12} />
+                Internal Note
+              </span>
             </button>
           </div>
 
-          <span className="font-mono text-[10px] text-fg-faint">
-            Ketik <code className="rounded bg-surface-2 px-1">/shortcut</code> untuk template cepat
+          <span className="hidden font-mono text-[10px] text-fg-faint sm:inline">
+            Enter kirim · Shift+Enter baris baru · <code className="rounded bg-surface-2 px-1">/shortcut</code>
           </span>
         </div>
 
@@ -663,7 +800,9 @@ export function ChatThread({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                void handleSend(e);
+                if (composerText.trim() && !sending) {
+                  void handleSend(e);
+                }
               }
             }}
             placeholder={

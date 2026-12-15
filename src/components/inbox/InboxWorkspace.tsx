@@ -19,6 +19,8 @@ interface InboxWorkspaceProps {
 export function InboxWorkspace({ currentUser, agents }: InboxWorkspaceProps) {
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mobileShowThread, setMobileShowThread] = useState(false);
+  const [showContactPanel, setShowContactPanel] = useState(true);
   const [activeTab, setActiveTab] = useState<InboxFilterTab>("all");
   const [channelFilter, setChannelFilter] = useState<ChannelFilter>("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -88,30 +90,56 @@ export function InboxWorkspace({ currentUser, agents }: InboxWorkspaceProps) {
   );
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-xs">
-      <div className="grid h-[calc(100dvh-8.5rem)] min-h-[560px] grid-cols-1 md:grid-cols-[300px_1fr] lg:grid-cols-[300px_1fr_280px]">
-        <ConversationList
-          conversations={conversations}
-          selectedId={selectedId}
-          onSelect={(conv) => setSelectedId(conv.id)}
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          channelFilter={channelFilter}
-          onChannelFilterChange={setChannelFilter}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          loading={loading}
-        />
+    <div className="h-full w-full overflow-hidden bg-surface">
+      <div
+        className={`grid h-full min-h-0 grid-cols-1 md:grid-cols-[320px_1fr] ${
+          showContactPanel ? "lg:grid-cols-[320px_1fr_290px]" : "lg:grid-cols-[320px_1fr]"
+        }`}
+      >
+        <div
+          className={`h-full min-h-0 overflow-hidden ${
+            mobileShowThread ? "hidden md:block" : "block"
+          }`}
+        >
+          <ConversationList
+            conversations={conversations}
+            selectedId={selectedId}
+            onSelect={(conv) => {
+              setSelectedId(conv.id);
+              setMobileShowThread(true);
+            }}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            channelFilter={channelFilter}
+            onChannelFilterChange={setChannelFilter}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            loading={loading}
+          />
+        </div>
 
-        <ChatThread
-          conversation={selectedConversation}
-          currentUser={currentUser}
-          agents={agents}
-          onConversationUpdated={handleConversationUpdated}
-          onRefreshList={handleRefreshList}
-        />
+        <div
+          className={`h-full min-h-0 overflow-hidden ${
+            mobileShowThread ? "block" : "hidden md:block"
+          }`}
+        >
+          <ChatThread
+            conversation={selectedConversation}
+            currentUser={currentUser}
+            agents={agents}
+            onConversationUpdated={handleConversationUpdated}
+            onRefreshList={handleRefreshList}
+            onBackMobile={() => setMobileShowThread(false)}
+            showContactPanel={showContactPanel}
+            onToggleContactPanel={() => setShowContactPanel((v) => !v)}
+          />
+        </div>
 
-        <ContactSidebar conversation={selectedConversation} />
+        {showContactPanel && (
+          <div className="hidden h-full min-h-0 overflow-hidden lg:block">
+            <ContactSidebar conversation={selectedConversation} />
+          </div>
+        )}
       </div>
     </div>
   );

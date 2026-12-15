@@ -37,7 +37,7 @@ export function ContactSidebar({ conversation }: ContactSidebarProps) {
     conversation.externalThreadId;
 
   return (
-    <aside className="hidden h-full flex-col gap-5 overflow-y-auto border-l border-line bg-surface p-4 lg:flex">
+    <aside className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto overscroll-contain border-l border-line bg-surface p-4">
       {/* Contact Identity */}
       <div className="space-y-3 border-b border-line-soft pb-4">
         <div className="flex items-center gap-3">
