@@ -39,6 +39,9 @@
     }
   ],
   "workers_dev": true,
+  "vars": {
+    "NEXT_PUBLIC_REALTIME_WS_URL": "wss://realtime-hub-pintasend.satupintudigital.workers.dev"
+  },
   "observability": {
     "enabled": true
   },
