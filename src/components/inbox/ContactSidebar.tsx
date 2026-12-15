@@ -1,22 +1,30 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import {
+  Check,
   ChatCircleDots,
+  PencilSimple,
   Robot,
   SlidersHorizontal,
   Tag,
   UserCircle,
   WhatsappLogo,
 } from "@phosphor-icons/react";
-import { channelBadgeLabel, formatRelativeTime } from "./inboxHelpers";
+import { channelBadgeLabel, formatContactTitle, formatRelativeTime, formatThreadIdentifier } from "./inboxHelpers";
 import type { ConversationItem } from "./types";
 
 interface ContactSidebarProps {
   conversation: ConversationItem | null;
+  onConversationUpdated?: (updated: Partial<ConversationItem> & { id: string }) => void;
 }
 
-export function ContactSidebar({ conversation }: ContactSidebarProps) {
+export function ContactSidebar({ conversation, onConversationUpdated }: ContactSidebarProps) {
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState(conversation?.contactName?.trim() || "");
+  const [savingName, setSavingName] = useState(false);
+
   if (!conversation) {
     return (
       <aside className="hidden h-full flex-col border-l border-line bg-surface p-5 lg:flex">
@@ -31,10 +39,41 @@ export function ContactSidebar({ conversation }: ContactSidebarProps) {
     conversation.channelType === "whatsapp_baileys" ||
     conversation.channelType === "whatsapp_cloud" ||
     conversation.channelType === "whatsapp";
-  const displayName =
-    conversation.contactName?.trim() ||
-    conversation.contactChatId ||
-    conversation.externalThreadId;
+  const isLid = conversation.externalThreadId.endsWith("@lid");
+  const displayName = formatContactTitle(
+    conversation.contactName,
+    conversation.contactChatId,
+    conversation.externalThreadId,
+  );
+  const formattedSub = formatThreadIdentifier(
+    conversation.contactChatId || conversation.externalThreadId,
+  );
+
+  async function saveContactName(e: React.FormEvent) {
+    e.preventDefault();
+    if (!conversation) return;
+    setSavingName(true);
+    try {
+      const res = await fetch(`/api/inbox/conversations/${conversation.id}/contact`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: nameDraft }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        data?: { contactName?: string | null };
+      };
+      if (res.ok && json.ok) {
+        onConversationUpdated?.({
+          id: conversation.id,
+          contactName: json.data?.contactName ?? null,
+        });
+        setEditingName(false);
+      }
+    } finally {
+      setSavingName(false);
+    }
+  }
 
   return (
     <aside className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto overscroll-contain border-l border-line bg-surface p-4">
@@ -44,12 +83,47 @@ export function ContactSidebar({ conversation }: ContactSidebarProps) {
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent/20 bg-accent/8 text-accent-bright">
             <UserCircle size={22} weight="duotone" />
           </div>
-          <div className="min-w-0">
-            <h3 className="truncate font-display text-sm font-semibold text-fg">
-              {displayName}
-            </h3>
+          <div className="min-w-0 flex-1">
+            {editingName ? (
+              <form onSubmit={(e) => void saveContactName(e)} className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  placeholder="Nama kontak..."
+                  autoFocus
+                  className="min-w-0 flex-1 rounded-lg border border-line bg-ink-2 px-2 py-1 text-xs text-fg focus:border-accent focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={savingName}
+                  aria-label="Simpan nama kontak"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-ink disabled:opacity-50"
+                >
+                  <Check size={13} weight="bold" />
+                </button>
+              </form>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <h3 className="truncate font-display text-sm font-semibold text-fg">
+                  {displayName}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNameDraft(conversation.contactName?.trim() || "");
+                    setEditingName(true);
+                  }}
+                  title="Edit nama kontak"
+                  aria-label="Edit nama kontak"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-fg-faint transition-colors hover:bg-surface-2 hover:text-fg"
+                >
+                  <PencilSimple size={12} />
+                </button>
+              </div>
+            )}
             <p className="truncate font-mono text-[11px] text-fg-faint">
-              {conversation.contactChatId || conversation.externalThreadId}
+              {formattedSub}
             </p>
           </div>
         </div>
@@ -68,6 +142,14 @@ export function ContactSidebar({ conversation }: ContactSidebarProps) {
           {conversation.channelName && (
             <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-medium text-fg-muted">
               {conversation.channelName}
+            </span>
+          )}
+          {isLid && (
+            <span
+              title="WhatsApp Linked ID (nomor telepon disembunyikan oleh privasi WhatsApp)"
+              className="rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-800"
+            >
+              Privacy LID
             </span>
           )}
         </div>

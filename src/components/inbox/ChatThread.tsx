@@ -21,6 +21,8 @@ import {
   extractSlashQuery,
   filterActivePeerPresence,
   filterCannedResponses,
+  formatContactTitle,
+  formatThreadIdentifier,
 } from "./inboxHelpers";
 import type {
   AgentOption,
@@ -451,10 +453,12 @@ export function ChatThread({
     );
   }
 
-  const contactTitle =
-    conversation.contactName?.trim() ||
-    conversation.contactChatId ||
-    conversation.externalThreadId;
+  const contactTitle = formatContactTitle(
+    conversation.contactName,
+    conversation.contactChatId,
+    conversation.externalThreadId,
+  );
+  const threadSub = formatThreadIdentifier(conversation.externalThreadId);
   const isResolved = conversation.status === "resolved";
   const isMine = conversation.assignedAgentId === currentUser.id;
 
@@ -491,7 +495,7 @@ export function ChatThread({
               </span>
             </div>
             <p className="truncate font-mono text-[11px] text-fg-faint">
-              {conversation.channelName || conversation.channelType} · {conversation.externalThreadId}
+              {conversation.channelName || conversation.channelType} · {threadSub}
             </p>
           </div>
         </div>

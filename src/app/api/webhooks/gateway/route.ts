@@ -205,12 +205,17 @@ export async function POST(req: Request) {
           label: device.label ?? device.sessionId,
         });
         channelAccountId = ca.id;
-        const contactName =
-          typeof d.pushName === "string"
-            ? d.pushName
-            : typeof d.notifyName === "string"
-              ? d.notifyName
-              : null;
+        const contactObj =
+          d.contact && typeof d.contact === "object"
+            ? (d.contact as Record<string, unknown>)
+            : {};
+        const rawPushName =
+          (typeof d.pushName === "string" && d.pushName) ||
+          (typeof d.notifyName === "string" && d.notifyName) ||
+          (typeof contactObj.pushName === "string" && contactObj.pushName) ||
+          (typeof contactObj.name === "string" && contactObj.name) ||
+          "";
+        const contactName = rawPushName.trim() && rawPushName.trim() !== "." ? rawPushName.trim() : null;
         const contact = await resolveOrCreateContact({
           tenantId: device.tenantId,
           channelType: "whatsapp_baileys",

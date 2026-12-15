@@ -82,3 +82,28 @@ export function formatRelativeTime(iso: string | null | undefined): string {
   if (diffHr < 24) return `${diffHr}j`;
   return new Date(ts).toLocaleDateString("id-ID", { day: "numeric", month: "short" });
 }
+
+export function formatThreadIdentifier(raw: string | null | undefined): string {
+  const val = (raw ?? "").trim();
+  if (!val) return "Kontak";
+  if (val.endsWith("@c.us") || val.endsWith("@s.whatsapp.net")) {
+    const digits = val.replace(/@(c\.us|s\.whatsapp\.net)$/i, "");
+    return digits.startsWith("+") ? digits : `+${digits}`;
+  }
+  if (val.endsWith("@lid")) {
+    const idPart = val.replace(/@lid$/i, "");
+    const tail = idPart.length > 6 ? idPart.slice(-6) : idPart;
+    return `WhatsApp LID (…${tail})`;
+  }
+  return val;
+}
+
+export function formatContactTitle(
+  name: string | null | undefined,
+  chatId: string | null | undefined,
+  externalThreadId: string | null | undefined,
+): string {
+  const cleanName = (name ?? "").trim();
+  if (cleanName && cleanName !== ".") return cleanName;
+  return formatThreadIdentifier(chatId || externalThreadId);
+}

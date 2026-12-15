@@ -7,7 +7,7 @@ import {
   WhatsappLogo,
 } from "@phosphor-icons/react";
 import { motion } from "motion/react";
-import { channelBadgeLabel, formatRelativeTime } from "./inboxHelpers";
+import { channelBadgeLabel, formatContactTitle, formatRelativeTime } from "./inboxHelpers";
 import type { ChannelFilter, ConversationItem, InboxFilterTab } from "./types";
 
 interface ConversationListProps {
@@ -115,10 +115,11 @@ export function ConversationList({
         ) : (
           conversations.map((conv) => {
             const selected = conv.id === selectedId;
-            const title =
-              conv.contactName?.trim() ||
-              conv.contactChatId ||
-              conv.externalThreadId;
+            const title = formatContactTitle(
+              conv.contactName,
+              conv.contactChatId,
+              conv.externalThreadId,
+            );
             const isWa =
               conv.channelType === "whatsapp_baileys" ||
               conv.channelType === "whatsapp_cloud" ||

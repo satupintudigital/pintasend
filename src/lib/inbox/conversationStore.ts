@@ -60,15 +60,26 @@ export async function resolveOrCreateContact(input: {
     'SELECT ci."contactId", c.name FROM "ContactIdentity" ci JOIN "Contact" c ON c.id = ci."contactId" WHERE ci."tenantId" = $1 AND ci."channelType" = $2 AND ci."externalUserId" = $3 LIMIT 1',
     [input.tenantId, input.channelType, input.externalUserId],
   );
-  if (viaIdentity) return { id: viaIdentity.contactId, name: viaIdentity.name };
+  if (viaIdentity) {
+    if (!viaIdentity.name && input.name) {
+      await query(
+        'UPDATE "Contact" SET name = $1, "updatedAt" = NOW() WHERE id = $2 AND "tenantId" = $3 AND (name IS NULL OR name = \'\')',
+        [input.name, viaIdentity.contactId, input.tenantId],
+      );
+      return { id: viaIdentity.contactId, name: input.name };
+    }
+    return { id: viaIdentity.contactId, name: viaIdentity.name };
+  }
 
   let contactId: string | null = null;
+  let existingName: string | null = null;
   if (input.chatId) {
-    const byChat = await queryOne<{ id: string }>(
-      'SELECT id FROM "Contact" WHERE "tenantId" = $1 AND "chatId" = $2 LIMIT 1',
+    const byChat = await queryOne<{ id: string; name: string | null }>(
+      'SELECT id, name FROM "Contact" WHERE "tenantId" = $1 AND "chatId" = $2 LIMIT 1',
       [input.tenantId, input.chatId],
     );
     contactId = byChat?.id ?? null;
+    existingName = byChat?.name ?? null;
   }
 
   if (!contactId) {
@@ -77,13 +88,20 @@ export async function resolveOrCreateContact(input: {
       'INSERT INTO "Contact" (id, "tenantId", "chatId", name) VALUES ($1, $2, $3, $4)',
       [contactId, input.tenantId, input.chatId ?? null, input.name ?? null],
     );
+    existingName = input.name ?? null;
+  } else if (!existingName && input.name) {
+    await query(
+      'UPDATE "Contact" SET name = $1, "updatedAt" = NOW() WHERE id = $2 AND "tenantId" = $3',
+      [input.name, contactId, input.tenantId],
+    );
+    existingName = input.name;
   }
 
   await query(
     'INSERT INTO "ContactIdentity" (id, "tenantId", "contactId", "channelType", "externalUserId", "displayName") VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT ("tenantId", "channelType", "externalUserId") DO NOTHING',
     [uuidv7(), input.tenantId, contactId, input.channelType, input.externalUserId, input.name ?? null],
   );
-  return { id: contactId, name: input.name ?? null };
+  return { id: contactId, name: existingName };
 }
 
 export async function resolveOrCreateConversation(input: {

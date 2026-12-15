@@ -10,11 +10,18 @@ export const whatsappBaileysAdapter: ChannelAdapter = {
   async normalizeInbound(raw: unknown): Promise<NormalizedInboundMessage> {
     const obj = (raw ?? {}) as { data?: Record<string, unknown> };
     const d = obj.data ?? {};
+    const contactObj =
+      d.contact && typeof d.contact === "object" ? (d.contact as Record<string, unknown>) : {};
     const from = typeof d.from === "string" ? d.from : "";
+    const rawName =
+      (typeof d.pushName === "string" && d.pushName) ||
+      (typeof contactObj.pushName === "string" && contactObj.pushName) ||
+      (typeof contactObj.name === "string" && contactObj.name) ||
+      null;
     return {
       externalThreadId: from,
       externalUserId: from,
-      senderName: typeof d.pushName === "string" ? d.pushName : null,
+      senderName: rawName && rawName.trim() !== "." ? rawName.trim() : null,
       body: typeof d.body === "string" ? d.body : "",
       type: typeof d.type === "string" ? d.type : "text",
       mediaUrl: typeof d.mediaUrl === "string" ? d.mediaUrl : null,

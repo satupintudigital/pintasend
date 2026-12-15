@@ -137,7 +137,11 @@ export function InboxWorkspace({ currentUser, agents }: InboxWorkspaceProps) {
 
         {showContactPanel && (
           <div className="hidden h-full min-h-0 overflow-hidden lg:block">
-            <ContactSidebar conversation={selectedConversation} />
+            <ContactSidebar
+              key={selectedConversation?.id ?? "none"}
+              conversation={selectedConversation}
+              onConversationUpdated={handleConversationUpdated}
+            />
           </div>
         )}
       </div>
