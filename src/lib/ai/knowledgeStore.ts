@@ -306,12 +306,29 @@ export async function getAiUsageSummary(
     createdAt: string;
   }>(
     'SELECT l.id, l.feature, l.model, l."promptTokens", l."candidatesTokens", l."totalTokens", ' +
-      'l."latencyMs", l.status, l."errorMessage", l."inputPreview", l."outputPreview", ' +
+      'l."latencyMs", l.status, l."errorMessage", ' +
+      'COALESCE(l."inputPreview", msg_in.body) AS "inputPreview", ' +
+      'COALESCE(l."outputPreview", msg_out.body) AS "outputPreview", ' +
       'l."conversationId", ct.name AS "contactName", u.name AS "userName", l."createdAt" ' +
       'FROM "AiUsageLog" l ' +
       'LEFT JOIN "Conversation" c ON c.id = l."conversationId" ' +
       'LEFT JOIN "Contact" ct ON ct.id = c."contactId" ' +
       'LEFT JOIN "User" u ON u.id = l."userId" ' +
+      'LEFT JOIN LATERAL (' +
+        'SELECT body FROM "MessageLog" m ' +
+        'WHERE m."conversationId" = l."conversationId" AND m."tenantId" = l."tenantId" ' +
+        'AND m.direction = \'incoming\' AND m."isInternalNote" = false ' +
+        'AND m."createdAt" <= l."createdAt" + interval \'2 seconds\' ' +
+        'ORDER BY m."createdAt" DESC LIMIT 1' +
+      ') msg_in ON l."inputPreview" IS NULL AND l."conversationId" IS NOT NULL ' +
+      'LEFT JOIN LATERAL (' +
+        'SELECT body FROM "MessageLog" m ' +
+        'WHERE m."conversationId" = l."conversationId" AND m."tenantId" = l."tenantId" ' +
+        'AND m.direction = \'outgoing\' AND m."senderType" = \'bot\' ' +
+        'AND m."createdAt" >= l."createdAt" - interval \'2 seconds\' ' +
+        'AND m."createdAt" <= l."createdAt" + interval \'15 seconds\' ' +
+        'ORDER BY m."createdAt" ASC LIMIT 1' +
+      ') msg_out ON l."outputPreview" IS NULL AND l."conversationId" IS NOT NULL AND l.status = \'success\' ' +
       `WHERE l."tenantId" = $1${featureSql} ` +
       'ORDER BY l."createdAt" DESC ' +
       `LIMIT $${logParams.length}`,
