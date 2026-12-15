@@ -6,6 +6,7 @@ import {
   Lightning,
   PaperPlaneTilt,
   Plus,
+  Sparkle,
   SpinnerGap,
   Trash,
   X,
@@ -68,6 +69,9 @@ export function QuickReplyModal({
     "Halo {{nama}},\n\nTerima kasih sudah menghubungi kami melalui {{kanal}}. Pesanan Anda sedang kami proses.\n\nSalam,\n{{agen}}",
   );
   const [savingTemplate, setSavingTemplate] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiTone, setAiTone] = useState<"ramah" | "profesional" | "singkat">("ramah");
+  const [generatingAi, setGeneratingAi] = useState(false);
   const [formError, setFormError] = useState("");
 
   const filteredTemplates = useMemo(() => {
@@ -140,6 +144,39 @@ export function QuickReplyModal({
       setFormError(err instanceof Error ? err.message : "Gagal menyimpan template");
     } finally {
       setSavingTemplate(false);
+    }
+  }
+
+  async function handleGenerateAi() {
+    const p = aiPrompt.trim();
+    if (!p || generatingAi) return;
+    setFormError("");
+    setGeneratingAi(true);
+    try {
+      const res = await fetch("/api/inbox/canned-responses/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: p,
+          tone: aiTone,
+          channel: contextDefaults.kanal,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        data?: { shortcut: string; title: string; body: string };
+      };
+      if (!res.ok || !json.ok || !json.data) {
+        throw new Error(json.error ?? "Gagal generate template AI");
+      }
+      setNewShortcut(json.data.shortcut);
+      setNewTitle(json.data.title);
+      setNewBody(json.data.body);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Gagal generate template AI");
+    } finally {
+      setGeneratingAi(false);
     }
   }
 
@@ -295,6 +332,44 @@ export function QuickReplyModal({
                     {formError}
                   </p>
                 )}
+
+                {/* AI Auto-Generate Bar */}
+                <div className="space-y-2 rounded-xl border border-accent/25 bg-accent/5 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent-bright">
+                      <Sparkle size={14} weight="fill" />
+                      Auto-Generate dengan Gemini AI
+                    </span>
+                    <select
+                      aria-label="Nada bahasa AI"
+                      value={aiTone}
+                      onChange={(e) => setAiTone(e.target.value as "ramah" | "profesional" | "singkat")}
+                      className="rounded-lg border border-line bg-surface px-2 py-1 text-[11px] font-medium text-fg focus:border-accent focus:outline-none"
+                    >
+                      <option value="ramah">Nada: Ramah</option>
+                      <option value="profesional">Nada: Profesional</option>
+                      <option value="singkat">Nada: Singkat</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      type="text"
+                      value={aiPrompt}
+                      onChange={(e) => setAiPrompt(e.target.value)}
+                      placeholder="Contoh: konfirmasi pembayaran & minta alamat kirim..."
+                      className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={!aiPrompt.trim() || generatingAi}
+                      onClick={() => void handleGenerateAi()}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink hover:opacity-90 disabled:opacity-50"
+                    >
+                      {generatingAi ? <SpinnerGap size={13} className="animate-spin" /> : <Sparkle size={13} weight="fill" />}
+                      {generatingAi ? "Membuat..." : "Generate AI"}
+                    </button>
+                  </div>
+                </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
