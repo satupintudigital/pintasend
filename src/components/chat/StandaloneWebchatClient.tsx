@@ -113,18 +113,28 @@ export function StandaloneWebchatClient({
       }),
     })
       .then((r) => r.json())
-      .then(async (res: { ok?: boolean; data?: { visitorSessionId: string; visitorToken: string }; error?: string }) => {
-        if (cancelled) return;
-        if (!res?.ok || !res.data) {
-          throw new Error(res?.error ?? "Gagal memulai sesi livechat");
-        }
-        setContactFields(savedContact);
-        setPreChatDone(savedDone);
-        setSessionId(res.data.visitorSessionId);
-        setVisitorToken(res.data.visitorToken);
-        persistSession(res.data.visitorSessionId, res.data.visitorToken, savedDone, savedContact);
-        await fetchMessages(res.data.visitorToken);
-      })
+      .then(
+        async (res: {
+          ok?: boolean;
+          visitorSessionId?: string;
+          visitorToken?: string;
+          data?: { visitorSessionId?: string; visitorToken?: string };
+          error?: string;
+        }) => {
+          if (cancelled) return;
+          const sid = res?.data?.visitorSessionId ?? res?.visitorSessionId;
+          const tok = res?.data?.visitorToken ?? res?.visitorToken;
+          if (!res?.ok || !sid || !tok) {
+            throw new Error(res?.error ?? "Gagal memulai sesi livechat");
+          }
+          setContactFields(savedContact);
+          setPreChatDone(savedDone);
+          setSessionId(sid);
+          setVisitorToken(tok);
+          persistSession(sid, tok, savedDone, savedContact);
+          await fetchMessages(tok);
+        },
+      )
       .catch((e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : "Gagal terhubung");
       })
