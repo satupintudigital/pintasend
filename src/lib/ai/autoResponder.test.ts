@@ -143,4 +143,51 @@ describe("maybeRunAiAutoReply", () => {
       }),
     );
   });
+
+  it("persists MarketingLead when Gemini returns leadCapture", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Hubungkan CS",
+      escalationKeywords: [],
+      channels: ["whatsapp_baileys"],
+    });
+    vi.mocked(listKnowledgeEntries).mockResolvedValue([]);
+    vi.mocked(callGeminiJson).mockResolvedValue({
+      ok: true,
+      data: {
+        reply: "Terima kasih Pak Andi, data Anda sudah kami simpan untuk tim marketing.",
+        shouldEscalate: false,
+        leadCapture: {
+          name: "Andi",
+          phone: "08123456789",
+          email: "andi@toko.id",
+          company: "Toko Andi",
+          need: "5 agen",
+        },
+      },
+      model: "gemini-3.5-flash-lite",
+      usage: { promptTokens: 100, candidatesTokens: 40, totalTokens: 140 },
+      latencyMs: 250,
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m3", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({
+      ...baseInput,
+      channelType: "whatsapp_baileys",
+      incomingText: "Nama: Andi\nHP: 08123456789\nEmail: andi@toko.id",
+    });
+    expect(res).toEqual({ handled: true, escalated: false });
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO "MarketingLead"'),
+      expect.arrayContaining(["t1", "conv-1", "whatsapp_baileys", "vs-1", "Andi", "08123456789"]),
+    );
+  });
 });

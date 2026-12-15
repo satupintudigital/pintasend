@@ -11,6 +11,7 @@ import {
   Sparkle,
   SpinnerGap,
   Trash,
+  UsersFour,
 } from "@phosphor-icons/react";
 import { BotRulePanel } from "@/components/dashboard/BotRulePanel";
 import type { BotRule } from "@/lib/botRules";
@@ -41,8 +42,22 @@ interface AiUsageSummary {
   byFeature: Array<{ feature: string; model: string; calls: number; totalTokens: number }>;
 }
 
+interface MarketingLeadItem {
+  id: string;
+  channelType: string;
+  externalThreadId: string;
+  name: string | null;
+  phone: string | null;
+  email: string | null;
+  company: string | null;
+  need: string | null;
+  status: string;
+  updatedAt: string;
+}
+
 export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) {
-  const [tab, setTab] = useState<"ai" | "kb" | "rules">("ai");
+  const [tab, setTab] = useState<"ai" | "kb" | "leads" | "rules">("ai");
+  const [leads, setLeads] = useState<MarketingLeadItem[]>([]);
   const [canManage, setCanManage] = useState(true);
   const [loading, setLoading] = useState(true);
   const [savingConfig, setSavingConfig] = useState(false);
@@ -82,8 +97,9 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
       fetch("/api/bot/ai-config").then((r) => r.json()),
       fetch("/api/bot/knowledge").then((r) => r.json()),
       fetch("/api/bot/ai-usage").then((r) => r.json()),
+      fetch("/api/inbox/leads").then((r) => r.json()),
     ])
-      .then(([cfgRes, kbRes, usageRes]) => {
+      .then(([cfgRes, kbRes, usageRes, leadsRes]) => {
         if (cfgRes?.ok && cfgRes.data) {
           setConfig(cfgRes.data);
           setKeywordsText((cfgRes.data.escalationKeywords ?? []).join(", "));
@@ -94,6 +110,9 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         }
         if (usageRes?.ok && usageRes.data) {
           setUsage(usageRes.data);
+        }
+        if (leadsRes?.ok && Array.isArray(leadsRes.data)) {
+          setLeads(leadsRes.data);
         }
       })
       .catch(() => {})
@@ -254,6 +273,16 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         >
           <BookOpen size={15} weight="fill" />
           Knowledge Base & Simulasi ({entries.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("leads")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+            tab === "leads" ? "bg-accent text-accent-ink" : "text-fg-muted hover:text-fg"
+          }`}
+        >
+          <UsersFour size={15} weight="fill" />
+          Leads Marketing ({leads.length})
         </button>
         <button
           type="button"
@@ -530,6 +559,75 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {tab === "leads" && (
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <div className="border-b border-line px-5 py-4">
+            <h2 className="font-display text-base font-semibold text-fg">
+              Calon Pelanggan (Marketing Leads dari AI)
+            </h2>
+            <p className="mt-1 text-xs text-fg-muted">
+              Data calon pelanggan yang otomatis tersimpan saat pelanggan mengisi format penawaran marketing.
+            </p>
+          </div>
+          {leads.length === 0 ? (
+            <p className="p-8 text-center text-xs text-fg-muted">
+              Belum ada data leads masuk. Saat pelanggan tertarik dengan harga/paket, AI akan mengirimkan form dan menyimpannya di sini.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-line bg-ink-2 font-mono text-[10px] uppercase tracking-wider text-fg-faint">
+                  <tr>
+                    <th className="px-4 py-3">Nama</th>
+                    <th className="px-4 py-3">No. HP / Email</th>
+                    <th className="px-4 py-3">Usaha / Kebutuhan</th>
+                    <th className="px-4 py-3">Kanal</th>
+                    <th className="px-4 py-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line-soft">
+                  {leads.map((l) => (
+                    <tr key={l.id} className="hover:bg-surface-2/50">
+                      <td className="px-4 py-3 font-semibold text-fg">{l.name || "—"}</td>
+                      <td className="px-4 py-3 text-fg-muted">
+                        <div>{l.phone || "—"}</div>
+                        {l.email && <div className="font-mono text-[11px]">{l.email}</div>}
+                      </td>
+                      <td className="px-4 py-3 text-fg-muted">
+                        <div className="font-medium text-fg">{l.company || "—"}</div>
+                        {l.need && <div className="text-[11px]">{l.need}</div>}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-[11px] text-fg-faint">{l.channelType}</td>
+                      <td className="px-4 py-3">
+                        <select
+                          aria-label="Status lead"
+                          value={l.status}
+                          onChange={async (e) => {
+                            const next = e.target.value;
+                            setLeads((prev) => prev.map((x) => (x.id === l.id ? { ...x, status: next } : x)));
+                            await fetch("/api/inbox/leads", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ id: l.id, status: next }),
+                            });
+                          }}
+                          className="rounded-lg border border-line bg-ink-2 px-2 py-1 text-xs font-medium text-fg focus:border-accent focus:outline-none"
+                        >
+                          <option value="new">New</option>
+                          <option value="contacted">Contacted</option>
+                          <option value="qualified">Qualified</option>
+                          <option value="closed">Closed</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 

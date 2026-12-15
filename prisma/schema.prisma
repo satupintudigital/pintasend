@@ -85,6 +85,7 @@ model Tenant {
   aiBotConfig                 AiBotConfig?
   knowledgeEntries            KnowledgeEntry[]
   aiUsageLogs                 AiUsageLog[]
+  marketingLeads              MarketingLead[]
 }
 
 // ─── TENANT WHATSAPP TEMPLATE SYNC ──────────────────────────────────────────
@@ -782,4 +783,25 @@ model AiUsageLog {
 
   @@index([tenantId, createdAt(sort: Desc)])
   @@index([tenantId, feature, createdAt(sort: Desc)])
+}
+
+model MarketingLead {
+  id               String   @id @default(uuid(7))
+  tenantId         String
+  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversationId   String?
+  contactId        String?
+  channelType      String   @default("whatsapp_baileys")
+  externalThreadId String   @default("")
+  name             String?
+  phone            String?
+  email            String?
+  company          String?
+  need             String?
+  rawReply         String   @default("")
+  status           String   @default("new") // new | contacted | qualified | closed
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt @default(now())
+
+  @@index([tenantId, createdAt(sort: Desc)])
 }

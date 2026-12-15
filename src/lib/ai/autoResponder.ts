@@ -24,9 +24,87 @@ export interface AutoReplyInput {
   contactName?: string | null;
 }
 
+interface AiLeadCapture {
+  name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  company?: string | null;
+  need?: string | null;
+}
+
 interface AiReplyJson {
   reply?: unknown;
   shouldEscalate?: unknown;
+  leadCapture?: Record<string, unknown> | null;
+}
+
+function cleanLeadField(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const trimmed = v.trim();
+  return trimmed && trimmed !== "-" && trimmed.toLowerCase() !== "null" ? trimmed.slice(0, 200) : null;
+}
+
+function parseLeadCapture(raw: unknown): AiLeadCapture | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const parsed: AiLeadCapture = {
+    name: cleanLeadField(obj.name),
+    phone: cleanLeadField(obj.phone),
+    email: cleanLeadField(obj.email),
+    company: cleanLeadField(obj.company),
+    need: cleanLeadField(obj.need),
+  };
+  if (!parsed.name && !parsed.phone && !parsed.email && !parsed.company && !parsed.need) {
+    return null;
+  }
+  return parsed;
+}
+
+async function saveMarketingLead(input: {
+  tenantId: string;
+  conversationId: string;
+  channelType: string;
+  externalThreadId: string;
+  lead: AiLeadCapture;
+  rawReply: string;
+}): Promise<void> {
+  try {
+    await query(
+      'INSERT INTO "MarketingLead" (id, "tenantId", "conversationId", "channelType", "externalThreadId", name, phone, email, company, need, "rawReply") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) " +
+        'ON CONFLICT ("tenantId", "conversationId") WHERE "conversationId" IS NOT NULL DO UPDATE SET ' +
+        'name = COALESCE(NULLIF(EXCLUDED.name, \'\'), "MarketingLead".name), ' +
+        'phone = COALESCE(NULLIF(EXCLUDED.phone, \'\'), "MarketingLead".phone), ' +
+        'email = COALESCE(NULLIF(EXCLUDED.email, \'\'), "MarketingLead".email), ' +
+        'company = COALESCE(NULLIF(EXCLUDED.company, \'\'), "MarketingLead".company), ' +
+        'need = COALESCE(NULLIF(EXCLUDED.need, \'\'), "MarketingLead".need), ' +
+        '"rawReply" = EXCLUDED."rawReply", "updatedAt" = NOW()',
+      [
+        uuidv7(),
+        input.tenantId,
+        input.conversationId,
+        input.channelType,
+        input.externalThreadId,
+        input.lead.name ?? null,
+        input.lead.phone ?? null,
+        input.lead.email ?? null,
+        input.lead.company ?? null,
+        input.lead.need ?? null,
+        input.rawReply.slice(0, 1000),
+      ],
+    );
+
+    if (input.lead.name) {
+      await query(
+        'UPDATE "Contact" ct SET name = $1, "updatedAt" = NOW() ' +
+          'FROM "Conversation" c ' +
+          'WHERE c.id = $2 AND c."tenantId" = $3 AND ct.id = c."contactId" AND (ct.name IS NULL OR ct.name = \'\')',
+        [input.lead.name, input.conversationId, input.tenantId],
+      );
+    }
+  } catch (err) {
+    console.error("[aiLead] failed to save marketing lead:", err);
+  }
 }
 
 function matchesEscalationKeyword(text: string, keywords: string[]): boolean {
@@ -132,6 +210,7 @@ export async function generateKnowledgeReplyPreview(input: {
   ok: boolean;
   reply?: string;
   shouldEscalate?: boolean;
+  leadCapture?: AiLeadCapture | null;
   usedEntries: Array<{ id: string; title: string }>;
   error?: string;
 }> {
@@ -161,8 +240,12 @@ export async function generateKnowledgeReplyPreview(input: {
     "",
     "Aturan Wajib:",
     "1. Jawab HANYA berdasarkan Knowledge Base dan riwayat chat di atas. Jangan mengarang harga, kebijakan, atau janji.",
-    '2. Jika informasi tidak ada di Knowledge Base atau pelanggan meminta berbicara dengan manusia/CS/admin, set "shouldEscalate": true.',
-    '3. Kembalikan HANYA JSON valid: {"reply":"teks jawaban singkat & jelas","shouldEscalate":false}',
+    "2. Jika pelanggan menanyakan harga/paket, jelaskan ringkas lalu tawarkan apakah bersedia dihubungi tim marketing untuk penawaran terbaik.",
+    "3. Jika pelanggan setuju dihubungi tim marketing (mis. 'ya', 'mau', 'boleh', 'bersedia'), kirimkan format data calon pelanggan untuk diisi (Nama, No. WhatsApp/HP, Email, Nama Usaha/Perusahaan, Kebutuhan).",
+    "4. Jika pesan pelanggan berisi data diri/lead (nama/no HP/email/perusahaan/kebutuhan), ekstrak ke objek `leadCapture` agar tersimpan ke database, dan balas konfirmasi ramah bahwa data sudah diteruskan ke tim marketing.",
+    '5. Jika informasi tidak ada di Knowledge Base (di luar alur harga/marketing) atau pelanggan meminta berbicara dengan manusia/CS/admin, set "shouldEscalate": true.',
+    '6. Kembalikan HANYA JSON valid: {"reply":"teks jawaban","shouldEscalate":false,"leadCapture":null}',
+    '   atau jika ada data lead: {"reply":"teks konfirmasi","shouldEscalate":false,"leadCapture":{"name":"","phone":"","email":"","company":"","need":""}}',
   ].join("\n");
 
   const res = await callGeminiJson<AiReplyJson>({ prompt, temperature: 0.3 });
@@ -189,10 +272,12 @@ export async function generateKnowledgeReplyPreview(input: {
 
   const reply = typeof res.data.reply === "string" ? res.data.reply.trim() : "";
   const shouldEscalate = Boolean(res.data.shouldEscalate);
+  const leadCapture = parseLeadCapture(res.data.leadCapture);
   return {
     ok: Boolean(reply || shouldEscalate),
     reply,
     shouldEscalate,
+    leadCapture,
     usedEntries: relevant.map((e) => ({ id: e.id, title: e.title })),
   };
 }
@@ -235,6 +320,17 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   });
 
   if (!ai.ok) return { handled: false };
+
+  if (ai.leadCapture) {
+    await saveMarketingLead({
+      tenantId: input.tenantId,
+      conversationId: input.conversationId,
+      channelType: input.channelType,
+      externalThreadId: input.externalThreadId,
+      lead: ai.leadCapture,
+      rawReply: text,
+    });
+  }
 
   if (ai.shouldEscalate) {
     await escalateToOperator(input, config.escalationMessage, "out_of_kb");
