@@ -107,3 +107,35 @@ export function formatContactTitle(
   if (cleanName && cleanName !== ".") return cleanName;
   return formatThreadIdentifier(chatId || externalThreadId);
 }
+
+/**
+ * Mengekstrak nama variabel unik dengan format `{{variabel}}` dari isi template.
+ */
+export function extractTemplateVariables(body: string): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const regex = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(body)) !== null) {
+    const key = match[1];
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(key);
+    }
+  }
+  return result;
+}
+
+/**
+ * Mengisi placeholder `{{variabel}}` pada template. Variabel yang belum diisi
+ * dibiarkan tetap tampil sebagai `{{variabel}}` agar mudah terlihat di preview.
+ */
+export function renderTemplatePreview(
+  body: string,
+  values: Record<string, string>,
+): string {
+  return body.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (full, key: string) => {
+    const val = values[key];
+    return typeof val === "string" && val.trim() ? val : full;
+  });
+}

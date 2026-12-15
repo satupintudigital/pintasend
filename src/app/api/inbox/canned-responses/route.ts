@@ -84,3 +84,26 @@ export async function POST(req: Request) {
     return Response.json({ error: "Gagal menyimpan canned response" }, { status: 500 });
   }
 }
+
+export async function DELETE(req: Request) {
+  const authResult = await requireInboxPrincipal();
+  if (!authResult.ok) return authResult.response;
+  const { principal } = authResult;
+
+  const url = new URL(req.url);
+  const id = (url.searchParams.get("id") ?? "").trim();
+  if (!id) {
+    return Response.json({ error: "Parameter id wajib diisi" }, { status: 400 });
+  }
+
+  try {
+    await query(
+      'DELETE FROM "CannedResponse" WHERE id = $1 AND "tenantId" = $2',
+      [id, principal.tenantId],
+    );
+    return Response.json({ ok: true });
+  } catch (err) {
+    console.error("api/inbox/canned-responses DELETE:", err);
+    return Response.json({ error: "Gagal menghapus canned response" }, { status: 500 });
+  }
+}

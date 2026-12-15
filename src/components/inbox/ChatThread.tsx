@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowLeft,
   CheckCircle,
+  Lightning,
   LockSimple,
   PaperPlaneTilt,
   SidebarSimple,
@@ -16,8 +17,10 @@ import {
   WifiSlash,
 } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
+import { QuickReplyModal } from "./QuickReplyModal";
 import {
   buildAgentWsUrl,
+  channelBadgeLabel,
   extractSlashQuery,
   filterActivePeerPresence,
   filterCannedResponses,
@@ -78,9 +81,11 @@ export function ChatThread({
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Canned responses (/shortcut)
+  // Canned responses (/shortcut) & Quick Reply Preview modal
   const [cannedList, setCannedList] = useState<CannedResponseItem[]>([]);
   const [cannedLoaded, setCannedLoaded] = useState(false);
+  const [quickReplyOpen, setQuickReplyOpen] = useState(false);
+  const [quickReplyInitial, setQuickReplyInitial] = useState<CannedResponseItem | null>(null);
 
   // Realtime WebSocket & collision presence
   const [wsConnected, setWsConnected] = useState(false);
@@ -336,13 +341,12 @@ export function ChatThread({
     return filterCannedResponses(cannedList, slashQuery).slice(0, 6);
   }, [cannedList, slashQuery]);
 
-  async function handleSend(e: React.FormEvent) {
-    e.preventDefault();
-    if (!conversation || !composerText.trim() || sending) return;
+  async function sendMessageText(rawText: string) {
+    const text = rawText.trim();
+    if (!conversation || !text || sending) return;
 
     setSending(true);
     setError("");
-    const text = composerText.trim();
     try {
       const res = await fetch(`/api/inbox/conversations/${conversation.id}/messages`, {
         method: "POST",
@@ -388,6 +392,11 @@ export function ChatThread({
     } finally {
       setSending(false);
     }
+  }
+
+  async function handleSend(e: React.FormEvent) {
+    e.preventDefault();
+    await sendMessageText(composerText);
   }
 
   async function handleAssignPatch(payload: { assignedAgentId?: string | null; status?: string }) {
@@ -765,7 +774,11 @@ export function ChatThread({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setComposerText(item.body)}
+                  onClick={() => {
+                    setComposerText("");
+                    setQuickReplyInitial(item);
+                    setQuickReplyOpen(true);
+                  }}
                   className="flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-surface-2"
                 >
                   <div className="min-w-0">
@@ -821,9 +834,22 @@ export function ChatThread({
             </button>
           </div>
 
-          <span className="hidden font-mono text-[10px] text-fg-faint sm:inline">
-            Enter kirim · Shift+Enter baris baru · <code className="rounded bg-surface-2 px-1">/shortcut</code>
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setQuickReplyInitial(null);
+                setQuickReplyOpen(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink-2 px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:border-accent hover:text-accent-bright"
+            >
+              <Lightning size={13} weight="fill" className="text-accent-bright" />
+              Pesan Cepat
+            </button>
+            <span className="hidden font-mono text-[10px] text-fg-faint sm:inline">
+              Enter kirim · Shift+Enter baris baru · <code className="rounded bg-surface-2 px-1">/shortcut</code>
+            </span>
+          </div>
         </div>
 
         <div className="flex items-end gap-2">
@@ -868,6 +894,34 @@ export function ChatThread({
           </button>
         </div>
       </form>
+
+      <AnimatePresence>
+        {quickReplyOpen && (
+          <QuickReplyModal
+            key={quickReplyInitial?.id ?? "picker"}
+            open={quickReplyOpen}
+            onClose={() => setQuickReplyOpen(false)}
+            templates={cannedList}
+            initialTemplate={quickReplyInitial}
+            contextDefaults={{
+              nama: contactTitle,
+              agen: currentUser.name || currentUser.email,
+              kanal: channelBadgeLabel(conversation.channelType),
+              tanggal: new Date().toLocaleDateString("id-ID", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+              }),
+            }}
+            senderFootnote={
+              !isInternalNote ? currentUser.name || currentUser.email : null
+            }
+            onInsertToComposer={(rendered) => setComposerText(rendered)}
+            onSendNow={(rendered) => sendMessageText(rendered)}
+            onTemplatesChanged={(next) => setCannedList(next)}
+          />
+        )}
+      </AnimatePresence>
     </section>
   );
 }

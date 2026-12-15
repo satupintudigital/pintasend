@@ -3,8 +3,10 @@ import {
   buildAgentWsUrl,
   channelBadgeLabel,
   extractSlashQuery,
+  extractTemplateVariables,
   filterCannedResponses,
   filterActivePeerPresence,
+  renderTemplatePreview,
 } from "./inboxHelpers";
 
 describe("inboxHelpers", () => {
@@ -50,5 +52,13 @@ describe("inboxHelpers", () => {
     expect(channelBadgeLabel("whatsapp_cloud")).toBe("WA");
     expect(channelBadgeLabel("livechat")).toBe("Livechat");
     expect(channelBadgeLabel(undefined)).toBe("Channel");
+  });
+
+  it("extractTemplateVariables dan renderTemplatePreview memproses format variabel template", () => {
+    const body = "Halo {{nama}}, pesanan {{no_order}} sebesar {{nominal}} sudah dikonfirmasi oleh {{nama}}.";
+    expect(extractTemplateVariables(body)).toEqual(["nama", "no_order", "nominal"]);
+    expect(
+      renderTemplatePreview(body, { nama: "Budi", no_order: "INV-101" }),
+    ).toBe("Halo Budi, pesanan INV-101 sebesar {{nominal}} sudah dikonfirmasi oleh Budi.");
   });
 });
