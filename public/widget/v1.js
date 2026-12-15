@@ -115,6 +115,7 @@
     ".ps-msg{max-width:82%;padding:9px 12px;border-radius:14px;font-size:13.5px;line-height:1.45;word-break:break-word;white-space:pre-wrap;}",
     ".ps-msg.contact{align-self:flex-end;background:var(--ps-primary);color:#fff;border-bottom-right-radius:4px;}",
     ".ps-msg.agent{align-self:flex-start;background:var(--ps-card);color:var(--ps-text);border:1px solid var(--ps-border);border-bottom-left-radius:4px;}",
+    ".ps-msg-meta{margin-top:4px;font-size:10.5px;opacity:0.72;}",
     ".ps-empty{margin:auto;text-align:center;color:var(--ps-muted);font-size:13px;padding:16px;}",
     ".ps-prechat{display:flex;flex-direction:column;gap:10px;padding:8px 2px;}",
     ".ps-prechat p{font-size:13px;color:var(--ps-muted);margin-bottom:4px;}",
@@ -298,7 +299,18 @@
       var bubble = document.createElement("div");
       var isContact = m.senderType === "contact" || m.direction === "incoming";
       bubble.className = "ps-msg " + (isContact ? "contact" : "agent");
-      bubble.textContent = m.body || "";
+      var textEl = document.createElement("div");
+      textEl.textContent = m.body || "";
+      bubble.appendChild(textEl);
+      if (!isContact) {
+        var senderLabel = m.senderType === "bot" ? "Auto-Reply Bot" : m.senderName;
+        if (senderLabel) {
+          var metaEl = document.createElement("div");
+          metaEl.className = "ps-msg-meta";
+          metaEl.textContent = "— " + senderLabel;
+          bubble.appendChild(metaEl);
+        }
+      }
       bodyEl.appendChild(bubble);
     });
     bodyEl.scrollTop = bodyEl.scrollHeight;

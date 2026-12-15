@@ -49,9 +49,11 @@ export async function GET(req: Request) {
   if (widgetErr) return widgetErr;
 
   const rows = await query<Record<string, unknown>>(
-    'SELECT m.id, m.direction, m.body, m.type, m."mediaUrl", m."senderType", m."messageId", m."createdAt" ' +
+    'SELECT m.id, m.direction, m.body, m.type, m."mediaUrl", m."senderType", m."messageId", m."createdAt", ' +
+      'COALESCE(NULLIF(TRIM(u.name), \'\'), u.email) AS "senderName" ' +
       'FROM "MessageLog" m ' +
       'JOIN "Conversation" c ON c.id = m."conversationId" ' +
+      'LEFT JOIN "User" u ON u.id = m."senderUserId" ' +
       'WHERE c."tenantId" = $1 AND c."channelAccountId" = $2 AND c."externalThreadId" = $3 ' +
       'AND m."isInternalNote" = false ' +
       'ORDER BY m."createdAt" ASC LIMIT 200',

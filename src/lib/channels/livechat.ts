@@ -172,6 +172,7 @@ export const livechatAdapter: ChannelAdapter = {
         body: payload.body,
         type: payload.type,
         senderType: "agent",
+        senderName: payload.senderName ?? null,
       },
       livechatSessionKey: `${account.tenantId}:${conversation.externalThreadId}`,
     });

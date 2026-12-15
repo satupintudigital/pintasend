@@ -151,12 +151,19 @@ export async function POST(
   if (!loaded.ok) return loaded.response;
   const { conv } = loaded;
 
+  const senderName = (principal.name?.trim() || principal.email || "").trim() || null;
+
   let externalMessageId: string | null = null;
   if (!isInternalNote) {
     const adapter = getChannelAdapter(conv.channelType);
     if (!adapter) {
       return Response.json({ error: `Channel adapter '${conv.channelType}' tidak tersedia` }, { status: 400 });
     }
+
+    const outboundBody =
+      conv.channelType !== "livechat" && senderName && text
+        ? `${text}\n\n_— ${senderName}_`
+        : text;
 
     const sendRes = await adapter.sendMessage(
       {
@@ -167,7 +174,7 @@ export async function POST(
         configJson: conv.channelConfigJson,
       },
       { id: conv.id, externalThreadId: conv.externalThreadId },
-      { body: text, type: msgType, mediaUrl, filename },
+      { body: outboundBody, type: msgType, mediaUrl, filename, senderName },
     );
 
     if (sendRes.status === "failed") {

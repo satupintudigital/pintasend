@@ -21,7 +21,7 @@ describe("livechatAdapter", () => {
     const res = await adapter.sendMessage(
       { id: "ca1", tenantId: "t1", type: "livechat", externalId: "lc_1", configJson: "{}" },
       { id: "conv1", externalThreadId: "vs_123" },
-      { body: "Halo kak!", type: "text" },
+      { body: "Halo kak!", type: "text", senderName: "Sari" },
     );
 
     expect(res.status).toBe("sent");
@@ -33,6 +33,7 @@ describe("livechatAdapter", () => {
         body: "Halo kak!",
         type: "text",
         senderType: "agent",
+        senderName: "Sari",
       },
       livechatSessionKey: "t1:vs_123",
     });
