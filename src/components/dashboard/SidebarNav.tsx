@@ -17,6 +17,7 @@ import {
   UserCircle,
   Robot,
   Tray,
+  ShieldCheck,
 } from "@phosphor-icons/react";
 
 const items = [
@@ -56,12 +57,14 @@ export function SidebarNav({
   horizontal = false,
   canManageUsers = false,
   isOwner = false,
+  isPlatformAdmin = false,
   hasCampaign = false,
   pending = false,
 }: {
   horizontal?: boolean;
   canManageUsers?: boolean;
   isOwner?: boolean;
+  isPlatformAdmin?: boolean;
   hasCampaign?: boolean;
   /** Tenant pending (belum bayar paket) → sembunyikan menu operasional. */
   pending?: boolean;
@@ -116,6 +119,17 @@ export function SidebarNav({
           </Link>
         );
       })}
+      {isPlatformAdmin && (
+        <Link
+          href="/platform"
+          className={`flex items-center gap-2.5 rounded-lg border border-accent/25 bg-accent/10 px-3 py-2.5 text-sm font-semibold text-accent-bright transition-colors hover:bg-accent/15 ${
+            horizontal ? "shrink-0" : "mt-3"
+          }`}
+        >
+          <ShieldCheck size={17} className="shrink-0 text-accent-bright" />
+          Panel Platform
+        </Link>
+      )}
     </nav>
   );
 }

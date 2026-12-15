@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useRef, useState } from "react";
 import Script from "next/script";
-import { signIn } from "next-auth/react";
+import { getSession, signIn } from "next-auth/react";
 import { Logo } from "@/components/Logo";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, CheckCircle, Lock, Warning } from "@phosphor-icons/react";
@@ -217,11 +217,13 @@ function LoginForm() {
         else setError("Email atau password salah");
         return;
       }
-      const role = (res as unknown as { user?: { role?: string } }).user?.role;
-      const isPlatformAdmin = role === "platform_admin";
-      const rawCb =
-        searchParams.get("callbackUrl") ||
-        (isPlatformAdmin ? "/platform" : "/dashboard");
+      const cb = searchParams.get("callbackUrl");
+      let isPlatformAdmin = false;
+      if (!cb) {
+        const session = await getSession();
+        isPlatformAdmin = session?.user?.role === "platform_admin";
+      }
+      const rawCb = cb || (isPlatformAdmin ? "/platform" : "/dashboard");
       const safe = rawCb.startsWith("/") && !rawCb.startsWith("//") ? rawCb : "/dashboard";
       router.push(safe);
       router.refresh();

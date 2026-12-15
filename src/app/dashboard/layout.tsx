@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { auth } from "@/lib/auth";
 import { tenantHasCampaignAddon } from "@/lib/campaigns";
 import { getTenantActivation } from "@/lib/tenantGate";
@@ -31,6 +32,7 @@ export default async function DashboardLayout({
     ? await getTenantActivation(session.user.tenantId).catch(() => ({ pending: false }))
     : { pending: false };
 
+  const isPlatformAdmin = session.user.role === "platform_admin";
   const name = session.user.name ?? session.user.email;
   const initial = (name ?? "?").charAt(0).toUpperCase();
 
@@ -45,6 +47,7 @@ export default async function DashboardLayout({
               session.user.role === "owner" || session.user.role === "tenant_admin"
             }
             isOwner={session.user.role === "owner"}
+            isPlatformAdmin={isPlatformAdmin}
             hasCampaign={hasCampaign}
             pending={activation.pending}
           />
@@ -74,6 +77,7 @@ export default async function DashboardLayout({
               session.user.role === "owner" || session.user.role === "tenant_admin"
             }
             isOwner={session.user.role === "owner"}
+            isPlatformAdmin={isPlatformAdmin}
             hasCampaign={hasCampaign}
             pending={activation.pending}
           />
@@ -82,6 +86,20 @@ export default async function DashboardLayout({
         <main className="min-w-0 flex-1 bg-ink-2 p-6 md:p-10">
           <div className="mx-auto max-w-6xl space-y-6">
             {impersonatedId && <ImpersonationBanner tenantName={tenantInfo?.name} />}
+            {isPlatformAdmin && !impersonatedId && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/25 bg-accent/10 px-4 py-3 text-sm text-fg">
+                <span>
+                  Anda sedang membuka <strong>User Dashboard</strong> dengan role{" "}
+                  <strong className="text-accent-bright">Platform Admin</strong>.
+                </span>
+                <Link
+                  href="/platform"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                >
+                  Buka Panel Platform →
+                </Link>
+              </div>
+            )}
             {children}
           </div>
         </main>
