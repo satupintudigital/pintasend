@@ -86,10 +86,13 @@ export async function GET(
   try {
     const [messages] = await Promise.all([
       query<Record<string, unknown>>(
-        'SELECT id, "tenantId", direction, "chatId", body, type, status, "messageId", ' +
-          '"mediaUrl", mimetype, "senderType", "senderUserId", "isInternalNote", "externalMessageId", "createdAt" ' +
-          'FROM "MessageLog" WHERE "conversationId" = $1 AND "tenantId" = $2 ' +
-          'ORDER BY "createdAt" ASC LIMIT 200',
+        'SELECT m.id, m."tenantId", m.direction, m."chatId", m.body, m.type, m.status, m."messageId", ' +
+          'm."mediaUrl", m.mimetype, m."senderType", m."senderUserId", m."isInternalNote", m."externalMessageId", m."createdAt", ' +
+          'u.name AS "senderName", u.email AS "senderEmail", u.role AS "senderRole" ' +
+          'FROM "MessageLog" m ' +
+          'LEFT JOIN "User" u ON u.id = m."senderUserId" ' +
+          'WHERE m."conversationId" = $1 AND m."tenantId" = $2 ' +
+          'ORDER BY m."createdAt" ASC LIMIT 200',
         [conv.id, conv.tenantId],
       ),
       query(
@@ -218,6 +221,8 @@ export async function POST(
       type: msgType,
       senderType: "agent",
       senderUserId: principal.id,
+      senderName: principal.name ?? principal.email,
+      senderRole: principal.role,
       isInternalNote,
       createdAt: now.toISOString(),
     },
@@ -234,6 +239,8 @@ export async function POST(
         isInternalNote,
         senderType: "agent",
         senderUserId: principal.id,
+        senderName: principal.name ?? principal.email,
+        senderRole: principal.role,
         createdAt: now.toISOString(),
       },
     },

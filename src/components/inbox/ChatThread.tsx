@@ -372,6 +372,8 @@ export function ChatThread({
               type: String(created.type ?? "text"),
               senderType: "agent",
               senderUserId: currentUser.id,
+              senderName: currentUser.name || currentUser.email,
+              senderRole: currentUser.role,
               isInternalNote: Boolean(created.isInternalNote),
               createdAt: String(created.createdAt ?? new Date().toISOString()),
             },
@@ -635,6 +637,26 @@ export function ChatThread({
               hour: "2-digit",
               minute: "2-digit",
             });
+            const matchedAgent = msg.senderUserId
+              ? agents.find((a) => a.id === msg.senderUserId)
+              : undefined;
+            const resolvedSenderName =
+              msg.senderType === "bot"
+                ? "Auto-Reply Bot"
+                : !isIncoming || isNote
+                  ? msg.senderName?.trim() ||
+                    msg.senderEmail ||
+                    matchedAgent?.name?.trim() ||
+                    matchedAgent?.email ||
+                    (msg.senderUserId && msg.senderUserId === currentUser.id
+                      ? currentUser.name || currentUser.email
+                      : null)
+                  : null;
+            const senderLabel = resolvedSenderName
+              ? resolvedSenderName
+              : !isIncoming && !isNote
+                ? "Sistem / API"
+                : null;
 
             return (
               <div key={msg.id} className="space-y-3">
@@ -672,15 +694,23 @@ export function ChatThread({
                       {msg.body}
                     </p>
                     <div
-                      className={`mt-1 text-right font-mono text-[10px] ${
+                      className={`mt-1.5 flex items-center justify-end gap-1.5 font-mono text-[10px] ${
                         isNote
-                          ? "text-amber-700/80"
+                          ? "text-amber-700/85"
                           : isIncoming
                             ? "text-fg-faint"
-                            : "text-emerald-50/80"
+                            : "text-emerald-50/90"
                       }`}
                     >
-                      {timeStr}
+                      {senderLabel && (
+                        <>
+                          <span className="truncate font-sans font-medium">
+                            {senderLabel}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      <span>{timeStr}</span>
                     </div>
                   </div>
                 </motion.div>

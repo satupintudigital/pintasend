@@ -37,6 +37,9 @@ export interface InboxMessageItem {
   mimetype?: string | null;
   senderType?: string | null;
   senderUserId?: string | null;
+  senderName?: string | null;
+  senderEmail?: string | null;
+  senderRole?: string | null;
   isInternalNote?: boolean;
   externalMessageId?: string | null;
   createdAt: string;
