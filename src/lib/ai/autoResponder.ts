@@ -278,6 +278,8 @@ export async function generateKnowledgeReplyPreview(input: {
     latencyMs: res.latencyMs,
     status: res.ok ? "success" : "error",
     errorMessage: res.error ?? null,
+    inputPreview: input.question,
+    outputPreview: typeof res.data?.reply === "string" ? res.data.reply : (res.error ?? null),
   });
 
   if (!res.ok || !res.data) {

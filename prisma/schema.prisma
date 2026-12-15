@@ -781,6 +781,8 @@ model AiUsageLog {
   latencyMs        Int      @default(0)
   status           String   @default("success")
   errorMessage     String?
+  inputPreview     String?
+  outputPreview    String?
   createdAt        DateTime @default(now())
 
   @@index([tenantId, createdAt(sort: Desc)])

@@ -197,7 +197,38 @@ export function selectRelevantKnowledge(
   return scored.slice(0, limit).map((s) => s.entry);
 }
 
-export async function getAiUsageSummary(tenantId: string) {
+const USD_TO_IDR = 16000;
+
+export function estimateAiTokenCost(
+  model: string,
+  promptTokens: number,
+  candidatesTokens: number,
+): { estimatedCostUsd: number; estimatedCostIdr: number } {
+  const m = model.toLowerCase();
+  let inPer1M = 0.075;
+  let outPer1M = 0.3;
+  if (m.includes("pro")) {
+    inPer1M = 1.25;
+    outPer1M = 5.0;
+  } else if (m.includes("flash") && !m.includes("lite")) {
+    inPer1M = 0.15;
+    outPer1M = 0.6;
+  }
+  const usd = (Math.max(0, promptTokens) / 1_000_000) * inPer1M +
+    (Math.max(0, candidatesTokens) / 1_000_000) * outPer1M;
+  return {
+    estimatedCostUsd: Number(usd.toFixed(6)),
+    estimatedCostIdr: Math.round(usd * USD_TO_IDR),
+  };
+}
+
+export async function getAiUsageSummary(
+  tenantId: string,
+  options?: { limit?: number; feature?: string },
+) {
+  const limit = Math.min(Math.max(Number(options?.limit ?? 50) || 50, 1), 200);
+  const featureFilter = options?.feature?.trim() || "";
+
   const totals = await queryOne<{
     totalCalls: string;
     totalPromptTokens: string;
@@ -212,28 +243,94 @@ export async function getAiUsageSummary(tenantId: string) {
     [tenantId],
   );
 
-  const byFeature = await query<{
+  const byFeatureRows = await query<{
     feature: string;
     model: string;
     calls: string;
+    promptTokens: string;
+    candidatesTokens: string;
     totalTokens: string;
   }>(
-    'SELECT feature, model, COUNT(*)::text AS calls, COALESCE(SUM("totalTokens"), 0)::text AS "totalTokens" ' +
+    'SELECT feature, model, COUNT(*)::text AS calls, ' +
+      'COALESCE(SUM("promptTokens"), 0)::text AS "promptTokens", ' +
+      'COALESCE(SUM("candidatesTokens"), 0)::text AS "candidatesTokens", ' +
+      'COALESCE(SUM("totalTokens"), 0)::text AS "totalTokens" ' +
       'FROM "AiUsageLog" WHERE "tenantId" = $1 ' +
       'GROUP BY feature, model ORDER BY "totalTokens" DESC',
     [tenantId],
   );
+
+  const byFeature = byFeatureRows.map((r) => {
+    const promptTokens = Number(r.promptTokens);
+    const candidatesTokens = Number(r.candidatesTokens);
+    const cost = estimateAiTokenCost(r.model, promptTokens, candidatesTokens);
+    return {
+      feature: r.feature,
+      model: r.model,
+      calls: Number(r.calls),
+      promptTokens,
+      candidatesTokens,
+      totalTokens: Number(r.totalTokens),
+      ...cost,
+    };
+  });
+
+  const estimatedCostUsd = Number(
+    byFeature.reduce((acc, item) => acc + item.estimatedCostUsd, 0).toFixed(6),
+  );
+  const estimatedCostIdr = byFeature.reduce((acc, item) => acc + item.estimatedCostIdr, 0);
+
+  const logParams: unknown[] = [tenantId];
+  let featureSql = "";
+  if (featureFilter) {
+    logParams.push(featureFilter);
+    featureSql = ` AND l.feature = $${logParams.length}`;
+  }
+  logParams.push(limit);
+
+  const recentRows = await query<{
+    id: string;
+    feature: string;
+    model: string;
+    promptTokens: number;
+    candidatesTokens: number;
+    totalTokens: number;
+    latencyMs: number;
+    status: string;
+    errorMessage: string | null;
+    inputPreview: string | null;
+    outputPreview: string | null;
+    conversationId: string | null;
+    contactName: string | null;
+    userName: string | null;
+    createdAt: string;
+  }>(
+    'SELECT l.id, l.feature, l.model, l."promptTokens", l."candidatesTokens", l."totalTokens", ' +
+      'l."latencyMs", l.status, l."errorMessage", l."inputPreview", l."outputPreview", ' +
+      'l."conversationId", ct.name AS "contactName", u.name AS "userName", l."createdAt" ' +
+      'FROM "AiUsageLog" l ' +
+      'LEFT JOIN "Conversation" c ON c.id = l."conversationId" ' +
+      'LEFT JOIN "Contact" ct ON ct.id = c."contactId" ' +
+      'LEFT JOIN "User" u ON u.id = l."userId" ' +
+      `WHERE l."tenantId" = $1${featureSql} ` +
+      'ORDER BY l."createdAt" DESC ' +
+      `LIMIT $${logParams.length}`,
+    logParams,
+  );
+
+  const recentLogs = recentRows.map((row) => ({
+    ...row,
+    ...estimateAiTokenCost(row.model, row.promptTokens, row.candidatesTokens),
+  }));
 
   return {
     totalCalls: Number(totals?.totalCalls ?? 0),
     totalPromptTokens: Number(totals?.totalPromptTokens ?? 0),
     totalCandidatesTokens: Number(totals?.totalCandidatesTokens ?? 0),
     totalTokens: Number(totals?.totalTokens ?? 0),
-    byFeature: byFeature.map((r) => ({
-      feature: r.feature,
-      model: r.model,
-      calls: Number(r.calls),
-      totalTokens: Number(r.totalTokens),
-    })),
+    estimatedCostUsd,
+    estimatedCostIdr,
+    byFeature,
+    recentLogs,
   };
 }

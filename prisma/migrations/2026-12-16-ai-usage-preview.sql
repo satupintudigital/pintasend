@@ -1,0 +1,3 @@
+ALTER TABLE "AiUsageLog"
+  ADD COLUMN IF NOT EXISTS "inputPreview" TEXT,
+  ADD COLUMN IF NOT EXISTS "outputPreview" TEXT;

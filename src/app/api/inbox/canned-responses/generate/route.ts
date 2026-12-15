@@ -61,6 +61,9 @@ export async function POST(req: Request) {
     latencyMs: aiRes.latencyMs,
     status: aiRes.ok ? "success" : "error",
     errorMessage: aiRes.error ?? null,
+    inputPreview: prompt,
+    outputPreview:
+      typeof aiRes.data?.body === "string" ? aiRes.data.body : (aiRes.error ?? null),
   });
 
   if (!aiRes.ok || !aiRes.data) {

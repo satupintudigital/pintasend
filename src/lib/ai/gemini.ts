@@ -130,11 +130,13 @@ export async function recordAiUsage(input: {
   latencyMs: number;
   status: "success" | "error";
   errorMessage?: string | null;
+  inputPreview?: string | null;
+  outputPreview?: string | null;
 }): Promise<void> {
   try {
     await query(
-      'INSERT INTO "AiUsageLog" (id, "tenantId", "userId", "conversationId", feature, model, "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", status, "errorMessage") ' +
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+      'INSERT INTO "AiUsageLog" (id, "tenantId", "userId", "conversationId", feature, model, "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", status, "errorMessage", "inputPreview", "outputPreview") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
       [
         uuidv7(),
         input.tenantId,
@@ -148,6 +150,8 @@ export async function recordAiUsage(input: {
         input.latencyMs,
         input.status,
         input.errorMessage ? input.errorMessage.slice(0, 400) : null,
+        input.inputPreview ? input.inputPreview.trim().slice(0, 500) : null,
+        input.outputPreview ? input.outputPreview.trim().slice(0, 500) : null,
       ],
     );
   } catch (err) {

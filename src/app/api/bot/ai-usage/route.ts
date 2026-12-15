@@ -2,12 +2,17 @@ import { auth } from "@/lib/auth";
 import { parsePrincipal, unauthorized } from "@/lib/abac";
 import { getAiUsageSummary } from "@/lib/ai/knowledgeStore";
 
-export async function GET() {
+export async function GET(req: Request) {
   const principal = parsePrincipal(await auth());
   if (!principal || !principal.tenantId) return unauthorized();
 
+  const url = new URL(req.url);
+  const feature = url.searchParams.get("feature") ?? undefined;
+  const limitRaw = url.searchParams.get("limit");
+  const limit = limitRaw ? Number(limitRaw) : undefined;
+
   try {
-    const summary = await getAiUsageSummary(principal.tenantId);
+    const summary = await getAiUsageSummary(principal.tenantId, { feature, limit });
     return Response.json({ ok: true, data: summary });
   } catch (err) {
     console.error("api/bot/ai-usage GET:", err);
