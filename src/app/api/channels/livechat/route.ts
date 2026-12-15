@@ -1,4 +1,4 @@
-import { canManageInboxSettings, forbidden, parsePrincipal, unauthorized } from "@/lib/abac";
+import { canManageInboxSettings, parsePrincipal, unauthorized } from "@/lib/abac";
 import { auth } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
 import { syncLivechatWidgetToD1, type LivechatWidgetConfig } from "@/lib/inbox/livechatStore";
@@ -47,6 +47,8 @@ export async function GET() {
     return unauthorized();
   }
 
+  const canEdit = canManageInboxSettings(principal, principal.tenantId);
+
   try {
     const row = await queryOne<LivechatWidgetRow>(
       'SELECT lw.id, lw."tenantId", lw."channelAccountId", lw."widgetKey", ca.name, ' +
@@ -58,11 +60,12 @@ export async function GET() {
     );
 
     if (!row) {
-      return Response.json({ ok: true, data: null });
+      return Response.json({ ok: true, canEdit, data: null });
     }
 
     return Response.json({
       ok: true,
+      canEdit,
       data: {
         tenantId: row.tenantId,
         channelAccountId: row.channelAccountId,
@@ -87,7 +90,10 @@ export async function PUT(req: Request) {
     return unauthorized();
   }
   if (!canManageInboxSettings(principal, principal.tenantId)) {
-    return forbidden();
+    return Response.json(
+      { error: "Hanya Owner atau Admin Tenant yang dapat mengubah pengaturan Livechat Widget." },
+      { status: 403 },
+    );
   }
 
   const raw = (await req.json().catch(() => null)) as {

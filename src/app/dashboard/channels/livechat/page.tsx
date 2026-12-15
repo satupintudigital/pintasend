@@ -50,6 +50,7 @@ const AVAILABLE_FIELDS = [
 export default function LivechatChannelPage() {
   const [form, setForm] = useState<LivechatFormState>(DEFAULT_STATE);
   const [loading, setLoading] = useState(true);
+  const [canEdit, setCanEdit] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
@@ -65,6 +66,9 @@ export default function LivechatChannelPage() {
         }
         if (!res?.ok) {
           throw new Error(res?.error ?? "Gagal memuat konfigurasi livechat");
+        }
+        if (typeof res.canEdit === "boolean") {
+          setCanEdit(res.canEdit);
         }
         const d = res.data;
         if (d) {
@@ -205,6 +209,12 @@ export default function LivechatChannelPage() {
           </p>
         </div>
       </div>
+
+      {!canEdit && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Mode lihat saja: hanya <strong>Owner</strong> atau <strong>Admin Tenant</strong> yang dapat menyimpan perubahan konfigurasi widget.
+        </div>
+      )}
 
       {error && (
         <p className="mt-6 flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
@@ -389,7 +399,7 @@ export default function LivechatChannelPage() {
           <div className="flex justify-end pt-2">
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || !canEdit}
               className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-accent-ink shadow-[0_0_28px_-10px_rgba(16,185,129,0.9)] transition-all hover:bg-accent-bright disabled:opacity-60"
             >
               {saving ? (

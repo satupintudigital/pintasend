@@ -38,7 +38,7 @@ describe("/api/channels/livechat", () => {
       const res = await GET();
       expect(res.status).toBe(200);
       const json = (await res.json()) as { ok: boolean; data: unknown };
-      expect(json).toEqual({ ok: true, data: null });
+      expect(json).toEqual({ ok: true, canEdit: true, data: null });
     });
 
     it("returns parsed widget config when widget exists", async () => {
