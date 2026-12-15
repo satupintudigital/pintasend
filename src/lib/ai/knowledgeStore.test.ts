@@ -14,4 +14,16 @@ describe("estimateAiTokenCost", () => {
     expect(res.estimatedCostUsd).toBe(0);
     expect(res.estimatedCostIdr).toBe(0);
   });
+
+  it("applies custom markupPercent, usdToIdrRate, and rate overrides", () => {
+    // 1M input ($0.10) + 1M output ($0.40) = $0.50 * 1.20 (20% markup) = $0.60 * 17000 = Rp 10200
+    const res = estimateAiTokenCost("gemini-3.5-flash-lite", 1_000_000, 1_000_000, {
+      overrideInputPer1MUsd: 0.1,
+      overrideOutputPer1MUsd: 0.4,
+      markupPercent: 20,
+      usdToIdrRate: 17000,
+    });
+    expect(res.estimatedCostUsd).toBe(0.6);
+    expect(res.estimatedCostIdr).toBe(10200);
+  });
 });

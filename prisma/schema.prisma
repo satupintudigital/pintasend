@@ -87,6 +87,7 @@ model Tenant {
   aiUsageLogs                 AiUsageLog[]
   marketingLeads              MarketingLead[]
   waitingQueues               AgentWaitingQueue[]
+  aiPricingRule               AiPricingRule?
 }
 
 // ─── TENANT WHATSAPP TEMPLATE SYNC ──────────────────────────────────────────
@@ -799,6 +800,19 @@ model LlmModelMapping {
   isActive           Boolean  @default(true)
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt @default(now())
+}
+
+model AiPricingRule {
+  id                     String   @id @default(uuid(7))
+  tenantId               String?  @unique
+  tenant                 Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  usdToIdrRate           Int      @default(16000)
+  markupPercent          Float    @default(0)
+  overrideInputPer1MUsd  Float?
+  overrideOutputPer1MUsd Float?
+  notes                  String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt @default(now())
 }
 
 model MarketingLead {

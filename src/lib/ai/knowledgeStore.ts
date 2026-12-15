@@ -2,6 +2,7 @@ import { query, queryOne } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import {
   listLlmModelMappings,
+  resolveEffectiveAiPricing,
   resolveMaskedModel,
   sanitizeAiErrorForTenant,
 } from "./modelAliases";
@@ -208,12 +209,24 @@ export function estimateAiTokenCost(
   model: string,
   promptTokens: number,
   candidatesTokens: number,
-  customRates?: { inputCostPer1MUsd?: number; outputCostPer1MUsd?: number },
+  customRates?: {
+    inputCostPer1MUsd?: number;
+    outputCostPer1MUsd?: number;
+    usdToIdrRate?: number;
+    markupPercent?: number;
+    overrideInputPer1MUsd?: number | null;
+    overrideOutputPer1MUsd?: number | null;
+  },
 ): { estimatedCostUsd: number; estimatedCostIdr: number } {
   const m = model.toLowerCase();
-  let inPer1M = customRates?.inputCostPer1MUsd ?? 0.075;
-  let outPer1M = customRates?.outputCostPer1MUsd ?? 0.3;
-  if (customRates?.inputCostPer1MUsd === undefined && customRates?.outputCostPer1MUsd === undefined) {
+  let inPer1M = customRates?.overrideInputPer1MUsd ?? customRates?.inputCostPer1MUsd ?? 0.075;
+  let outPer1M = customRates?.overrideOutputPer1MUsd ?? customRates?.outputCostPer1MUsd ?? 0.3;
+  if (
+    customRates?.overrideInputPer1MUsd == null &&
+    customRates?.overrideOutputPer1MUsd == null &&
+    customRates?.inputCostPer1MUsd === undefined &&
+    customRates?.outputCostPer1MUsd === undefined
+  ) {
     if (m.includes("pro")) {
       inPer1M = 1.25;
       outPer1M = 5.0;
@@ -222,11 +235,15 @@ export function estimateAiTokenCost(
       outPer1M = 0.6;
     }
   }
-  const usd = (Math.max(0, promptTokens) / 1_000_000) * inPer1M +
-    (Math.max(0, candidatesTokens) / 1_000_000) * outPer1M;
+  const markupMultiplier = 1 + Math.max(0, customRates?.markupPercent ?? 0) / 100;
+  const usdRate = customRates?.usdToIdrRate ?? USD_TO_IDR;
+  const usd =
+    ((Math.max(0, promptTokens) / 1_000_000) * inPer1M +
+      (Math.max(0, candidatesTokens) / 1_000_000) * outPer1M) *
+    markupMultiplier;
   return {
     estimatedCostUsd: Number(usd.toFixed(6)),
-    estimatedCostIdr: Math.round(usd * USD_TO_IDR),
+    estimatedCostIdr: Math.round(usd * usdRate),
   };
 }
 
@@ -268,13 +285,19 @@ export async function getAiUsageSummary(
     [tenantId],
   );
 
-  const mappings = await listLlmModelMappings();
+  const [mappings, pricing] = await Promise.all([
+    listLlmModelMappings(),
+    resolveEffectiveAiPricing(tenantId),
+  ]);
 
   const byFeature = byFeatureRows.map((r) => {
     const promptTokens = Number(r.promptTokens);
     const candidatesTokens = Number(r.candidatesTokens);
     const masked = resolveMaskedModel(r.model, mappings);
-    const cost = estimateAiTokenCost(r.model, promptTokens, candidatesTokens, masked);
+    const cost = estimateAiTokenCost(r.model, promptTokens, candidatesTokens, {
+      ...masked,
+      ...pricing,
+    });
     return {
       feature: r.feature,
       model: masked.displayName,
@@ -352,7 +375,10 @@ export async function getAiUsageSummary(
       ...row,
       model: masked.displayName,
       errorMessage: sanitizeAiErrorForTenant(row.errorMessage),
-      ...estimateAiTokenCost(row.model, row.promptTokens, row.candidatesTokens, masked),
+      ...estimateAiTokenCost(row.model, row.promptTokens, row.candidatesTokens, {
+        ...masked,
+        ...pricing,
+      }),
     };
   });
 
@@ -363,6 +389,7 @@ export async function getAiUsageSummary(
     totalTokens: Number(totals?.totalTokens ?? 0),
     estimatedCostUsd,
     estimatedCostIdr,
+    pricing,
     byFeature,
     recentLogs,
   };

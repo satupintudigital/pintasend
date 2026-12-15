@@ -147,3 +147,168 @@ export function sanitizeAiErrorForTenant(errorMessage: string | null): string | 
     .replace(/gemini-[a-z0-9.-]+/gi, "LLM")
     .replace(/\b(gemini|openai|anthropic|claude|deepseek|groq|gpt-[a-z0-9.-]+)\b/gi, "AI");
 }
+
+// ─── PENGATURAN HARGA LLM (GLOBAL DEFAULT & CUSTOM PER TENANT) ────────────────
+
+export interface AiPricingRule {
+  id: string;
+  tenantId: string | null;
+  tenantName?: string | null;
+  usdToIdrRate: number;
+  markupPercent: number;
+  overrideInputPer1MUsd: number | null;
+  overrideOutputPer1MUsd: number | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EffectiveAiPricing {
+  source: "tenant" | "global" | "default";
+  usdToIdrRate: number;
+  markupPercent: number;
+  overrideInputPer1MUsd: number | null;
+  overrideOutputPer1MUsd: number | null;
+}
+
+const GLOBAL_PRICING_ID = "00000000-0000-7000-8000-000000000950";
+
+export async function listAiPricingRules(): Promise<{
+  globalRule: AiPricingRule;
+  tenantRules: AiPricingRule[];
+}> {
+  try {
+    const rows = await query<AiPricingRule>(
+      'SELECT r.id, r."tenantId", t.name AS "tenantName", r."usdToIdrRate", r."markupPercent", ' +
+        'r."overrideInputPer1MUsd", r."overrideOutputPer1MUsd", r.notes, r."createdAt", r."updatedAt" ' +
+        'FROM "AiPricingRule" r ' +
+        'LEFT JOIN "Tenant" t ON t.id = r."tenantId" ' +
+        'ORDER BY r."tenantId" IS NOT NULL ASC, t.name ASC',
+    );
+    const foundGlobal = rows.find((r) => r.tenantId === null);
+    const globalRule: AiPricingRule = foundGlobal ?? {
+      id: GLOBAL_PRICING_ID,
+      tenantId: null,
+      usdToIdrRate: 16000,
+      markupPercent: 0,
+      overrideInputPer1MUsd: null,
+      overrideOutputPer1MUsd: null,
+      notes: "Global default LLM pricing",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    return {
+      globalRule,
+      tenantRules: rows.filter((r) => r.tenantId !== null),
+    };
+  } catch {
+    return {
+      globalRule: {
+        id: GLOBAL_PRICING_ID,
+        tenantId: null,
+        usdToIdrRate: 16000,
+        markupPercent: 0,
+        overrideInputPer1MUsd: null,
+        overrideOutputPer1MUsd: null,
+        notes: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      tenantRules: [],
+    };
+  }
+}
+
+export async function upsertAiPricingRule(input: {
+  tenantId: string | null;
+  usdToIdrRate: number;
+  markupPercent: number;
+  overrideInputPer1MUsd?: number | null;
+  overrideOutputPer1MUsd?: number | null;
+  notes?: string | null;
+}): Promise<AiPricingRule | null> {
+  const usdToIdrRate = Math.max(1000, Math.round(Number(input.usdToIdrRate) || 16000));
+  const markupPercent = Math.max(0, Number(input.markupPercent) || 0);
+  const ovIn =
+    typeof input.overrideInputPer1MUsd === "number" && Number.isFinite(input.overrideInputPer1MUsd)
+      ? Math.max(0, input.overrideInputPer1MUsd)
+      : null;
+  const ovOut =
+    typeof input.overrideOutputPer1MUsd === "number" && Number.isFinite(input.overrideOutputPer1MUsd)
+      ? Math.max(0, input.overrideOutputPer1MUsd)
+      : null;
+  const notes = input.notes?.trim() || null;
+
+  if (input.tenantId === null) {
+    return (
+      (await queryOne<AiPricingRule>(
+        'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt") ' +
+          "VALUES ($1, NULL, $2, $3, $4, $5, $6, NOW(), NOW()) " +
+          'ON CONFLICT (id) DO UPDATE SET "usdToIdrRate" = EXCLUDED."usdToIdrRate", "markupPercent" = EXCLUDED."markupPercent", ' +
+          '"overrideInputPer1MUsd" = EXCLUDED."overrideInputPer1MUsd", "overrideOutputPer1MUsd" = EXCLUDED."overrideOutputPer1MUsd", ' +
+          'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
+          'RETURNING id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt"',
+        [GLOBAL_PRICING_ID, usdToIdrRate, markupPercent, ovIn, ovOut, notes],
+      )) ?? null
+    );
+  }
+
+  return (
+    (await queryOne<AiPricingRule>(
+      'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW()) " +
+        'ON CONFLICT ("tenantId") DO UPDATE SET "usdToIdrRate" = EXCLUDED."usdToIdrRate", "markupPercent" = EXCLUDED."markupPercent", ' +
+        '"overrideInputPer1MUsd" = EXCLUDED."overrideInputPer1MUsd", "overrideOutputPer1MUsd" = EXCLUDED."overrideOutputPer1MUsd", ' +
+        'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
+        'RETURNING id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt"',
+      [uuidv7(), input.tenantId, usdToIdrRate, markupPercent, ovIn, ovOut, notes],
+    )) ?? null
+  );
+}
+
+export async function deleteTenantAiPricingRule(tenantId: string): Promise<boolean> {
+  const row = await queryOne<{ id: string }>(
+    'DELETE FROM "AiPricingRule" WHERE "tenantId" = $1 RETURNING id',
+    [tenantId],
+  );
+  return Boolean(row);
+}
+
+export async function resolveEffectiveAiPricing(tenantId: string): Promise<EffectiveAiPricing> {
+  try {
+    const rows = await query<AiPricingRule>(
+      'SELECT id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt" ' +
+        'FROM "AiPricingRule" WHERE "tenantId" IS NULL OR "tenantId" = $1',
+      [tenantId],
+    );
+    const tenantRule = rows.find((r) => r.tenantId === tenantId);
+    const globalRule = rows.find((r) => r.tenantId === null);
+    if (tenantRule) {
+      return {
+        source: "tenant",
+        usdToIdrRate: tenantRule.usdToIdrRate,
+        markupPercent: tenantRule.markupPercent,
+        overrideInputPer1MUsd: tenantRule.overrideInputPer1MUsd,
+        overrideOutputPer1MUsd: tenantRule.overrideOutputPer1MUsd,
+      };
+    }
+    if (globalRule) {
+      return {
+        source: "global",
+        usdToIdrRate: globalRule.usdToIdrRate,
+        markupPercent: globalRule.markupPercent,
+        overrideInputPer1MUsd: globalRule.overrideInputPer1MUsd,
+        overrideOutputPer1MUsd: globalRule.overrideOutputPer1MUsd,
+      };
+    }
+  } catch {
+    // Fallback to safe defaults if table is unavailable in tests
+  }
+  return {
+    source: "default",
+    usdToIdrRate: 16000,
+    markupPercent: 0,
+    overrideInputPer1MUsd: null,
+    overrideOutputPer1MUsd: null,
+  };
+}

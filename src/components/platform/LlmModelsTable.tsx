@@ -2,15 +2,50 @@
 
 import { useState } from "react";
 import { Check, Plus, Trash } from "@phosphor-icons/react";
-import type { LlmModelMapping } from "@/lib/ai/modelAliases";
+import type { AiPricingRule, LlmModelMapping } from "@/lib/ai/modelAliases";
 
 const PROVIDER_OPTIONS = ["google", "openai", "anthropic", "deepseek", "groq", "custom"];
 
-export function LlmModelsTable({ initial }: { initial: LlmModelMapping[] }) {
+export function LlmModelsTable({
+  initial,
+  initialGlobalPricing,
+  initialTenantPricing,
+  tenants,
+}: {
+  initial: LlmModelMapping[];
+  initialGlobalPricing: AiPricingRule;
+  initialTenantPricing: AiPricingRule[];
+  tenants: Array<{ id: string; name: string }>;
+}) {
   const [models, setModels] = useState<LlmModelMapping[]>(initial);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
+
+  // Pricing Global Default
+  const [globalUsdRate, setGlobalUsdRate] = useState(String(initialGlobalPricing.usdToIdrRate));
+  const [globalMarkup, setGlobalMarkup] = useState(String(initialGlobalPricing.markupPercent));
+  const [globalOvIn, setGlobalOvIn] = useState(
+    initialGlobalPricing.overrideInputPer1MUsd !== null
+      ? String(initialGlobalPricing.overrideInputPer1MUsd)
+      : "",
+  );
+  const [globalOvOut, setGlobalOvOut] = useState(
+    initialGlobalPricing.overrideOutputPer1MUsd !== null
+      ? String(initialGlobalPricing.overrideOutputPer1MUsd)
+      : "",
+  );
+  const [savingGlobal, setSavingGlobal] = useState(false);
+
+  // Pricing Custom Per Tenant
+  const [tenantRules, setTenantRules] = useState<AiPricingRule[]>(initialTenantPricing);
+  const [selectedTenantId, setSelectedTenantId] = useState(tenants[0]?.id ?? "");
+  const [tenantUsdRate, setTenantUsdRate] = useState(String(initialGlobalPricing.usdToIdrRate));
+  const [tenantMarkup, setTenantMarkup] = useState(String(initialGlobalPricing.markupPercent));
+  const [tenantOvIn, setTenantOvIn] = useState("");
+  const [tenantOvOut, setTenantOvOut] = useState("");
+  const [tenantNotes, setTenantNotes] = useState("");
+  const [savingTenantPricing, setSavingTenantPricing] = useState(false);
 
   // Form tambah mapping baru
   const [provider, setProvider] = useState("google");
@@ -101,6 +136,101 @@ export function LlmModelsTable({ initial }: { initial: LlmModelMapping[] }) {
       setErr("Gagal menghubungi server");
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function handleSaveGlobalPricing(e: React.FormEvent) {
+    e.preventDefault();
+    setErr("");
+    setMsg("");
+    setSavingGlobal(true);
+    try {
+      const res = await fetch("/api/platform/llm-pricing", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tenantId: null,
+          usdToIdrRate: Number(globalUsdRate) || 16000,
+          markupPercent: Number(globalMarkup) || 0,
+          overrideInputPer1MUsd: globalOvIn.trim() ? Number(globalOvIn) : null,
+          overrideOutputPer1MUsd: globalOvOut.trim() ? Number(globalOvOut) : null,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        tenantRules?: AiPricingRule[];
+        error?: string;
+      };
+      if (!res.ok) {
+        setErr(data.error ?? "Gagal menyimpan harga global");
+        return;
+      }
+      if (data.tenantRules) setTenantRules(data.tenantRules);
+      setMsg("Pengaturan harga LLM global/default disimpan.");
+    } catch {
+      setErr("Gagal menghubungi server");
+    } finally {
+      setSavingGlobal(false);
+    }
+  }
+
+  async function handleSaveTenantPricing(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedTenantId) return;
+    setErr("");
+    setMsg("");
+    setSavingTenantPricing(true);
+    try {
+      const res = await fetch("/api/platform/llm-pricing", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tenantId: selectedTenantId,
+          usdToIdrRate: Number(tenantUsdRate) || 16000,
+          markupPercent: Number(tenantMarkup) || 0,
+          overrideInputPer1MUsd: tenantOvIn.trim() ? Number(tenantOvIn) : null,
+          overrideOutputPer1MUsd: tenantOvOut.trim() ? Number(tenantOvOut) : null,
+          notes: tenantNotes,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        tenantRules?: AiPricingRule[];
+        error?: string;
+      };
+      if (!res.ok) {
+        setErr(data.error ?? "Gagal menyimpan harga tenant");
+        return;
+      }
+      if (data.tenantRules) setTenantRules(data.tenantRules);
+      setMsg("Harga LLM khusus tenant disimpan.");
+    } catch {
+      setErr("Gagal menghubungi server");
+    } finally {
+      setSavingTenantPricing(false);
+    }
+  }
+
+  async function handleResetTenantPricing(tenantId: string) {
+    setErr("");
+    setMsg("");
+    try {
+      const res = await fetch(`/api/platform/llm-pricing?tenantId=${encodeURIComponent(tenantId)}`, {
+        method: "DELETE",
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        tenantRules?: AiPricingRule[];
+        error?: string;
+      };
+      if (!res.ok) {
+        setErr(data.error ?? "Gagal mereset harga tenant");
+        return;
+      }
+      if (data.tenantRules) setTenantRules(data.tenantRules);
+      setMsg("Harga tenant dikembalikan ke Global Default.");
+    } catch {
+      setErr("Gagal menghubungi server");
     }
   }
 
@@ -340,6 +470,210 @@ export function LlmModelsTable({ initial }: { initial: LlmModelMapping[] }) {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Pengaturan Harga Global / Default */}
+      <form onSubmit={handleSaveGlobalPricing} className="rounded-2xl border border-line bg-surface p-6">
+        <h2 className="font-display text-base font-semibold text-fg">
+          Pengaturan Harga LLM Global / Default
+        </h2>
+        <p className="mt-1 mb-4 text-xs text-fg-muted">
+          Berlaku untuk semua tenant yang tidak memiliki aturan harga khusus. Tarif per 1M token
+          menggunakan tarif masing-masing model di atas kecuali di-override di sini.
+        </p>
+        <div className="grid gap-3 md:grid-cols-4">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-fg-muted">Kurs USD → IDR</label>
+            <input
+              type="number"
+              min="1000"
+              value={globalUsdRate}
+              onChange={(e) => setGlobalUsdRate(e.target.value)}
+              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-fg-muted">Markup / Margin (%)</label>
+            <input
+              type="number"
+              step="0.5"
+              min="0"
+              value={globalMarkup}
+              onChange={(e) => setGlobalMarkup(e.target.value)}
+              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-fg-muted">
+              Override Input ($/1M, opsional)
+            </label>
+            <input
+              type="number"
+              step="0.001"
+              min="0"
+              value={globalOvIn}
+              onChange={(e) => setGlobalOvIn(e.target.value)}
+              placeholder="Ikuti tarif model"
+              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-fg-muted">
+              Override Output ($/1M, opsional)
+            </label>
+            <input
+              type="number"
+              step="0.001"
+              min="0"
+              value={globalOvOut}
+              onChange={(e) => setGlobalOvOut(e.target.value)}
+              placeholder="Ikuti tarif model"
+              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+            />
+          </div>
+        </div>
+        <div className="mt-4 flex justify-end">
+          <button
+            type="submit"
+            disabled={savingGlobal}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-ink hover:opacity-90 disabled:opacity-50"
+          >
+            <Check size={14} weight="bold" />
+            {savingGlobal ? "Menyimpan..." : "Simpan Harga Global"}
+          </button>
+        </div>
+      </form>
+
+      {/* Pengaturan Harga Khusus Per Tenant */}
+      <div className="rounded-2xl border border-line bg-surface p-6 space-y-5">
+        <div>
+          <h2 className="font-display text-base font-semibold text-fg">
+            Kustomisasi Harga LLM Per Tenant
+          </h2>
+          <p className="mt-1 text-xs text-fg-muted">
+            Tetapkan kurs, persentase markup, atau tarif override khusus untuk tenant tertentu.
+          </p>
+        </div>
+
+        <form onSubmit={handleSaveTenantPricing} className="grid gap-3 md:grid-cols-6">
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-xs font-medium text-fg-muted">Pilih Tenant</label>
+            <select
+              value={selectedTenantId}
+              onChange={(e) => setSelectedTenantId(e.target.value)}
+              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg"
+            >
+              {tenants.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-fg-muted">Kurs USD→IDR</label>
+            <input
+              type="number"
+              min="1000"
+              value={tenantUsdRate}
+              onChange={(e) => setTenantUsdRate(e.target.value)}
+              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-fg-muted">Markup (%)</label>
+            <input
+              type="number"
+              step="0.5"
+              min="0"
+              value={tenantMarkup}
+              onChange={(e) => setTenantMarkup(e.target.value)}
+              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-fg-muted">Ov. In $/1M</label>
+            <input
+              type="number"
+              step="0.001"
+              min="0"
+              value={tenantOvIn}
+              onChange={(e) => setTenantOvIn(e.target.value)}
+              placeholder="Opsional"
+              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-fg-muted">Ov. Out $/1M</label>
+            <input
+              type="number"
+              step="0.001"
+              min="0"
+              value={tenantOvOut}
+              onChange={(e) => setTenantOvOut(e.target.value)}
+              placeholder="Opsional"
+              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+            />
+          </div>
+          <div className="md:col-span-4">
+            <input
+              type="text"
+              value={tenantNotes}
+              onChange={(e) => setTenantNotes(e.target.value)}
+              placeholder="Catatan (opsional, mis. Kontrak Enterprise 2026)"
+              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg"
+            />
+          </div>
+          <div className="md:col-span-2 flex justify-end">
+            <button
+              type="submit"
+              disabled={savingTenantPricing || !selectedTenantId}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-ink hover:opacity-90 disabled:opacity-50"
+            >
+              <Check size={14} weight="bold" />
+              {savingTenantPricing ? "Menyimpan..." : "Simpan Harga Tenant"}
+            </button>
+          </div>
+        </form>
+
+        {tenantRules.length > 0 && (
+          <div className="overflow-x-auto rounded-xl border border-line">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-line bg-ink-2 font-mono text-[10px] uppercase tracking-wider text-fg-faint">
+                <tr>
+                  <th className="px-3 py-2.5">Tenant</th>
+                  <th className="px-3 py-2.5">Kurs</th>
+                  <th className="px-3 py-2.5">Markup</th>
+                  <th className="px-3 py-2.5">Override In / Out ($/1M)</th>
+                  <th className="px-3 py-2.5">Catatan</th>
+                  <th className="px-3 py-2.5 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line-soft">
+                {tenantRules.map((tr) => (
+                  <tr key={tr.id}>
+                    <td className="px-3 py-2 font-semibold text-fg">{tr.tenantName || tr.tenantId}</td>
+                    <td className="px-3 py-2 font-mono">Rp {tr.usdToIdrRate.toLocaleString("id-ID")}</td>
+                    <td className="px-3 py-2 font-mono">{tr.markupPercent}%</td>
+                    <td className="px-3 py-2 font-mono text-fg-muted">
+                      {tr.overrideInputPer1MUsd ?? "Model"} / {tr.overrideOutputPer1MUsd ?? "Model"}
+                    </td>
+                    <td className="px-3 py-2 text-fg-muted">{tr.notes || "—"}</td>
+                    <td className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => tr.tenantId && void handleResetTenantPricing(tr.tenantId)}
+                        className="rounded-lg border border-line px-2.5 py-1 text-[11px] font-medium text-fg-muted hover:border-rose-300 hover:text-rose-600"
+                      >
+                        Reset ke Global
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
