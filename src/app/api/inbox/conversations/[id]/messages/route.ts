@@ -213,9 +213,21 @@ export async function POST(
     );
   } else {
     await query(
-      'UPDATE "Conversation" SET "unreadCount" = 0, "botPaused" = true, "firstResponseAt" = COALESCE("firstResponseAt", NOW()), "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
+      'UPDATE "Conversation" SET "unreadCount" = 0, "botPaused" = true, status = CASE WHEN status = \'pending\' THEN \'open\' ELSE status END, "firstResponseAt" = COALESCE("firstResponseAt", NOW()), "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
       [conv.id, conv.tenantId],
     );
+    await Promise.resolve(
+      query(
+        'UPDATE "AgentWaitingQueue" ' +
+          "SET status = 'claimed', " +
+          '"claimedAt" = COALESCE("claimedAt", NOW()), ' +
+          '"claimedByUserId" = COALESCE("claimedByUserId", $3), ' +
+          '"waitDurationSec" = COALESCE("waitDurationSec", GREATEST(0, EXTRACT(EPOCH FROM (NOW() - "requestedAt"))::int)), ' +
+          '"updatedAt" = NOW() ' +
+          'WHERE "conversationId" = $1 AND "tenantId" = $2 AND status = \'waiting\'',
+        [conv.id, conv.tenantId, principal.id],
+      ),
+    ).catch(() => {});
   }
 
   await publishRealtimeEvent({

@@ -521,6 +521,14 @@ export function ChatThread({
                 {wsConnected ? <WifiHigh size={11} /> : <WifiSlash size={11} />}
                 {wsConnected ? "Live" : "Polling"}
               </span>
+              {(conversation.status === "pending" || conversation.waitingStatus === "waiting") && (
+                <span
+                  title="Pelanggan menunggu operator (AI tetap aktif menjawab sampai di-Claim)"
+                  className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-800"
+                >
+                  Waiting List
+                </span>
+              )}
             </div>
             <p className="truncate font-mono text-[11px] text-fg-faint">
               {conversation.channelName || conversation.channelType} · {threadSub}

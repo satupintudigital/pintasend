@@ -170,21 +170,37 @@ async function sendAndRecordBotMessage(
   return true;
 }
 
-async function escalateToOperator(
+const DEFAULT_WAITING_MESSAGE =
+  "Baik Kak, permintaan Anda untuk terhubung dengan tim agent sudah masuk ke daftar tunggu (waiting list). Sambil menunggu operator kami siap melayani, Kakak tetap bisa bertanya kepada saya seputar layanan kami ya.";
+
+async function enqueueWaitingList(
   input: AutoReplyInput,
-  escalationMessage: string,
+  confirmationMessage: string,
   reason: string,
 ): Promise<void> {
-  await sendAndRecordBotMessage(input, escalationMessage);
+  await sendAndRecordBotMessage(input, confirmationMessage);
 
+  const existing = await query<{ id: string }>(
+    'SELECT id FROM "AgentWaitingQueue" WHERE "tenantId" = $1 AND "conversationId" = $2 AND status = \'waiting\' LIMIT 1',
+    [input.tenantId, input.conversationId],
+  );
+  if (existing.length === 0) {
+    await query(
+      'INSERT INTO "AgentWaitingQueue" (id, "tenantId", "conversationId", "channelType", reason, status, "requestedAt", "createdAt", "updatedAt") ' +
+        "VALUES ($1, $2, $3, $4, $5, 'waiting', NOW(), NOW(), NOW())",
+      [uuidv7(), input.tenantId, input.conversationId, input.channelType, reason],
+    );
+  }
+
+  // Biarkan botPaused tetap false agar user tetap dapat tanya-jawab dengan AI selama menunggu agent.
   await query(
-    'UPDATE "Conversation" SET "botPaused" = true, status = \'pending\', "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
+    'UPDATE "Conversation" SET status = \'pending\', "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
     [input.conversationId, input.tenantId],
   );
 
   await query(
     'INSERT INTO "ConversationEvent" (id, "tenantId", "conversationId", "eventType", "metaJson") VALUES ($1, $2, $3, $4, $5)',
-    [uuidv7(), input.tenantId, input.conversationId, "ai_escalation", JSON.stringify({ reason })],
+    [uuidv7(), input.tenantId, input.conversationId, "ai_waiting_list", JSON.stringify({ reason })],
   );
 
   await publishRealtimeEvent({
@@ -192,8 +208,9 @@ async function escalateToOperator(
     type: "conversation.updated",
     payload: {
       conversationId: input.conversationId,
-      botPaused: true,
+      botPaused: false,
       status: "pending",
+      waitingStatus: "waiting",
     },
   }).catch(() => {});
 }
@@ -225,7 +242,7 @@ export async function generateKnowledgeReplyPreview(input: {
       ? relevant
           .map((e, i) => `[${i + 1}] (${e.category}) ${e.title}:\n${e.content}`)
           .join("\n\n")
-      : "(Knowledge Base kosong — jika tidak yakin, set shouldEscalate: true)";
+      : "(Knowledge Base kosong — sampaikan dengan ramah bahwa info belum tersedia dan tanyakan apakah pelanggan ingin disambungkan ke tim agent/CS)";
 
   const prompt = [
     `Persona: ${config.personaName}`,
@@ -243,8 +260,9 @@ export async function generateKnowledgeReplyPreview(input: {
     "2. Jika pelanggan menanyakan harga/paket, jelaskan ringkas lalu tawarkan apakah bersedia dihubungi tim marketing untuk penawaran terbaik.",
     "3. Jika pelanggan setuju dihubungi tim marketing (mis. 'ya', 'mau', 'boleh', 'bersedia'), kirimkan format data calon pelanggan untuk diisi (Nama, No. WhatsApp/HP, Email, Nama Usaha/Perusahaan, Kebutuhan).",
     "4. Jika pesan pelanggan berisi data diri/lead (nama/no HP/email/perusahaan/kebutuhan), ekstrak ke objek `leadCapture` agar tersimpan ke database, dan balas konfirmasi ramah bahwa data sudah diteruskan ke tim marketing.",
-    '5. Jika informasi tidak ada di Knowledge Base (di luar alur harga/marketing) atau pelanggan meminta berbicara dengan manusia/CS/admin, set "shouldEscalate": true.',
-    '6. Kembalikan HANYA JSON valid: {"reply":"teks jawaban","shouldEscalate":false,"leadCapture":null}',
+    '5. Jika informasi tidak ada di Knowledge Base (di luar alur harga/marketing) dan pelanggan TIDAK meminta berbicara dengan agent/CS, JANGAN set "shouldEscalate": true. Sampaikan bahwa info belum tersedia dan tanyakan persetujuan pelanggan apakah ingin disambungkan ke tim agent/CS kami.',
+    '6. Set "shouldEscalate": true HANYA jika pelanggan secara eksplisit meminta berbicara dengan manusia/CS/admin/agent ATAU menyetujui tawaran sambung ke agent pada chat sebelumnya. Jika masuk antrean, sampaikan bahwa permintaan sudah masuk waiting list dan pelanggan tetap bisa bertanya ke AI sambil menunggu.',
+    '7. Kembalikan HANYA JSON valid: {"reply":"teks jawaban","shouldEscalate":false,"leadCapture":null}',
     '   atau jika ada data lead: {"reply":"teks konfirmasi","shouldEscalate":false,"leadCapture":{"name":"","phone":"","email":"","company":"","need":""}}',
   ].join("\n");
 
@@ -295,7 +313,10 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   }
 
   if (matchesEscalationKeyword(text, config.escalationKeywords)) {
-    await escalateToOperator(input, config.escalationMessage, "keyword");
+    const waitingMsg = config.escalationMessage?.trim()
+      ? `${config.escalationMessage.trim()} (Permintaan masuk daftar tunggu; Anda tetap bisa bertanya ke AI sambil menunggu operator.)`
+      : DEFAULT_WAITING_MESSAGE;
+    await enqueueWaitingList(input, waitingMsg, "keyword");
     return { handled: true, escalated: true };
   }
 
@@ -333,7 +354,8 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   }
 
   if (ai.shouldEscalate) {
-    await escalateToOperator(input, config.escalationMessage, "out_of_kb");
+    const waitingMsg = ai.reply || DEFAULT_WAITING_MESSAGE;
+    await enqueueWaitingList(input, waitingMsg, "user_approved");
     return { handled: true, escalated: true };
   }
 

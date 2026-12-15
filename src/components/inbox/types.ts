@@ -1,4 +1,4 @@
-export type InboxFilterTab = "mine" | "unassigned" | "all" | "resolved";
+export type InboxFilterTab = "mine" | "waiting" | "unassigned" | "all" | "resolved";
 
 export type ChannelFilter = "" | "whatsapp_baileys" | "livechat";
 
@@ -22,6 +22,8 @@ export interface ConversationItem {
   contactName?: string | null;
   contactChatId?: string | null;
   assignedAgentName?: string | null;
+  waitingStatus?: string | null;
+  waitingSince?: string | null;
 }
 
 export interface InboxMessageItem {

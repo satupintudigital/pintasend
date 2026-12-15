@@ -22,6 +22,8 @@ interface ConversationListRow {
   contactName?: string | null;
   contactChatId?: string | null;
   assignedAgentName?: string | null;
+  waitingStatus?: string | null;
+  waitingSince?: string | null;
 }
 
 const VALID_STATUSES = new Set(["open", "pending", "resolved", "snoozed"]);
@@ -57,6 +59,10 @@ export async function GET(req: Request) {
     conditions.push(`c."assignedAgentId" = $${params.length}`);
   } else if (filter === "unassigned") {
     conditions.push('c."assignedAgentId" IS NULL');
+  } else if (filter === "waiting") {
+    conditions.push(
+      '(c.status = \'pending\' OR EXISTS (SELECT 1 FROM "AgentWaitingQueue" wqf WHERE wqf."conversationId" = c.id AND wqf."tenantId" = c."tenantId" AND wqf.status = \'waiting\'))',
+    );
   }
 
   if (channelType) {
@@ -78,11 +84,13 @@ export async function GET(req: Request) {
     'c."lastMessageAt", c."lastMessagePreview", c."lastDirection", ' +
     'ca.type AS "channelType", ca.name AS "channelName", ' +
     'ct.name AS "contactName", ct."chatId" AS "contactChatId", ' +
-    'ag.name AS "assignedAgentName" ' +
+    'ag.name AS "assignedAgentName", ' +
+    'wq."waitingStatus", wq."waitingSince" ' +
     'FROM "Conversation" c ' +
     'JOIN "ChannelAccount" ca ON ca.id = c."channelAccountId" ' +
     'JOIN "Contact" ct ON ct.id = c."contactId" ' +
     'LEFT JOIN "User" ag ON ag.id = c."assignedAgentId" ' +
+    'LEFT JOIN LATERAL (SELECT status AS "waitingStatus", "requestedAt" AS "waitingSince" FROM "AgentWaitingQueue" WHERE "conversationId" = c.id AND "tenantId" = c."tenantId" AND status = \'waiting\' ORDER BY "requestedAt" DESC LIMIT 1) wq ON true ' +
     `WHERE ${conditions.join(" AND ")} ` +
     'ORDER BY c."lastMessageAt" DESC LIMIT 100';
 

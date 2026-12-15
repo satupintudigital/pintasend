@@ -62,7 +62,7 @@ describe("maybeRunAiAutoReply", () => {
     expect(getAiBotConfig).not.toHaveBeenCalled();
   });
 
-  it("escalates immediately when escalation keyword matches", async () => {
+  it("enqueues waiting list without pausing bot when escalation keyword matches", async () => {
     vi.mocked(getAiBotConfig).mockResolvedValue({
       tenantId: "t1",
       isActive: true,
@@ -83,8 +83,56 @@ describe("maybeRunAiAutoReply", () => {
     expect(res).toEqual({ handled: true, escalated: true });
     expect(sendMock).toHaveBeenCalledOnce();
     expect(query).toHaveBeenCalledWith(
-      expect.stringContaining('SET "botPaused" = true'),
+      expect.stringContaining('INSERT INTO "AgentWaitingQueue"'),
+      expect.arrayContaining(["t1", "conv-1", "livechat", "keyword"]),
+    );
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("SET status = 'pending'"),
       ["conv-1", "t1"],
+    );
+    expect(query).not.toHaveBeenCalledWith(
+      expect.stringContaining('"botPaused" = true'),
+      expect.anything(),
+    );
+  });
+
+  it("asks user approval without escalating when question is out of KB", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Hubungkan CS",
+      escalationKeywords: ["cs", "admin"],
+      channels: ["livechat"],
+    });
+    vi.mocked(listKnowledgeEntries).mockResolvedValue([]);
+    vi.mocked(callGeminiJson).mockResolvedValue({
+      ok: true,
+      data: {
+        reply: "Maaf Kak, informasi tersebut belum tersedia. Apakah Kakak ingin disambungkan ke agent kami?",
+        shouldEscalate: false,
+      },
+      model: "gemini-3.5-flash-lite",
+      usage: { promptTokens: 80, candidatesTokens: 25, totalTokens: 105 },
+      latencyMs: 200,
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-out", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "livechat",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({ ...baseInput, incomingText: "Siapa pendirinya?" });
+    expect(res).toEqual({ handled: true, escalated: false });
+    expect(query).not.toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO "AgentWaitingQueue"'),
+      expect.anything(),
+    );
+    expect(query).not.toHaveBeenCalledWith(
+      expect.stringContaining('"botPaused" = true'),
+      expect.anything(),
     );
   });
 

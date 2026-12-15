@@ -96,10 +96,14 @@ export async function PATCH(
       } else if (body.status === "open") {
         sets.push('"resolvedAt" = NULL');
       }
+    } else if (typeof body.assignedAgentId === "string" && body.assignedAgentId && conv.status === "pending") {
+      params.push("open");
+      sets.push(`status = $${params.length}`);
     }
 
     // Jika operator melepas chat (assignedAgentId=null) atau menandai resolved,
     // aktifkan kembali AI auto-reply (botPaused=false) kecuali diatur manual.
+    // Jika operator meng-claim/assign chat, jeda AI (botPaused=true) kecuali diatur manual.
     if (typeof body.botPaused === "boolean") {
       params.push(body.botPaused);
       sets.push(`"botPaused" = $${params.length}`);
@@ -108,6 +112,9 @@ export async function PATCH(
       body.status === "resolved"
     ) {
       params.push(false);
+      sets.push(`"botPaused" = $${params.length}`);
+    } else if (typeof body.assignedAgentId === "string" && body.assignedAgentId) {
+      params.push(true);
       sets.push(`"botPaused" = $${params.length}`);
     }
 
@@ -128,6 +135,35 @@ export async function PATCH(
         'RETURNING id, "tenantId", "assignedAgentId", "teamId", status, "botPaused"',
       params,
     );
+
+    if (typeof body.assignedAgentId === "string" && body.assignedAgentId) {
+      await Promise.resolve(
+        query(
+          'UPDATE "AgentWaitingQueue" ' +
+            "SET status = 'claimed', " +
+            '"claimedAt" = COALESCE("claimedAt", NOW()), ' +
+            '"claimedByUserId" = COALESCE("claimedByUserId", $3), ' +
+            '"waitDurationSec" = COALESCE("waitDurationSec", GREATEST(0, EXTRACT(EPOCH FROM (NOW() - "requestedAt"))::int)), ' +
+            '"updatedAt" = NOW() ' +
+            'WHERE "conversationId" = $1 AND "tenantId" = $2 AND status = \'waiting\'',
+          [conv.id, conv.tenantId, body.assignedAgentId],
+        ),
+      ).catch(() => {});
+    }
+
+    if (body.status === "resolved") {
+      await Promise.resolve(
+        query(
+          'UPDATE "AgentWaitingQueue" ' +
+            "SET status = 'resolved', " +
+            '"resolvedAt" = NOW(), ' +
+            '"handleDurationSec" = CASE WHEN "claimedAt" IS NOT NULL THEN GREATEST(0, EXTRACT(EPOCH FROM (NOW() - "claimedAt"))::int) ELSE NULL END, ' +
+            '"updatedAt" = NOW() ' +
+            'WHERE "conversationId" = $1 AND "tenantId" = $2 AND status IN (\'waiting\', \'claimed\')',
+          [conv.id, conv.tenantId],
+        ),
+      ).catch(() => {});
+    }
 
     const eventType = body.status !== undefined ? "conversation.status_changed" : "conversation.assigned";
     await query(

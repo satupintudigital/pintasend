@@ -29,6 +29,7 @@ interface ConversationListProps {
 
 const TABS: { id: InboxFilterTab; label: string }[] = [
   { id: "mine", label: "Mine" },
+  { id: "waiting", label: "Waiting" },
   { id: "unassigned", label: "Unassigned" },
   { id: "all", label: "All" },
   { id: "resolved", label: "Resolved" },
@@ -114,7 +115,7 @@ export function ConversationList({
         </div>
 
         {/* Filter Tabs */}
-        <div className="grid grid-cols-4 gap-1 rounded-xl bg-surface-2 p-1">
+        <div className="grid grid-cols-5 gap-1 rounded-xl bg-surface-2 p-1">
           {TABS.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -214,10 +215,14 @@ export function ConversationList({
                     className={`rounded-full px-1.5 py-0.5 font-mono uppercase ${
                       conv.status === "resolved"
                         ? "bg-slate-200/80 text-slate-600"
-                        : "bg-emerald-500/10 text-emerald-700"
+                        : conv.status === "pending" || conv.waitingStatus === "waiting"
+                          ? "bg-amber-500/15 text-amber-800"
+                          : "bg-emerald-500/10 text-emerald-700"
                     }`}
                   >
-                    {conv.status}
+                    {conv.status === "pending" || conv.waitingStatus === "waiting"
+                      ? "Waiting List"
+                      : conv.status}
                   </span>
                 </div>
               </button>

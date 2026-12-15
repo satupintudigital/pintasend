@@ -121,7 +121,7 @@ try {
       DEMO_TENANT_ID,
       "Asisten PintaSend",
       SYSTEM_PROMPT,
-      "Baik, pertanyaan Anda saya teruskan ke tim human agent / marketing PintaSend agar segera dibantu ya.",
+      "Baik Kak, permintaan Anda untuk terhubung dengan tim agent sudah masuk ke daftar tunggu (waiting list). Sambil menunggu operator kami siap melayani, Kakak tetap bisa bertanya kepada saya seputar layanan PintaSend ya.",
       JSON.stringify(["human", "cs", "agent", "admin", "komplain", "refund", "manusia"]),
       JSON.stringify(["whatsapp_baileys", "livechat"]),
     ],
