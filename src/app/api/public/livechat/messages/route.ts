@@ -15,13 +15,20 @@ function extractBearerToken(req: Request): string {
 async function authorizeWidgetAndOrigin(
   widgetKey: string,
   origin: string | null,
+  reqUrl: string,
   corsHeaders: Record<string, string>,
 ): Promise<Response | null> {
   const widget = await getLivechatWidgetByKey(widgetKey);
   if (!widget || !widget.isActive) {
     return Response.json({ error: "Widget tidak ditemukan" }, { status: 404, headers: corsHeaders });
   }
-  if (!isOriginAllowed(origin ?? "", widget.allowedDomains)) {
+  let isSameOrigin = false;
+  if (origin) {
+    try {
+      isSameOrigin = new URL(reqUrl).origin === origin;
+    } catch {}
+  }
+  if (!isSameOrigin && !isOriginAllowed(origin ?? "", widget.allowedDomains)) {
     return Response.json({ error: "Origin tidak diizinkan" }, { status: 403, headers: corsHeaders });
   }
   return null;
@@ -45,7 +52,7 @@ export async function GET(req: Request) {
     return Response.json({ error: "Token visitor tidak valid" }, { status: 401, headers: corsHeaders });
   }
 
-  const widgetErr = await authorizeWidgetAndOrigin(claims.widgetKey, origin, corsHeaders);
+  const widgetErr = await authorizeWidgetAndOrigin(claims.widgetKey, origin, req.url, corsHeaders);
   if (widgetErr) return widgetErr;
 
   const rows = await query<Record<string, unknown>>(
@@ -73,7 +80,7 @@ export async function POST(req: Request) {
     return Response.json({ error: "Token visitor tidak valid" }, { status: 401, headers: corsHeaders });
   }
 
-  const widgetErr = await authorizeWidgetAndOrigin(claims.widgetKey, origin, corsHeaders);
+  const widgetErr = await authorizeWidgetAndOrigin(claims.widgetKey, origin, req.url, corsHeaders);
   if (widgetErr) return widgetErr;
 
   const rawBody = (await req.json().catch(() => null)) as {

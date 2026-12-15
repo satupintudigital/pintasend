@@ -40,7 +40,14 @@ export async function POST(req: Request) {
     return Response.json({ error: "Widget tidak ditemukan" }, { status: 404, headers: corsHeaders });
   }
 
-  if (!isOriginAllowed(origin ?? "", widget.allowedDomains)) {
+  let isSameOrigin = false;
+  if (origin) {
+    try {
+      isSameOrigin = new URL(req.url).origin === origin;
+    } catch {}
+  }
+
+  if (!isSameOrigin && !isOriginAllowed(origin ?? "", widget.allowedDomains)) {
     return Response.json({ error: "Origin tidak diizinkan" }, { status: 403, headers: corsHeaders });
   }
 

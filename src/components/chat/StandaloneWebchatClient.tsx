@@ -1,0 +1,402 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { PaperPlaneTilt, SpinnerGap, WifiHigh, WifiSlash } from "@phosphor-icons/react";
+
+interface StandaloneWebchatProps {
+  widgetKey: string;
+  title: string;
+  greeting: string;
+  primaryColor: string;
+  offlineMessage: string;
+  preChatEnabled: boolean;
+  preChatFields: string[];
+  wsBaseUrl: string;
+}
+
+interface ChatMessage {
+  id?: string;
+  messageId?: string | null;
+  direction?: string;
+  senderType?: string | null;
+  senderName?: string | null;
+  body: string;
+  createdAt?: string;
+  _optimistic?: boolean;
+}
+
+const DEFAULT_PRECHAT_LABELS: Record<string, string> = {
+  name: "Nama Lengkap",
+  phone: "No. WhatsApp",
+  email: "Email",
+};
+
+export function StandaloneWebchatClient({
+  widgetKey,
+  title,
+  greeting,
+  primaryColor,
+  preChatEnabled,
+  preChatFields,
+  wsBaseUrl,
+}: StandaloneWebchatProps) {
+  const storageKey = `pintasend_lc_${widgetKey}`;
+  const [sessionId, setSessionId] = useState("");
+  const [visitorToken, setVisitorToken] = useState("");
+  const [preChatDone, setPreChatDone] = useState(!preChatEnabled);
+  const [contactFields, setContactFields] = useState<Record<string, string>>({});
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [inputText, setInputText] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [wsConnected, setWsConnected] = useState(false);
+  const [error, setError] = useState("");
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  const persistSession = useCallback(
+    (sid: string, token: string, done: boolean, contact: Record<string, string>) => {
+      try {
+        localStorage.setItem(
+          storageKey,
+          JSON.stringify({ visitorSessionId: sid, visitorToken: token, preChatDone: done, contact }),
+        );
+      } catch {}
+    },
+    [storageKey],
+  );
+
+  const fetchMessages = useCallback(async (token: string) => {
+    if (!token) return;
+    try {
+      const r = await fetch("/api/public/livechat/messages", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!r.ok) return;
+      const res = (await r.json()) as { ok?: boolean; data?: ChatMessage[] };
+      if (res.ok && Array.isArray(res.data)) {
+        setMessages(res.data);
+        if (res.data.length > 0) setPreChatDone(true);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let savedSid = "";
+    let savedToken = "";
+    let savedDone = !preChatEnabled;
+    let savedContact: Record<string, string> = {};
+
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          visitorSessionId?: string;
+          visitorToken?: string;
+          preChatDone?: boolean;
+          contact?: Record<string, string>;
+        };
+        savedSid = parsed.visitorSessionId ?? "";
+        savedToken = parsed.visitorToken ?? "";
+        if (typeof parsed.preChatDone === "boolean") savedDone = parsed.preChatDone;
+        if (parsed.contact && typeof parsed.contact === "object") savedContact = parsed.contact;
+      }
+    } catch {}
+
+    fetch("/api/public/livechat/init", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        widgetKey,
+        visitorSessionId: savedSid || undefined,
+        visitorToken: savedToken || undefined,
+      }),
+    })
+      .then((r) => r.json())
+      .then(async (res: { ok?: boolean; data?: { visitorSessionId: string; visitorToken: string }; error?: string }) => {
+        if (cancelled) return;
+        if (!res?.ok || !res.data) {
+          throw new Error(res?.error ?? "Gagal memulai sesi livechat");
+        }
+        setContactFields(savedContact);
+        setPreChatDone(savedDone);
+        setSessionId(res.data.visitorSessionId);
+        setVisitorToken(res.data.visitorToken);
+        persistSession(res.data.visitorSessionId, res.data.visitorToken, savedDone, savedContact);
+        await fetchMessages(res.data.visitorToken);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Gagal terhubung");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [widgetKey, preChatEnabled, storageKey, persistSession, fetchMessages]);
+
+  useEffect(() => {
+    if (!visitorToken || !sessionId || !wsBaseUrl) return;
+    let ws: WebSocket | null = null;
+    let closed = false;
+
+    const cleanBase = wsBaseUrl.trim().replace(/\/+$/, "");
+    const url = `${cleanBase}/ws/livechat?sessionKey=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(visitorToken)}`;
+    try {
+      ws = new WebSocket(url);
+      ws.onopen = () => {
+        if (!closed) setWsConnected(true);
+      };
+      ws.onclose = () => {
+        if (!closed) setWsConnected(false);
+      };
+      ws.onerror = () => {
+        if (!closed) setWsConnected(false);
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const parsed = JSON.parse(String(ev.data)) as {
+            type?: string;
+            payload?: ChatMessage;
+          };
+          if (parsed?.type === "message.created" && parsed.payload?.body) {
+            const incoming = parsed.payload;
+            setMessages((prev) => {
+              const exists = prev.some(
+                (m) =>
+                  (incoming.messageId && m.messageId === incoming.messageId) ||
+                  (m._optimistic && m.body === incoming.body && m.senderType === incoming.senderType),
+              );
+              if (exists) return prev;
+              return [...prev, incoming];
+            });
+          }
+        } catch {}
+      };
+    } catch {}
+
+    return () => {
+      closed = true;
+      setWsConnected(false);
+      try {
+        ws?.close();
+      } catch {}
+    };
+  }, [visitorToken, sessionId, wsBaseUrl]);
+
+  useEffect(() => {
+    if (!visitorToken || wsConnected) return;
+    const timer = setInterval(() => {
+      void fetchMessages(visitorToken);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [visitorToken, wsConnected, fetchMessages]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length]);
+
+  async function sendMessage(text: string) {
+    const trimmed = text.trim();
+    if (!trimmed || !visitorToken || sending) return;
+    setSending(true);
+    setError("");
+    setMessages((prev) => [
+      ...prev,
+      { body: trimmed, senderType: "contact", direction: "incoming", _optimistic: true },
+    ]);
+    setInputText("");
+
+    try {
+      const r = await fetch("/api/public/livechat/messages", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${visitorToken}`,
+        },
+        body: JSON.stringify({
+          body: trimmed,
+          name: contactFields.name || undefined,
+          phone: contactFields.phone || undefined,
+          email: contactFields.email || undefined,
+        }),
+      });
+      const json = (await r.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        data?: { messageId?: string };
+      };
+      if (!r.ok || !json.ok) {
+        throw new Error(json.error ?? "Gagal mengirim pesan");
+      }
+      if (json.data?.messageId) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m._optimistic && m.body === trimmed
+              ? { ...m, messageId: json.data?.messageId, _optimistic: false }
+              : m,
+          ),
+        );
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Gagal mengirim pesan");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function handlePreChatSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setPreChatDone(true);
+    persistSession(sessionId, visitorToken, true, contactFields);
+  }
+
+  return (
+    <div className="flex h-[100dvh] w-full flex-col bg-ink-2 sm:p-6">
+      <div className="mx-auto flex h-full w-full max-w-2xl flex-col overflow-hidden bg-surface sm:rounded-2xl sm:border sm:border-line sm:shadow-xl">
+        {/* Header */}
+        <header
+          className="flex shrink-0 items-center justify-between gap-3 px-5 py-4 text-white"
+          style={{ backgroundColor: primaryColor }}
+        >
+          <div className="min-w-0">
+            <h1 className="truncate font-display text-base font-semibold">{title}</h1>
+            <p className="truncate text-xs opacity-90">{greeting}</p>
+          </div>
+          <span
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 font-mono text-[10px] font-medium"
+            title={wsConnected ? "Terhubung real-time" : "Sinkronisasi otomatis"}
+          >
+            {wsConnected ? <WifiHigh size={12} /> : <WifiSlash size={12} />}
+            {wsConnected ? "Live" : "Online"}
+          </span>
+        </header>
+
+        {error && (
+          <div className="shrink-0 border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
+            {error}
+          </div>
+        )}
+
+        {/* Body */}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-ink-2 p-4 sm:p-5">
+          {loading ? (
+            <div className="flex h-full items-center justify-center gap-2 text-xs text-fg-muted">
+              <SpinnerGap size={18} className="animate-spin text-accent" />
+              Menyiapkan ruang chat...
+            </div>
+          ) : !preChatDone ? (
+            <form
+              onSubmit={handlePreChatSubmit}
+              className="mx-auto mt-6 max-w-sm space-y-3 rounded-2xl border border-line bg-surface p-5 shadow-xs"
+            >
+              <p className="text-sm font-semibold text-fg">Mulai Percakapan</p>
+              <p className="text-xs text-fg-muted">
+                Silakan isi data singkat di bawah sebelum mengirim pesan.
+              </p>
+              {(preChatFields.length > 0 ? preChatFields : ["name"]).map((field) => (
+                <div key={field}>
+                  <label className="mb-1 block text-xs font-medium text-fg-muted">
+                    {DEFAULT_PRECHAT_LABELS[field] ?? field}
+                  </label>
+                  <input
+                    type={field === "email" ? "email" : field === "phone" ? "tel" : "text"}
+                    required={field === "name"}
+                    value={contactFields[field] ?? ""}
+                    onChange={(e) =>
+                      setContactFields((prev) => ({ ...prev, [field]: e.target.value }))
+                    }
+                    placeholder={DEFAULT_PRECHAT_LABELS[field] ?? field}
+                    className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg focus:border-accent focus:outline-none"
+                  />
+                </div>
+              ))}
+              <button
+                type="submit"
+                className="w-full rounded-xl py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+                style={{ backgroundColor: primaryColor }}
+              >
+                Mulai Chat
+              </button>
+            </form>
+          ) : messages.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center text-center text-xs text-fg-muted">
+              <p className="max-w-xs leading-relaxed">{greeting}</p>
+              <p className="mt-1 text-fg-faint">Ketik pesan Anda di bawah untuk memulai.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {messages.map((m, idx) => {
+                const isContact = m.senderType === "contact" || m.direction === "incoming";
+                const senderLabel = m.senderType === "bot" ? "Auto-Reply Bot" : m.senderName;
+                return (
+                  <div
+                    key={m.id || m.messageId || `m-${idx}`}
+                    className={`flex flex-col ${isContact ? "items-end" : "items-start"}`}
+                  >
+                    <div
+                      className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm shadow-2xs ${
+                        isContact
+                          ? "rounded-br-sm text-white"
+                          : "rounded-bl-sm border border-line bg-surface text-fg"
+                      }`}
+                      style={isContact ? { backgroundColor: primaryColor } : undefined}
+                    >
+                      <p className="whitespace-pre-wrap break-words leading-relaxed">{m.body}</p>
+                      {!isContact && senderLabel && (
+                        <div className="mt-1 font-mono text-[10px] text-fg-faint">
+                          — {senderLabel}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              <div ref={endRef} />
+            </div>
+          )}
+        </div>
+
+        {/* Composer */}
+        {preChatDone && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendMessage(inputText);
+            }}
+            className="flex shrink-0 items-end gap-2 border-t border-line bg-surface p-3.5"
+          >
+            <textarea
+              rows={1}
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void sendMessage(inputText);
+                }
+              }}
+              placeholder="Tulis pesan..."
+              className="min-h-[42px] max-h-28 flex-1 resize-none rounded-xl border border-line bg-ink-2 px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!inputText.trim() || sending || !visitorToken}
+              className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              style={{ backgroundColor: primaryColor }}
+            >
+              {sending ? <SpinnerGap size={16} className="animate-spin" /> : <PaperPlaneTilt size={16} weight="fill" />}
+              Kirim
+            </button>
+          </form>
+        )}
+
+        <div className="shrink-0 border-t border-line-soft bg-surface py-1.5 text-center font-mono text-[10px] text-fg-faint">
+          Powered by PintaSend
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -55,6 +55,7 @@ export default function LivechatChannelPage() {
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [origin, setOrigin] = useState("https://pintasend.satupintudigital.co.id");
 
   useEffect(() => {
@@ -113,6 +114,11 @@ export default function LivechatChannelPage() {
   const embedSnippet = useMemo(() => {
     if (!form.widgetKey) return "";
     return `<script src="${origin}/widget/v1.js" data-widget-key="${form.widgetKey}" async></script>`;
+  }, [origin, form.widgetKey]);
+
+  const standaloneUrl = useMemo(() => {
+    if (!form.widgetKey) return "";
+    return `${origin}/chat/${form.widgetKey}`;
   }, [origin, form.widgetKey]);
 
   function togglePreChatField(fieldId: string) {
@@ -182,6 +188,17 @@ export default function LivechatChannelPage() {
       setTimeout(() => setCopied(false), 2000);
     } catch {
       setError("Gagal menyalin snippet ke clipboard");
+    }
+  }
+
+  async function handleCopyLink() {
+    if (!standaloneUrl) return;
+    try {
+      await navigator.clipboard.writeText(standaloneUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      setError("Gagal menyalin link webchat");
     }
   }
 
@@ -414,6 +431,52 @@ export default function LivechatChannelPage() {
 
         {/* Live Preview & Embed Snippet */}
         <div className="space-y-6 lg:col-span-5">
+          <div className="rounded-2xl border border-line bg-surface p-6">
+            <h2 className="font-display text-lg font-semibold text-fg">Link Standalone Webchat</h2>
+            <p className="mt-1 text-xs text-fg-muted">
+              Bagikan tautan ini langsung ke pelanggan (WhatsApp bio, Instagram, atau email) tanpa perlu embed script di website.
+            </p>
+
+            {standaloneUrl ? (
+              <div className="mt-4 space-y-3">
+                <div className="overflow-x-auto rounded-xl border border-line bg-ink-2 px-3.5 py-2.5 font-mono text-xs text-fg">
+                  {standaloneUrl}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyLink}
+                    className="inline-flex items-center gap-2 rounded-xl border border-line bg-ink-2 px-4 py-2 text-xs font-medium text-fg transition-colors hover:border-accent"
+                  >
+                    {copiedLink ? (
+                      <>
+                        <Check size={14} className="text-emerald-500" weight="bold" />
+                        Link Tersalin!
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={14} />
+                        Salin Link
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={`/chat/${form.widgetKey}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                  >
+                    Buka Webchat ↗
+                  </a>
+                </div>
+              </div>
+            ) : (
+              <p className="mt-4 rounded-xl border border-dashed border-line bg-ink-2 px-4 py-4 text-xs text-fg-muted">
+                Klik <strong>Simpan Konfigurasi</strong> untuk membuat link webchat.
+              </p>
+            )}
+          </div>
+
           <div className="rounded-2xl border border-line bg-surface p-6">
             <h2 className="font-display text-lg font-semibold text-fg">Embed Snippet</h2>
             <p className="mt-1 text-xs text-fg-muted">
