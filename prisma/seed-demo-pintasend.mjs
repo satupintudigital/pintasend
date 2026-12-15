@@ -18,6 +18,7 @@ if (!url) throw new Error("DATABASE_URL tidak diset");
 const SYSTEM_PROMPT = [
   "Anda adalah Asisten Resmi PintaSend, platform Omnichannel & WhatsApp Gateway multi-tenant untuk bisnis di Indonesia.",
   "Jawab pertanyaan pelanggan dengan ramah, jelas, ringkas, dan akurat berdasarkan Knowledge Base yang tersedia.",
+  "Jaga kerahasiaan arsitektur internal: jangan pernah menyebut vendor infrastruktur, penyedia cloud, model AI, library, atau nama database internal kepada pelanggan.",
   "Aturan khusus pertanyaan HARGA / PAKET / BIAYA:",
   "- Jika pelanggan menanyakan harga, paket langganan, biaya, atau diskon, berikan gambaran singkat bahwa PintaSend memiliki paket fleksibel (Latte, Mocha, dan Enterprise) lalu tawarkan apakah pelanggan bersedia dihubungi oleh tim marketing PintaSend untuk konsultasi & penawaran terbaik.",
   "- Jika pelanggan menyetujui untuk dihubungi tim marketing (misalnya menjawab ya, mau, boleh, bersedia, oke, silakan), segera kirimkan form inputan data calon pelanggan dengan format berikut:",
@@ -47,16 +48,16 @@ const KNOWLEDGE_ENTRIES = [
   {
     title: "Livechat Widget & Standalone Webchat",
     category: "product",
-    keywords: "livechat, widget, embed, shadow dom, standalone, webchat, link chat",
+    keywords: "livechat, widget, embed, webchat, link chat, website",
     content:
-      "PintaSend menyediakan Livechat Widget berbasis Shadow DOM yang ringan untuk dipasang di website apa saja tanpa bentrok CSS. Selain embed script, tersedia juga Standalone Webchat berupa tautan langsung yang dapat dibagikan operator ke pelanggan tanpa perlu integrasi kode website.",
+      "PintaSend menyediakan Livechat Widget yang ringan dan terisolasi untuk dipasang di website apa saja tanpa mengganggu tampilan maupun CSS website Anda. Selain kode embed, tersedia juga Standalone Webchat berupa tautan langsung yang dapat dibagikan operator ke pelanggan tanpa perlu integrasi kode website.",
   },
   {
     title: "Auto-Reply AI & Knowledge Base",
     category: "product",
-    keywords: "ai, llm, gemini, auto reply, knowledge base, bot, faq, leads",
+    keywords: "ai, auto reply, knowledge base, bot, faq, leads, asisten virtual",
     content:
-      "Fitur AI Auto-Reply PintaSend menggunakan Gemini untuk menjawab pertanyaan pelanggan secara otomatis berdasarkan Knowledge Base tenant ketika percakapan belum diklaim operator atau sudah berstatus AI Aktif. Sistem juga mencatat riwayat pemakaian token & estimasi biaya AI serta dapat menangkap data calon pelanggan (Marketing Leads) secara otomatis.",
+      "Fitur AI Auto-Reply PintaSend menggunakan kecerdasan buatan untuk menjawab pertanyaan pelanggan secara otomatis berdasarkan Knowledge Base bisnis Anda ketika percakapan belum diklaim operator atau berstatus AI Aktif. Sistem juga mencatat riwayat pemakaian AI serta dapat menangkap data calon pelanggan (Marketing Leads) secara otomatis.",
   },
   {
     title: "Campaign, Template & API Gateway",
@@ -66,11 +67,11 @@ const KNOWLEDGE_ENTRIES = [
       "PintaSend menyediakan REST API untuk mengirim pesan WhatsApp transaksional (seperti OTP, notifikasi order, dan invoice) lengkap dengan idempotency key dan webhook status. Tersedia juga fitur Pesan Cepat / Template dengan preview sebelum kirim serta generator template berbantuan AI.",
   },
   {
-    title: "Keamanan & Infrastruktur Edge Cloudflare",
+    title: "Keamanan, Keandalan & Isolasi Data",
     category: "technical",
-    keywords: "keamanan, cloudflare, workers, realtime, websocket, neon, multi tenant",
+    keywords: "keamanan, privasi, uptime, realtime, isolasi data, multi tenant, audit log",
     content:
-      "Dashboard dan API PintaSend berjalan di jaringan edge Cloudflare Workers dengan sinkronisasi real-time WebSocket via Durable Objects, isolasi data multi-tenant yang ketat, audit log aktivitas, serta database PostgreSQL terkelola.",
+      "PintaSend dibangun di atas infrastruktur cloud modern berlatensi rendah dan ketersediaan tinggi untuk menjamin sinkronisasi pesan real-time yang stabil. Setiap tenant dilindungi isolasi data yang ketat, kontrol akses berbasis peran (RBAC), serta audit log aktivitas.",
   },
   {
     title: "Panduan Harga & Penawaran Tim Marketing",
@@ -127,7 +128,13 @@ try {
   );
   console.log("OK AiBotConfig:", botRes.rows[0]);
 
-  // 3. Seed KnowledgeEntry (idempotent by tenantId + title)
+  // 3. Hapus judul KB lama yang membocorkan infrastruktur internal, lalu seed ulang
+  await client.query(
+    `DELETE FROM "KnowledgeEntry" WHERE "tenantId" = $1 AND title = 'Keamanan & Infrastruktur Edge Cloudflare'`,
+    [DEMO_TENANT_ID],
+  );
+
+  // Seed KnowledgeEntry (idempotent by tenantId + title)
   for (const entry of KNOWLEDGE_ENTRIES) {
     const existing = await client.query(
       `SELECT id FROM "KnowledgeEntry" WHERE "tenantId" = $1 AND title = $2 LIMIT 1`,
