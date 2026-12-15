@@ -35,14 +35,22 @@ export default async function InboxPage() {
   }
 
   let livechatWidgetKey: string | null = null;
+  let aiBotEnabled = false;
   if (principal?.tenantId) {
-    const widgetRow = await queryOne<{ widgetKey: string; isActive: boolean }>(
-      'SELECT "widgetKey", "isActive" FROM "LivechatWidget" WHERE "tenantId" = $1 LIMIT 1',
-      [principal.tenantId],
-    ).catch(() => null);
+    const [widgetRow, aiCfgRow] = await Promise.all([
+      queryOne<{ widgetKey: string; isActive: boolean }>(
+        'SELECT "widgetKey", "isActive" FROM "LivechatWidget" WHERE "tenantId" = $1 LIMIT 1',
+        [principal.tenantId],
+      ).catch(() => null),
+      queryOne<{ isActive: boolean }>(
+        'SELECT "isActive" FROM "AiBotConfig" WHERE "tenantId" = $1 LIMIT 1',
+        [principal.tenantId],
+      ).catch(() => null),
+    ]);
     if (widgetRow?.isActive && widgetRow.widgetKey) {
       livechatWidgetKey = widgetRow.widgetKey;
     }
+    aiBotEnabled = Boolean(aiCfgRow?.isActive);
   }
 
   return (
@@ -50,6 +58,7 @@ export default async function InboxPage() {
       currentUser={currentUser}
       agents={agents}
       livechatWidgetKey={livechatWidgetKey}
+      aiBotEnabled={aiBotEnabled}
     />
   );
 }

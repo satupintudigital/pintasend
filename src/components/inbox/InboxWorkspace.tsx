@@ -15,12 +15,14 @@ interface InboxWorkspaceProps {
   currentUser: AgentOption;
   agents: AgentOption[];
   livechatWidgetKey?: string | null;
+  aiBotEnabled?: boolean;
 }
 
 export function InboxWorkspace({
   currentUser,
   agents,
   livechatWidgetKey = null,
+  aiBotEnabled = false,
 }: InboxWorkspaceProps) {
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -138,6 +140,7 @@ export function InboxWorkspace({
             onBackMobile={() => setMobileShowThread(false)}
             showContactPanel={showContactPanel}
             onToggleContactPanel={() => setShowContactPanel((v) => !v)}
+            aiBotEnabled={aiBotEnabled}
           />
         </div>
 

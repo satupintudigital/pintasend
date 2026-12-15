@@ -346,26 +346,26 @@ export async function POST(req: Request) {
               ruleName: matched.name,
               chatId: replyChatId,
             });
-          } else if (conv && channelAccountId) {
-            await maybeRunAiAutoReply({
-              tenantId: device.tenantId,
-              conversationId: conv.id,
-              assignedAgentId: conv.assignedAgentId,
-              botPaused: conv.botPaused,
-              channelAccountId,
-              channelType: "whatsapp_baileys",
-              channelExternalId: device.sessionId,
-              channelConfigJson: "{}",
-              externalThreadId: conv.externalThreadId,
-              incomingText: bodyText,
-              contactName: null,
-            }).catch((aiErr) =>
-              logEvent("warn", "ai_auto_reply_failed", requestId, {
-                tenantId: device.tenantId,
-                detail: String(aiErr),
-              }),
-            );
           }
+        } else if (conv && channelAccountId) {
+          await maybeRunAiAutoReply({
+            tenantId: device.tenantId,
+            conversationId: conv.id,
+            assignedAgentId: conv.assignedAgentId,
+            botPaused: conv.botPaused,
+            channelAccountId,
+            channelType: "whatsapp_baileys",
+            channelExternalId: device.sessionId,
+            channelConfigJson: "{}",
+            externalThreadId: conv.externalThreadId,
+            incomingText: bodyText,
+            contactName: null,
+          }).catch((aiErr) =>
+            logEvent("warn", "ai_auto_reply_failed", requestId, {
+              tenantId: device.tenantId,
+              detail: String(aiErr),
+            }),
+          );
         }
       } catch (botErr) {
         logEvent("error", "bot_rule_execution_failed", requestId, {

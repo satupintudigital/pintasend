@@ -46,6 +46,7 @@ interface ChatThreadProps {
   onBackMobile?: () => void;
   showContactPanel?: boolean;
   onToggleContactPanel?: () => void;
+  aiBotEnabled?: boolean;
 }
 
 function formatDateDivider(iso: string): string {
@@ -72,6 +73,7 @@ export function ChatThread({
   onBackMobile,
   showContactPanel = true,
   onToggleContactPanel,
+  aiBotEnabled = false,
 }: ChatThreadProps) {
   const [messages, setMessages] = useState<InboxMessageItem[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -559,24 +561,35 @@ export function ChatThread({
             ))}
           </select>
 
-          <button
-            type="button"
-            disabled={assigning}
-            onClick={() => void handleAssignPatch({ botPaused: !conversation.botPaused })}
-            title={
-              conversation.botPaused
-                ? "AI dijeda — klik untuk mengaktifkan kembali AI auto-reply"
-                : "AI aktif — akan membalas otomatis jika chat Unassigned"
-            }
-            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
-              conversation.botPaused
-                ? "border-line bg-surface text-fg-muted hover:bg-surface-2"
-                : "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-            }`}
-          >
-            <Robot size={14} weight={conversation.botPaused ? "regular" : "fill"} />
-            {conversation.botPaused ? "AI Dijeda" : "AI Aktif"}
-          </button>
+          {aiBotEnabled ? (
+            <button
+              type="button"
+              disabled={assigning}
+              onClick={() => void handleAssignPatch({ botPaused: !conversation.botPaused })}
+              title={
+                conversation.botPaused
+                  ? "AI dijeda — klik untuk mengaktifkan kembali AI auto-reply"
+                  : "AI aktif — akan membalas otomatis jika chat Unassigned"
+              }
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                conversation.botPaused
+                  ? "border-line bg-surface text-fg-muted hover:bg-surface-2"
+                  : "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+              }`}
+            >
+              <Robot size={14} weight={conversation.botPaused ? "regular" : "fill"} />
+              {conversation.botPaused ? "AI Dijeda" : "AI Aktif"}
+            </button>
+          ) : (
+            <a
+              href="/dashboard/bot"
+              title="AI Auto-Reply belum diaktifkan di Pengaturan Bot"
+              className="inline-flex items-center gap-1 rounded-xl border border-dashed border-line bg-ink-2 px-2.5 py-1.5 text-xs font-medium text-fg-faint hover:border-accent hover:text-fg"
+            >
+              <Robot size={14} />
+              AI Nonaktif
+            </a>
+          )}
 
           <button
             type="button"
