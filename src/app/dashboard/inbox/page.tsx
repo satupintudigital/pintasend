@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { canManageTenantMembers, parsePrincipal } from "@/lib/abac";
+import { queryOne } from "@/lib/db";
 import { listTenantMembers } from "@/lib/tenantMembers";
 import { InboxWorkspace } from "@/components/inbox/InboxWorkspace";
 import type { AgentOption } from "@/components/inbox/types";
@@ -33,5 +34,22 @@ export default async function InboxPage() {
     }
   }
 
-  return <InboxWorkspace currentUser={currentUser} agents={agents} />;
+  let livechatWidgetKey: string | null = null;
+  if (principal?.tenantId) {
+    const widgetRow = await queryOne<{ widgetKey: string; isActive: boolean }>(
+      'SELECT "widgetKey", "isActive" FROM "LivechatWidget" WHERE "tenantId" = $1 LIMIT 1',
+      [principal.tenantId],
+    ).catch(() => null);
+    if (widgetRow?.isActive && widgetRow.widgetKey) {
+      livechatWidgetKey = widgetRow.widgetKey;
+    }
+  }
+
+  return (
+    <InboxWorkspace
+      currentUser={currentUser}
+      agents={agents}
+      livechatWidgetKey={livechatWidgetKey}
+    />
+  );
 }

@@ -1,7 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import {
   ChatCircleDots,
+  Check,
+  LinkSimple,
   MagnifyingGlass,
   SpinnerGap,
   WhatsappLogo,
@@ -21,6 +24,7 @@ interface ConversationListProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   loading?: boolean;
+  livechatWidgetKey?: string | null;
 }
 
 const TABS: { id: InboxFilterTab; label: string }[] = [
@@ -41,23 +45,58 @@ export function ConversationList({
   searchQuery,
   onSearchChange,
   loading = false,
+  livechatWidgetKey = null,
 }: ConversationListProps) {
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  async function handleCopyWebchatLink() {
+    if (!livechatWidgetKey || typeof window === "undefined") return;
+    const url = `${window.location.origin}/chat/${livechatWidgetKey}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {}
+  }
+
   return (
     <aside className="flex h-full min-h-0 flex-col overflow-hidden border-r border-line bg-surface">
       {/* Header & Search */}
       <div className="shrink-0 space-y-3 border-b border-line p-3.5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-base font-semibold text-fg">Percakapan</h2>
-          <select
-            aria-label="Filter channel"
-            value={channelFilter}
-            onChange={(e) => onChannelFilterChange(e.target.value as ChannelFilter)}
-            className="rounded-lg border border-line bg-ink-2 px-2 py-1 text-xs font-medium text-fg-muted focus:border-accent focus:outline-none"
-          >
-            <option value="">Semua Channel</option>
-            <option value="whatsapp_baileys">WhatsApp</option>
-            <option value="livechat">Livechat</option>
-          </select>
+          <div className="flex items-center gap-1.5">
+            {livechatWidgetKey && (
+              <button
+                type="button"
+                onClick={() => void handleCopyWebchatLink()}
+                title="Salin link standalone webchat untuk dibagikan"
+                className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink-2 px-2 py-1 text-[11px] font-medium text-fg transition-colors hover:border-accent hover:text-accent-bright"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check size={12} weight="bold" className="text-emerald-500" />
+                    <span>Tersalin</span>
+                  </>
+                ) : (
+                  <>
+                    <LinkSimple size={12} />
+                    <span>Link Chat</span>
+                  </>
+                )}
+              </button>
+            )}
+            <select
+              aria-label="Filter channel"
+              value={channelFilter}
+              onChange={(e) => onChannelFilterChange(e.target.value as ChannelFilter)}
+              className="rounded-lg border border-line bg-ink-2 px-2 py-1 text-xs font-medium text-fg-muted focus:border-accent focus:outline-none"
+            >
+              <option value="">Semua Channel</option>
+              <option value="whatsapp_baileys">WhatsApp</option>
+              <option value="livechat">Livechat</option>
+            </select>
+          </div>
         </div>
 
         <div className="relative">

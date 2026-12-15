@@ -14,9 +14,14 @@ import type {
 interface InboxWorkspaceProps {
   currentUser: AgentOption;
   agents: AgentOption[];
+  livechatWidgetKey?: string | null;
 }
 
-export function InboxWorkspace({ currentUser, agents }: InboxWorkspaceProps) {
+export function InboxWorkspace({
+  currentUser,
+  agents,
+  livechatWidgetKey = null,
+}: InboxWorkspaceProps) {
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mobileShowThread, setMobileShowThread] = useState(false);
@@ -115,6 +120,7 @@ export function InboxWorkspace({ currentUser, agents }: InboxWorkspaceProps) {
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             loading={loading}
+            livechatWidgetKey={livechatWidgetKey}
           />
         </div>
 
