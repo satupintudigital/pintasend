@@ -50,7 +50,16 @@ export interface CannedResponseItem {
   shortcut: string;
   title: string;
   body: string;
+  scope?: "shared" | "personal" | string;
+  createdBy?: string | null;
+  authorName?: string | null;
   channelTypesJson?: string;
+}
+
+export interface CannedResponsePermissions {
+  canViewAll: boolean;
+  canPublishShared: boolean;
+  canManageAny: boolean;
 }
 
 export interface AgentOption {

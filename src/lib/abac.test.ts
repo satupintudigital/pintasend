@@ -12,6 +12,9 @@ import {
   forbidden,
   canViewConversation,
   canManageInboxSettings,
+  hasPermission,
+  canViewCannedResponse,
+  canDeleteCannedResponse,
 } from "./abac";
 
 describe("normalizeRole", () => {
@@ -165,5 +168,32 @@ describe("ABAC inbox helpers", () => {
   it("platform_admin can view and manage across tenants", () => {
     expect(canViewConversation(platformAdmin, "assigned_only", { tenantId: "t1", assignedAgentId: "u9", teamId: null }, [])).toBe(true);
     expect(canManageInboxSettings(platformAdmin, "t1")).toBe(true);
+  });
+
+  it("granular template permissions enforce personal vs shared isolation", () => {
+    const supervisor: Principal = { id: "sup1", email: "s@t.com", name: "Sup", role: "supervisor", tenantId: "t1" };
+    const member2: Principal = { id: "u2", email: "b@t.com", name: "B", role: "member", tenantId: "t1" };
+
+    expect(hasPermission(member, "template:create_personal")).toBe(true);
+    expect(hasPermission(member, "template:publish_shared")).toBe(false);
+    expect(hasPermission(member, "template:view_all")).toBe(false);
+    expect(hasPermission(supervisor, "template:publish_shared")).toBe(true);
+    expect(hasPermission(supervisor, "template:view_all")).toBe(true);
+
+    const ownPersonal = { tenantId: "t1", scope: "personal", createdBy: "u1" };
+    const otherPersonal = { tenantId: "t1", scope: "personal", createdBy: "u2" };
+    const sharedTpl = { tenantId: "t1", scope: "shared", createdBy: "sup1" };
+
+    expect(canViewCannedResponse(member, ownPersonal)).toBe(true);
+    expect(canViewCannedResponse(member, sharedTpl)).toBe(true);
+    expect(canViewCannedResponse(member, otherPersonal)).toBe(false);
+    expect(canViewCannedResponse(supervisor, otherPersonal)).toBe(true);
+
+    expect(canDeleteCannedResponse(member, ownPersonal)).toBe(true);
+    expect(canDeleteCannedResponse(member, otherPersonal)).toBe(false);
+    expect(canDeleteCannedResponse(member, sharedTpl)).toBe(false);
+    expect(canDeleteCannedResponse(member2, ownPersonal)).toBe(false);
+    expect(canDeleteCannedResponse(supervisor, otherPersonal)).toBe(true);
+    expect(canDeleteCannedResponse(supervisor, sharedTpl)).toBe(true);
   });
 });

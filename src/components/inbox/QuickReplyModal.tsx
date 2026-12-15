@@ -16,13 +16,15 @@ import {
   extractTemplateVariables,
   renderTemplatePreview,
 } from "./inboxHelpers";
-import type { CannedResponseItem } from "./types";
+import type { CannedResponseItem, CannedResponsePermissions } from "./types";
 
 interface QuickReplyModalProps {
   open: boolean;
   onClose: () => void;
   templates: CannedResponseItem[];
   initialTemplate?: CannedResponseItem | null;
+  currentUserId: string;
+  permissions: CannedResponsePermissions;
   contextDefaults: {
     nama: string;
     agen: string;
@@ -42,6 +44,8 @@ export function QuickReplyModal({
   onClose,
   templates,
   initialTemplate = null,
+  currentUserId,
+  permissions,
   contextDefaults,
   senderFootnote,
   onInsertToComposer,
@@ -65,6 +69,9 @@ export function QuickReplyModal({
   // New template form state
   const [newShortcut, setNewShortcut] = useState("");
   const [newTitle, setNewTitle] = useState("");
+  const [newScope, setNewScope] = useState<"personal" | "shared">(
+    permissions.canPublishShared ? "shared" : "personal",
+  );
   const [newBody, setNewBody] = useState(
     "Halo {{nama}},\n\nTerima kasih sudah menghubungi kami melalui {{kanal}}. Pesanan Anda sedang kami proses.\n\nSalam,\n{{agen}}",
   );
@@ -119,6 +126,7 @@ export function QuickReplyModal({
           shortcut: newShortcut,
           title: newTitle,
           body: newBody,
+          scope: permissions.canPublishShared ? newScope : "personal",
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
@@ -268,6 +276,10 @@ export function QuickReplyModal({
               ) : (
                 filteredTemplates.map((item) => {
                   const isSel = !creating && selected?.id === item.id;
+                  const isShared = item.scope !== "personal";
+                  const canDelete =
+                    permissions.canManageAny ||
+                    (item.scope === "personal" && item.createdBy === currentUserId);
                   return (
                     <div
                       key={item.id}
@@ -280,27 +292,43 @@ export function QuickReplyModal({
                         onClick={() => selectTemplate(item)}
                         className="min-w-0 flex-1 text-left"
                       >
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-mono text-[11px] font-semibold text-accent-bright">
                             /{item.shortcut}
                           </span>
-                          <span className="truncate text-xs font-semibold text-fg">
-                            {item.title}
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase ${
+                              isShared
+                                ? "bg-emerald-500/15 text-emerald-700"
+                                : "bg-surface-2 text-fg-faint"
+                            }`}
+                          >
+                            {isShared ? "Shared" : "Pribadi"}
                           </span>
                         </div>
+                        <p className="mt-0.5 truncate text-xs font-semibold text-fg">
+                          {item.title}
+                        </p>
                         <p className="mt-0.5 truncate text-[11px] text-fg-muted">
                           {item.body}
                         </p>
+                        {permissions.canViewAll && item.authorName && (
+                          <p className="mt-0.5 truncate font-mono text-[10px] text-fg-faint">
+                            Oleh: {item.authorName}
+                          </p>
+                        )}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteTemplate(item.id)}
-                        title="Hapus template"
-                        aria-label={`Hapus ${item.title}`}
-                        className="shrink-0 rounded-md p-1 text-fg-faint opacity-0 transition-opacity hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100"
-                      >
-                        <Trash size={13} />
-                      </button>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteTemplate(item.id)}
+                          title="Hapus template"
+                          aria-label={`Hapus ${item.title}`}
+                          className="shrink-0 rounded-md p-1 text-fg-faint opacity-0 transition-opacity hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100"
+                        >
+                          <Trash size={13} />
+                        </button>
+                      )}
                     </div>
                   );
                 })
@@ -425,6 +453,36 @@ export function QuickReplyModal({
                     onChange={(e) => setNewBody(e.target.value)}
                     className="w-full rounded-xl border border-line bg-ink-2 p-3 text-xs leading-relaxed text-fg focus:border-accent focus:outline-none"
                   />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs">
+                  <span className="font-medium text-fg-muted">Visibilitas Template</span>
+                  {permissions.canPublishShared ? (
+                    <div className="inline-flex rounded-lg bg-surface-2 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setNewScope("shared")}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                          newScope === "shared" ? "bg-surface text-fg shadow-2xs" : "text-fg-muted"
+                        }`}
+                      >
+                        Shared (Semua Tim)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNewScope("personal")}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                          newScope === "personal" ? "bg-surface text-fg shadow-2xs" : "text-fg-muted"
+                        }`}
+                      >
+                        Pribadi (Saya)
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="rounded-md bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-fg-muted">
+                      Pribadi (hanya Anda & Supervisor)
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex justify-end">

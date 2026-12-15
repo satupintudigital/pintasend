@@ -13,13 +13,14 @@
 // Semua fungsi di file ini murni (tanpa import DB) — aman di-unit-test & aman
 // dipakai dari server/edge.
 
-export type Role = "member" | "tenant_admin" | "owner" | "platform_admin";
+export type Role = "member" | "supervisor" | "tenant_admin" | "owner" | "platform_admin";
 
 export const ROLE_ORDER: Record<Role, number> = {
   member: 0,
-  tenant_admin: 1,
-  owner: 2,
-  platform_admin: 3,
+  supervisor: 1,
+  tenant_admin: 2,
+  owner: 3,
+  platform_admin: 4,
 };
 
 /** Principal hasil parse session NextAuth — dipakai semua helper di bawah. */
@@ -31,7 +32,7 @@ export interface Principal {
   tenantId: string;
 }
 
-const KNOWN_ROLES = new Set<Role>(["member", "tenant_admin", "owner", "platform_admin"]);
+const KNOWN_ROLES = new Set<Role>(["member", "supervisor", "tenant_admin", "owner", "platform_admin"]);
 
 /** Normalisasi role string (nilai tak dikenal/kosong → "member"). */
 export function normalizeRole(role: string | undefined | null): Role {
@@ -132,8 +133,112 @@ export function canViewConversation(
 ): boolean {
   if (isPlatformAdmin(p)) return true;
   if (conv.tenantId !== p.tenantId) return false;
-  if (p.role === "owner" || p.role === "tenant_admin" || scope === "all") return true;
+  if (p.role === "owner" || p.role === "tenant_admin" || p.role === "supervisor" || scope === "all") return true;
   if (conv.assignedAgentId === null || conv.assignedAgentId === p.id) return true;
   if (scope === "team" && conv.teamId && memberTeamIds.includes(conv.teamId)) return true;
   return false;
+}
+
+export type Permission =
+  | "inbox:read"
+  | "inbox:reply"
+  | "inbox:assign"
+  | "template:create_personal"
+  | "template:publish_shared"
+  | "template:view_all"
+  | "template:manage_any"
+  | "livechat:manage"
+  | "members:manage";
+
+const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
+  member: new Set<Permission>([
+    "inbox:read",
+    "inbox:reply",
+    "inbox:assign",
+    "template:create_personal",
+  ]),
+  supervisor: new Set<Permission>([
+    "inbox:read",
+    "inbox:reply",
+    "inbox:assign",
+    "template:create_personal",
+    "template:publish_shared",
+    "template:view_all",
+    "template:manage_any",
+  ]),
+  tenant_admin: new Set<Permission>([
+    "inbox:read",
+    "inbox:reply",
+    "inbox:assign",
+    "template:create_personal",
+    "template:publish_shared",
+    "template:view_all",
+    "template:manage_any",
+    "livechat:manage",
+    "members:manage",
+  ]),
+  owner: new Set<Permission>([
+    "inbox:read",
+    "inbox:reply",
+    "inbox:assign",
+    "template:create_personal",
+    "template:publish_shared",
+    "template:view_all",
+    "template:manage_any",
+    "livechat:manage",
+    "members:manage",
+  ]),
+  platform_admin: new Set<Permission>([
+    "inbox:read",
+    "inbox:reply",
+    "inbox:assign",
+    "template:create_personal",
+    "template:publish_shared",
+    "template:view_all",
+    "template:manage_any",
+    "livechat:manage",
+    "members:manage",
+  ]),
+};
+
+/** Cek izin granular pada role principal. */
+export function hasPermission(p: Principal, perm: Permission): boolean {
+  return ROLE_PERMISSIONS[p.role]?.has(perm) ?? false;
+}
+
+/** Apakah principal adalah supervisor atau lebih tinggi. */
+export function isSupervisorOrAbove(p: Principal): boolean {
+  return roleAtLeast(p.role, "supervisor");
+}
+
+/**
+ * Hak melihat template pesan cepat (CannedResponse):
+ * - Lintas-tenant → false (kecuali platform_admin).
+ * - supervisor | tenant_admin | owner | platform_admin (`template:view_all`) → semua template tenant.
+ * - member → hanya template `shared` atau template `personal` miliknya (`createdBy === p.id`).
+ */
+export function canViewCannedResponse(
+  p: Principal,
+  tpl: { tenantId: string; scope?: string | null; createdBy?: string | null },
+): boolean {
+  if (isPlatformAdmin(p)) return true;
+  if (!canAccessTenant(p, tpl.tenantId)) return false;
+  if (hasPermission(p, "template:view_all")) return true;
+  return tpl.scope === "shared" || tpl.createdBy === p.id;
+}
+
+/**
+ * Hak menghapus / mengubah template pesan cepat milik tenant:
+ * - Lintas-tenant → false (kecuali platform_admin).
+ * - `template:manage_any` (supervisor+) → boleh hapus template mana pun di tenant.
+ * - member → HANYA boleh hapus template `personal` miliknya sendiri (`createdBy === p.id`).
+ */
+export function canDeleteCannedResponse(
+  p: Principal,
+  tpl: { tenantId: string; scope?: string | null; createdBy?: string | null },
+): boolean {
+  if (isPlatformAdmin(p)) return true;
+  if (!canAccessTenant(p, tpl.tenantId)) return false;
+  if (hasPermission(p, "template:manage_any")) return true;
+  return tpl.scope === "personal" && tpl.createdBy === p.id;
 }

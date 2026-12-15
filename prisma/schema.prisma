@@ -703,12 +703,13 @@ model CannedResponse {
   shortcut         String
   title            String
   body             String
+  scope            String   @default("shared") // shared | personal
   channelTypesJson String   @default("[]")
   createdBy        String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt @default(now())
 
-  @@unique([tenantId, shortcut])
+  @@index([tenantId, scope])
 }
 
 model LivechatWidget {

@@ -16,13 +16,14 @@ export interface Member {
   tenantId: string;
   email: string;
   name: string;
-  role: "owner" | "tenant_admin" | "member" | "platform_admin";
+  role: "owner" | "tenant_admin" | "supervisor" | "member" | "platform_admin";
   createdAt: string;
 }
 
 const ROLE_LABEL: Record<Member["role"], string> = {
   owner: "Owner",
   tenant_admin: "Tenant Admin",
+  supervisor: "Supervisor",
   member: "Member",
   platform_admin: "Platform Admin",
 };
@@ -42,7 +43,7 @@ export function MembersTable({ initial, currentUserId, currentRole }: Props) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<"member" | "tenant_admin">("member");
+  const [role, setRole] = useState<"member" | "supervisor" | "tenant_admin">("member");
   const [inviting, setInviting] = useState(false);
   const [showForm, setShowForm] = useState(false);
 
@@ -89,7 +90,7 @@ export function MembersTable({ initial, currentUserId, currentRole }: Props) {
     }
   }
 
-  async function changeRole(m: Member, next: "member" | "tenant_admin") {
+  async function changeRole(m: Member, next: "member" | "supervisor" | "tenant_admin") {
     flash("");
     try {
       const res = await fetch(`/api/admin/users/${m.id}`, {
@@ -208,10 +209,11 @@ export function MembersTable({ initial, currentUserId, currentRole }: Props) {
             />
             <select
               value={role}
-              onChange={(e) => setRole(e.target.value as "member" | "tenant_admin")}
+              onChange={(e) => setRole(e.target.value as "member" | "supervisor" | "tenant_admin")}
               className="h-11 rounded-xl border border-line bg-surface-2 px-3 text-sm outline-none focus:border-accent/50"
             >
               <option value="member">Member</option>
+              <option value="supervisor">Supervisor</option>
               {currentRole === "owner" && (
                 <option value="tenant_admin">Tenant Admin</option>
               )}
@@ -272,10 +274,11 @@ export function MembersTable({ initial, currentUserId, currentRole }: Props) {
                       {editable ? (
                         <select
                           value={m.role}
-                          onChange={(e) => changeRole(m, e.target.value as "member" | "tenant_admin")}
+                          onChange={(e) => changeRole(m, e.target.value as "member" | "supervisor" | "tenant_admin")}
                           className="h-8 rounded-lg border border-line bg-surface-2 px-2 text-xs outline-none focus:border-accent/50"
                         >
                           <option value="member">Member</option>
+                          <option value="supervisor">Supervisor</option>
                           {(currentRole === "owner" || m.role === "tenant_admin") && (
                             <option value="tenant_admin">Tenant Admin</option>
                           )}

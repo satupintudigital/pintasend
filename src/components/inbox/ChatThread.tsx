@@ -30,6 +30,7 @@ import {
 import type {
   AgentOption,
   CannedResponseItem,
+  CannedResponsePermissions,
   ConversationItem,
   InboxMessageItem,
   PeerPresence,
@@ -83,6 +84,11 @@ export function ChatThread({
 
   // Canned responses (/shortcut) & Quick Reply Preview modal
   const [cannedList, setCannedList] = useState<CannedResponseItem[]>([]);
+  const [cannedPerms, setCannedPerms] = useState<CannedResponsePermissions>({
+    canViewAll: false,
+    canPublishShared: false,
+    canManageAny: false,
+  });
   const [cannedLoaded, setCannedLoaded] = useState(false);
   const [quickReplyOpen, setQuickReplyOpen] = useState(false);
   const [quickReplyInitial, setQuickReplyInitial] = useState<CannedResponseItem | null>(null);
@@ -161,6 +167,9 @@ export function ChatThread({
       .then((json) => {
         if (json?.ok && Array.isArray(json.data)) {
           setCannedList(json.data);
+        }
+        if (json?.permissions) {
+          setCannedPerms(json.permissions);
         }
       })
       .catch(() => {})
@@ -903,6 +912,8 @@ export function ChatThread({
             onClose={() => setQuickReplyOpen(false)}
             templates={cannedList}
             initialTemplate={quickReplyInitial}
+            currentUserId={currentUser.id}
+            permissions={cannedPerms}
             contextDefaults={{
               nama: contactTitle,
               agen: currentUser.name || currentUser.email,

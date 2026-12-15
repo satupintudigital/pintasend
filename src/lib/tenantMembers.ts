@@ -27,7 +27,7 @@ import { sendWelcomeEmail } from "@/lib/email";
 import type { Principal } from "@/lib/abac";
 
 /** Role yang boleh di-assign lewat member management (bukan owner/platform). */
-export const MEMBER_MANAGEABLE_ROLES = ["member", "tenant_admin"] as const;
+export const MEMBER_MANAGEABLE_ROLES = ["member", "supervisor", "tenant_admin"] as const;
 export type MemberManageableRole = (typeof MEMBER_MANAGEABLE_ROLES)[number];
 
 function isMemberManageableRole(role: string): role is MemberManageableRole {
