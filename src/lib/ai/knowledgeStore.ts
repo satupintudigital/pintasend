@@ -1,5 +1,10 @@
 import { query, queryOne } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
+import {
+  listLlmModelMappings,
+  resolveMaskedModel,
+  sanitizeAiErrorForTenant,
+} from "./modelAliases";
 
 export interface AiBotConfigRecord {
   tenantId: string;
@@ -203,16 +208,19 @@ export function estimateAiTokenCost(
   model: string,
   promptTokens: number,
   candidatesTokens: number,
+  customRates?: { inputCostPer1MUsd?: number; outputCostPer1MUsd?: number },
 ): { estimatedCostUsd: number; estimatedCostIdr: number } {
   const m = model.toLowerCase();
-  let inPer1M = 0.075;
-  let outPer1M = 0.3;
-  if (m.includes("pro")) {
-    inPer1M = 1.25;
-    outPer1M = 5.0;
-  } else if (m.includes("flash") && !m.includes("lite")) {
-    inPer1M = 0.15;
-    outPer1M = 0.6;
+  let inPer1M = customRates?.inputCostPer1MUsd ?? 0.075;
+  let outPer1M = customRates?.outputCostPer1MUsd ?? 0.3;
+  if (customRates?.inputCostPer1MUsd === undefined && customRates?.outputCostPer1MUsd === undefined) {
+    if (m.includes("pro")) {
+      inPer1M = 1.25;
+      outPer1M = 5.0;
+    } else if (m.includes("flash") && !m.includes("lite")) {
+      inPer1M = 0.15;
+      outPer1M = 0.6;
+    }
   }
   const usd = (Math.max(0, promptTokens) / 1_000_000) * inPer1M +
     (Math.max(0, candidatesTokens) / 1_000_000) * outPer1M;
@@ -260,13 +268,16 @@ export async function getAiUsageSummary(
     [tenantId],
   );
 
+  const mappings = await listLlmModelMappings();
+
   const byFeature = byFeatureRows.map((r) => {
     const promptTokens = Number(r.promptTokens);
     const candidatesTokens = Number(r.candidatesTokens);
-    const cost = estimateAiTokenCost(r.model, promptTokens, candidatesTokens);
+    const masked = resolveMaskedModel(r.model, mappings);
+    const cost = estimateAiTokenCost(r.model, promptTokens, candidatesTokens, masked);
     return {
       feature: r.feature,
-      model: r.model,
+      model: masked.displayName,
       calls: Number(r.calls),
       promptTokens,
       candidatesTokens,
@@ -335,10 +346,15 @@ export async function getAiUsageSummary(
     logParams,
   );
 
-  const recentLogs = recentRows.map((row) => ({
-    ...row,
-    ...estimateAiTokenCost(row.model, row.promptTokens, row.candidatesTokens),
-  }));
+  const recentLogs = recentRows.map((row) => {
+    const masked = resolveMaskedModel(row.model, mappings);
+    return {
+      ...row,
+      model: masked.displayName,
+      errorMessage: sanitizeAiErrorForTenant(row.errorMessage),
+      ...estimateAiTokenCost(row.model, row.promptTokens, row.candidatesTokens, masked),
+    };
+  });
 
   return {
     totalCalls: Number(totals?.totalCalls ?? 0),

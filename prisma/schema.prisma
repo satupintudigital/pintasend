@@ -789,6 +789,18 @@ model AiUsageLog {
   @@index([tenantId, feature, createdAt(sort: Desc)])
 }
 
+model LlmModelMapping {
+  id                 String   @id @default(uuid(7))
+  provider           String   @default("google")
+  realModel          String   @unique
+  displayName        String
+  inputCostPer1MUsd  Float    @default(0.075)
+  outputCostPer1MUsd Float    @default(0.30)
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt @default(now())
+}
+
 model MarketingLead {
   id               String   @id @default(uuid(7))
   tenantId         String

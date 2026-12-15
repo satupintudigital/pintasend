@@ -13,6 +13,7 @@ import {
   Pulse,
   PuzzlePiece,
   Receipt,
+  Robot,
   Stack,
   UsersThree,
 } from "@phosphor-icons/react";
@@ -22,6 +23,7 @@ const items = [
   { href: "/platform/metrics", label: "Metrik", icon: ChartLineUp },
   { href: "/platform/plans", label: "Plan", icon: Stack },
   { href: "/platform/addons", label: "Addon", icon: PuzzlePiece },
+  { href: "/platform/llm-models", label: "Model LLM", icon: Robot },
   { href: "/platform/tenants", label: "Tenant", icon: UsersThree },
   { href: "/platform/devices", label: "Devices", icon: DeviceMobile },
   { href: "/platform/workers", label: "Workers", icon: Pulse },
