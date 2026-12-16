@@ -20,6 +20,39 @@ export interface GeminiCallResult<T> {
   latencyMs: number;
   statusCode?: number;
   error?: string;
+  attempts?: number;
+}
+
+const DEFAULT_TIMEOUT_MS = 12000;
+const DEFAULT_MAX_ATTEMPTS = 3;
+const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+function isTimeoutError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return err.name === "TimeoutError" || err.name === "AbortError";
+}
+
+function parseRetryAfterMs(headerVal: string | null): number | null {
+  if (!headerVal) return null;
+  const seconds = Number(headerVal.trim());
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.min(seconds * 1000, 5000);
+  }
+  return null;
+}
+
+function computeRetryDelayMs(attempt: number, baseDelayMs?: number, retryAfterHeader?: string | null): number {
+  const retryAfter = parseRetryAfterMs(retryAfterHeader ?? null);
+  if (retryAfter !== null) return baseDelayMs !== undefined ? Math.min(retryAfter, baseDelayMs) : retryAfter;
+  if (baseDelayMs !== undefined) return baseDelayMs * attempt;
+  const exponential = 800 * Math.pow(2, attempt - 1);
+  const jitter = Math.floor(Math.random() * 250);
+  return exponential + jitter;
+}
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export async function resolveGeminiConfig(): Promise<{ apiKey: string | null; model: string }> {
@@ -41,6 +74,9 @@ export async function resolveGeminiConfig(): Promise<{ apiKey: string | null; mo
 export async function callGeminiJson<T>(input: {
   prompt: string;
   temperature?: number;
+  timeoutMs?: number;
+  maxAttempts?: number;
+  retryDelayMs?: number;
 }): Promise<GeminiCallResult<T>> {
   const startedAt = Date.now();
   const { apiKey, model } = await resolveGeminiConfig();
@@ -54,70 +90,140 @@ export async function callGeminiJson<T>(input: {
       latencyMs: Date.now() - startedAt,
       statusCode: 503,
       error: "GEMINI_API_KEY belum dikonfigurasi pada server.",
+      attempts: 0,
     };
   }
 
-  try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: input.prompt }] }],
-        generationConfig: {
-          temperature: input.temperature ?? 0.4,
-          responseMimeType: "application/json",
-        },
-      }),
-    });
+  const maxAttempts = Math.min(5, Math.max(1, input.maxAttempts ?? DEFAULT_MAX_ATTEMPTS));
+  const timeoutMs = Math.max(50, input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const payload = JSON.stringify({
+    contents: [{ role: "user", parts: [{ text: input.prompt }] }],
+    generationConfig: {
+      temperature: input.temperature ?? 0.4,
+      responseMimeType: "application/json",
+    },
+  });
 
-    const latencyMs = Date.now() - startedAt;
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
+  let lastStatusCode = 500;
+  let lastError = "Gemini request failed";
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error("Gemini request timeout")), timeoutMs);
+
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        lastStatusCode = res.status;
+        lastError = `Gemini API error (${res.status}): ${errText.slice(0, 200)}`;
+        const retryable = RETRYABLE_HTTP_STATUSES.has(res.status);
+        if (!retryable || attempt === maxAttempts) {
+          return {
+            ok: false,
+            model,
+            usage: emptyUsage,
+            latencyMs: Date.now() - startedAt,
+            statusCode: lastStatusCode,
+            error: attempt > 1 ? `${lastError} (setelah ${attempt} percobaan)` : lastError,
+            attempts: attempt,
+          };
+        }
+        await sleep(computeRetryDelayMs(attempt, input.retryDelayMs, res.headers.get("retry-after")));
+        continue;
+      }
+
+      const json = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        usageMetadata?: {
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+          totalTokenCount?: number;
+        };
+      };
+
+      const usage: GeminiUsage = {
+        promptTokens: Number(json.usageMetadata?.promptTokenCount ?? 0),
+        candidatesTokens: Number(json.usageMetadata?.candidatesTokenCount ?? 0),
+        totalTokens: Number(json.usageMetadata?.totalTokenCount ?? 0),
+      };
+
+      const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+      const cleaned = rawText
+        .trim()
+        .replace(/^```json\s*/i, "")
+        .replace(/```$/i, "")
+        .trim();
+
+      if (!cleaned) {
+        lastStatusCode = 502;
+        lastError = "Gemini mengembalikan respons kosong.";
+        if (attempt === maxAttempts) {
+          return {
+            ok: false,
+            model,
+            usage,
+            latencyMs: Date.now() - startedAt,
+            statusCode: lastStatusCode,
+            error: attempt > 1 ? `${lastError} (setelah ${attempt} percobaan)` : lastError,
+            attempts: attempt,
+          };
+        }
+        await sleep(computeRetryDelayMs(attempt, input.retryDelayMs));
+        continue;
+      }
+
+      const parsed = JSON.parse(cleaned) as T;
       return {
-        ok: false,
+        ok: true,
+        data: parsed,
         model,
-        usage: emptyUsage,
-        latencyMs,
-        statusCode: res.status,
-        error: `Gemini API error (${res.status}): ${errText.slice(0, 200)}`,
+        usage,
+        latencyMs: Date.now() - startedAt,
+        attempts: attempt,
       };
+    } catch (err) {
+      const timedOut = isTimeoutError(err);
+      lastStatusCode = timedOut ? 504 : 500;
+      lastError = timedOut
+        ? `Gemini request timeout (${timeoutMs}ms)`
+        : err instanceof Error
+          ? err.message
+          : "Gemini request failed";
+
+      if (attempt === maxAttempts) {
+        return {
+          ok: false,
+          model,
+          usage: emptyUsage,
+          latencyMs: Date.now() - startedAt,
+          statusCode: lastStatusCode,
+          error: attempt > 1 ? `${lastError} (setelah ${attempt} percobaan)` : lastError,
+          attempts: attempt,
+        };
+      }
+      await sleep(computeRetryDelayMs(attempt, input.retryDelayMs));
+    } finally {
+      clearTimeout(timer);
     }
-
-    const json = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      usageMetadata?: {
-        promptTokenCount?: number;
-        candidatesTokenCount?: number;
-        totalTokenCount?: number;
-      };
-    };
-
-    const usage: GeminiUsage = {
-      promptTokens: Number(json.usageMetadata?.promptTokenCount ?? 0),
-      candidatesTokens: Number(json.usageMetadata?.candidatesTokenCount ?? 0),
-      totalTokens: Number(json.usageMetadata?.totalTokenCount ?? 0),
-    };
-
-    const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-    const cleaned = rawText
-      .trim()
-      .replace(/^```json\s*/i, "")
-      .replace(/```$/i, "")
-      .trim();
-
-    const parsed = JSON.parse(cleaned) as T;
-    return { ok: true, data: parsed, model, usage, latencyMs };
-  } catch (err) {
-    return {
-      ok: false,
-      model,
-      usage: emptyUsage,
-      latencyMs: Date.now() - startedAt,
-      statusCode: 500,
-      error: err instanceof Error ? err.message : "Gemini request failed",
-    };
   }
+
+  return {
+    ok: false,
+    model,
+    usage: emptyUsage,
+    latencyMs: Date.now() - startedAt,
+    statusCode: lastStatusCode,
+    error: lastError,
+    attempts: maxAttempts,
+  };
 }
 
 export async function recordAiUsage(input: {
