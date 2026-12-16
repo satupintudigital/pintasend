@@ -18,6 +18,7 @@ import {
   WifiSlash,
 } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
+import { FormattedChatText } from "@/components/chat/FormattedChatText";
 import { QuickReplyModal } from "./QuickReplyModal";
 import {
   buildAgentWsUrl,
@@ -760,9 +761,7 @@ export function ChatThread({
                         Catatan Internal
                       </div>
                     )}
-                    <p className="whitespace-pre-wrap break-words leading-relaxed">
-                      {msg.body}
-                    </p>
+                    <FormattedChatText text={msg.body} />
                     <div
                       className={`mt-1.5 flex items-center justify-end gap-1.5 font-mono text-[10px] ${
                         isNote

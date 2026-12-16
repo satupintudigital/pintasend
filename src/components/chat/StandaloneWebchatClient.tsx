@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PaperPlaneTilt, SpinnerGap, WifiHigh, WifiSlash } from "@phosphor-icons/react";
+import { FormattedChatText } from "./FormattedChatText";
 
 interface StandaloneWebchatProps {
   widgetKey: string;
@@ -354,7 +355,7 @@ export function StandaloneWebchatClient({
                       }`}
                       style={isContact ? { backgroundColor: primaryColor } : undefined}
                     >
-                      <p className="whitespace-pre-wrap break-words leading-relaxed">{m.body}</p>
+                      <FormattedChatText text={m.body} />
                       {!isContact && senderLabel && (
                         <div className="mt-1 font-mono text-[10px] text-fg-faint">
                           — {senderLabel}

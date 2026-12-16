@@ -112,7 +112,11 @@
     ".ps-hdr-sub{font-size:12px;opacity:.9;margin-top:2px;}",
     ".ps-close{background:rgba(255,255,255,0.18);border:none;color:#fff;width:28px;height:28px;border-radius:8px;cursor:pointer;font-size:16px;line-height:1;display:flex;align-items:center;justify-content:center;}",
     ".ps-body{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--ps-ink);}",
-    ".ps-msg{max-width:82%;padding:9px 12px;border-radius:14px;font-size:13.5px;line-height:1.45;word-break:break-word;white-space:pre-wrap;}",
+    ".ps-msg{max-width:82%;padding:9px 12px;border-radius:14px;font-size:13.5px;line-height:1.45;word-break:break-word;}",
+    ".ps-msg p{margin:0;white-space:pre-wrap;}.ps-msg p+p,.ps-msg p+ol,.ps-msg p+ul,.ps-msg ol+p,.ps-msg ul+p{margin-top:6px;}",
+    ".ps-msg ol,.ps-msg ul{margin:4px 0;padding-left:18px;}.ps-msg li+li{margin-top:3px;}",
+    ".ps-msg code{background:rgba(0,0,0,0.08);padding:1px 4px;border-radius:4px;font-family:monospace;font-size:0.88em;}",
+    ".ps-msg a{color:inherit;text-decoration:underline;}",
     ".ps-msg.contact{align-self:flex-end;background:var(--ps-primary);color:#fff;border-bottom-right-radius:4px;}",
     ".ps-msg.agent{align-self:flex-start;background:var(--ps-card);color:var(--ps-text);border:1px solid var(--ps-border);border-bottom-left-radius:4px;}",
     ".ps-msg-meta{margin-top:4px;font-size:10.5px;opacity:0.72;}",
@@ -129,6 +133,101 @@
     ".ps-brand a{color:var(--ps-muted);text-decoration:none;}",
   ].join("");
   shadow.appendChild(style);
+
+  function appendInlineNodes(parent, text) {
+    var re = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>()]+|\*[^*\n]+\*|_[^_\n]+_)/g;
+    var last = 0;
+    var m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+      var raw = m[0];
+      if (raw.slice(0, 2) === "**" && raw.slice(-2) === "**" && raw.length > 4) {
+        var b = document.createElement("strong");
+        b.textContent = raw.slice(2, -2);
+        parent.appendChild(b);
+      } else if (raw.charAt(0) === "`" && raw.charAt(raw.length - 1) === "`" && raw.length > 2) {
+        var c = document.createElement("code");
+        c.textContent = raw.slice(1, -1);
+        parent.appendChild(c);
+      } else if (raw.charAt(0) === "[") {
+        var lm = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(raw);
+        if (lm) {
+          var a1 = document.createElement("a");
+          a1.href = lm[2];
+          a1.target = "_blank";
+          a1.rel = "noopener noreferrer";
+          a1.textContent = lm[1];
+          parent.appendChild(a1);
+        } else {
+          parent.appendChild(document.createTextNode(raw));
+        }
+      } else if (/^https?:\/\//.test(raw)) {
+        var cleaned = raw.replace(/[.,!?;:]+$/, "");
+        var tail = raw.slice(cleaned.length);
+        var a2 = document.createElement("a");
+        a2.href = cleaned;
+        a2.target = "_blank";
+        a2.rel = "noopener noreferrer";
+        a2.textContent = cleaned;
+        parent.appendChild(a2);
+        if (tail) parent.appendChild(document.createTextNode(tail));
+      } else if (
+        ((raw.charAt(0) === "*" && raw.charAt(raw.length - 1) === "*") ||
+          (raw.charAt(0) === "_" && raw.charAt(raw.length - 1) === "_")) &&
+        raw.length > 2
+      ) {
+        var em = document.createElement("em");
+        em.textContent = raw.slice(1, -1);
+        parent.appendChild(em);
+      } else {
+        parent.appendChild(document.createTextNode(raw));
+      }
+      last = m.index + raw.length;
+    }
+    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+  }
+
+  function renderFormattedBody(container, rawText) {
+    var lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+    var i = 0;
+    while (i < lines.length) {
+      if (/^\s*\d+\.\s+/.test(lines[i])) {
+        var ol = document.createElement("ol");
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          var li1 = document.createElement("li");
+          appendInlineNodes(li1, lines[i].replace(/^\s*\d+\.\s+/, ""));
+          ol.appendChild(li1);
+          i++;
+        }
+        container.appendChild(ol);
+      } else if (/^\s*[-*•]\s+/.test(lines[i])) {
+        var ul = document.createElement("ul");
+        while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+          var li2 = document.createElement("li");
+          appendInlineNodes(li2, lines[i].replace(/^\s*[-*•]\s+/, ""));
+          ul.appendChild(li2);
+          i++;
+        }
+        container.appendChild(ul);
+      } else if (lines[i].trim() === "") {
+        i++;
+      } else {
+        var pLines = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() !== "" &&
+          !/^\s*\d+\.\s+/.test(lines[i]) &&
+          !/^\s*[-*•]\s+/.test(lines[i])
+        ) {
+          pLines.push(lines[i]);
+          i++;
+        }
+        var p = document.createElement("p");
+        appendInlineNodes(p, pLines.join("\n"));
+        container.appendChild(p);
+      }
+    }
+  }
 
   var win = document.createElement("div");
   win.className = "ps-win";
@@ -300,7 +399,7 @@
       var isContact = m.senderType === "contact" || m.direction === "incoming";
       bubble.className = "ps-msg " + (isContact ? "contact" : "agent");
       var textEl = document.createElement("div");
-      textEl.textContent = m.body || "";
+      renderFormattedBody(textEl, m.body || "");
       bubble.appendChild(textEl);
       if (!isContact) {
         var senderLabel = m.senderType === "bot" ? "Auto-Reply Bot" : m.senderName;
