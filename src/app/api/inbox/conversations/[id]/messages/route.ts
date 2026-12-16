@@ -26,6 +26,9 @@ interface ConversationDetailRow {
   channelName: string;
   contactName: string | null;
   contactChatId: string | null;
+  contactTrustLevel?: number;
+  contactAiLockedUntil?: string | null;
+  contactViolationCount?: number;
 }
 
 const ALLOWED_TYPES = new Set(["text", "image", "document", "video", "audio"]);
@@ -42,7 +45,8 @@ async function loadAuthorizedConversation(
             'c.status, c."assignedAgentId", c."teamId", c."botPaused", ' +
             'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
             'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId", ca.name AS "channelName", ' +
-            'ct.name AS "contactName", ct."chatId" AS "contactChatId" ' +
+            'ct.name AS "contactName", ct."chatId" AS "contactChatId", ' +
+            'ct."trustLevel" AS "contactTrustLevel", ct."aiLockedUntil" AS "contactAiLockedUntil", ct."violationCount" AS "contactViolationCount" ' +
             'FROM "Conversation" c ' +
             'JOIN "ChannelAccount" ca ON ca.id = c."channelAccountId" ' +
             'JOIN "Contact" ct ON ct.id = c."contactId" ' +
@@ -55,7 +59,8 @@ async function loadAuthorizedConversation(
             'c.status, c."assignedAgentId", c."teamId", c."botPaused", ' +
             'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
             'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId", ca.name AS "channelName", ' +
-            'ct.name AS "contactName", ct."chatId" AS "contactChatId" ' +
+            'ct.name AS "contactName", ct."chatId" AS "contactChatId", ' +
+            'ct."trustLevel" AS "contactTrustLevel", ct."aiLockedUntil" AS "contactAiLockedUntil", ct."violationCount" AS "contactViolationCount" ' +
             'FROM "Conversation" c ' +
             'JOIN "ChannelAccount" ca ON ca.id = c."channelAccountId" ' +
             'JOIN "Contact" ct ON ct.id = c."contactId" ' +

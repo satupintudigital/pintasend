@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { maybeRunAiAutoReply } from "./autoResponder";
 import { getAiBotConfig, listKnowledgeEntries } from "./knowledgeStore";
 import { callGeminiJson, recordAiUsage } from "./gemini";
+import { getContactTrustState, applyTrustPenalty } from "./trustLevel";
 import { getChannelAdapter } from "@/lib/channels/registry";
 import { insertMessageLog } from "@/lib/messageStore";
 import { query } from "@/lib/db";
@@ -31,6 +32,31 @@ vi.mock("@/lib/messageStore", () => ({
 vi.mock("@/lib/realtime/publisher", () => ({
   publishRealtimeEvent: vi.fn().mockResolvedValue({ ok: true, skipped: false }),
 }));
+
+vi.mock("@/lib/d1Chat", () => ({
+  getChatD1: vi.fn().mockResolvedValue(null),
+  queryChatD1: vi.fn(),
+  queryChatD1One: vi.fn(),
+}));
+
+vi.mock("./trustLevel", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./trustLevel")>();
+  return {
+    ...actual,
+    getContactTrustState: vi.fn().mockResolvedValue({
+      contactId: "c1",
+      trustLevel: 5,
+      aiLockedUntil: null,
+      violationCount: 0,
+    }),
+    applyTrustPenalty: vi.fn().mockResolvedValue({
+      trustLevel: 4,
+      aiLockedUntil: null,
+      violationCount: 1,
+      justLocked: false,
+    }),
+  };
+});
 
 vi.mock("@/lib/db", () => ({
   query: vi.fn().mockResolvedValue([]),
@@ -311,5 +337,55 @@ describe("maybeRunAiAutoReply", () => {
     const res = await maybeRunAiAutoReply(baseInput);
     expect(res.handled).toBe(false);
     expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it("skips LLM completely when contact AI is locked for 72h", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Hubungkan CS",
+      escalationKeywords: [],
+      channels: ["livechat"],
+    });
+    vi.mocked(getContactTrustState).mockResolvedValueOnce({
+      contactId: "c1",
+      trustLevel: 1,
+      aiLockedUntil: new Date(Date.now() + 3600_000).toISOString(),
+      violationCount: 4,
+    });
+
+    const res = await maybeRunAiAutoReply(baseInput);
+    expect(res.handled).toBe(false);
+    expect(callGeminiJson).not.toHaveBeenCalled();
+  });
+
+  it("applies local spam penalty with 0 LLM calls on gibberish input", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Hubungkan CS",
+      escalationKeywords: [],
+      channels: ["livechat"],
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-warn", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "livechat",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({ ...baseInput, incomingText: "???????" });
+    expect(res.handled).toBe(true);
+    expect(callGeminiJson).not.toHaveBeenCalled();
+    expect(applyTrustPenalty).toHaveBeenCalledOnce();
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ body: expect.stringContaining("Level: 4/5") }),
+    );
   });
 });

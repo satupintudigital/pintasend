@@ -1,5 +1,4 @@
-import { getOptionalBinding } from "@/lib/cf";
-import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
+import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { getChannelAdapter } from "@/lib/channels/registry";
 import { query } from "@/lib/db";
 import { insertMessageLog } from "@/lib/messageStore";
@@ -11,6 +10,12 @@ import {
   listKnowledgeEntries,
   selectRelevantKnowledge,
 } from "./knowledgeStore";
+import {
+  applyTrustPenalty,
+  checkAndRecoverAiLock,
+  detectLocalSpamOrGibberish,
+  getContactTrustState,
+} from "./trustLevel";
 
 export interface AutoReplyInput {
   tenantId: string;
@@ -37,6 +42,7 @@ interface AiLeadCapture {
 interface AiReplyJson {
   reply?: unknown;
   shouldEscalate?: unknown;
+  isOffTopic?: unknown;
   leadCapture?: Record<string, unknown> | null;
 }
 
@@ -252,6 +258,7 @@ export async function generateKnowledgeReplyPreview(input: {
   ok: boolean;
   reply?: string;
   shouldEscalate?: boolean;
+  isOffTopic?: boolean;
   leadCapture?: AiLeadCapture | null;
   usedEntries: Array<{ id: string; title: string }>;
   error?: string;
@@ -287,9 +294,10 @@ export async function generateKnowledgeReplyPreview(input: {
     "4. Jika pesan pelanggan berisi data diri/lead (nama/no HP/email/perusahaan/kebutuhan), ekstrak ke objek `leadCapture` agar tersimpan ke database, dan balas konfirmasi ramah bahwa data sudah diteruskan ke tim marketing.",
     '5. Jika informasi tidak ada di Knowledge Base (di luar alur harga/marketing) dan pelanggan TIDAK meminta berbicara dengan agent/CS, JANGAN set "shouldEscalate": true. Sampaikan bahwa info belum tersedia dan tanyakan persetujuan pelanggan apakah ingin disambungkan ke tim agent/CS kami.',
     '6. Set "shouldEscalate": true HANYA jika pelanggan secara eksplisit meminta berbicara dengan manusia/CS/admin/agent ATAU menyetujui tawaran sambung ke agent pada chat sebelumnya. Jika masuk antrean, sampaikan bahwa permintaan sudah masuk waiting list dan pelanggan tetap bisa bertanya ke AI sambil menunggu.',
-    '7. Kembalikan HANYA JSON valid: {"reply":"teks jawaban","shouldEscalate":false,"leadCapture":null}',
-    '   atau jika ada data lead: {"reply":"teks konfirmasi","shouldEscalate":false,"leadCapture":{"name":"","phone":"","email":"","company":"","need":""}}',
+    '7. Kembalikan HANYA JSON valid: {"reply":"teks jawaban","shouldEscalate":false,"isOffTopic":false,"leadCapture":null}',
+    '   atau jika ada data lead: {"reply":"teks konfirmasi","shouldEscalate":false,"isOffTopic":false,"leadCapture":{"name":"","phone":"","email":"","company":"","need":""}}',
     "8. Jangan mengulang jawaban yang persis sama dengan balasan asisten sebelumnya pada riwayat chat; sesuaikan jawaban secara langsung dengan pertanyaan terbaru pelanggan.",
+    '9. Set "isOffTopic": true HANYA jika pesan pelanggan jelas iseng atau di luar topik bisnis/layanan (mis. tebak-tebakan, soal PR, coding acak, resep masakan, bercanda tidak relevan — BUKAN sapaan normal atau tanya harga/CS).',
   ].join("\n");
 
   const res = await callGeminiJson<AiReplyJson>({ prompt, temperature: 0.3 });
@@ -318,11 +326,13 @@ export async function generateKnowledgeReplyPreview(input: {
 
   const reply = typeof res.data.reply === "string" ? res.data.reply.trim() : "";
   const shouldEscalate = Boolean(res.data.shouldEscalate);
+  const isOffTopic = Boolean(res.data.isOffTopic);
   const leadCapture = parseLeadCapture(res.data.leadCapture);
   return {
     ok: Boolean(reply || shouldEscalate),
     reply,
     shouldEscalate,
+    isOffTopic,
     leadCapture,
     usedEntries: relevant.map((e) => ({ id: e.id, title: e.title })),
   };
@@ -338,6 +348,16 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   const config = await getAiBotConfig(input.tenantId);
   if (!config.isActive || !config.channels.includes(input.channelType)) {
     return { handled: false };
+  }
+
+  const trustState = await getContactTrustState(input.tenantId, input.conversationId).catch(() => null);
+  let effectiveTrustLevel = trustState?.trustLevel ?? 5;
+  if (trustState) {
+    const lockStatus = await checkAndRecoverAiLock(input.tenantId, trustState.contactId, trustState);
+    if (lockStatus.locked) {
+      return { handled: false };
+    }
+    effectiveTrustLevel = lockStatus.trustLevel;
   }
 
   if (matchesEscalationKeyword(text, config.escalationKeywords)) {
@@ -384,6 +404,22 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
       ? historyRows.slice(1)
       : historyRows;
 
+  const recentIncomingForSpam = filteredHistoryRows.filter((m) => m.direction === "incoming");
+  const spamCheck = detectLocalSpamOrGibberish(text, recentIncomingForSpam);
+  if (spamCheck.isSpam && trustState) {
+    const penalty = await applyTrustPenalty(
+      input.tenantId,
+      trustState.contactId,
+      effectiveTrustLevel,
+      trustState.violationCount,
+    );
+    const warnMsg = penalty.justLocked
+      ? "Mohon maaf, asisten AI kami sementara dijeda selama 72 jam untuk percakapan ini karena terdeteksi pengiriman pesan berulang atau tidak sesuai. Jika membutuhkan bantuan resmi, silakan tunggu tim kami meninjau pesan Anda."
+      : `Mohon kirimkan pertanyaan seputar layanan kami secara bertahap agar asisten AI dapat membantu dengan baik. (Level: ${penalty.trustLevel}/5)`;
+    const sentWarn = await sendAndRecordBotMessage(input, warnMsg);
+    return { handled: sentWarn, escalated: false };
+  }
+
   const historyText = [...filteredHistoryRows]
     .reverse()
     .map((m) => `${m.direction === "incoming" ? "Pelanggan" : "Asisten"}: ${m.body}`)
@@ -400,6 +436,19 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
 
   if (!ai.ok) return { handled: false };
 
+  let finalReply = ai.reply ?? "";
+  if (ai.isOffTopic && trustState) {
+    const penalty = await applyTrustPenalty(
+      input.tenantId,
+      trustState.contactId,
+      effectiveTrustLevel,
+      trustState.violationCount,
+    );
+    if (penalty.justLocked && finalReply) {
+      finalReply = `${finalReply}\n\n(Asisten AI dijeda sementara selama 72 jam karena percakapan berulang di luar konteks layanan.)`;
+    }
+  }
+
   if (ai.leadCapture) {
     await saveMarketingLead({
       tenantId: input.tenantId,
@@ -412,23 +461,23 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   }
 
   if (ai.shouldEscalate) {
-    const waitingMsg = ai.reply || DEFAULT_WAITING_MESSAGE;
+    const waitingMsg = finalReply || DEFAULT_WAITING_MESSAGE;
     await enqueueWaitingList(input, waitingMsg, "user_approved");
     return { handled: true, escalated: true };
   }
 
-  if (!ai.reply) return { handled: false };
+  if (!finalReply) return { handled: false };
 
   const lastBotMsg = filteredHistoryRows.find(
     (m) => m.direction === "outgoing" && (m.senderType === "bot" || !m.senderType),
   );
-  if (lastBotMsg && normalizeText(lastBotMsg.body) === normalizeText(ai.reply)) {
+  if (lastBotMsg && normalizeText(lastBotMsg.body) === normalizeText(finalReply)) {
     const lastBotTs = lastBotMsg.createdAt ? new Date(lastBotMsg.createdAt).getTime() : 0;
     if (lastBotTs > 0 && Date.now() - lastBotTs <= 30_000) {
       return { handled: false, escalated: false };
     }
   }
 
-  const sent = await sendAndRecordBotMessage(input, ai.reply);
+  const sent = await sendAndRecordBotMessage(input, finalReply);
   return { handled: sent, escalated: false };
 }

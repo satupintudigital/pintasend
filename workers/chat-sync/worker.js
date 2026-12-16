@@ -100,11 +100,15 @@ export async function runChatSync(env) {
     synced.contact = await batchUpsert(
       client,
       "Contact",
-      ["id", "tenantId", "chatId", "name", "tags", "optedOut", "notes", "createdAt", "updatedAt"],
+      ["id", "tenantId", "chatId", "name", "tags", "optedOut", "notes", "trustLevel", "aiLockedUntil", "violationCount", "createdAt", "updatedAt"],
       ["id"],
-      ["chatId", "name", "tags", "optedOut", "notes", "updatedAt"],
+      ["chatId", "name", "tags", "optedOut", "notes", "trustLevel", "aiLockedUntil", "violationCount", "updatedAt"],
       contactRows,
-      (r) => [r.id, r.tenantId, r.chatId, r.name, r.tags ?? "[]", toBool(r.optedOut), r.notes, r.createdAt, r.updatedAt],
+      (r) => [
+        r.id, r.tenantId, r.chatId, r.name, r.tags ?? "[]", toBool(r.optedOut), r.notes,
+        Number(r.trustLevel ?? 5), r.aiLockedUntil ?? null, Number(r.violationCount ?? 0),
+        r.createdAt, r.updatedAt,
+      ],
     );
     synced.contactIdentity = await batchUpsert(
       client,

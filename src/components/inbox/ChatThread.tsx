@@ -454,6 +454,31 @@ export function ChatThread({
     }
   }
 
+  async function handleResetTrustLevel() {
+    if (!conversation || assigning) return;
+    setAssigning(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/inbox/conversations/${conversation.id}/contact`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ trustLevel: 5, unlockAi: true }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? "Gagal memulihkan level kontak");
+      onConversationUpdated({
+        id: conversation.id,
+        contactTrustLevel: 5,
+        contactAiLockedUntil: null,
+      });
+      onRefreshList();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal memulihkan level kontak");
+    } finally {
+      setAssigning(false);
+    }
+  }
+
   function handleComposerChange(val: string) {
     setComposerText(val);
     if (conversation?.id && wsConnected && Date.now() - lastTypingSentRef.current > 2000) {
@@ -490,6 +515,8 @@ export function ChatThread({
   const threadSub = formatThreadIdentifier(conversation.externalThreadId);
   const isResolved = conversation.status === "resolved";
   const isMine = conversation.assignedAgentId === currentUser.id;
+  const trustLevel = conversation.contactTrustLevel ?? 5;
+  const isAiLocked = trustLevel <= 1 && Boolean(conversation.contactAiLockedUntil);
 
   return (
     <section className="relative flex h-full min-h-0 flex-col overflow-hidden bg-ink-2">
@@ -529,6 +556,33 @@ export function ChatThread({
                 >
                   Waiting List
                 </span>
+              )}
+              <span
+                title={
+                  isAiLocked
+                    ? `AI terkunci hingga ${new Date(conversation.contactAiLockedUntil!).toLocaleString("id-ID")}`
+                    : `Trust Level ${trustLevel}/5 (default 5)`
+                }
+                className={`inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                  isAiLocked || trustLevel <= 1
+                    ? "bg-red-500/15 text-red-700"
+                    : trustLevel <= 3
+                      ? "bg-amber-500/15 text-amber-800"
+                      : "bg-emerald-500/10 text-emerald-700"
+                }`}
+              >
+                {isAiLocked ? `Lvl 1 · AI Lock 72j` : `Lvl ${trustLevel}/5`}
+              </span>
+              {(isAiLocked || trustLevel < 5) && (
+                <button
+                  type="button"
+                  disabled={assigning}
+                  onClick={() => void handleResetTrustLevel()}
+                  title="Pulihkan ke Level 5 & buka kunci AI"
+                  className="inline-flex items-center rounded-full border border-line bg-surface-2 px-2 py-0.5 font-mono text-[10px] font-semibold text-fg transition-colors hover:bg-surface disabled:opacity-50"
+                >
+                  Reset Lvl 5
+                </button>
               )}
             </div>
             <p className="truncate font-mono text-[11px] text-fg-faint">

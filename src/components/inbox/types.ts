@@ -21,6 +21,9 @@ export interface ConversationItem {
   channelName?: string;
   contactName?: string | null;
   contactChatId?: string | null;
+  contactTrustLevel?: number;
+  contactAiLockedUntil?: string | null;
+  contactViolationCount?: number;
   assignedAgentName?: string | null;
   waitingStatus?: string | null;
   waitingSince?: string | null;

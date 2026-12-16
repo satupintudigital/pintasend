@@ -1,4 +1,5 @@
 import { canViewConversation, forbidden } from "@/lib/abac";
+import { setContactTrustLevel } from "@/lib/ai/trustLevel";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { loadMemberInboxAccess, requireInboxPrincipal } from "../../../_access";
@@ -12,9 +13,14 @@ export async function PATCH(
   const { principal } = authResult;
   const { id } = await context.params;
 
-  let body: { name?: unknown; notes?: unknown };
+  let body: { name?: unknown; notes?: unknown; trustLevel?: unknown; unlockAi?: unknown };
   try {
-    body = (await req.json()) as { name?: unknown; notes?: unknown };
+    body = (await req.json()) as {
+      name?: unknown;
+      notes?: unknown;
+      trustLevel?: unknown;
+      unlockAi?: unknown;
+    };
   } catch {
     return Response.json({ error: "Body JSON tidak valid" }, { status: 400 });
   }
@@ -63,9 +69,26 @@ export async function PATCH(
       typeof body.name === "string" ? body.name.trim().slice(0, 120) || null : undefined;
     const nextNotes =
       typeof body.notes === "string" ? body.notes.trim().slice(0, 1000) || null : undefined;
+    const unlockAi = body.unlockAi === true;
+    const nextTrustLevel =
+      typeof body.trustLevel === "number" && Number.isFinite(body.trustLevel)
+        ? body.trustLevel
+        : unlockAi
+          ? 5
+          : undefined;
 
-    if (nextName === undefined && nextNotes === undefined) {
+    if (nextName === undefined && nextNotes === undefined && nextTrustLevel === undefined && !unlockAi) {
       return Response.json({ error: "Tidak ada perubahan" }, { status: 400 });
+    }
+
+    let trustResult: { trustLevel: number; aiLockedUntil: string | null } | undefined;
+    if (nextTrustLevel !== undefined || unlockAi) {
+      trustResult = await setContactTrustLevel(
+        conv.tenantId,
+        conv.contactId,
+        nextTrustLevel ?? 5,
+        unlockAi,
+      );
     }
 
     if (d1) {
@@ -112,6 +135,12 @@ export async function PATCH(
         contactId: conv.contactId,
         ...(nextName !== undefined ? { contactName: nextName } : {}),
         ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+        ...(trustResult
+          ? {
+              contactTrustLevel: trustResult.trustLevel,
+              contactAiLockedUntil: trustResult.aiLockedUntil,
+            }
+          : {}),
       },
     });
   } catch (err) {

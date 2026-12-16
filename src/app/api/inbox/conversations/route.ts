@@ -23,6 +23,9 @@ interface ConversationListRow {
   channelName?: string;
   contactName?: string | null;
   contactChatId?: string | null;
+  contactTrustLevel?: number;
+  contactAiLockedUntil?: string | null;
+  contactViolationCount?: number;
   assignedAgentName?: string | null;
   waitingStatus?: string | null;
   waitingSince?: string | null;
@@ -86,6 +89,7 @@ export async function GET(req: Request) {
     'c."lastMessageAt", c."lastMessagePreview", c."lastDirection", ' +
     'ca.type AS "channelType", ca.name AS "channelName", ' +
     'ct.name AS "contactName", ct."chatId" AS "contactChatId", ' +
+    'ct."trustLevel" AS "contactTrustLevel", ct."aiLockedUntil" AS "contactAiLockedUntil", ct."violationCount" AS "contactViolationCount", ' +
     'ag.name AS "assignedAgentName", ' +
     'wq."waitingStatus", wq."waitingSince" ' +
     'FROM "Conversation" c ' +
@@ -137,6 +141,7 @@ export async function GET(req: Request) {
         'c."lastMessageAt", c."lastMessagePreview", c."lastDirection", ' +
         'ca.type AS "channelType", ca.name AS "channelName", ' +
         'ct.name AS "contactName", ct."chatId" AS "contactChatId", ' +
+        'ct."trustLevel" AS "contactTrustLevel", ct."aiLockedUntil" AS "contactAiLockedUntil", ct."violationCount" AS "contactViolationCount", ' +
         '(SELECT wq.status FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status = \'waiting\' ORDER BY wq."requestedAt" DESC LIMIT 1) AS "waitingStatus", ' +
         '(SELECT wq."requestedAt" FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status = \'waiting\' ORDER BY wq."requestedAt" DESC LIMIT 1) AS "waitingSince" ' +
         'FROM "Conversation" c ' +

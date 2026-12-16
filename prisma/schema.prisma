@@ -479,6 +479,9 @@ model Contact {
   tags          String            @default("[]") // JSON array of strings — filter audiens campaign
   optedOut      Boolean           @default(false)
   notes         String?
+  trustLevel    Int               @default(5)
+  aiLockedUntil DateTime?
+  violationCount Int              @default(0)
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt @default(now())
   identities    ContactIdentity[]
