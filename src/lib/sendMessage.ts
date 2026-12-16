@@ -256,7 +256,7 @@ export async function executeSendMessage(
   // 4–7. Prefetch concurrently: rate limit, config tenant, device, dan watermark.
   const requestedDeviceId = parsed.ok ? parsed.data.deviceId : undefined;
   const [rl, cfg, device, footnote] = await Promise.all([
-    checkRateLimit(`v1-messages:key:${ctx.keyId}`, 60, 60_000),
+    checkRateLimit(`v1-messages:key:${ctx.keyId}`, 60, 60_000, { mode: "memory" }),
     getTenantConfig(ctx.tenantId),
     resolveReadyDeviceForTenant(ctx.tenantId, requestedDeviceId),
     resolveWatermarkFootnote(),

@@ -1,5 +1,10 @@
+import { kvDelete, kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { query, queryOne } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
+
+const AI_CACHE_TTL_S = 3600;
+const aiBotCacheKey = (tenantId: string) => `tenant:cfg:${tenantId}:ai_bot`;
+const aiKbActiveCacheKey = (tenantId: string) => `tenant:cfg:${tenantId}:ai_kb_active`;
 import {
   listLlmModelMappings,
   resolveEffectiveAiPricing,
@@ -53,6 +58,13 @@ function parseJsonStringArray(raw: string | null | undefined, fallback: string[]
 }
 
 export async function getAiBotConfig(tenantId: string): Promise<AiBotConfigRecord> {
+  const cached = await kvGetRaw(aiBotCacheKey(tenantId));
+  if (cached) {
+    try {
+      return JSON.parse(cached) as AiBotConfigRecord;
+    } catch {}
+  }
+
   const row = await queryOne<{
     tenantId: string;
     isActive: boolean;
@@ -66,16 +78,19 @@ export async function getAiBotConfig(tenantId: string): Promise<AiBotConfigRecor
       'FROM "AiBotConfig" WHERE "tenantId" = $1 LIMIT 1',
     [tenantId],
   );
-  if (!row) return { tenantId, ...DEFAULT_CONFIG };
-  return {
-    tenantId: row.tenantId,
-    isActive: Boolean(row.isActive),
-    personaName: row.personaName || DEFAULT_CONFIG.personaName,
-    systemPrompt: row.systemPrompt || DEFAULT_CONFIG.systemPrompt,
-    escalationMessage: row.escalationMessage || DEFAULT_CONFIG.escalationMessage,
-    escalationKeywords: parseJsonStringArray(row.escalationKeywordsJson, DEFAULT_CONFIG.escalationKeywords),
-    channels: parseJsonStringArray(row.channelsJson, DEFAULT_CONFIG.channels),
-  };
+  const result: AiBotConfigRecord = !row
+    ? { tenantId, ...DEFAULT_CONFIG }
+    : {
+        tenantId: row.tenantId,
+        isActive: Boolean(row.isActive),
+        personaName: row.personaName || DEFAULT_CONFIG.personaName,
+        systemPrompt: row.systemPrompt || DEFAULT_CONFIG.systemPrompt,
+        escalationMessage: row.escalationMessage || DEFAULT_CONFIG.escalationMessage,
+        escalationKeywords: parseJsonStringArray(row.escalationKeywordsJson, DEFAULT_CONFIG.escalationKeywords),
+        channels: parseJsonStringArray(row.channelsJson, DEFAULT_CONFIG.channels),
+      };
+  await kvPutRaw(aiBotCacheKey(tenantId), JSON.stringify(result), AI_CACHE_TTL_S);
+  return result;
 }
 
 export async function upsertAiBotConfig(
@@ -115,6 +130,7 @@ export async function upsertAiBotConfig(
       JSON.stringify(next.channels),
     ],
   );
+  await kvPutRaw(aiBotCacheKey(tenantId), JSON.stringify(next), AI_CACHE_TTL_S);
   return next;
 }
 
@@ -122,12 +138,24 @@ export async function listKnowledgeEntries(
   tenantId: string,
   onlyActive = false,
 ): Promise<KnowledgeEntryRecord[]> {
+  if (onlyActive) {
+    const cached = await kvGetRaw(aiKbActiveCacheKey(tenantId));
+    if (cached) {
+      try {
+        return JSON.parse(cached) as KnowledgeEntryRecord[];
+      } catch {}
+    }
+  }
   const sql =
     'SELECT id, "tenantId", title, category, content, keywords, "isActive", "createdBy", "createdAt", "updatedAt" ' +
     'FROM "KnowledgeEntry" WHERE "tenantId" = $1' +
     (onlyActive ? ' AND "isActive" = true' : "") +
     ' ORDER BY "updatedAt" DESC LIMIT 200';
-  return query<KnowledgeEntryRecord>(sql, [tenantId]);
+  const rows = await query<KnowledgeEntryRecord>(sql, [tenantId]);
+  if (onlyActive) {
+    await kvPutRaw(aiKbActiveCacheKey(tenantId), JSON.stringify(rows), AI_CACHE_TTL_S);
+  }
+  return rows;
 }
 
 export async function createKnowledgeEntry(input: {
@@ -153,11 +181,13 @@ export async function createKnowledgeEntry(input: {
     ],
   );
   if (!row) throw new Error("Gagal menyimpan KnowledgeEntry");
+  await kvDelete(aiKbActiveCacheKey(input.tenantId));
   return row;
 }
 
 export async function deleteKnowledgeEntry(tenantId: string, id: string): Promise<void> {
   await query('DELETE FROM "KnowledgeEntry" WHERE id = $1 AND "tenantId" = $2', [id, tenantId]);
+  await kvDelete(aiKbActiveCacheKey(tenantId));
 }
 
 /**

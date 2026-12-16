@@ -55,12 +55,13 @@ export async function checkRateLimit(
   key: string,
   limit: number,
   windowMs: number = DEFAULT_WINDOW_MS,
+  opts?: { mode?: "kv" | "memory" },
 ): Promise<RateLimitResult> {
   const now = Date.now();
   const bucket = Math.floor(now / windowMs) * windowMs;
   const fullKey = `rl:${key}:${bucket}`;
 
-  const kv = await getKv();
+  const kv = opts?.mode === "memory" ? undefined : await getKv();
   if (kv) {
     const current = Number((await kv.get(fullKey)) ?? "0");
     if (current >= limit) {

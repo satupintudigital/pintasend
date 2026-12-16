@@ -25,6 +25,19 @@ export type MessageDirection = "incoming" | "outgoing";
 // Batas panjang isi pesan yang disimpan — jaga ukuran baris dan berat respons
 // halaman daftar (20 baris/halaman). Sesuai limit text API (4.096 karakter).
 const MAX_BODY_LENGTH = 4096;
+const INBOUND_DEDUP_TTL_MS = 10 * 60_000;
+const INBOUND_DEDUP_MAX_KEYS = 5_000;
+const recentInboundIds = new Map<string, number>();
+
+function rememberInboundExternalId(tenantId: string, externalMessageId: string | null | undefined): void {
+  const id = externalMessageId?.trim();
+  if (!id) return;
+  if (recentInboundIds.size >= INBOUND_DEDUP_MAX_KEYS) {
+    const firstKey = recentInboundIds.keys().next().value;
+    if (firstKey) recentInboundIds.delete(firstKey);
+  }
+  recentInboundIds.set(`${tenantId}:${id}`, Date.now() + INBOUND_DEDUP_TTL_MS);
+}
 
 export interface MessageLogInput {
   tenantId: string;
@@ -64,11 +77,21 @@ export async function hasInboundMessageByExternalId(
 ): Promise<boolean> {
   const id = externalMessageId?.trim();
   if (!id) return false;
+  const memKey = `${tenantId}:${id}`;
+  const exp = recentInboundIds.get(memKey);
+  if (exp !== undefined) {
+    if (exp > Date.now()) return true;
+    recentInboundIds.delete(memKey);
+  }
   const row = await queryOne<{ id: string }>(
     'SELECT id FROM "MessageLog" WHERE "tenantId" = $1 AND direction = \'incoming\' AND ("externalMessageId" = $2 OR "messageId" = $2) LIMIT 1',
     [tenantId, id],
   );
-  return Boolean(row);
+  if (row) {
+    rememberInboundExternalId(tenantId, id);
+    return true;
+  }
+  return false;
 }
 
 /** Catat satu pesan (masuk/keluar) — best-effort oleh pemanggil. */
@@ -102,6 +125,9 @@ export async function insertMessageLog(input: MessageLogInput): Promise<void> {
       input.externalMessageId ?? null,
     ],
   );
+  if (input.direction === "incoming") {
+    rememberInboundExternalId(input.tenantId, input.externalMessageId ?? input.messageId);
+  }
   if (input.conversationId) {
     await recordConversationMessage({
       tenantId: input.tenantId,

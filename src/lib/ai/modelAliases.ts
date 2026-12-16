@@ -1,5 +1,10 @@
+import { kvDelete, kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { query, queryOne } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
+
+const PLATFORM_AI_CACHE_TTL_S = 3600;
+const MODEL_MAPPINGS_CACHE_KEY = "platform:ai:model_mappings";
+const PRICING_RULES_CACHE_KEY = "platform:ai:pricing_rules";
 
 export interface LlmModelMapping {
   id: string;
@@ -16,11 +21,21 @@ export interface LlmModelMapping {
 const DEFAULT_FALLBACK_DISPLAY = "Basic LLM";
 
 export async function listLlmModelMappings(): Promise<LlmModelMapping[]> {
+  const cached = await kvGetRaw(MODEL_MAPPINGS_CACHE_KEY);
+  if (cached) {
+    try {
+      return JSON.parse(cached) as LlmModelMapping[];
+    } catch {}
+  }
   try {
-    return await query<LlmModelMapping>(
+    const rows = await query<LlmModelMapping>(
       'SELECT id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", "isActive", "createdAt", "updatedAt" ' +
         'FROM "LlmModelMapping" ORDER BY "createdAt" ASC',
     );
+    if (rows.length > 0) {
+      await kvPutRaw(MODEL_MAPPINGS_CACHE_KEY, JSON.stringify(rows), PLATFORM_AI_CACHE_TTL_S);
+    }
+    return rows;
   } catch {
     return [];
   }
@@ -55,6 +70,7 @@ export async function createLlmModelMapping(input: {
     ],
   );
   if (!row) return { ok: false, conflict: false };
+  await kvDelete(MODEL_MAPPINGS_CACHE_KEY);
   return { ok: true, data: row };
 }
 
@@ -98,13 +114,14 @@ export async function updateLlmModelMapping(
   if (sets.length === 0) return null;
   sets.push('"updatedAt" = NOW()');
 
-  return (
+  const updated =
     (await queryOne<LlmModelMapping>(
       `UPDATE "LlmModelMapping" SET ${sets.join(", ")} WHERE id = $1 ` +
         'RETURNING id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", "isActive", "createdAt", "updatedAt"',
       params,
-    )) ?? null
-  );
+    )) ?? null;
+  if (updated) await kvDelete(MODEL_MAPPINGS_CACHE_KEY);
+  return updated;
 }
 
 export async function deleteLlmModelMapping(id: string): Promise<boolean> {
@@ -112,6 +129,7 @@ export async function deleteLlmModelMapping(id: string): Promise<boolean> {
     'DELETE FROM "LlmModelMapping" WHERE id = $1 RETURNING id',
     [id],
   );
+  if (row) await kvDelete(MODEL_MAPPINGS_CACHE_KEY);
   return Boolean(row);
 }
 
@@ -177,6 +195,12 @@ export async function listAiPricingRules(): Promise<{
   globalRule: AiPricingRule;
   tenantRules: AiPricingRule[];
 }> {
+  const cached = await kvGetRaw(PRICING_RULES_CACHE_KEY);
+  if (cached) {
+    try {
+      return JSON.parse(cached) as { globalRule: AiPricingRule; tenantRules: AiPricingRule[] };
+    } catch {}
+  }
   try {
     const rows = await query<AiPricingRule>(
       'SELECT r.id, r."tenantId", t.name AS "tenantName", r."usdToIdrRate", r."markupPercent", ' +
@@ -197,10 +221,12 @@ export async function listAiPricingRules(): Promise<{
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    return {
+    const result = {
       globalRule,
       tenantRules: rows.filter((r) => r.tenantId !== null),
     };
+    await kvPutRaw(PRICING_RULES_CACHE_KEY, JSON.stringify(result), PLATFORM_AI_CACHE_TTL_S);
+    return result;
   } catch {
     return {
       globalRule: {
@@ -240,7 +266,7 @@ export async function upsertAiPricingRule(input: {
   const notes = input.notes?.trim() || null;
 
   if (input.tenantId === null) {
-    return (
+    const saved =
       (await queryOne<AiPricingRule>(
         'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt") ' +
           "VALUES ($1, NULL, $2, $3, $4, $5, $6, NOW(), NOW()) " +
@@ -249,11 +275,12 @@ export async function upsertAiPricingRule(input: {
           'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
           'RETURNING id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt"',
         [GLOBAL_PRICING_ID, usdToIdrRate, markupPercent, ovIn, ovOut, notes],
-      )) ?? null
-    );
+      )) ?? null;
+    if (saved) await kvDelete(PRICING_RULES_CACHE_KEY);
+    return saved;
   }
 
-  return (
+  const savedTenant =
     (await queryOne<AiPricingRule>(
       'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt") ' +
         "VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW()) " +
@@ -262,8 +289,9 @@ export async function upsertAiPricingRule(input: {
         'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
         'RETURNING id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt"',
       [uuidv7(), input.tenantId, usdToIdrRate, markupPercent, ovIn, ovOut, notes],
-    )) ?? null
-  );
+    )) ?? null;
+  if (savedTenant) await kvDelete(PRICING_RULES_CACHE_KEY);
+  return savedTenant;
 }
 
 export async function deleteTenantAiPricingRule(tenantId: string): Promise<boolean> {
@@ -271,6 +299,7 @@ export async function deleteTenantAiPricingRule(tenantId: string): Promise<boole
     'DELETE FROM "AiPricingRule" WHERE "tenantId" = $1 RETURNING id',
     [tenantId],
   );
+  if (row) await kvDelete(PRICING_RULES_CACHE_KEY);
   return Boolean(row);
 }
 
