@@ -25,6 +25,7 @@ const mocks = {
   deleteCachedDeviceList: vi.fn(),
   getBotRulesCached: vi.fn(),
   matchBotRule: vi.fn(),
+  hasInboundMessageByExternalId: vi.fn().mockResolvedValue(false),
   insertMessageLog: vi.fn(),
   updateMessageDeliveryStatus: vi.fn(),
   isMessageDeliveryStatus: vi.fn(),
@@ -84,6 +85,7 @@ vi.mock("@/lib/deviceCache", () => ({
   deleteCachedDeviceList: (...a: unknown[]) => mocks.deleteCachedDeviceList(...a),
 }));
 vi.mock("@/lib/messageStore", () => ({
+  hasInboundMessageByExternalId: (...a: unknown[]) => mocks.hasInboundMessageByExternalId(...a),
   insertMessageLog: (...a: unknown[]) => mocks.insertMessageLog(...a),
   updateMessageDeliveryStatus: (...a: unknown[]) => mocks.updateMessageDeliveryStatus(...a),
   isMessageDeliveryStatus: (s: string) => mocks.isMessageDeliveryStatus(s),
@@ -641,5 +643,19 @@ describe("POST /api/webhooks/gateway — omnichannel conversation linking", () =
         channelAccountId: null,
       }),
     );
+  });
+
+  it("duplicate externalMessageId → skip insertMessageLog dan balas 200 skipped duplicate", async () => {
+    mocks.hasInboundMessageByExternalId.mockResolvedValueOnce(true);
+
+    const msgBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: { id: "wamid-dup-1", from: "62812@c.us", chatId: "62812@c.us", body: "Halo", type: "chat" },
+    });
+    const res = await post({ "x-request-id": "req-dup-1" }, msgBody);
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ ok: true, skipped: "duplicate" });
+    expect(mocks.insertMessageLog).not.toHaveBeenCalled();
   });
 });
