@@ -192,6 +192,12 @@ try {
   let widget;
   if (widgetRes.rowCount && widgetRes.rowCount > 0) {
     widget = widgetRes.rows[0];
+    await client.query(
+      `UPDATE "LivechatWidget"
+       SET "preChatFormJson" = $2, "updatedAt" = NOW()
+       WHERE id = $1`,
+      [widget.id, JSON.stringify({ enabled: true, fields: ["name", "email", "phone"] })],
+    );
     console.log("OK LivechatWidget (existing):", { id: widget.id, widgetKey: widget.widgetKey, isActive: widget.isActive });
   } else {
     const widgetId = randomUUID();
@@ -208,7 +214,7 @@ try {
         widgetKey,
         "[]",
         JSON.stringify({ primaryColor: "#0f766e", title: "PintaSend Demo Chat", subtitle: "Tanyakan apa saja seputar PintaSend" }),
-        JSON.stringify({ enabled: true, fields: ["name", "email"] }),
+        JSON.stringify({ enabled: true, fields: ["name", "email", "phone"] }),
         "Tim kami sedang offline. Tinggalkan pesan Anda dan kami akan segera menghubungi kembali.",
       ],
     );

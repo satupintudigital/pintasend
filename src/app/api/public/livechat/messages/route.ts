@@ -88,6 +88,8 @@ export async function POST(req: Request) {
     type?: unknown;
     mediaUrl?: unknown;
     name?: unknown;
+    email?: unknown;
+    phone?: unknown;
   } | null;
 
   if (!rawBody) {
@@ -97,6 +99,8 @@ export async function POST(req: Request) {
   const text = typeof rawBody.body === "string" ? rawBody.body.trim() : "";
   const mediaUrl = typeof rawBody.mediaUrl === "string" ? rawBody.mediaUrl.trim() || null : null;
   const senderName = typeof rawBody.name === "string" ? rawBody.name.trim() || null : null;
+  const senderEmail = typeof rawBody.email === "string" ? rawBody.email.trim() || null : null;
+  const senderPhone = typeof rawBody.phone === "string" ? rawBody.phone.trim() || null : null;
   const rawType = typeof rawBody.type === "string" ? rawBody.type : "text";
   const msgType = ALLOWED_TYPES.has(rawType) ? rawType : "text";
 
@@ -113,6 +117,29 @@ export async function POST(req: Request) {
     mediaUrl,
     senderName,
   });
+
+  if (senderEmail || senderPhone) {
+    const noteParts: string[] = [];
+    if (senderEmail) noteParts.push(`Email: ${senderEmail}`);
+    if (senderPhone) noteParts.push(`WA/Telp: ${senderPhone}`);
+    await Promise.all([
+      query(
+        'UPDATE "Contact" SET notes = COALESCE(notes, $3), "updatedAt" = NOW() WHERE "tenantId" = $1 AND id IN (SELECT "contactId" FROM "ContactIdentity" WHERE "tenantId" = $1 AND "channelType" = \'livechat\' AND "externalUserId" = $2)',
+        [claims.tenantId, claims.visitorSessionId, noteParts.join(" · ")],
+      ),
+      query(
+        'UPDATE "ContactIdentity" SET "metadataJson" = $3 WHERE "tenantId" = $1 AND "channelType" = \'livechat\' AND "externalUserId" = $2',
+        [
+          claims.tenantId,
+          claims.visitorSessionId,
+          JSON.stringify({
+            ...(senderEmail ? { email: senderEmail } : {}),
+            ...(senderPhone ? { phone: senderPhone } : {}),
+          }),
+        ],
+      ),
+    ]).catch(() => {});
+  }
 
   return Response.json(
     {

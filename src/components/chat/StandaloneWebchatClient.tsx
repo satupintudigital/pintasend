@@ -1,7 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PaperPlaneTilt, SpinnerGap, WifiHigh, WifiSlash } from "@phosphor-icons/react";
+import {
+  Check,
+  EnvelopeSimple,
+  PaperPlaneTilt,
+  SignOut,
+  SpinnerGap,
+  UserCircle,
+  WifiHigh,
+  WifiSlash,
+} from "@phosphor-icons/react";
 import { FormattedChatText } from "./FormattedChatText";
 
 interface StandaloneWebchatProps {
@@ -52,6 +61,15 @@ export function StandaloneWebchatClient({
   const [sending, setSending] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [error, setError] = useState("");
+  const [showProfile, setShowProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileNotice, setProfileNotice] = useState("");
+  const [showEndPanel, setShowEndPanel] = useState(false);
+  const [sendTranscript, setSendTranscript] = useState(true);
+  const [transcriptEmail, setTranscriptEmail] = useState("");
+  const [endingChat, setEndingChat] = useState(false);
+  const [chatEnded, setChatEnded] = useState(false);
+  const [endedNotice, setEndedNotice] = useState("");
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const persistSession = useCallback(
@@ -129,6 +147,7 @@ export function StandaloneWebchatClient({
             throw new Error(res?.error ?? "Gagal memulai sesi livechat");
           }
           setContactFields(savedContact);
+          setTranscriptEmail(savedContact.email ?? "");
           setPreChatDone(savedDone);
           setSessionId(sid);
           setVisitorToken(tok);
@@ -261,7 +280,100 @@ export function StandaloneWebchatClient({
   function handlePreChatSubmit(e: React.FormEvent) {
     e.preventDefault();
     setPreChatDone(true);
+    if (contactFields.email && !transcriptEmail) {
+      setTranscriptEmail(contactFields.email);
+    }
     persistSession(sessionId, visitorToken, true, contactFields);
+  }
+
+  async function handleSaveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!visitorToken || savingProfile) return;
+    setSavingProfile(true);
+    setError("");
+    setProfileNotice("");
+    try {
+      const r = await fetch("/api/public/livechat/profile", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${visitorToken}`,
+        },
+        body: JSON.stringify({
+          name: contactFields.name ?? "",
+          email: contactFields.email ?? "",
+          phone: contactFields.phone ?? "",
+        }),
+      });
+      const json = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!r.ok || !json.ok) {
+        throw new Error(json.error ?? "Gagal memperbarui identitas");
+      }
+      persistSession(sessionId, visitorToken, preChatDone, contactFields);
+      if (contactFields.email) setTranscriptEmail(contactFields.email);
+      setProfileNotice("Identitas berhasil diperbarui.");
+      setTimeout(() => {
+        setProfileNotice("");
+        setShowProfile(false);
+      }, 1200);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Gagal memperbarui identitas");
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  async function handleEndChat(e: React.FormEvent) {
+    e.preventDefault();
+    if (!visitorToken || endingChat) return;
+    setEndingChat(true);
+    setError("");
+    try {
+      const targetEmail = (transcriptEmail || contactFields.email || "").trim();
+      const r = await fetch("/api/public/livechat/end", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${visitorToken}`,
+        },
+        body: JSON.stringify({
+          sendTranscript: sendTranscript && Boolean(targetEmail),
+          email: targetEmail || undefined,
+        }),
+      });
+      const json = (await r.json().catch(() => ({}))) as {
+        ok?: boolean;
+        transcriptSent?: boolean;
+        transcriptError?: string;
+        error?: string;
+      };
+      if (!r.ok || !json.ok) {
+        throw new Error(json.error ?? "Gagal mengakhiri sesi livechat");
+      }
+      setChatEnded(true);
+      setShowEndPanel(false);
+      setShowProfile(false);
+      if (sendTranscript && targetEmail) {
+        setEndedNotice(
+          json.transcriptSent
+            ? `Sesi berakhir. Transkrip percakapan telah dikirim ke ${targetEmail}.`
+            : `Sesi berakhir. Transkrip belum terkirim${json.transcriptError ? ` (${json.transcriptError})` : ""}.`,
+        );
+      } else {
+        setEndedNotice("Sesi livechat telah berakhir. Terima kasih telah menghubungi kami!");
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Gagal mengakhiri sesi livechat");
+    } finally {
+      setEndingChat(false);
+    }
+  }
+
+  function handleStartNewSession() {
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {}
+    window.location.reload();
   }
 
   return (
@@ -276,14 +388,144 @@ export function StandaloneWebchatClient({
             <h1 className="truncate font-display text-base font-semibold">{title}</h1>
             <p className="truncate text-xs opacity-90">{greeting}</p>
           </div>
-          <span
-            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 font-mono text-[10px] font-medium"
-            title={wsConnected ? "Terhubung real-time" : "Sinkronisasi otomatis"}
-          >
-            {wsConnected ? <WifiHigh size={12} /> : <WifiSlash size={12} />}
-            {wsConnected ? "Live" : "Online"}
-          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {preChatDone && !chatEnded && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowProfile((p) => !p);
+                    setShowEndPanel(false);
+                  }}
+                  title="Perbarui identitas (nama, email, no. WhatsApp)"
+                  className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-white/25"
+                >
+                  <UserCircle size={13} />
+                  <span className="hidden sm:inline">Identitas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEndPanel((p) => !p);
+                    setShowProfile(false);
+                  }}
+                  title="Akhiri sesi & kirim transkrip ke email"
+                  className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-rose-500/80"
+                >
+                  <SignOut size={13} />
+                  <span className="hidden sm:inline">Akhiri</span>
+                </button>
+              </>
+            )}
+            <span
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 font-mono text-[10px] font-medium"
+              title={wsConnected ? "Terhubung real-time" : "Sinkronisasi otomatis"}
+            >
+              {wsConnected ? <WifiHigh size={12} /> : <WifiSlash size={12} />}
+              {wsConnected ? "Live" : "Online"}
+            </span>
+          </div>
         </header>
+
+        {showProfile && !chatEnded && (
+          <form
+            onSubmit={handleSaveProfile}
+            className="shrink-0 space-y-2.5 border-b border-line bg-surface p-4"
+          >
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-fg">Perbarui Identitas Anda</p>
+              <button
+                type="button"
+                onClick={() => setShowProfile(false)}
+                className="text-xs text-fg-faint hover:text-fg"
+              >
+                Tutup
+              </button>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <input
+                type="text"
+                placeholder="Nama Lengkap"
+                value={contactFields.name ?? ""}
+                onChange={(e) => setContactFields((p) => ({ ...p, name: e.target.value }))}
+                className="rounded-lg border border-line bg-ink-2 px-3 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+              />
+              <input
+                type="email"
+                placeholder="Email"
+                value={contactFields.email ?? ""}
+                onChange={(e) => setContactFields((p) => ({ ...p, email: e.target.value }))}
+                className="rounded-lg border border-line bg-ink-2 px-3 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+              />
+              <input
+                type="tel"
+                placeholder="No. Telepon / WhatsApp"
+                value={contactFields.phone ?? ""}
+                onChange={(e) => setContactFields((p) => ({ ...p, phone: e.target.value }))}
+                className="rounded-lg border border-line bg-ink-2 px-3 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-emerald-700">{profileNotice}</span>
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                style={{ backgroundColor: primaryColor }}
+              >
+                <Check size={12} weight="bold" />
+                {savingProfile ? "Menyimpan..." : "Simpan Identitas"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {showEndPanel && !chatEnded && (
+          <form
+            onSubmit={handleEndChat}
+            className="shrink-0 space-y-2.5 border-b border-line bg-surface p-4"
+          >
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-fg">Akhiri Sesi Livechat</p>
+              <button
+                type="button"
+                onClick={() => setShowEndPanel(false)}
+                className="text-xs text-fg-faint hover:text-fg"
+              >
+                Batal
+              </button>
+            </div>
+            <label className="flex items-center gap-2 text-xs text-fg-muted">
+              <input
+                type="checkbox"
+                checked={sendTranscript}
+                onChange={(e) => setSendTranscript(e.target.checked)}
+                className="accent-accent"
+              />
+              <EnvelopeSimple size={14} />
+              Kirim transkrip percakapan ke email
+            </label>
+            {sendTranscript && (
+              <input
+                type="email"
+                required
+                placeholder="Masukkan alamat email tujuan transkrip"
+                value={transcriptEmail}
+                onChange={(e) => setTranscriptEmail(e.target.value)}
+                className="w-full rounded-lg border border-line bg-ink-2 px-3 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+              />
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="submit"
+                disabled={endingChat}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {endingChat ? "Mengakhiri..." : "Konfirmasi Akhiri Chat"}
+              </button>
+            </div>
+          </form>
+        )}
 
         {error && (
           <div className="shrink-0 border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
@@ -370,38 +612,52 @@ export function StandaloneWebchatClient({
           )}
         </div>
 
-        {/* Composer */}
-        {preChatDone && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void sendMessage(inputText);
-            }}
-            className="flex shrink-0 items-end gap-2 border-t border-line bg-surface p-3.5"
-          >
-            <textarea
-              rows={1}
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void sendMessage(inputText);
-                }
-              }}
-              placeholder="Tulis pesan..."
-              className="min-h-[42px] max-h-28 flex-1 resize-none rounded-xl border border-line bg-ink-2 px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
-            />
+        {/* Composer / Ended state */}
+        {chatEnded ? (
+          <div className="shrink-0 space-y-2 border-t border-line bg-surface p-4 text-center">
+            <p className="text-xs font-medium text-fg">{endedNotice}</p>
             <button
-              type="submit"
-              disabled={!inputText.trim() || sending || !visitorToken}
-              className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              type="button"
+              onClick={handleStartNewSession}
+              className="inline-flex items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90"
               style={{ backgroundColor: primaryColor }}
             >
-              {sending ? <SpinnerGap size={16} className="animate-spin" /> : <PaperPlaneTilt size={16} weight="fill" />}
-              Kirim
+              Mulai Sesi Baru
             </button>
-          </form>
+          </div>
+        ) : (
+          preChatDone && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void sendMessage(inputText);
+              }}
+              className="flex shrink-0 items-end gap-2 border-t border-line bg-surface p-3.5"
+            >
+              <textarea
+                rows={1}
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void sendMessage(inputText);
+                  }
+                }}
+                placeholder="Tulis pesan..."
+                className="min-h-[42px] max-h-28 flex-1 resize-none rounded-xl border border-line bg-ink-2 px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!inputText.trim() || sending || !visitorToken}
+                className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                style={{ backgroundColor: primaryColor }}
+              >
+                {sending ? <SpinnerGap size={16} className="animate-spin" /> : <PaperPlaneTilt size={16} weight="fill" />}
+                Kirim
+              </button>
+            </form>
+          )
         )}
 
         <div className="shrink-0 border-t border-line-soft bg-surface py-1.5 text-center font-mono text-[10px] text-fg-faint">

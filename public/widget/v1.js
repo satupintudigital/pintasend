@@ -243,13 +243,29 @@
   hdrSub.className = "ps-hdr-sub";
   hdrText.appendChild(hdrTitle);
   hdrText.appendChild(hdrSub);
+  var hdrActions = document.createElement("div");
+  hdrActions.style.cssText = "display:flex;align-items:center;gap:6px;";
+  var profileBtn = document.createElement("button");
+  profileBtn.type = "button";
+  profileBtn.textContent = "Profil";
+  profileBtn.style.cssText = "background:rgba(255,255,255,0.18);border:none;color:#fff;font-size:11px;padding:4px 8px;border-radius:999px;cursor:pointer;";
+  var endBtn = document.createElement("button");
+  endBtn.type = "button";
+  endBtn.textContent = "Akhiri";
+  endBtn.style.cssText = "background:rgba(255,255,255,0.18);border:none;color:#fff;font-size:11px;padding:4px 8px;border-radius:999px;cursor:pointer;";
   var closeBtn = document.createElement("button");
   closeBtn.className = "ps-close";
   closeBtn.type = "button";
   closeBtn.setAttribute("aria-label", "Tutup chat");
   closeBtn.textContent = "×";
+  hdrActions.appendChild(profileBtn);
+  hdrActions.appendChild(endBtn);
+  hdrActions.appendChild(closeBtn);
   hdr.appendChild(hdrText);
-  hdr.appendChild(closeBtn);
+  hdr.appendChild(hdrActions);
+
+  var panelBox = document.createElement("div");
+  panelBox.style.cssText = "display:none;padding:10px 12px;border-bottom:1px solid var(--ps-border);background:var(--ps-card);font-size:12px;";
 
   var bodyEl = document.createElement("div");
   bodyEl.className = "ps-body";
@@ -277,6 +293,7 @@
   brand.appendChild(brandLink);
 
   win.appendChild(hdr);
+  win.appendChild(panelBox);
   win.appendChild(bodyEl);
   win.appendChild(ftr);
   win.appendChild(brand);
@@ -590,6 +607,8 @@
             body: trimmed,
             type: "text",
             name: state.contact && state.contact.name ? state.contact.name : undefined,
+            email: state.contact && state.contact.email ? state.contact.email : undefined,
+            phone: state.contact && state.contact.phone ? state.contact.phone : undefined,
           }),
         });
       })
@@ -608,6 +627,135 @@
         msgInput.focus();
       });
   }
+
+  function togglePanel(mode) {
+    if (panelBox.dataset.mode === mode && panelBox.style.display === "block") {
+      panelBox.style.display = "none";
+      panelBox.innerHTML = "";
+      return;
+    }
+    panelBox.dataset.mode = mode;
+    panelBox.style.display = "block";
+    panelBox.innerHTML = "";
+
+    if (mode === "profile") {
+      var f = document.createElement("form");
+      f.style.cssText = "display:flex;flex-direction:column;gap:6px;";
+      var nIn = document.createElement("input");
+      nIn.className = "ps-input";
+      nIn.placeholder = "Nama Lengkap";
+      nIn.value = (state.contact && state.contact.name) || "";
+      var eIn = document.createElement("input");
+      eIn.className = "ps-input";
+      eIn.type = "email";
+      eIn.placeholder = "Email";
+      eIn.value = (state.contact && state.contact.email) || "";
+      var pIn = document.createElement("input");
+      pIn.className = "ps-input";
+      pIn.type = "tel";
+      pIn.placeholder = "No. Telepon / WhatsApp";
+      pIn.value = (state.contact && state.contact.phone) || "";
+      var sBtn = document.createElement("button");
+      sBtn.className = "ps-btn";
+      sBtn.type = "submit";
+      sBtn.textContent = "Simpan Identitas";
+      f.appendChild(nIn);
+      f.appendChild(eIn);
+      f.appendChild(pIn);
+      f.appendChild(sBtn);
+      f.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        sBtn.disabled = true;
+        state.contact = {
+          name: nIn.value.trim(),
+          email: eIn.value.trim(),
+          phone: pIn.value.trim(),
+        };
+        fetch(apiBase + "/api/public/livechat/profile", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + state.visitorToken,
+          },
+          body: JSON.stringify(state.contact),
+        })
+          .then(function () {
+            saveStorage();
+            panelBox.style.display = "none";
+          })
+          .finally(function () {
+            sBtn.disabled = false;
+          });
+      });
+      panelBox.appendChild(f);
+      return;
+    }
+
+    if (mode === "end") {
+      var ef = document.createElement("form");
+      ef.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+      var lbl = document.createElement("label");
+      lbl.style.cssText = "display:flex;align-items:center;gap:6px;font-size:12px;";
+      var chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = true;
+      lbl.appendChild(chk);
+      lbl.appendChild(document.createTextNode("Kirim transkrip ke email"));
+      var emIn = document.createElement("input");
+      emIn.className = "ps-input";
+      emIn.type = "email";
+      emIn.placeholder = "Email tujuan transkrip";
+      emIn.value = (state.contact && state.contact.email) || "";
+      var cfBtn = document.createElement("button");
+      cfBtn.className = "ps-btn";
+      cfBtn.type = "submit";
+      cfBtn.style.background = "#dc2626";
+      cfBtn.textContent = "Akhiri Sesi Chat";
+      ef.appendChild(lbl);
+      ef.appendChild(emIn);
+      ef.appendChild(cfBtn);
+      ef.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        cfBtn.disabled = true;
+        var targetEmail = emIn.value.trim();
+        fetch(apiBase + "/api/public/livechat/end", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + state.visitorToken,
+          },
+          body: JSON.stringify({
+            sendTranscript: chk.checked && Boolean(targetEmail),
+            email: targetEmail || undefined,
+          }),
+        })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (res) {
+            ftr.style.display = "none";
+            panelBox.innerHTML = "";
+            var doneMsg = document.createElement("div");
+            doneMsg.textContent =
+              res && res.transcriptSent
+                ? "Sesi berakhir. Transkrip dikirim ke " + targetEmail
+                : "Sesi livechat telah berakhir.";
+            panelBox.appendChild(doneMsg);
+          })
+          .finally(function () {
+            cfBtn.disabled = false;
+          });
+      });
+      panelBox.appendChild(ef);
+    }
+  }
+
+  profileBtn.addEventListener("click", function () {
+    togglePanel("profile");
+  });
+  endBtn.addEventListener("click", function () {
+    togglePanel("end");
+  });
 
   function openChat() {
     state.open = true;
