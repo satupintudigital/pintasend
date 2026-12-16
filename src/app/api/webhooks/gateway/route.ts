@@ -34,7 +34,9 @@ import { getWebhookForTenant } from "@/lib/webhookStore";
 import { evaluateFilters } from "@/lib/webhookFilters";
 import { isSafeWebhookUrl } from "@/lib/ssrf";
 import { deleteCachedDevice, deleteCachedDeviceList } from "@/lib/deviceCache";
+import { runAfterResponse } from "@/lib/cf";
 import {
+  hasInboundMessageByExternalId,
   insertMessageLog,
   isMessageDeliveryStatus,
   mergeMessageReaction,
@@ -195,6 +197,17 @@ export async function POST(req: Request) {
       "";
     const externalMessageId = typeof d.id === "string" ? d.id : null;
 
+    if (externalMessageId && (await hasInboundMessageByExternalId(device.tenantId, externalMessageId))) {
+      logEvent("info", "webhook_duplicate_inbound_skipped", requestId, {
+        tenantId: device.tenantId,
+        externalMessageId,
+      });
+      return Response.json(
+        { ok: true, skipped: "duplicate" },
+        { headers: { "x-request-id": requestId } },
+      );
+    }
+
     let channelAccountId: string | null = null;
     let conv: ConversationRow | null = null;
     if (chatId && !chatId.includes("@g.us") && !chatId.includes("status")) {
@@ -348,23 +361,25 @@ export async function POST(req: Request) {
             });
           }
         } else if (conv && channelAccountId) {
-          await maybeRunAiAutoReply({
-            tenantId: device.tenantId,
-            conversationId: conv.id,
-            assignedAgentId: conv.assignedAgentId,
-            botPaused: conv.botPaused,
-            channelAccountId,
-            channelType: "whatsapp_baileys",
-            channelExternalId: device.sessionId,
-            channelConfigJson: "{}",
-            externalThreadId: conv.externalThreadId,
-            incomingText: bodyText,
-            contactName: null,
-          }).catch((aiErr) =>
-            logEvent("warn", "ai_auto_reply_failed", requestId, {
+          await runAfterResponse(
+            maybeRunAiAutoReply({
               tenantId: device.tenantId,
-              detail: String(aiErr),
-            }),
+              conversationId: conv.id,
+              assignedAgentId: conv.assignedAgentId,
+              botPaused: conv.botPaused,
+              channelAccountId,
+              channelType: "whatsapp_baileys",
+              channelExternalId: device.sessionId,
+              channelConfigJson: "{}",
+              externalThreadId: conv.externalThreadId,
+              incomingText: bodyText,
+              contactName: null,
+            }).catch((aiErr) =>
+              logEvent("warn", "ai_auto_reply_failed", requestId, {
+                tenantId: device.tenantId,
+                detail: String(aiErr),
+              }),
+            ),
           );
         }
       } catch (botErr) {

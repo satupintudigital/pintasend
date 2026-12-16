@@ -57,6 +57,20 @@ export interface MessageLogInput {
   externalMessageId?: string | null;
 }
 
+/** Cek apakah pesan masuk dengan externalMessageId/messageId yang sama sudah tercatat (deduplikasi webhook). */
+export async function hasInboundMessageByExternalId(
+  tenantId: string,
+  externalMessageId: string | null | undefined,
+): Promise<boolean> {
+  const id = externalMessageId?.trim();
+  if (!id) return false;
+  const row = await queryOne<{ id: string }>(
+    'SELECT id FROM "MessageLog" WHERE "tenantId" = $1 AND direction = \'incoming\' AND ("externalMessageId" = $2 OR "messageId" = $2) LIMIT 1',
+    [tenantId, id],
+  );
+  return Boolean(row);
+}
+
 /** Catat satu pesan (masuk/keluar) — best-effort oleh pemanggil. */
 export async function insertMessageLog(input: MessageLogInput): Promise<void> {
   const isInternalNote = input.isInternalNote ?? false;

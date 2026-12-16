@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import {
   applyMessageDeliveryStatus,
+  hasInboundMessageByExternalId,
   insertMessageLog,
   isMessageDeliveryStatus,
   mergeMessageReaction,
@@ -311,5 +312,25 @@ describe("mergeMessageReaction — satu sender (read-modify-write)", () => {
     queryOneMock.mockResolvedValueOnce(undefined);
     expect(await mergeMessageReaction("t1", "msg-1", "62813@c.us", "👍")).toBe(false);
     expect(queryMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("hasInboundMessageByExternalId", () => {
+  it("returns true when incoming message with same externalMessageId already exists", async () => {
+    queryOneMock.mockResolvedValueOnce({ id: "m-existing" });
+    expect(await hasInboundMessageByExternalId("t1", "wamid-123")).toBe(true);
+    expect(queryOneMock).toHaveBeenCalledWith(
+      expect.stringContaining('FROM "MessageLog"'),
+      ["t1", "wamid-123"],
+    );
+  });
+
+  it("returns false when externalMessageId is empty or not found", async () => {
+    expect(await hasInboundMessageByExternalId("t1", "")).toBe(false);
+    expect(await hasInboundMessageByExternalId("t1", null)).toBe(false);
+    expect(queryOneMock).not.toHaveBeenCalled();
+
+    queryOneMock.mockResolvedValueOnce(undefined);
+    expect(await hasInboundMessageByExternalId("t1", "wamid-new")).toBe(false);
   });
 });
