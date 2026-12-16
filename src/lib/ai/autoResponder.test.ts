@@ -238,4 +238,78 @@ describe("maybeRunAiAutoReply", () => {
       expect.arrayContaining(["t1", "conv-1", "whatsapp_baileys", "vs-1", "Andi", "08123456789"]),
     );
   });
+
+  it("excludes the current incoming message from RIWAYAT CHAT TERAKHIR to prevent prompt duplication", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Hubungkan CS",
+      escalationKeywords: [],
+      channels: ["livechat"],
+    });
+    vi.mocked(listKnowledgeEntries).mockResolvedValue([]);
+    vi.mocked(query).mockResolvedValueOnce([
+      { direction: "incoming", body: "Bagaimana cara bayar?", senderType: "contact", createdAt: new Date().toISOString() },
+      { direction: "outgoing", body: "Halo Kak, ada yang bisa dibantu?", senderType: "bot", createdAt: new Date(Date.now() - 60000).toISOString() },
+    ] as never);
+    vi.mocked(callGeminiJson).mockResolvedValue({
+      ok: true,
+      data: { reply: "Pembayaran bisa via transfer atau QRIS ya Kak.", shouldEscalate: false },
+      model: "gemini-3.5-flash-lite",
+      usage: { promptTokens: 50, candidatesTokens: 15, totalTokens: 65 },
+      latencyMs: 120,
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m4", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "livechat",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    await maybeRunAiAutoReply(baseInput);
+    const calledPrompt = vi.mocked(callGeminiJson).mock.calls[0]?.[0]?.prompt ?? "";
+    const historySection = calledPrompt.split("Pertanyaan Pelanggan:")[0] ?? "";
+    expect(historySection).toContain("Asisten: Halo Kak, ada yang bisa dibantu?");
+    expect(historySection).not.toContain("Pelanggan: Bagaimana cara bayar?");
+  });
+
+  it("suppresses sending when LLM produces the exact same reply sent by bot within 30 seconds", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Hubungkan CS",
+      escalationKeywords: [],
+      channels: ["livechat"],
+    });
+    vi.mocked(listKnowledgeEntries).mockResolvedValue([]);
+    vi.mocked(query).mockResolvedValueOnce([
+      {
+        direction: "outgoing",
+        body: "Halo! Ada yang bisa dibantu hari ini?",
+        senderType: "bot",
+        createdAt: new Date(Date.now() - 5000).toISOString(),
+      },
+    ] as never);
+    vi.mocked(callGeminiJson).mockResolvedValue({
+      ok: true,
+      data: { reply: "  Halo!  Ada yang bisa dibantu hari ini? ", shouldEscalate: false },
+      model: "gemini-3.5-flash-lite",
+      usage: { promptTokens: 50, candidatesTokens: 15, totalTokens: 65 },
+      latencyMs: 120,
+    });
+    const sendMock = vi.fn();
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "livechat",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply(baseInput);
+    expect(res.handled).toBe(false);
+    expect(sendMock).not.toHaveBeenCalled();
+  });
 });

@@ -264,6 +264,7 @@ export async function generateKnowledgeReplyPreview(input: {
     '6. Set "shouldEscalate": true HANYA jika pelanggan secara eksplisit meminta berbicara dengan manusia/CS/admin/agent ATAU menyetujui tawaran sambung ke agent pada chat sebelumnya. Jika masuk antrean, sampaikan bahwa permintaan sudah masuk waiting list dan pelanggan tetap bisa bertanya ke AI sambil menunggu.',
     '7. Kembalikan HANYA JSON valid: {"reply":"teks jawaban","shouldEscalate":false,"leadCapture":null}',
     '   atau jika ada data lead: {"reply":"teks konfirmasi","shouldEscalate":false,"leadCapture":{"name":"","phone":"","email":"","company":"","need":""}}',
+    "8. Jangan mengulang jawaban yang persis sama dengan balasan asisten sebelumnya pada riwayat chat; sesuaikan jawaban secara langsung dengan pertanyaan terbaru pelanggan.",
   ].join("\n");
 
   const res = await callGeminiJson<AiReplyJson>({ prompt, temperature: 0.3 });
@@ -322,13 +323,29 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
     return { handled: true, escalated: true };
   }
 
-  const historyRows = await query<{ direction: string; body: string }>(
-    'SELECT direction, body FROM "MessageLog" ' +
+  const normalizeText = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
+  const historyRows = await query<{
+    direction: string;
+    body: string;
+    senderType?: string | null;
+    createdAt?: string | Date | null;
+  }>(
+    'SELECT direction, body, "senderType", "createdAt" FROM "MessageLog" ' +
       'WHERE "conversationId" = $1 AND "tenantId" = $2 AND "isInternalNote" = false ' +
       'ORDER BY "createdAt" DESC LIMIT 12',
     [input.conversationId, input.tenantId],
   );
-  const historyText = historyRows
+
+  // Pesan masuk terbaru baru saja dicatat ke MessageLog sebelum maybeRunAiAutoReply dipanggil;
+  // kecualikan dari riwayat agar tidak muncul ganda bersama "Pertanyaan Pelanggan".
+  const filteredHistoryRows =
+    historyRows.length > 0 &&
+    historyRows[0].direction === "incoming" &&
+    normalizeText(historyRows[0].body) === normalizeText(text)
+      ? historyRows.slice(1)
+      : historyRows;
+
+  const historyText = [...filteredHistoryRows]
     .reverse()
     .map((m) => `${m.direction === "incoming" ? "Pelanggan" : "Asisten"}: ${m.body}`)
     .join("\n");
@@ -362,6 +379,17 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   }
 
   if (!ai.reply) return { handled: false };
+
+  const lastBotMsg = filteredHistoryRows.find(
+    (m) => m.direction === "outgoing" && (m.senderType === "bot" || !m.senderType),
+  );
+  if (lastBotMsg && normalizeText(lastBotMsg.body) === normalizeText(ai.reply)) {
+    const lastBotTs = lastBotMsg.createdAt ? new Date(lastBotMsg.createdAt).getTime() : 0;
+    if (lastBotTs > 0 && Date.now() - lastBotTs <= 30_000) {
+      return { handled: false, escalated: false };
+    }
+  }
+
   const sent = await sendAndRecordBotMessage(input, ai.reply);
   return { handled: sent, escalated: false };
 }
