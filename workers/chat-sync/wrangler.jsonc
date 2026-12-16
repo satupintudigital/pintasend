@@ -1,0 +1,20 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "chat-sync-pintasend",
+  "main": "worker.js",
+  "compatibility_date": "2026-08-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [
+    {
+      "binding": "PINTSEND_CHAT_DB",
+      "database_name": "pintasend-chat",
+      "database_id": "b3cf0582-c75b-4f94-a35b-f81ca0af4f7b"
+    }
+  ],
+  "triggers": {
+    "crons": ["0 */2 * * *"]
+  },
+  "observability": {
+    "enabled": true
+  }
+}

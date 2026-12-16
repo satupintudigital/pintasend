@@ -1,4 +1,5 @@
 import { getOptionalBinding } from "@/lib/cf";
+import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { query } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 
@@ -240,25 +241,38 @@ export async function recordAiUsage(input: {
   outputPreview?: string | null;
 }): Promise<void> {
   try {
+    const id = uuidv7();
+    const params = [
+      id,
+      input.tenantId,
+      input.userId ?? null,
+      input.conversationId ?? null,
+      input.feature,
+      input.model,
+      input.usage.promptTokens,
+      input.usage.candidatesTokens,
+      input.usage.totalTokens,
+      input.latencyMs,
+      input.status,
+      input.errorMessage ? input.errorMessage.slice(0, 400) : null,
+      input.inputPreview ? input.inputPreview.trim().slice(0, 500) : null,
+      input.outputPreview ? input.outputPreview.trim().slice(0, 500) : null,
+    ];
+    const d1 = await getChatD1();
+    if (d1) {
+      await queryChatD1(
+        'INSERT INTO "AiUsageLog" (id, "tenantId", "userId", "conversationId", feature, model, "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", status, "errorMessage", "inputPreview", "outputPreview", "createdAt") ' +
+          "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        [...params, new Date().toISOString()],
+        d1,
+      );
+      return;
+    }
+
     await query(
       'INSERT INTO "AiUsageLog" (id, "tenantId", "userId", "conversationId", feature, model, "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", status, "errorMessage", "inputPreview", "outputPreview") ' +
         "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
-      [
-        uuidv7(),
-        input.tenantId,
-        input.userId ?? null,
-        input.conversationId ?? null,
-        input.feature,
-        input.model,
-        input.usage.promptTokens,
-        input.usage.candidatesTokens,
-        input.usage.totalTokens,
-        input.latencyMs,
-        input.status,
-        input.errorMessage ? input.errorMessage.slice(0, 400) : null,
-        input.inputPreview ? input.inputPreview.trim().slice(0, 500) : null,
-        input.outputPreview ? input.outputPreview.trim().slice(0, 500) : null,
-      ],
+      params,
     );
   } catch (err) {
     console.error("[aiUsage] failed to record usage:", err);

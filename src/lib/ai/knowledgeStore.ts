@@ -1,4 +1,6 @@
 import { kvDelete, kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
+import { queryD1 } from "@/lib/d1";
+import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 
@@ -283,6 +285,150 @@ export async function getAiUsageSummary(
 ) {
   const limit = Math.min(Math.max(Number(options?.limit ?? 50) || 50, 1), 200);
   const featureFilter = options?.feature?.trim() || "";
+  const d1 = await getChatD1();
+
+  if (d1) {
+    const [totals, byFeatureRows, mappings, pricing] = await Promise.all([
+      queryChatD1One<{
+        totalCalls: number;
+        totalPromptTokens: number;
+        totalCandidatesTokens: number;
+        totalTokens: number;
+      }>(
+        'SELECT COUNT(*) AS "totalCalls", ' +
+          'COALESCE(SUM("promptTokens"), 0) AS "totalPromptTokens", ' +
+          'COALESCE(SUM("candidatesTokens"), 0) AS "totalCandidatesTokens", ' +
+          'COALESCE(SUM("totalTokens"), 0) AS "totalTokens" ' +
+          'FROM "AiUsageLog" WHERE "tenantId" = ?1',
+        [tenantId],
+        d1,
+      ),
+      queryChatD1<{
+        feature: string;
+        model: string;
+        calls: number;
+        promptTokens: number;
+        candidatesTokens: number;
+        totalTokens: number;
+      }>(
+        'SELECT feature, model, COUNT(*) AS calls, ' +
+          'COALESCE(SUM("promptTokens"), 0) AS "promptTokens", ' +
+          'COALESCE(SUM("candidatesTokens"), 0) AS "candidatesTokens", ' +
+          'COALESCE(SUM("totalTokens"), 0) AS "totalTokens" ' +
+          'FROM "AiUsageLog" WHERE "tenantId" = ?1 ' +
+          'GROUP BY feature, model ORDER BY "totalTokens" DESC',
+        [tenantId],
+        d1,
+      ),
+      listLlmModelMappings(),
+      resolveEffectiveAiPricing(tenantId),
+    ]);
+
+    const byFeature = byFeatureRows.map((r) => {
+      const promptTokens = Number(r.promptTokens);
+      const candidatesTokens = Number(r.candidatesTokens);
+      const masked = resolveMaskedModel(r.model, mappings);
+      const cost = estimateAiTokenCost(r.model, promptTokens, candidatesTokens, {
+        ...masked,
+        ...pricing,
+      });
+      return {
+        feature: r.feature,
+        model: masked.displayName,
+        calls: Number(r.calls),
+        promptTokens,
+        candidatesTokens,
+        totalTokens: Number(r.totalTokens),
+        ...cost,
+      };
+    });
+    const estimatedCostUsd = Number(
+      byFeature.reduce((acc, item) => acc + item.estimatedCostUsd, 0).toFixed(6),
+    );
+    const estimatedCostIdr = byFeature.reduce((acc, item) => acc + item.estimatedCostIdr, 0);
+
+    const logParams: unknown[] = [tenantId];
+    let featureSql = "";
+    if (featureFilter) {
+      logParams.push(featureFilter);
+      featureSql = ` AND l.feature = ?${logParams.length}`;
+    }
+    logParams.push(limit);
+
+    const [recentRows, users] = await Promise.all([
+      queryChatD1<{
+        id: string;
+        feature: string;
+        model: string;
+        promptTokens: number;
+        candidatesTokens: number;
+        totalTokens: number;
+        latencyMs: number;
+        status: string;
+        errorMessage: string | null;
+        inputPreview: string | null;
+        outputPreview: string | null;
+        conversationId: string | null;
+        contactName: string | null;
+        userId: string | null;
+        createdAt: string;
+      }>(
+        'SELECT l.id, l.feature, l.model, l."promptTokens", l."candidatesTokens", l."totalTokens", ' +
+          'l."latencyMs", l.status, l."errorMessage", l."inputPreview", l."outputPreview", ' +
+          'l."conversationId", ct.name AS "contactName", l."userId", l."createdAt" ' +
+          'FROM "AiUsageLog" l ' +
+          'LEFT JOIN "Conversation" c ON c.id = l."conversationId" ' +
+          'LEFT JOIN "Contact" ct ON ct.id = c."contactId" ' +
+          `WHERE l."tenantId" = ?1${featureSql} ` +
+          'ORDER BY l."createdAt" DESC ' +
+          `LIMIT ?${logParams.length}`,
+        logParams,
+        d1,
+      ),
+      queryD1<{ id: string; name: string | null }>(
+        'SELECT id, name FROM "User" WHERE "tenantId" = ?',
+        [tenantId],
+      ).catch(() => []),
+    ]);
+
+    const userMap = new Map(users.map((u) => [u.id, u.name]));
+    const recentLogs = recentRows.map((row) => {
+      const masked = resolveMaskedModel(row.model, mappings);
+      return {
+        id: row.id,
+        feature: row.feature,
+        model: masked.displayName,
+        promptTokens: Number(row.promptTokens),
+        candidatesTokens: Number(row.candidatesTokens),
+        totalTokens: Number(row.totalTokens),
+        latencyMs: Number(row.latencyMs),
+        status: row.status,
+        errorMessage: sanitizeAiErrorForTenant(row.errorMessage),
+        inputPreview: row.inputPreview,
+        outputPreview: row.outputPreview,
+        conversationId: row.conversationId,
+        contactName: row.contactName,
+        userName: row.userId ? (userMap.get(row.userId) ?? null) : null,
+        createdAt: row.createdAt,
+        ...estimateAiTokenCost(row.model, Number(row.promptTokens), Number(row.candidatesTokens), {
+          ...masked,
+          ...pricing,
+        }),
+      };
+    });
+
+    return {
+      totalCalls: Number(totals?.totalCalls ?? 0),
+      totalPromptTokens: Number(totals?.totalPromptTokens ?? 0),
+      totalCandidatesTokens: Number(totals?.totalCandidatesTokens ?? 0),
+      totalTokens: Number(totals?.totalTokens ?? 0),
+      estimatedCostUsd,
+      estimatedCostIdr,
+      pricing,
+      byFeature,
+      recentLogs,
+    };
+  }
 
   const totals = await queryOne<{
     totalCalls: string;

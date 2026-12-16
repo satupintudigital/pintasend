@@ -1,3 +1,5 @@
+import { getOptionalBinding } from "@/lib/cf";
+import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { getChannelAdapter } from "@/lib/channels/registry";
 import { query } from "@/lib/db";
 import { insertMessageLog } from "@/lib/messageStore";
@@ -180,28 +182,51 @@ async function enqueueWaitingList(
 ): Promise<void> {
   await sendAndRecordBotMessage(input, confirmationMessage);
 
-  const existing = await query<{ id: string }>(
-    'SELECT id FROM "AgentWaitingQueue" WHERE "tenantId" = $1 AND "conversationId" = $2 AND status = \'waiting\' LIMIT 1',
-    [input.tenantId, input.conversationId],
-  );
-  if (existing.length === 0) {
+  const d1 = await getChatD1();
+  if (d1) {
+    const now = new Date().toISOString();
+    const existing = await queryChatD1<{ id: string }>(
+      'SELECT id FROM "AgentWaitingQueue" WHERE "tenantId" = ?1 AND "conversationId" = ?2 AND status = \'waiting\' LIMIT 1',
+      [input.tenantId, input.conversationId],
+      d1,
+    );
+    if (existing.length === 0) {
+      await queryChatD1(
+        'INSERT INTO "AgentWaitingQueue" (id, "tenantId", "conversationId", "channelType", reason, status, "requestedAt", "createdAt", "updatedAt") ' +
+          "VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6, ?7, ?8)",
+        [uuidv7(), input.tenantId, input.conversationId, input.channelType, reason, now, now, now],
+        d1,
+      );
+    }
+    await queryChatD1(
+      'UPDATE "Conversation" SET status = \'pending\', "updatedAt" = ?1 WHERE id = ?2 AND "tenantId" = ?3',
+      [now, input.conversationId, input.tenantId],
+      d1,
+    );
+  } else {
+    const existing = await query<{ id: string }>(
+      'SELECT id FROM "AgentWaitingQueue" WHERE "tenantId" = $1 AND "conversationId" = $2 AND status = \'waiting\' LIMIT 1',
+      [input.tenantId, input.conversationId],
+    );
+    if (existing.length === 0) {
+      await query(
+        'INSERT INTO "AgentWaitingQueue" (id, "tenantId", "conversationId", "channelType", reason, status, "requestedAt", "createdAt", "updatedAt") ' +
+          "VALUES ($1, $2, $3, $4, $5, 'waiting', NOW(), NOW(), NOW())",
+        [uuidv7(), input.tenantId, input.conversationId, input.channelType, reason],
+      );
+    }
+
+    // Biarkan botPaused tetap false agar user tetap dapat tanya-jawab dengan AI selama menunggu agent.
     await query(
-      'INSERT INTO "AgentWaitingQueue" (id, "tenantId", "conversationId", "channelType", reason, status, "requestedAt", "createdAt", "updatedAt") ' +
-        "VALUES ($1, $2, $3, $4, $5, 'waiting', NOW(), NOW(), NOW())",
-      [uuidv7(), input.tenantId, input.conversationId, input.channelType, reason],
+      'UPDATE "Conversation" SET status = \'pending\', "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
+      [input.conversationId, input.tenantId],
+    );
+
+    await query(
+      'INSERT INTO "ConversationEvent" (id, "tenantId", "conversationId", "eventType", "metaJson") VALUES ($1, $2, $3, $4, $5)',
+      [uuidv7(), input.tenantId, input.conversationId, "ai_waiting_list", JSON.stringify({ reason })],
     );
   }
-
-  // Biarkan botPaused tetap false agar user tetap dapat tanya-jawab dengan AI selama menunggu agent.
-  await query(
-    'UPDATE "Conversation" SET status = \'pending\', "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
-    [input.conversationId, input.tenantId],
-  );
-
-  await query(
-    'INSERT INTO "ConversationEvent" (id, "tenantId", "conversationId", "eventType", "metaJson") VALUES ($1, $2, $3, $4, $5)',
-    [uuidv7(), input.tenantId, input.conversationId, "ai_waiting_list", JSON.stringify({ reason })],
-  );
 
   await publishRealtimeEvent({
     tenantId: input.tenantId,
@@ -324,17 +349,31 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   }
 
   const normalizeText = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
-  const historyRows = await query<{
-    direction: string;
-    body: string;
-    senderType?: string | null;
-    createdAt?: string | Date | null;
-  }>(
-    'SELECT direction, body, "senderType", "createdAt" FROM "MessageLog" ' +
-      'WHERE "conversationId" = $1 AND "tenantId" = $2 AND "isInternalNote" = false ' +
-      'ORDER BY "createdAt" DESC LIMIT 12',
-    [input.conversationId, input.tenantId],
-  );
+  const d1 = await getChatD1();
+  const historyRows = d1
+    ? await queryChatD1<{
+        direction: string;
+        body: string;
+        senderType?: string | null;
+        createdAt?: string | Date | null;
+      }>(
+        'SELECT direction, body, "senderType", "createdAt" FROM "MessageLog" ' +
+          'WHERE "conversationId" = ?1 AND "tenantId" = ?2 AND "isInternalNote" = 0 ' +
+          'ORDER BY "createdAt" DESC LIMIT 12',
+        [input.conversationId, input.tenantId],
+        d1,
+      )
+    : await query<{
+        direction: string;
+        body: string;
+        senderType?: string | null;
+        createdAt?: string | Date | null;
+      }>(
+        'SELECT direction, body, "senderType", "createdAt" FROM "MessageLog" ' +
+          'WHERE "conversationId" = $1 AND "tenantId" = $2 AND "isInternalNote" = false ' +
+          'ORDER BY "createdAt" DESC LIMIT 12',
+        [input.conversationId, input.tenantId],
+      );
 
   // Pesan masuk terbaru baru saja dicatat ke MessageLog sebelum maybeRunAiAutoReply dipanggil;
   // kecualikan dari riwayat agar tidak muncul ganda bersama "Pertanyaan Pelanggan".

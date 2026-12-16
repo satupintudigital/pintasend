@@ -1,4 +1,6 @@
 import { canViewConversation, forbidden } from "@/lib/abac";
+import { queryD1One } from "@/lib/d1";
+import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
 import { uuidv7 } from "@/lib/uuidv7";
@@ -31,16 +33,29 @@ export async function PATCH(
   }
 
   try {
-    const conv = await queryOne<{
-      id: string;
-      tenantId: string;
-      assignedAgentId: string | null;
-      teamId: string | null;
-      status: string;
-    }>(
-      'SELECT id, "tenantId", "assignedAgentId", "teamId", status FROM "Conversation" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
-      [id, principal.tenantId],
-    );
+    const d1 = await getChatD1();
+    const conv = d1
+      ? await queryChatD1One<{
+          id: string;
+          tenantId: string;
+          assignedAgentId: string | null;
+          teamId: string | null;
+          status: string;
+        }>(
+          'SELECT id, "tenantId", "assignedAgentId", "teamId", status FROM "Conversation" WHERE id = ?1 AND "tenantId" = ?2 LIMIT 1',
+          [id, principal.tenantId],
+          d1,
+        )
+      : await queryOne<{
+          id: string;
+          tenantId: string;
+          assignedAgentId: string | null;
+          teamId: string | null;
+          status: string;
+        }>(
+          'SELECT id, "tenantId", "assignedAgentId", "teamId", status FROM "Conversation" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
+          [id, principal.tenantId],
+        );
     if (!conv) {
       return Response.json({ error: "Percakapan tidak ditemukan" }, { status: 404 });
     }
@@ -58,10 +73,15 @@ export async function PATCH(
     }
 
     if (typeof body.assignedAgentId === "string" && body.assignedAgentId) {
-      const agent = await queryOne<{ id: string }>(
-        'SELECT id FROM "User" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
-        [body.assignedAgentId, principal.tenantId],
-      );
+      const agent = d1
+        ? await queryD1One<{ id: string }>(
+            'SELECT id FROM "User" WHERE id = ? AND "tenantId" = ? LIMIT 1',
+            [body.assignedAgentId, principal.tenantId],
+          )
+        : await queryOne<{ id: string }>(
+            'SELECT id FROM "User" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
+            [body.assignedAgentId, principal.tenantId],
+          );
       if (!agent) {
         return Response.json({ error: "Agen tidak ditemukan pada tenant ini" }, { status: 400 });
       }
@@ -75,6 +95,102 @@ export async function PATCH(
       if (!team) {
         return Response.json({ error: "Tim tidak ditemukan pada tenant ini" }, { status: 400 });
       }
+    }
+
+    if (d1) {
+      const nowIso = new Date().toISOString();
+      const d1Sets: string[] = [];
+      const d1Params: unknown[] = [conv.id, conv.tenantId];
+      const pushSet = (col: string, val: unknown) => {
+        d1Params.push(val);
+        d1Sets.push(`${col} = ?${d1Params.length}`);
+      };
+
+      if ("assignedAgentId" in body) pushSet('"assignedAgentId"', body.assignedAgentId ?? null);
+      if ("teamId" in body) pushSet('"teamId"', body.teamId ?? null);
+      if (body.status !== undefined) {
+        pushSet("status", body.status);
+        if (body.status === "resolved") pushSet('"resolvedAt"', nowIso);
+        else if (body.status === "open") pushSet('"resolvedAt"', null);
+      } else if (typeof body.assignedAgentId === "string" && body.assignedAgentId && conv.status === "pending") {
+        pushSet("status", "open");
+      }
+
+      if (typeof body.botPaused === "boolean") {
+        pushSet('"botPaused"', body.botPaused ? 1 : 0);
+      } else if (
+        ("assignedAgentId" in body && body.assignedAgentId === null) ||
+        body.status === "resolved"
+      ) {
+        pushSet('"botPaused"', 0);
+      } else if (typeof body.assignedAgentId === "string" && body.assignedAgentId) {
+        pushSet('"botPaused"', 1);
+      }
+
+      if (d1Sets.length === 0) {
+        return Response.json({ error: "Tidak ada perubahan yang diberikan" }, { status: 400 });
+      }
+      pushSet('"updatedAt"', nowIso);
+
+      await queryChatD1(
+        `UPDATE "Conversation" SET ${d1Sets.join(", ")} WHERE id = ?1 AND "tenantId" = ?2`,
+        d1Params,
+        d1,
+      );
+      const updatedRaw = await queryChatD1One<{
+        id: string;
+        tenantId: string;
+        assignedAgentId: string | null;
+        teamId: string | null;
+        status: string;
+        botPaused: number | boolean;
+      }>(
+        'SELECT id, "tenantId", "assignedAgentId", "teamId", status, "botPaused" FROM "Conversation" WHERE id = ?1 AND "tenantId" = ?2 LIMIT 1',
+        [conv.id, conv.tenantId],
+        d1,
+      );
+      const updated = updatedRaw ? { ...updatedRaw, botPaused: Boolean(updatedRaw.botPaused) } : null;
+
+      if (typeof body.assignedAgentId === "string" && body.assignedAgentId) {
+        await queryChatD1(
+          'UPDATE "AgentWaitingQueue" ' +
+            "SET status = 'claimed', " +
+            '"claimedAt" = COALESCE("claimedAt", ?3), ' +
+            '"claimedByUserId" = COALESCE("claimedByUserId", ?4), ' +
+            '"waitDurationSec" = COALESCE("waitDurationSec", MAX(0, CAST((julianday(?3) - julianday("requestedAt")) * 86400 AS INTEGER))), ' +
+            '"updatedAt" = ?3 ' +
+            'WHERE "conversationId" = ?1 AND "tenantId" = ?2 AND status = \'waiting\'',
+          [conv.id, conv.tenantId, nowIso, body.assignedAgentId],
+          d1,
+        ).catch(() => {});
+      }
+
+      if (body.status === "resolved") {
+        await queryChatD1(
+          'UPDATE "AgentWaitingQueue" ' +
+            "SET status = 'resolved', " +
+            '"resolvedAt" = ?3, ' +
+            '"handleDurationSec" = CASE WHEN "claimedAt" IS NOT NULL THEN MAX(0, CAST((julianday(?3) - julianday("claimedAt")) * 86400 AS INTEGER)) ELSE NULL END, ' +
+            '"updatedAt" = ?3 ' +
+            'WHERE "conversationId" = ?1 AND "tenantId" = ?2 AND status IN (\'waiting\', \'claimed\')',
+          [conv.id, conv.tenantId, nowIso],
+          d1,
+        ).catch(() => {});
+      }
+
+      await publishRealtimeEvent({
+        tenantId: conv.tenantId,
+        type: "conversation.updated",
+        payload: {
+          conversationId: conv.id,
+          assignedAgentId: updated?.assignedAgentId ?? null,
+          teamId: updated?.teamId ?? null,
+          status: updated?.status ?? conv.status,
+          botPaused: updated?.botPaused ?? false,
+        },
+      }).catch((e) => console.error("publishRealtimeEvent error:", e));
+
+      return Response.json({ ok: true, data: updated });
     }
 
     const sets: string[] = [];

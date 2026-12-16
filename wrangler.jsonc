@@ -13,6 +13,11 @@
       "binding": "PINTSEND_AUTH_DB",
       "database_name": "pintasend-auth",
       "database_id": "8a111083-8341-4964-9705-0b1e678d1cfa"
+    },
+    {
+      "binding": "PINTSEND_CHAT_DB",
+      "database_name": "pintasend-chat",
+      "database_id": "b3cf0582-c75b-4f94-a35b-f81ca0af4f7b"
     }
   ],
   "kv_namespaces": [

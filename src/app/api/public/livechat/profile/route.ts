@@ -1,4 +1,5 @@
 import { verifyVisitorToken } from "@/lib/channels/livechat";
+import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { resolveOrCreateContact } from "@/lib/inbox/conversationStore";
 import { buildLivechatCorsHeaders, getLivechatWidgetByKey, isOriginAllowed } from "@/lib/inbox/livechatStore";
@@ -72,27 +73,44 @@ export async function PATCH(req: Request) {
     if (phone) noteParts.push(`WA/Telp: ${phone}`);
     const notesText = noteParts.length > 0 ? noteParts.join(" · ") : null;
 
-    await query(
-      'UPDATE "Contact" SET name = COALESCE(NULLIF($2, \'\'), name), notes = COALESCE($3, notes), "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $4',
-      [contact.id, name, notesText, claims.tenantId],
-    );
+    const metaJson = JSON.stringify({ ...(email ? { email } : {}), ...(phone ? { phone } : {}) });
+    const d1 = await getChatD1();
+    let conv: { id: string } | undefined;
+    if (d1) {
+      const nowIso = new Date().toISOString();
+      await queryChatD1(
+        'UPDATE "Contact" SET name = COALESCE(NULLIF(?2, \'\'), name), notes = COALESCE(?3, notes), "updatedAt" = ?4 WHERE id = ?1 AND "tenantId" = ?5',
+        [contact.id, name, notesText, nowIso, claims.tenantId],
+        d1,
+      );
+      await queryChatD1(
+        'UPDATE "ContactIdentity" SET "displayName" = COALESCE(NULLIF(?4, \'\'), "displayName"), "metadataJson" = ?5, "updatedAt" = ?6 ' +
+          'WHERE "tenantId" = ?1 AND "channelType" = \'livechat\' AND "externalUserId" = ?2 AND "contactId" = ?3',
+        [claims.tenantId, claims.visitorSessionId, contact.id, name, metaJson, nowIso],
+        d1,
+      );
+      conv = await queryChatD1One<{ id: string }>(
+        'SELECT id FROM "Conversation" WHERE "tenantId" = ?1 AND "channelAccountId" = ?2 AND "externalThreadId" = ?3 LIMIT 1',
+        [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
+        d1,
+      );
+    } else {
+      await query(
+        'UPDATE "Contact" SET name = COALESCE(NULLIF($2, \'\'), name), notes = COALESCE($3, notes), "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $4',
+        [contact.id, name, notesText, claims.tenantId],
+      );
 
-    await query(
-      'UPDATE "ContactIdentity" SET "displayName" = COALESCE(NULLIF($4, \'\'), "displayName"), "metadataJson" = $5 ' +
-        'WHERE "tenantId" = $1 AND "channelType" = \'livechat\' AND "externalUserId" = $2 AND "contactId" = $3',
-      [
-        claims.tenantId,
-        claims.visitorSessionId,
-        contact.id,
-        name,
-        JSON.stringify({ ...(email ? { email } : {}), ...(phone ? { phone } : {}) }),
-      ],
-    );
+      await query(
+        'UPDATE "ContactIdentity" SET "displayName" = COALESCE(NULLIF($4, \'\'), "displayName"), "metadataJson" = $5 ' +
+          'WHERE "tenantId" = $1 AND "channelType" = \'livechat\' AND "externalUserId" = $2 AND "contactId" = $3',
+        [claims.tenantId, claims.visitorSessionId, contact.id, name, metaJson],
+      );
 
-    const conv = await queryOne<{ id: string }>(
-      'SELECT id FROM "Conversation" WHERE "tenantId" = $1 AND "channelAccountId" = $2 AND "externalThreadId" = $3 LIMIT 1',
-      [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
-    );
+      conv = await queryOne<{ id: string }>(
+        'SELECT id FROM "Conversation" WHERE "tenantId" = $1 AND "channelAccountId" = $2 AND "externalThreadId" = $3 LIMIT 1',
+        [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
+      );
+    }
     if (conv) {
       await publishRealtimeEvent({
         tenantId: claims.tenantId,

@@ -30,6 +30,12 @@ vi.mock("./quotaCounter", () => ({
 vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: (...a: unknown[]) => getCloudflareContextMock(...a),
 }));
+vi.mock("@/lib/d1Chat", () => ({
+  getChatD1: vi.fn().mockResolvedValue(null),
+  queryChatD1: vi.fn(),
+  queryChatD1One: vi.fn(),
+  changesChatD1: vi.fn(),
+}));
 
 beforeEach(() => {
   vi.clearAllMocks();

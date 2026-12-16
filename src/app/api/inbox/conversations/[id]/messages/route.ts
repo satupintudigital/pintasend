@@ -1,5 +1,7 @@
 import { canViewConversation, forbidden } from "@/lib/abac";
 import { getChannelAdapter } from "@/lib/channels/registry";
+import { queryD1 } from "@/lib/d1";
+import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { insertMessageLog } from "@/lib/messageStore";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
@@ -33,18 +35,33 @@ async function loadAuthorizedConversation(
   principal: Parameters<typeof loadMemberInboxAccess>[0],
 ): Promise<{ ok: true; conv: ConversationDetailRow } | { ok: false; response: Response }> {
   try {
-    const conv = await queryOne<ConversationDetailRow>(
-      'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
-        'c.status, c."assignedAgentId", c."teamId", c."botPaused", ' +
-        'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
-        'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId", ca.name AS "channelName", ' +
-        'ct.name AS "contactName", ct."chatId" AS "contactChatId" ' +
-        'FROM "Conversation" c ' +
-        'JOIN "ChannelAccount" ca ON ca.id = c."channelAccountId" ' +
-        'JOIN "Contact" ct ON ct.id = c."contactId" ' +
-        'WHERE c.id = $1 AND c."tenantId" = $2 LIMIT 1',
-      [conversationId, principal.tenantId],
-    );
+    const d1 = await getChatD1();
+    const conv = d1
+      ? await queryChatD1One<Omit<ConversationDetailRow, "botPaused"> & { botPaused: number | boolean }>(
+          'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
+            'c.status, c."assignedAgentId", c."teamId", c."botPaused", ' +
+            'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
+            'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId", ca.name AS "channelName", ' +
+            'ct.name AS "contactName", ct."chatId" AS "contactChatId" ' +
+            'FROM "Conversation" c ' +
+            'JOIN "ChannelAccount" ca ON ca.id = c."channelAccountId" ' +
+            'JOIN "Contact" ct ON ct.id = c."contactId" ' +
+            'WHERE c.id = ?1 AND c."tenantId" = ?2 LIMIT 1',
+          [conversationId, principal.tenantId],
+          d1,
+        ).then((r) => (r ? { ...r, botPaused: Boolean(r.botPaused) } : undefined))
+      : await queryOne<ConversationDetailRow>(
+          'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
+            'c.status, c."assignedAgentId", c."teamId", c."botPaused", ' +
+            'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
+            'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId", ca.name AS "channelName", ' +
+            'ct.name AS "contactName", ct."chatId" AS "contactChatId" ' +
+            'FROM "Conversation" c ' +
+            'JOIN "ChannelAccount" ca ON ca.id = c."channelAccountId" ' +
+            'JOIN "Contact" ct ON ct.id = c."contactId" ' +
+            'WHERE c.id = $1 AND c."tenantId" = $2 LIMIT 1',
+          [conversationId, principal.tenantId],
+        );
     if (!conv) {
       return { ok: false, response: Response.json({ error: "Percakapan tidak ditemukan" }, { status: 404 }) };
     }
@@ -84,6 +101,44 @@ export async function GET(
   const { conv } = loaded;
 
   try {
+    const d1 = await getChatD1();
+    if (d1) {
+      const nowIso = new Date().toISOString();
+      const [rawMessages, users] = await Promise.all([
+        queryChatD1<Record<string, unknown>>(
+          'SELECT m.id, m."tenantId", m.direction, m."chatId", m.body, m.type, m.status, m."messageId", ' +
+            'm."mediaUrl", m.mimetype, m."senderType", m."senderUserId", m."isInternalNote", m."externalMessageId", m."createdAt" ' +
+            'FROM "MessageLog" m ' +
+            'WHERE m."conversationId" = ?1 AND m."tenantId" = ?2 ' +
+            'ORDER BY m."createdAt" ASC LIMIT 200',
+          [conv.id, conv.tenantId],
+          d1,
+        ),
+        queryD1<{ id: string; name: string | null; email: string; role: string }>(
+          'SELECT id, name, email, role FROM "User" WHERE "tenantId" = ?',
+          [conv.tenantId],
+        ).catch(() => []),
+        queryChatD1(
+          'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = ?1 WHERE id = ?2 AND "tenantId" = ?3',
+          [nowIso, conv.id, conv.tenantId],
+          d1,
+        ),
+      ]);
+      const userMap = new Map(users.map((u) => [u.id, u]));
+      const messages = rawMessages.map((m) => {
+        const uid = typeof m.senderUserId === "string" ? m.senderUserId : null;
+        const u = uid ? userMap.get(uid) : undefined;
+        return {
+          ...m,
+          isInternalNote: Boolean(m.isInternalNote),
+          senderName: u?.name ?? null,
+          senderEmail: u?.email ?? null,
+          senderRole: u?.role ?? null,
+        };
+      });
+      return Response.json({ ok: true, data: messages, conversation: conv });
+    }
+
     const [messages] = await Promise.all([
       query<Record<string, unknown>>(
         'SELECT m.id, m."tenantId", m.direction, m."chatId", m.body, m.type, m.status, m."messageId", ' +
@@ -206,7 +261,34 @@ export async function POST(
     externalMessageId,
   });
 
-  if (isInternalNote) {
+  const d1 = await getChatD1();
+  if (d1) {
+    const nowIso = now.toISOString();
+    if (isInternalNote) {
+      await queryChatD1(
+        'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = ?1 WHERE id = ?2 AND "tenantId" = ?3',
+        [nowIso, conv.id, conv.tenantId],
+        d1,
+      );
+    } else {
+      await queryChatD1(
+        'UPDATE "Conversation" SET "unreadCount" = 0, "botPaused" = 1, status = CASE WHEN status = \'pending\' THEN \'open\' ELSE status END, "firstResponseAt" = COALESCE("firstResponseAt", ?1), "updatedAt" = ?1 WHERE id = ?2 AND "tenantId" = ?3',
+        [nowIso, conv.id, conv.tenantId],
+        d1,
+      );
+      await queryChatD1(
+        'UPDATE "AgentWaitingQueue" ' +
+          "SET status = 'claimed', " +
+          '"claimedAt" = COALESCE("claimedAt", ?3), ' +
+          '"claimedByUserId" = COALESCE("claimedByUserId", ?4), ' +
+          '"waitDurationSec" = COALESCE("waitDurationSec", MAX(0, CAST((julianday(?3) - julianday("requestedAt")) * 86400 AS INTEGER))), ' +
+          '"updatedAt" = ?3 ' +
+          'WHERE "conversationId" = ?1 AND "tenantId" = ?2 AND status = \'waiting\'',
+        [conv.id, conv.tenantId, nowIso, principal.id],
+        d1,
+      ).catch(() => {});
+    }
+  } else if (isInternalNote) {
     await query(
       'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
       [conv.id, conv.tenantId],

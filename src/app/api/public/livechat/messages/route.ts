@@ -1,4 +1,7 @@
-import { recordLivechatInboundMessage, verifyVisitorToken } from "@/lib/channels/livechat";
+import { verifyVisitorToken } from "@/lib/channels/livechat";
+import { recordLivechatInboundMessage } from "@/lib/channels/livechat";
+import { queryD1 } from "@/lib/d1";
+import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { query } from "@/lib/db";
 import { buildLivechatCorsHeaders, getLivechatWidgetByKey, isOriginAllowed } from "@/lib/inbox/livechatStore";
 
@@ -54,6 +57,32 @@ export async function GET(req: Request) {
 
   const widgetErr = await authorizeWidgetAndOrigin(claims.widgetKey, origin, req.url, corsHeaders);
   if (widgetErr) return widgetErr;
+
+  const d1 = await getChatD1();
+  if (d1) {
+    const [rawRows, users] = await Promise.all([
+      queryChatD1<Record<string, unknown>>(
+        'SELECT m.id, m.direction, m.body, m.type, m."mediaUrl", m."senderType", m."senderUserId", m."messageId", m."createdAt" ' +
+          'FROM "MessageLog" m ' +
+          'JOIN "Conversation" c ON c.id = m."conversationId" ' +
+          'WHERE c."tenantId" = ?1 AND c."channelAccountId" = ?2 AND c."externalThreadId" = ?3 ' +
+          'AND m."isInternalNote" = 0 ' +
+          'ORDER BY m."createdAt" ASC LIMIT 200',
+        [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
+        d1,
+      ),
+      queryD1<{ id: string; name: string | null; email: string }>(
+        'SELECT id, name, email FROM "User" WHERE "tenantId" = ?',
+        [claims.tenantId],
+      ).catch(() => []),
+    ]);
+    const userMap = new Map(users.map((u) => [u.id, (u.name?.trim() || u.email) ?? null]));
+    const rows = rawRows.map((m) => {
+      const uid = typeof m.senderUserId === "string" ? m.senderUserId : null;
+      return { ...m, senderName: uid ? (userMap.get(uid) ?? null) : null };
+    });
+    return Response.json({ ok: true, data: rows }, { status: 200, headers: corsHeaders });
+  }
 
   const rows = await query<Record<string, unknown>>(
     'SELECT m.id, m.direction, m.body, m.type, m."mediaUrl", m."senderType", m."messageId", m."createdAt", ' +
@@ -122,23 +151,37 @@ export async function POST(req: Request) {
     const noteParts: string[] = [];
     if (senderEmail) noteParts.push(`Email: ${senderEmail}`);
     if (senderPhone) noteParts.push(`WA/Telp: ${senderPhone}`);
-    await Promise.all([
-      query(
-        'UPDATE "Contact" SET notes = COALESCE(notes, $3), "updatedAt" = NOW() WHERE "tenantId" = $1 AND id IN (SELECT "contactId" FROM "ContactIdentity" WHERE "tenantId" = $1 AND "channelType" = \'livechat\' AND "externalUserId" = $2)',
-        [claims.tenantId, claims.visitorSessionId, noteParts.join(" · ")],
-      ),
-      query(
-        'UPDATE "ContactIdentity" SET "metadataJson" = $3 WHERE "tenantId" = $1 AND "channelType" = \'livechat\' AND "externalUserId" = $2',
-        [
-          claims.tenantId,
-          claims.visitorSessionId,
-          JSON.stringify({
-            ...(senderEmail ? { email: senderEmail } : {}),
-            ...(senderPhone ? { phone: senderPhone } : {}),
-          }),
-        ],
-      ),
-    ]).catch(() => {});
+    const metaJson = JSON.stringify({
+      ...(senderEmail ? { email: senderEmail } : {}),
+      ...(senderPhone ? { phone: senderPhone } : {}),
+    });
+    const d1Post = await getChatD1();
+    if (d1Post) {
+      const nowIso = new Date().toISOString();
+      await Promise.all([
+        queryChatD1(
+          'UPDATE "Contact" SET notes = COALESCE(notes, ?3), "updatedAt" = ?4 WHERE "tenantId" = ?1 AND id IN (SELECT "contactId" FROM "ContactIdentity" WHERE "tenantId" = ?1 AND "channelType" = \'livechat\' AND "externalUserId" = ?2)',
+          [claims.tenantId, claims.visitorSessionId, noteParts.join(" · "), nowIso],
+          d1Post,
+        ),
+        queryChatD1(
+          'UPDATE "ContactIdentity" SET "metadataJson" = ?3, "updatedAt" = ?4 WHERE "tenantId" = ?1 AND "channelType" = \'livechat\' AND "externalUserId" = ?2',
+          [claims.tenantId, claims.visitorSessionId, metaJson, nowIso],
+          d1Post,
+        ),
+      ]).catch(() => {});
+    } else {
+      await Promise.all([
+        query(
+          'UPDATE "Contact" SET notes = COALESCE(notes, $3), "updatedAt" = NOW() WHERE "tenantId" = $1 AND id IN (SELECT "contactId" FROM "ContactIdentity" WHERE "tenantId" = $1 AND "channelType" = \'livechat\' AND "externalUserId" = $2)',
+          [claims.tenantId, claims.visitorSessionId, noteParts.join(" · ")],
+        ),
+        query(
+          'UPDATE "ContactIdentity" SET "metadataJson" = $3 WHERE "tenantId" = $1 AND "channelType" = \'livechat\' AND "externalUserId" = $2',
+          [claims.tenantId, claims.visitorSessionId, metaJson],
+        ),
+      ]).catch(() => {});
+    }
   }
 
   return Response.json(

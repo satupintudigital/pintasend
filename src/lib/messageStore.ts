@@ -10,6 +10,7 @@
 // Catatan retensi: MVP tanpa job pembersihan — tabel akan terus tumbuh sesuai
 // volume pesan. Hapus data lama di luar fitur bila diperlukan.
 
+import { changesChatD1, getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { runAfterResponse } from "@/lib/cf";
 import { incrementMessageCount } from "./quotaCounter";
@@ -83,6 +84,19 @@ export async function hasInboundMessageByExternalId(
     if (exp > Date.now()) return true;
     recentInboundIds.delete(memKey);
   }
+  const d1 = await getChatD1();
+  if (d1) {
+    const row = await queryChatD1One<{ id: string }>(
+      'SELECT id FROM "MessageLog" WHERE "tenantId" = ?1 AND direction = \'incoming\' AND ("externalMessageId" = ?2 OR "messageId" = ?2) LIMIT 1',
+      [tenantId, id],
+      d1,
+    );
+    if (row) {
+      rememberInboundExternalId(tenantId, id);
+      return true;
+    }
+    return false;
+  }
   const row = await queryOne<{ id: string }>(
     'SELECT id FROM "MessageLog" WHERE "tenantId" = $1 AND direction = \'incoming\' AND ("externalMessageId" = $2 OR "messageId" = $2) LIMIT 1',
     [tenantId, id],
@@ -97,34 +111,71 @@ export async function hasInboundMessageByExternalId(
 /** Catat satu pesan (masuk/keluar) — best-effort oleh pemanggil. */
 export async function insertMessageLog(input: MessageLogInput): Promise<void> {
   const isInternalNote = input.isInternalNote ?? false;
-  await query(
-    'INSERT INTO "MessageLog" (id, "tenantId", "deviceId", "deviceLabel", direction, "chatId", body, type, status, "messageId", "mediaUrl", mimetype, "mediaKey", "triggeredAt", "sentAt", watermark, "conversationId", "channelAccountId", "senderType", "senderUserId", "isInternalNote", "externalMessageId") ' +
-      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)",
-    [
-      uuidv7(),
-      input.tenantId,
-      input.deviceId ?? null,
-      input.deviceLabel ?? null,
-      input.direction,
-      input.chatId,
-      input.body.slice(0, MAX_BODY_LENGTH),
-      input.type ?? null,
-      input.status ?? null,
-      input.messageId ?? null,
-      input.mediaUrl ?? null,
-      input.mimetype ?? null,
-      input.mediaKey ?? null,
-      input.triggeredAt ? new Date(input.triggeredAt) : null,
-      input.sentAt ? new Date(input.sentAt) : null,
-      input.watermark ?? false,
-      input.conversationId ?? null,
-      input.channelAccountId ?? null,
-      input.senderType ?? null,
-      input.senderUserId ?? null,
-      isInternalNote,
-      input.externalMessageId ?? null,
-    ],
-  );
+  const nowIso = new Date().toISOString();
+  const id = uuidv7();
+  const d1 = await getChatD1();
+  if (d1) {
+    await queryChatD1(
+      'INSERT INTO "MessageLog" (id, "tenantId", "deviceId", "deviceLabel", direction, "chatId", body, type, status, "messageId", "mediaUrl", mimetype, "mediaKey", "triggeredAt", "sentAt", watermark, "conversationId", "channelAccountId", "senderType", "senderUserId", "isInternalNote", "externalMessageId", "createdAt", "updatedAt") ' +
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+      [
+        id,
+        input.tenantId,
+        input.deviceId ?? null,
+        input.deviceLabel ?? null,
+        input.direction,
+        input.chatId,
+        input.body.slice(0, MAX_BODY_LENGTH),
+        input.type ?? null,
+        input.status ?? null,
+        input.messageId ?? null,
+        input.mediaUrl ?? null,
+        input.mimetype ?? null,
+        input.mediaKey ?? null,
+        input.triggeredAt ? new Date(input.triggeredAt).toISOString() : null,
+        input.sentAt ? new Date(input.sentAt).toISOString() : null,
+        isInternalNote ? 0 : input.watermark ? 1 : 0,
+        input.conversationId ?? null,
+        input.channelAccountId ?? null,
+        input.senderType ?? null,
+        input.senderUserId ?? null,
+        isInternalNote ? 1 : 0,
+        input.externalMessageId ?? null,
+        nowIso,
+        nowIso,
+      ],
+      d1,
+    );
+  } else {
+    await query(
+      'INSERT INTO "MessageLog" (id, "tenantId", "deviceId", "deviceLabel", direction, "chatId", body, type, status, "messageId", "mediaUrl", mimetype, "mediaKey", "triggeredAt", "sentAt", watermark, "conversationId", "channelAccountId", "senderType", "senderUserId", "isInternalNote", "externalMessageId") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)",
+      [
+        id,
+        input.tenantId,
+        input.deviceId ?? null,
+        input.deviceLabel ?? null,
+        input.direction,
+        input.chatId,
+        input.body.slice(0, MAX_BODY_LENGTH),
+        input.type ?? null,
+        input.status ?? null,
+        input.messageId ?? null,
+        input.mediaUrl ?? null,
+        input.mimetype ?? null,
+        input.mediaKey ?? null,
+        input.triggeredAt ? new Date(input.triggeredAt) : null,
+        input.sentAt ? new Date(input.sentAt) : null,
+        input.watermark ?? false,
+        input.conversationId ?? null,
+        input.channelAccountId ?? null,
+        input.senderType ?? null,
+        input.senderUserId ?? null,
+        isInternalNote,
+        input.externalMessageId ?? null,
+      ],
+    );
+  }
   if (input.direction === "incoming") {
     rememberInboundExternalId(input.tenantId, input.externalMessageId ?? input.messageId);
   }
@@ -181,6 +232,19 @@ export async function applyMessageDeliveryStatus(
   messageId: string,
   status: MessageDeliveryStatus,
 ): Promise<boolean> {
+  const d1 = await getChatD1();
+  if (d1) {
+    const changed = await changesChatD1(
+      'UPDATE "MessageLog" SET status = ?3, "updatedAt" = ?4 ' +
+        'WHERE "tenantId" = ?1 AND "messageId" = ?2 AND (' +
+        "(?3 = 'delivered' AND status = 'sent') OR " +
+        "(?3 = 'read' AND status IN ('sent', 'delivered')) OR " +
+        "(?3 = 'failed' AND status = 'sent'))",
+      [tenantId, messageId, status, new Date().toISOString()],
+      d1,
+    );
+    return changed > 0;
+  }
   const rows = await query<{ id: string }>(
     'UPDATE "MessageLog" SET status = $3 ' +
       'WHERE "tenantId" = $1 AND "messageId" = $2 AND (' +
@@ -242,6 +306,15 @@ export async function setMessageReactions(
   reactions: Record<string, string>,
 ): Promise<boolean> {
   const value = serializeReactionMap(reactions);
+  const d1 = await getChatD1();
+  if (d1) {
+    const changed = await changesChatD1(
+      'UPDATE "MessageLog" SET reaction = ?3, "updatedAt" = ?4 WHERE "tenantId" = ?1 AND "messageId" = ?2',
+      [tenantId, messageId, value, new Date().toISOString()],
+      d1,
+    );
+    return changed > 0;
+  }
   const rows = await query<{ id: string }>(
     'UPDATE "MessageLog" SET reaction = $3 WHERE "tenantId" = $1 AND "messageId" = $2 RETURNING id',
     [tenantId, messageId, value],
@@ -256,6 +329,24 @@ export async function mergeMessageReaction(
   senderId: string,
   reaction: string,
 ): Promise<boolean> {
+  const d1 = await getChatD1();
+  if (d1) {
+    const row = await queryChatD1One<{ id: string; reaction: string | null }>(
+      'SELECT id, reaction FROM "MessageLog" WHERE "tenantId" = ?1 AND "messageId" = ?2',
+      [tenantId, messageId],
+      d1,
+    );
+    if (!row) return false;
+    const map = parseReactionMap(row.reaction);
+    if (reaction === "") delete map[senderId];
+    else map[senderId] = reaction;
+    await queryChatD1(
+      'UPDATE "MessageLog" SET reaction = ?2, "updatedAt" = ?3 WHERE id = ?1',
+      [row.id, serializeReactionMap(map), new Date().toISOString()],
+      d1,
+    );
+    return true;
+  }
   const row = await queryOne<{ id: string; reaction: string | null }>(
     'SELECT id, reaction FROM "MessageLog" WHERE "tenantId" = $1 AND "messageId" = $2',
     [tenantId, messageId],
@@ -307,11 +398,49 @@ export async function listMessagesPaginated(
   const limit = Math.min(50, Math.max(1, params.limit ?? 20));
   const page = Math.max(1, params.page ?? 1);
   const offset = (page - 1) * limit;
+  const q = (params.query ?? "").trim();
+
+  const d1 = await getChatD1();
+  if (d1) {
+    const conds: string[] = ['"tenantId" = ?1'];
+    const d1Args: unknown[] = [params.tenantId];
+    if (q) {
+      const escaped = q.toLowerCase().replace(/[%_\\]/g, (m) => `\\${m}`);
+      d1Args.push(`%${escaped}%`);
+      const p = `?${d1Args.length}`;
+      conds.push(`(LOWER(body) LIKE ${p} ESCAPE '\\' OR LOWER("chatId") LIKE ${p} ESCAPE '\\')`);
+    }
+    if (params.direction === "incoming" || params.direction === "outgoing") {
+      d1Args.push(params.direction);
+      conds.push(`direction = ?${d1Args.length}`);
+    }
+    if (params.deviceId) {
+      d1Args.push(params.deviceId);
+      conds.push(`"deviceId" = ?${d1Args.length}`);
+    }
+    if (params.status) {
+      d1Args.push(params.status);
+      conds.push(`status = ?${d1Args.length}`);
+    }
+    const where = conds.join(" AND ");
+    const [countRow, rows] = await Promise.all([
+      queryChatD1One<{ count: number }>(`SELECT COUNT(*) AS count FROM "MessageLog" WHERE ${where}`, d1Args, d1),
+      queryChatD1<MessageLogRow & { watermark: number | boolean }>(
+        `SELECT ${MESSAGE_COLUMNS} FROM "MessageLog" WHERE ${where} ` +
+          `ORDER BY "createdAt" DESC LIMIT ?${d1Args.length + 1} OFFSET ?${d1Args.length + 2}`,
+        [...d1Args, limit, offset],
+        d1,
+      ),
+    ]);
+    return {
+      messages: rows.map((r) => ({ ...r, watermark: Boolean(r.watermark) })),
+      total: Number(countRow?.count ?? 0),
+    };
+  }
 
   const conditions: string[] = ['"tenantId" = $1'];
   const args: unknown[] = [params.tenantId];
 
-  const q = (params.query ?? "").trim();
   if (q) {
     // Escape wildcard LIKE agar input user dicari literal, bukan pola SQL.
     // ESCAPE eksplisit: bound parameter tidak melewati literal parsing SQL,

@@ -1,4 +1,5 @@
 import { canViewConversation, forbidden } from "@/lib/abac";
+import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { loadMemberInboxAccess, requireInboxPrincipal } from "../../../_access";
 
@@ -19,16 +20,29 @@ export async function PATCH(
   }
 
   try {
-    const conv = await queryOne<{
-      id: string;
-      tenantId: string;
-      contactId: string;
-      assignedAgentId: string | null;
-      teamId: string | null;
-    }>(
-      'SELECT id, "tenantId", "contactId", "assignedAgentId", "teamId" FROM "Conversation" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
-      [id, principal.tenantId],
-    );
+    const d1 = await getChatD1();
+    const conv = d1
+      ? await queryChatD1One<{
+          id: string;
+          tenantId: string;
+          contactId: string;
+          assignedAgentId: string | null;
+          teamId: string | null;
+        }>(
+          'SELECT id, "tenantId", "contactId", "assignedAgentId", "teamId" FROM "Conversation" WHERE id = ?1 AND "tenantId" = ?2 LIMIT 1',
+          [id, principal.tenantId],
+          d1,
+        )
+      : await queryOne<{
+          id: string;
+          tenantId: string;
+          contactId: string;
+          assignedAgentId: string | null;
+          teamId: string | null;
+        }>(
+          'SELECT id, "tenantId", "contactId", "assignedAgentId", "teamId" FROM "Conversation" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
+          [id, principal.tenantId],
+        );
     if (!conv) {
       return Response.json({ error: "Percakapan tidak ditemukan" }, { status: 404 });
     }
@@ -54,7 +68,28 @@ export async function PATCH(
       return Response.json({ error: "Tidak ada perubahan" }, { status: 400 });
     }
 
-    if (nextName !== undefined && nextNotes !== undefined) {
+    if (d1) {
+      const now = new Date().toISOString();
+      if (nextName !== undefined && nextNotes !== undefined) {
+        await queryChatD1(
+          'UPDATE "Contact" SET name = ?1, notes = ?2, "updatedAt" = ?3 WHERE id = ?4 AND "tenantId" = ?5',
+          [nextName, nextNotes, now, conv.contactId, conv.tenantId],
+          d1,
+        );
+      } else if (nextName !== undefined) {
+        await queryChatD1(
+          'UPDATE "Contact" SET name = ?1, "updatedAt" = ?2 WHERE id = ?3 AND "tenantId" = ?4',
+          [nextName, now, conv.contactId, conv.tenantId],
+          d1,
+        );
+      } else if (nextNotes !== undefined) {
+        await queryChatD1(
+          'UPDATE "Contact" SET notes = ?1, "updatedAt" = ?2 WHERE id = ?3 AND "tenantId" = ?4',
+          [nextNotes, now, conv.contactId, conv.tenantId],
+          d1,
+        );
+      }
+    } else if (nextName !== undefined && nextNotes !== undefined) {
       await query(
         'UPDATE "Contact" SET name = $1, notes = $2, "updatedAt" = NOW() WHERE id = $3 AND "tenantId" = $4',
         [nextName, nextNotes, conv.contactId, conv.tenantId],

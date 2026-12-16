@@ -1,0 +1,153 @@
+-- Hot operational chat schema for Cloudflare D1 (pintasend-chat)
+-- Mirrors hot tables from Neon PostgreSQL so incoming/outgoing chat & Inbox stay off Neon.
+
+DROP TABLE IF EXISTS "Contact";
+DROP TABLE IF EXISTS "ContactIdentity";
+DROP TABLE IF EXISTS "Conversation";
+
+CREATE TABLE IF NOT EXISTS "ChannelAccount" (
+  "id" TEXT PRIMARY KEY,
+  "tenantId" TEXT NOT NULL,
+  "type" TEXT NOT NULL,
+  "name" TEXT NOT NULL,
+  "externalId" TEXT NOT NULL,
+  "deviceId" TEXT,
+  "credentialsEnc" TEXT,
+  "configJson" TEXT NOT NULL DEFAULT '{}',
+  "status" TEXT NOT NULL DEFAULT 'active',
+  "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updatedAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE ("tenantId", "type", "externalId")
+);
+CREATE INDEX IF NOT EXISTS "idx_ca_tenant_status" ON "ChannelAccount" ("tenantId", "status");
+
+CREATE TABLE IF NOT EXISTS "Contact" (
+  "id" TEXT PRIMARY KEY,
+  "tenantId" TEXT NOT NULL,
+  "chatId" TEXT,
+  "name" TEXT,
+  "tags" TEXT NOT NULL DEFAULT '[]',
+  "optedOut" INTEGER NOT NULL DEFAULT 0,
+  "notes" TEXT,
+  "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updatedAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE ("tenantId", "chatId")
+);
+CREATE INDEX IF NOT EXISTS "idx_contact_tenant_opted" ON "Contact" ("tenantId", "optedOut");
+CREATE INDEX IF NOT EXISTS "idx_contact_tenant_updated" ON "Contact" ("tenantId", "updatedAt");
+
+CREATE TABLE IF NOT EXISTS "ContactIdentity" (
+  "id" TEXT PRIMARY KEY,
+  "tenantId" TEXT NOT NULL,
+  "contactId" TEXT NOT NULL,
+  "channelType" TEXT NOT NULL,
+  "externalUserId" TEXT NOT NULL,
+  "displayName" TEXT,
+  "avatarUrl" TEXT,
+  "metadataJson" TEXT NOT NULL DEFAULT '{}',
+  "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updatedAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE ("tenantId", "channelType", "externalUserId")
+);
+CREATE INDEX IF NOT EXISTS "idx_ci_contact" ON "ContactIdentity" ("contactId");
+
+CREATE TABLE IF NOT EXISTS "Conversation" (
+  "id" TEXT PRIMARY KEY,
+  "tenantId" TEXT NOT NULL,
+  "channelAccountId" TEXT NOT NULL,
+  "contactId" TEXT NOT NULL,
+  "externalThreadId" TEXT NOT NULL,
+  "status" TEXT NOT NULL DEFAULT 'open',
+  "priority" TEXT NOT NULL DEFAULT 'normal',
+  "assignedAgentId" TEXT,
+  "teamId" TEXT,
+  "unreadCount" INTEGER NOT NULL DEFAULT 0,
+  "botPaused" INTEGER NOT NULL DEFAULT 0,
+  "lastMessageAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "lastMessagePreview" TEXT NOT NULL DEFAULT '',
+  "lastDirection" TEXT NOT NULL DEFAULT 'incoming',
+  "firstResponseAt" TEXT,
+  "resolvedAt" TEXT,
+  "snoozedUntil" TEXT,
+  "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updatedAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS "idx_conv_inbox" ON "Conversation" ("tenantId", "status", "lastMessageAt");
+CREATE INDEX IF NOT EXISTS "idx_conv_agent" ON "Conversation" ("tenantId", "assignedAgentId", "status");
+CREATE INDEX IF NOT EXISTS "idx_conv_thread" ON "Conversation" ("tenantId", "channelAccountId", "externalThreadId");
+
+CREATE TABLE IF NOT EXISTS "MessageLog" (
+  "id" TEXT PRIMARY KEY,
+  "tenantId" TEXT NOT NULL,
+  "deviceId" TEXT,
+  "deviceLabel" TEXT,
+  "direction" TEXT NOT NULL,
+  "chatId" TEXT NOT NULL,
+  "body" TEXT NOT NULL DEFAULT '',
+  "type" TEXT,
+  "status" TEXT,
+  "messageId" TEXT,
+  "mediaUrl" TEXT,
+  "mimetype" TEXT,
+  "mediaKey" TEXT,
+  "triggeredAt" TEXT,
+  "sentAt" TEXT,
+  "reaction" TEXT,
+  "watermark" INTEGER NOT NULL DEFAULT 0,
+  "conversationId" TEXT,
+  "channelAccountId" TEXT,
+  "senderType" TEXT,
+  "senderUserId" TEXT,
+  "isInternalNote" INTEGER NOT NULL DEFAULT 0,
+  "externalMessageId" TEXT,
+  "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updatedAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS "idx_ml_tenant_created" ON "MessageLog" ("tenantId", "createdAt");
+CREATE INDEX IF NOT EXISTS "idx_ml_conv_created" ON "MessageLog" ("conversationId", "createdAt");
+CREATE INDEX IF NOT EXISTS "idx_ml_ext_id" ON "MessageLog" ("tenantId", "direction", "externalMessageId");
+CREATE INDEX IF NOT EXISTS "idx_ml_msg_id" ON "MessageLog" ("tenantId", "messageId");
+
+CREATE TABLE IF NOT EXISTS "AgentWaitingQueue" (
+  "id" TEXT PRIMARY KEY,
+  "tenantId" TEXT NOT NULL,
+  "conversationId" TEXT NOT NULL,
+  "channelType" TEXT NOT NULL DEFAULT 'whatsapp_baileys',
+  "reason" TEXT NOT NULL DEFAULT 'user_approved',
+  "status" TEXT NOT NULL DEFAULT 'waiting',
+  "requestedAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "claimedAt" TEXT,
+  "claimedByUserId" TEXT,
+  "resolvedAt" TEXT,
+  "waitDurationSec" INTEGER,
+  "handleDurationSec" INTEGER,
+  "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updatedAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS "idx_awq_tenant_status" ON "AgentWaitingQueue" ("tenantId", "status", "requestedAt");
+CREATE INDEX IF NOT EXISTS "idx_awq_conv_status" ON "AgentWaitingQueue" ("tenantId", "conversationId", "status");
+
+CREATE TABLE IF NOT EXISTS "AiUsageLog" (
+  "id" TEXT PRIMARY KEY,
+  "tenantId" TEXT NOT NULL,
+  "userId" TEXT,
+  "conversationId" TEXT,
+  "feature" TEXT NOT NULL,
+  "model" TEXT NOT NULL,
+  "promptTokens" INTEGER NOT NULL DEFAULT 0,
+  "candidatesTokens" INTEGER NOT NULL DEFAULT 0,
+  "totalTokens" INTEGER NOT NULL DEFAULT 0,
+  "latencyMs" INTEGER NOT NULL DEFAULT 0,
+  "status" TEXT NOT NULL DEFAULT 'success',
+  "errorMessage" TEXT,
+  "inputPreview" TEXT,
+  "outputPreview" TEXT,
+  "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS "idx_ai_tenant_created" ON "AiUsageLog" ("tenantId", "createdAt");
+
+CREATE TABLE IF NOT EXISTS "ChatSyncMeta" (
+  "key" TEXT PRIMARY KEY,
+  "value" TEXT NOT NULL,
+  "updatedAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);

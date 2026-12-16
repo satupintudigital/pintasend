@@ -1,4 +1,6 @@
 import { canViewConversation } from "@/lib/abac";
+import { queryD1 } from "@/lib/d1";
+import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { query } from "@/lib/db";
 import { loadMemberInboxAccess, requireInboxPrincipal } from "../_access";
 
@@ -96,7 +98,70 @@ export async function GET(req: Request) {
 
   try {
     const { scope, memberTeamIds } = await loadMemberInboxAccess(principal);
-    const rows = await query<ConversationListRow>(sql, params);
+    const d1 = await getChatD1();
+
+    let rows: ConversationListRow[];
+    if (d1) {
+      const d1Conds: string[] = ['c."tenantId" = ?1'];
+      const d1Params: unknown[] = [principal.tenantId];
+
+      if (status && status !== "all") {
+        d1Params.push(status);
+        d1Conds.push(`c.status = ?${d1Params.length}`);
+      }
+      if (filter === "mine") {
+        d1Params.push(principal.id);
+        d1Conds.push(`c."assignedAgentId" = ?${d1Params.length}`);
+      } else if (filter === "unassigned") {
+        d1Conds.push('c."assignedAgentId" IS NULL');
+      } else if (filter === "waiting") {
+        d1Conds.push(
+          '(c.status = \'pending\' OR EXISTS (SELECT 1 FROM "AgentWaitingQueue" wqf WHERE wqf."conversationId" = c.id AND wqf."tenantId" = c."tenantId" AND wqf.status = \'waiting\'))',
+        );
+      }
+      if (channelType) {
+        d1Params.push(channelType);
+        d1Conds.push(`ca.type = ?${d1Params.length}`);
+      }
+      if (q) {
+        d1Params.push(`%${q.toLowerCase()}%`);
+        const idx = d1Params.length;
+        d1Conds.push(
+          `(LOWER(COALESCE(ct.name, '')) LIKE ?${idx} OR LOWER(c."externalThreadId") LIKE ?${idx} OR LOWER(c."lastMessagePreview") LIKE ?${idx})`,
+        );
+      }
+
+      const d1Sql =
+        'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
+        'c.status, c.priority, c."assignedAgentId", c."teamId", c."unreadCount", c."botPaused", ' +
+        'c."lastMessageAt", c."lastMessagePreview", c."lastDirection", ' +
+        'ca.type AS "channelType", ca.name AS "channelName", ' +
+        'ct.name AS "contactName", ct."chatId" AS "contactChatId", ' +
+        '(SELECT wq.status FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status = \'waiting\' ORDER BY wq."requestedAt" DESC LIMIT 1) AS "waitingStatus", ' +
+        '(SELECT wq."requestedAt" FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status = \'waiting\' ORDER BY wq."requestedAt" DESC LIMIT 1) AS "waitingSince" ' +
+        'FROM "Conversation" c ' +
+        'JOIN "ChannelAccount" ca ON ca.id = c."channelAccountId" ' +
+        'JOIN "Contact" ct ON ct.id = c."contactId" ' +
+        `WHERE ${d1Conds.join(" AND ")} ` +
+        'ORDER BY c."lastMessageAt" DESC LIMIT 100';
+
+      const [d1Rows, users] = await Promise.all([
+        queryChatD1<Omit<ConversationListRow, "botPaused"> & { botPaused: number | boolean }>(d1Sql, d1Params, d1),
+        queryD1<{ id: string; name: string | null }>(
+          'SELECT id, name FROM "User" WHERE "tenantId" = ?',
+          [principal.tenantId],
+        ).catch(() => []),
+      ]);
+      const userMap = new Map(users.map((u) => [u.id, u.name]));
+      rows = d1Rows.map((r) => ({
+        ...r,
+        botPaused: Boolean(r.botPaused),
+        assignedAgentName: r.assignedAgentId ? (userMap.get(r.assignedAgentId) ?? null) : null,
+      }));
+    } else {
+      rows = await query<ConversationListRow>(sql, params);
+    }
+
     const visible = rows.filter((row) =>
       canViewConversation(
         principal,
