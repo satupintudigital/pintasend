@@ -77,7 +77,7 @@ describe("Inbox REST API routes", () => {
       assignedAgentId: null,
       teamId: null,
       botPaused: false,
-      hasOperatorRequest: 1,
+      hasWaitingRequest: 1,
       channelType: "whatsapp_baileys",
       channelExternalId: "sess-1",
       channelConfigJson: "{}",
@@ -116,7 +116,11 @@ describe("Inbox REST API routes", () => {
     );
     expect(query).toHaveBeenCalledWith(
       expect.stringContaining('"botPaused" = true'),
-      ["conv-1", "t1"],
+      ["conv-1", "t1", "u1"],
+    );
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('"assignedAgentId" = COALESCE("assignedAgentId", $3)'),
+      ["conv-1", "t1", "u1"],
     );
     expect(publishRealtimeEvent).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: "t1", type: "message.created" }),
@@ -135,7 +139,7 @@ describe("Inbox REST API routes", () => {
       assignedAgentId: null,
       teamId: null,
       botPaused: false,
-      hasOperatorRequest: 1,
+      hasWaitingRequest: 1,
       channelType: "livechat",
       channelExternalId: "wk-1",
       channelConfigJson: "{}",
@@ -223,7 +227,7 @@ describe("Inbox REST API routes", () => {
       assignedAgentId: null,
       teamId: null,
       botPaused: false,
-      hasOperatorRequest: 0,
+      hasWaitingRequest: 0,
       channelType: "whatsapp_baileys",
       channelExternalId: "sess-1",
       channelConfigJson: "{}",
@@ -243,6 +247,8 @@ describe("Inbox REST API routes", () => {
     );
 
     expect(res.status).toBe(409);
+    const json = (await res.json()) as { error: string };
+    expect(json.error).toContain("Claim percakapan terlebih dahulu");
     expect(getChannelAdapter).not.toHaveBeenCalled();
     expect(insertMessageLog).not.toHaveBeenCalled();
   });
@@ -382,5 +388,144 @@ describe("Inbox REST API routes", () => {
       }),
     );
     expect(postRes.status).toBe(201);
+  });
+
+  it("POST /conversations/[id]/messages blocks reply in another agent's conversation even with a waiting row", async () => {
+    vi.mocked(auth).mockResolvedValue(OWNER_SESSION);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1", tenantId: "t1", channelAccountId: "ca-1", contactId: "ct-1",
+      externalThreadId: "62812@c.us", status: "open", assignedAgentId: "u2", teamId: null,
+      botPaused: false, hasWaitingRequest: 1, channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1", channelConfigJson: "{}", channelDeviceId: "dev-1",
+      channelName: "WA Utama", contactName: "Budi", contactChatId: "62812@c.us",
+    });
+    const res = await postMessage(
+      new Request("http://localhost/api/inbox/conversations/conv-1/messages", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "Halo" }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+    expect(res.status).toBe(409);
+    expect(getChannelAdapter).not.toHaveBeenCalled();
+  });
+
+  it("POST /conversations/[id]/messages blocks supervisor who has not claimed the conversation", async () => {
+    vi.mocked(auth).mockResolvedValue({ user: { id: "s1", tenantId: "t1", role: "supervisor" } } as never);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1", tenantId: "t1", channelAccountId: "ca-1", contactId: "ct-1",
+      externalThreadId: "62812@c.us", status: "open", assignedAgentId: null, teamId: null,
+      botPaused: false, hasWaitingRequest: 0, channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1", channelConfigJson: "{}", channelDeviceId: "dev-1",
+      channelName: "WA Utama", contactName: "Budi", contactChatId: "62812@c.us",
+    });
+    const res = await postMessage(
+      new Request("http://localhost/api/inbox/conversations/conv-1/messages", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "Halo" }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+    expect(res.status).toBe(409);
+  });
+
+  it("POST /conversations/[id]/messages lets member make the waiting-request first reply and auto-claims the conversation", async () => {
+    vi.mocked(auth).mockResolvedValue({ user: { id: "m1", tenantId: "t1", role: "member" } } as never);
+    vi.mocked(queryOne)
+      .mockResolvedValueOnce({
+        id: "conv-1", tenantId: "t1", channelAccountId: "ca-1", contactId: "ct-1",
+        externalThreadId: "62812@c.us", status: "pending", assignedAgentId: null, teamId: null,
+        botPaused: false, hasWaitingRequest: 1, channelType: "whatsapp_baileys",
+        channelExternalId: "sess-1", channelConfigJson: "{}", channelDeviceId: "dev-1",
+        channelName: "WA Utama", contactName: "Budi", contactChatId: "62812@c.us",
+      })
+      .mockResolvedValueOnce({ inboxScope: "assigned_only" }); // loadMemberInboxAccess for member role
+    const sendMessage = vi.fn().mockResolvedValue({ externalMessageId: "ext-9", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys", normalizeInbound: vi.fn(), sendMessage,
+    });
+    vi.mocked(query).mockResolvedValueOnce([]);
+    const res = await postMessage(
+      new Request("http://localhost/api/inbox/conversations/conv-1/messages", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "Baik kak, saya operator PintaSend" }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+    expect(res.status).toBe(201);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('"assignedAgentId" = COALESCE("assignedAgentId", $3)'),
+      ["conv-1", "t1", "m1"],
+    );
+  });
+
+  it("POST /conversations/[id]/messages blocks the assigned agent when the conversation is resolved", async () => {
+    vi.mocked(auth).mockResolvedValue({ user: { id: "u1", tenantId: "t1", role: "owner" } } as never);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1", tenantId: "t1", channelAccountId: "ca-1", contactId: "ct-1",
+      externalThreadId: "62812@c.us", status: "resolved", assignedAgentId: "u1", teamId: null,
+      botPaused: false, hasWaitingRequest: 0, channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1", channelConfigJson: "{}", channelDeviceId: "dev-1",
+      channelName: "WA Utama", contactName: "Budi", contactChatId: "62812@c.us",
+    });
+    const res = await postMessage(
+      new Request("http://localhost/api/inbox/conversations/conv-1/messages", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "Halo" }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+    const json = (await res.json()) as { error: string };
+    expect(res.status).toBe(409);
+    expect(json.error).toContain("Buka kembali percakapan");
+  });
+
+  it("POST /conversations/[id]/messages exempts platform_admin from assignment", async () => {
+    vi.mocked(auth).mockResolvedValue({ user: { id: "p1", tenantId: "t1", role: "platform_admin" } } as never);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1", tenantId: "t1", channelAccountId: "ca-1", contactId: "ct-1",
+      externalThreadId: "62812@c.us", status: "open", assignedAgentId: null, teamId: null,
+      botPaused: false, hasWaitingRequest: 0, channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1", channelConfigJson: "{}", channelDeviceId: "dev-1",
+      channelName: "WA Utama", contactName: "Budi", contactChatId: "62812@c.us",
+    });
+    const sendMessage = vi.fn().mockResolvedValue({ externalMessageId: "ext-p", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys", normalizeInbound: vi.fn(), sendMessage,
+    });
+    vi.mocked(query).mockResolvedValueOnce([]);
+    const res = await postMessage(
+      new Request("http://localhost/api/inbox/conversations/conv-1/messages", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "Halo dari platform admin" }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+    expect(res.status).toBe(201);
+  });
+
+  it("POST /conversations/[id]/messages allows supervisor after claiming the conversation", async () => {
+    vi.mocked(auth).mockResolvedValue({ user: { id: "s1", tenantId: "t1", role: "supervisor" } } as never);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1", tenantId: "t1", channelAccountId: "ca-1", contactId: "ct-1",
+      externalThreadId: "62812@c.us", status: "open", assignedAgentId: "s1", teamId: null,
+      botPaused: false, hasWaitingRequest: 0, channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1", channelConfigJson: "{}", channelDeviceId: "dev-1",
+      channelName: "WA Utama", contactName: "Budi", contactChatId: "62812@c.us",
+    });
+    const sendMessage = vi.fn().mockResolvedValue({ externalMessageId: "ext-s1", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys", normalizeInbound: vi.fn(), sendMessage,
+    });
+    vi.mocked(query).mockResolvedValueOnce([]);
+    const res = await postMessage(
+      new Request("http://localhost/api/inbox/conversations/conv-1/messages", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "Halo kak, saya supervisor yang menangani chat ini" }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+    expect(res.status).toBe(201);
   });
 });

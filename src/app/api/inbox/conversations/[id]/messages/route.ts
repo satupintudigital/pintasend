@@ -7,6 +7,7 @@ import { insertMessageLog } from "@/lib/messageStore";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
 import { assertTenantCanOperate } from "@/lib/tenantGate";
+import { evaluateOperatorSendGate, SEND_GATE_NOT_OWNER_MESSAGE, SEND_GATE_RESOLVED_MESSAGE } from "@/lib/inbox/sendGate";
 import { uuidv7 } from "@/lib/uuidv7";
 import { loadMemberInboxAccess, requireInboxPrincipal } from "../../../_access";
 
@@ -21,7 +22,7 @@ interface ConversationDetailRow {
   teamId: string | null;
   botPaused: boolean;
   unreadCount?: number;
-  hasOperatorRequest?: number | boolean | null;
+  hasWaitingRequest?: number | boolean | null;
   channelType: string;
   channelExternalId: string;
   channelConfigJson: string;
@@ -62,7 +63,7 @@ async function loadAuthorizedConversation(
       ? await queryChatD1One<Omit<ConversationDetailRow, "botPaused"> & { botPaused: number | boolean }>(
           'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
             'c.status, c."assignedAgentId", c."teamId", c."botPaused", c."unreadCount", ' +
-            'EXISTS (SELECT 1 FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status IN (\'waiting\', \'claimed\')) AS "hasOperatorRequest", ' +
+            'EXISTS (SELECT 1 FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status = \'waiting\') AS "hasWaitingRequest", ' +
             'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
             'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId", ca.name AS "channelName", ' +
             'ct.name AS "contactName", ct."chatId" AS "contactChatId", ' +
@@ -77,7 +78,7 @@ async function loadAuthorizedConversation(
       : await queryOne<ConversationDetailRow>(
           'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
             'c.status, c."assignedAgentId", c."teamId", c."botPaused", c."unreadCount", ' +
-            'EXISTS (SELECT 1 FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status IN (\'waiting\', \'claimed\')) AS "hasOperatorRequest", ' +
+            'EXISTS (SELECT 1 FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status = \'waiting\') AS "hasWaitingRequest", ' +
             'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
             'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId", ca.name AS "channelName", ' +
             'ct.name AS "contactName", ct."chatId" AS "contactChatId", ' +
@@ -301,20 +302,21 @@ export async function POST(
   if (!loaded.ok) return loaded.response;
   const { conv } = loaded;
 
-  // Validasi: operator hanya boleh membalas chat yang sudah memiliki permintaan
-  // untuk terhubung ke operator (waiting/claimed) atau sudah di-assign ke agen.
+  // Gate operator: hanya agen yang ditugaskan (atau balasan pertama atas
+  // permintaan user di waiting list — auto-claim) yang boleh membalas kontak.
   // Catatan internal tidak dikirim ke pelanggan sehingga tetap diizinkan.
-  const hasOperatorConnection =
-    Boolean(conv.hasOperatorRequest) ||
-    (Boolean(conv.assignedAgentId) && conv.status !== "resolved");
-  if (!isInternalNote && !hasOperatorConnection) {
-    return Response.json(
-      {
-        error:
-          "Pesan tidak dapat dikirim karena belum ada permintaan untuk terhubung ke operator pada chat ini.",
-      },
-      { status: 409 },
-    );
+  if (!isInternalNote) {
+    const gate = evaluateOperatorSendGate(principal, {
+      assignedAgentId: conv.assignedAgentId,
+      status: conv.status,
+      hasWaitingRequest: Boolean(conv.hasWaitingRequest),
+    });
+    if (!gate.allowed) {
+      return Response.json(
+        { error: gate.reason === "resolved" ? SEND_GATE_RESOLVED_MESSAGE : SEND_GATE_NOT_OWNER_MESSAGE },
+        { status: 409 },
+      );
+    }
   }
 
   const senderName = (principal.name?.trim() || principal.email || "").trim() || null;
@@ -407,10 +409,11 @@ export async function POST(
     } else {
       await queryChatD1(
         'UPDATE "Conversation" SET "unreadCount" = 0, "botPaused" = 1, ' +
+          '"assignedAgentId" = COALESCE("assignedAgentId", ?2), ' +
           'status = CASE WHEN status IN (\'pending\', \'resolved\') THEN \'open\' ELSE status END, ' +
           '"resolvedAt" = CASE WHEN status = \'resolved\' THEN NULL ELSE "resolvedAt" END, ' +
-          '"operatorHandledAt" = COALESCE("operatorHandledAt", ?1), "updatedAt" = ?1 WHERE id = ?2 AND "tenantId" = ?3',
-        [nowIso, conv.id, conv.tenantId],
+          '"operatorHandledAt" = COALESCE("operatorHandledAt", ?1), "updatedAt" = ?1 WHERE id = ?3 AND "tenantId" = ?4',
+        [nowIso, principal.id, conv.id, conv.tenantId],
         d1,
       );
       await queryChatD1(
@@ -433,10 +436,11 @@ export async function POST(
   } else {
     await query(
       'UPDATE "Conversation" SET "unreadCount" = 0, "botPaused" = true, ' +
+        '"assignedAgentId" = COALESCE("assignedAgentId", $3), ' +
         'status = CASE WHEN status IN (\'pending\', \'resolved\') THEN \'open\' ELSE status END, ' +
         '"resolvedAt" = CASE WHEN status = \'resolved\' THEN NULL ELSE "resolvedAt" END, ' +
         '"operatorHandledAt" = COALESCE("operatorHandledAt", NOW()), "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
-      [conv.id, conv.tenantId],
+      [conv.id, conv.tenantId, principal.id],
     );
     await Promise.resolve(
       query(
