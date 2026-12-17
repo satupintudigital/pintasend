@@ -331,19 +331,6 @@ export function ChatThread({
     activeUnreadCountRef.current = conversation?.unreadCount ?? 0;
   }, [conversation?.id, conversation?.unreadCount]);
 
-  // Kunci komposer ke mode catatan internal selama percakapan tidak bisa dibalas operator.
-  useEffect(() => {
-    if (conversation && !canReplyInConversation(currentUser, conversation)) {
-      setIsInternalNote(true);
-    }
-  }, [
-    conversation?.id,
-    conversation?.assignedAgentId,
-    conversation?.status,
-    conversation?.waitingStatus,
-    currentUser.id,
-  ]);
-
   useEffect(() => {
     onConversationUpdatedRef.current = onConversationUpdated;
     onRefreshListRef.current = onRefreshList;
@@ -1008,6 +995,8 @@ export function ChatThread({
   const isResolved = conversation.status === "resolved";
   const isMine = conversation.assignedAgentId === currentUser.id;
   const canReply = canReplyInConversation(currentUser, conversation);
+  // Mode catatan internal efektif: terkunci selama operator belum bisa membalas.
+  const showNoteMode = !canReply || isInternalNote;
   const slaMetrics = computeSlaMetrics({
     status: conversation.status,
     createdAt: conversation.createdAt,
@@ -1512,10 +1501,10 @@ export function ChatThread({
               }}
               title={canReply ? undefined : "Claim percakapan untuk membalas pelanggan"}
               className={`relative rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                !isInternalNote ? "text-fg" : "text-fg-muted"
+                !showNoteMode ? "text-fg" : "text-fg-muted"
               }`}
             >
-              {!isInternalNote && (
+              {!showNoteMode && (
                 <motion.span
                   layoutId="composer-mode-pill"
                   transition={{ type: "spring", stiffness: 450, damping: 34 }}
@@ -1528,10 +1517,10 @@ export function ChatThread({
               type="button"
               onClick={() => setIsInternalNote(true)}
               className={`relative inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
-                isInternalNote ? "text-amber-900" : "text-fg-muted"
+                showNoteMode ? "text-amber-900" : "text-fg-muted"
               }`}
             >
-              {isInternalNote && (
+              {showNoteMode && (
                 <motion.span
                   layoutId="composer-mode-pill"
                   transition={{ type: "spring", stiffness: 450, damping: 34 }}
@@ -1670,14 +1659,14 @@ export function ChatThread({
               }
             }}
             placeholder={
-              isInternalNote
+              showNoteMode
                 ? canReply
                   ? "Tulis catatan internal untuk tim (tidak dikirim ke kontak)..."
                   : "Claim percakapan untuk membalas pelanggan — tulis catatan internal di sini..."
                 : "Tulis balasan pesan..."
             }
             className={`min-h-[44px] flex-1 resize-none rounded-xl border px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-faint focus:outline-none ${
-              isInternalNote
+              showNoteMode
                 ? "border-amber-300 bg-amber-50/50 focus:border-amber-500"
                 : "border-line bg-ink-2 focus:border-accent"
             }`}
@@ -1686,7 +1675,7 @@ export function ChatThread({
             type="submit"
             disabled={sending || uploading || (!composerText.trim() && !attachment)}
             className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-opacity disabled:opacity-50 ${
-              isInternalNote
+              showNoteMode
                 ? "bg-amber-500 text-white hover:opacity-90"
                 : "bg-accent text-accent-ink hover:opacity-90"
             }`}
