@@ -5,6 +5,7 @@ import { query, queryOne } from "@/lib/db";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
 import { assertTenantCanOperate } from "@/lib/tenantGate";
+import { evaluateOperatorSendGate, SEND_GATE_NOT_OWNER_MESSAGE, SEND_GATE_RESOLVED_MESSAGE } from "@/lib/inbox/sendGate";
 import { loadMemberInboxAccess, requireInboxPrincipal } from "../../../../_access";
 
 interface ConversationRow {
@@ -14,6 +15,8 @@ interface ConversationRow {
   externalThreadId: string;
   assignedAgentId: string | null;
   teamId: string | null;
+  status: string;
+  hasWaitingRequest: number | boolean | null;
   channelType: string;
   channelExternalId: string;
   channelConfigJson: string;
@@ -76,6 +79,8 @@ export async function POST(
       ? await queryChatD1One<ConversationRow>(
           'SELECT c.id, c."tenantId", c."channelAccountId", c."externalThreadId", ' +
             'c."assignedAgentId", c."teamId", ' +
+            "c.status, " +
+            'EXISTS (SELECT 1 FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status = \'waiting\') AS "hasWaitingRequest", ' +
             'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
             'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId" ' +
             'FROM "Conversation" c ' +
@@ -87,6 +92,8 @@ export async function POST(
       : await queryOne<ConversationRow>(
           'SELECT c.id, c."tenantId", c."channelAccountId", c."externalThreadId", ' +
             'c."assignedAgentId", c."teamId", ' +
+            "c.status, " +
+            'EXISTS (SELECT 1 FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status = \'waiting\') AS "hasWaitingRequest", ' +
             'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
             'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId" ' +
             'FROM "Conversation" c ' +
@@ -108,6 +115,20 @@ export async function POST(
       )
     ) {
       return forbidden();
+    }
+
+    // Gate retry sama dengan kirim baru: hanya agen yang ditugaskan, atau balasan
+    // pertama atas permintaan user (auto-claim di bawah).
+    const gate = evaluateOperatorSendGate(principal, {
+      assignedAgentId: conv.assignedAgentId,
+      status: conv.status,
+      hasWaitingRequest: Boolean(conv.hasWaitingRequest),
+    });
+    if (!gate.allowed) {
+      return Response.json(
+        { error: gate.reason === "resolved" ? SEND_GATE_RESOLVED_MESSAGE : SEND_GATE_NOT_OWNER_MESSAGE },
+        { status: 409 },
+      );
     }
 
     const msg = d1
@@ -178,6 +199,27 @@ export async function POST(
         'UPDATE "MessageLog" SET status = \'sent\', "messageId" = $1, "externalMessageId" = $2, "sentAt" = $3 WHERE id = $4 AND "tenantId" = $5',
         [newMessageId, sendRes.externalMessageId, now, msg.id, conv.tenantId],
       );
+    }
+
+    // Auto-claim arm waiting: retry balasan pertama pada percakapan unassigned
+    // menugaskan percakapan kepada pengirim (COALESCE menjaga assignment lama).
+    if (conv.assignedAgentId === null) {
+      if (d1) {
+        await queryChatD1(
+          'UPDATE "Conversation" SET "assignedAgentId" = COALESCE("assignedAgentId", ?1), "botPaused" = 1, ' +
+            "status = CASE WHEN status IN ('pending', 'resolved') THEN 'open' ELSE status END, " +
+            '"updatedAt" = ?2 WHERE id = ?3 AND "tenantId" = ?4',
+          [principal.id, now.toISOString(), conv.id, conv.tenantId],
+          d1,
+        ).catch(() => {});
+      } else {
+        await query(
+          'UPDATE "Conversation" SET "assignedAgentId" = COALESCE("assignedAgentId", $3), "botPaused" = true, ' +
+            "status = CASE WHEN status IN ('pending', 'resolved') THEN 'open' ELSE status END, " +
+            '"updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
+          [conv.id, conv.tenantId, principal.id],
+        ).catch(() => {});
+      }
     }
 
     await publishRealtimeEvent({
