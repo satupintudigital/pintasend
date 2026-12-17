@@ -1,108 +1,106 @@
 # Spec Penutupan Gap Fitur: PintaSend vs Barantum Omnichannel
 
-**Date:** 2026-12-17  
+**Date:** 2026-12-17 (Refined)  
 **Reference:** `https://www.barantum.com/id/pricing?tab=omnichannel`  
-**Status:** Draft Spec (Ready for Prioritization & Phased Planning)
+**Status:** Living Spec (Ready for Phased Implementation)
 
 ---
 
-## 1. Ringkasan Posisi Produk Saat Ini
+## 1. Checklist Status Fitur PintaSend Saat Ini
 
-### Keunggulan yang Sudah Dimiliki PintaSend
-- **Unified Inbox:** WhatsApp (`whatsapp_baileys`) + Livechat Shadow DOM Widget + Standalone Webchat Link (`/chat/[widgetKey]`), realtime via Durable Objects WebSocket.
-- **Multi-Agent Collaboration:** Claim, Assign, Unassign, Resolve, Internal Notes, Canned Responses (+ AI Generator), Waiting List queue, serta RBAC granular.
-- **AI & Anti-Abuse:** AI Auto-Reply berbasis Knowledge Base, Lead Capture otomatis ke `MarketingLead`, LLM Model Masking & Pricing Rules, serta **Contact Trust Level (1–5) + Auto-Lock 72 Jam**.
-- **Broadcast & API:** Campaign massal, Labels, Webhook Outbox, REST API `/v1/*`.
-- **Efisiensi Biaya:** Hot-path chat di Cloudflare D1 + KV Cache, tanpa biaya per pesan Meta pada kanal Baileys.
+### [x] Fitur yang Sudah Diimplementasikan (Go Live)
+- [x] **Unified Omnichannel Inbox:** WhatsApp Multi-Device (`whatsapp_baileys`), Livechat Shadow DOM Widget, dan Standalone Webchat Link (`/chat/[widgetKey]`), dengan update real-time via Durable Objects (`REALTIME_HUB`).
+- [x] **Multi-Agent Collaboration:** Claim, Assign, Unassign, Resolve/Reopen, Catatan Internal (*whisper* antar agen), Canned Responses (shared & personal) + AI Template Generator, dan RBAC granular (`owner`, `admin`, `supervisor`, `agent`, `member`).
+- [x] **AI Agent & Knowledge Base:** Auto-reply berbasis Knowledge Base, ekstraksi lead otomatis ke `MarketingLead`, eskalasi berbasis persetujuan user ke **Waiting List** (`AgentWaitingQueue`), auto-retry LLM (3x + timeout 12d), **LLM Model Masking & Pricing Rules**, serta dashboard **Histori & Token AI**.
+- [x] **Proteksi Anti-Spam & Abuse LLM:** **Contact Trust Level (1–5)** dengan filter spam lokal (0 token) + sinyal `isOffTopic` + **Auto-Lock AI 72 Jam** + kontrol reset manual di Inbox.
+- [x] **Campaign & Contact Dasar:** Campaign broadcast massal, kontak & grup, opt-out otomatis, label percakapan, random delay anti-ban, webhook outbox, dan REST API `/v1/*`.
+- [x] **Cloudflare Edge & Efisiensi Biaya:** Hot-path chat di D1 (`pintasend-chat`), caching KV (`PINTSEND_CACHE`), cron sync 2 jam ke Neon (`chat-sync-pintasend`), dan R2 (`PINTSEND_MEDIA`) untuk penyimpanan objek media.
+- [x] **Billing & Platform Admin:** Self-serve billing (Tripay), Plans & Add-ons, Platform Admin Console, dan Tenant Impersonation.
 
-### Daftar Gap Utama Dibanding Barantum Omnichannel
-| No | Area Fitur | Barantum Omnichannel | PintaSend Saat Ini | Prioritas |
+### [ ] Gap Fitur Dibanding Barantum Omnichannel
+| No | Area Fitur | Barantum Omnichannel | Status PintaSend | Prioritas |
 | :- | :--- | :--- | :--- | :- |
-| 1 | **Auto-Routing & Tim** | Round-robin, least-busy, distribusi otomatis per divisi | Tabel `Team`/`TeamMember` ada di DB, belum ada UI & logika auto-assign | **P0** |
-| 2 | **Business Hours & Auto-Greeting** | Jadwal jam kerja + pesan otomatis di luar jam operasional | Belum ada | **P0** |
-| 3 | **SLA & Breach Alert** | Target FRT/Resolution Time + indikator pelanggaran SLA | Timestamp tercatat (`firstResponseAt`, `resolvedAt`), belum ada target/alert | **P0** |
-| 4 | **Omnichannel Analytics & CSAT** | Dashboard performa agen (FRT/ART/Resolved), volume channel, CSAT 1–5 | Belum ada dashboard analitik Inbox & CSAT | **P0** |
-| 5 | **Channel Adapters Tambahan** | Telegram, Instagram DM, Facebook Messenger, Email, Tokopedia, Shopee | Baru `whatsapp_baileys` & `livechat` | **P1** |
-| 6 | **Menu / Flow Chatbot Terstruktur** | Flowchart / menu angka interaktif multi-step | Baru `BotRule` 1-langkah + AI LLM | **P1** |
-| 7 | **Mini CRM / Pipeline Leads** | Kanban pipeline prospek + custom fields kontak | Baru tabel `MarketingLead` & `Contact.notes` | **P2** |
-| 8 | **WhatsApp Official (Cloud API)** | Resmi Meta WABA untuk enterprise/centang biru | Belum ada adapter `whatsapp_cloud` | **P2** |
-| 9 | **PWA & Push Notification** | Aplikasi mobile iOS/Android + notifikasi real-time | Web responsive saja, belum PWA/Web Push | **P3** |
+| 1 | **Storage Management & Kuota Media (R2)** | Cloud storage terukur (1 GB/user) + add-on storage + dokumen manager | R2 `PINTSEND_MEDIA` ada, tapi belum ada tracking byte/tenant, limit per plan, & UI File Manager | **P0** |
+| 2 | **Auto-Routing & Manajemen Tim** | Round-robin, least-busy, distribusi otomatis per divisi | Tabel `Team`/`TeamMember` ada di DB, belum ada UI & eksekusi auto-assign | **P0** |
+| 3 | **Business Hours & Off-Hours Reply** | Jadwal jam operasional + balasan otomatis di luar jam kerja | Belum ada | **P0** |
+| 4 | **SLA Policy & Breach Alert** | Target FRT/Resolution Time + indikator pelanggaran SLA | Timestamp tercatat (`firstResponseAt`, `resolvedAt`), belum ada target/alert | **P0** |
+| 5 | **Inbox Analytics, Supervisor Monitor & CSAT** | Laporan performa agen (FRT/ART/Resolved), CSAT 1–5, & live monitor | Belum ada dashboard analitik Inbox, Supervisor Monitor, & CSAT | **P0** |
+| 6 | **Bulk Ticket Actions & Export/Import Tenant** | Bulk resolve/assign/label & ekspor laporan/kontak (CSV/Excel) 1 klik | Baru single action di Inbox; ekspor baru ada di Platform Admin | **P0** |
+| 7 | **Channel Adapters Tambahan** | Telegram, Instagram DM, Facebook Messenger, Email, TikTok, Tokopedia, Shopee | Baru `whatsapp_baileys` & `livechat` | **P1** |
+| 8 | **Menu / Flow Chatbot Terstruktur (`BotFlow`)** | Flowchart / menu angka interaktif multi-step | Baru `BotRule` 1-langkah + AI LLM | **P1** |
+| 9 | **Mini CRM, Company Entity & Custom Fields** | Pipeline deal, data perusahaan konsumen, & custom fields kontak | Baru `MarketingLead` & `Contact.notes` | **P2** |
+| 10 | **WhatsApp Official (Cloud API)** | Resmi Meta WABA untuk enterprise/centang biru | Belum ada adapter `whatsapp_cloud` | **P2** |
+| 11 | **Tenant Audit Log & PWA Push Notification** | Jejak aktivitas user tenant & notifikasi mobile iOS/Android | AuditLog baru untuk Platform Admin; belum ada PWA/Web Push | **P3** |
 
 ---
 
 ## 2. Spesifikasi Teknis Penutupan Gap per Fase
 
-### Fase P0 — Paritas Operasional CS & Enterprise Readiness (Tanpa Kanal Eksternal Baru)
-Fokus: menutup semua gap manajemen tim, SLA, jam kerja, dan laporan performa agar setara **Barantum Professional** secara operasional.
+### Fase P0 — Storage Management & Paritas Operasional CS (Siap Jual Setara Barantum Pro)
 
-#### P0.1 Team Management & Auto-Routing (`round_robin` / `least_busy`)
-- **UI:** Halaman/tab **Tim & Routing** di `/dashboard/members` (CRUD Team, tambah/hapus anggota, pilih strategi `manual` | `round_robin` | `least_busy`, serta mapping channel/widget ke Team default).
+#### P0.1 Storage Management & Kuota Media R2 (`PINTSEND_MEDIA`)
+Menutup gap pengelolaan penyimpanan (*Cloud Storage*) sekaligus menjaga pemakaian Cloudflare R2 tetap aman di dalam kuota gratis **10 GB**:
+- **Schema (`Plan`, `MediaAsset` / `StorageUsage`):**
+  - Tambahkan `maxStorageMb` pada `Plan` (mis. Espresso `100 MB`, Latte `1024 MB` [1 GB], Mocha `5120 MB` [5 GB]) + Add-on **Extra Storage** (`+5 GB` / `+10 GB`).
+  - Buat tabel `MediaAsset` (`id`, `tenantId`, `r2Key`, `filename`, `mimeType`, `sizeBytes`, `conversationId`, `uploadedByUserId`, `createdAt`) di Neon & D1 (`pintasend-chat`).
+- **Quota Enforcement:**
+  - Saat upload media di Inbox (`/api/inbox/attachments`) atau Campaign, cek total `SUM(sizeBytes)` milik `tenantId` vs `maxStorageMb + addonStorageMb`. Tolak dengan `413 Payload Too Large` + pesan upgrade jika kuota penuh.
+- **UI Media & Storage Manager (`/dashboard/storage` atau tab di `/dashboard/langganan`):**
+  - Progress bar pemakaian storage (`120 MB / 1.024 MB`), daftar file media terbesar/terlama, tombol **Hapus File** (hapus di R2 + `MediaAsset`), serta opsi **Auto-Cleanup Media > 90 hari**.
+
+#### P0.2 Team Management & Auto-Routing (`round_robin` / `least_busy`)
+- **UI:** Tab **Tim & Routing** di `/dashboard/members` (CRUD `Team`, kelola `TeamMember`, pilih `routingStrategy`: `manual` | `round_robin` | `least_busy`, serta hubungkan ke `ChannelAccount` / `LivechatWidget`).
 - **API:** `GET/POST/PATCH/DELETE /api/inbox/teams`.
-- **Logika Routing (`src/lib/inbox/routing.ts`):**
-  - Dipanggil saat percakapan baru dibuka atau saat masuk dari Waiting List jika `Team.routingStrategy !== 'manual'`:
-    - `round_robin`: pilih member aktif berikutnya setelah `Team.lastAssignedUserId`, update `lastAssignedUserId`.
-    - `least_busy`: pilih member dengan jumlah `Conversation` berstatus `open`/`pending` paling sedikit.
-  - Tetap hormati *Business Hours* & status online/aktif member.
+- **Logika (`src/lib/inbox/routing.ts`):**
+  - Berjalan saat percakapan baru dibuat atau masuk antrean:
+    - `round_robin`: pilih member aktif berikutnya setelah `Team.lastAssignedUserId`.
+    - `least_busy`: pilih member dengan jumlah `Conversation` `open`/`pending` paling sedikit.
 
-#### P0.2 Business Hours & Off-Hours Auto-Reply
-- **Schema (`Tenant` / `TenantBusinessHours` di Neon + cache KV `PINTSEND_CACHE`):**
-  - `timezone` (default `Asia/Jakarta`), `scheduleJson` (Senin–Minggu jam buka/tutup), `greetingMessage`, `offHoursMessage`, `isEnabled`.
-- **Logika:** Saat pesan masuk pertama pada percakapan di luar jam operasional, kirim `offHoursMessage` 1x per sesi (dengan cooldown 6 jam) sebelum atau bersama AI auto-reply.
+#### P0.3 Business Hours & Off-Hours Auto-Reply
+- **Schema (`TenantBusinessHours` di Neon + cache KV `PINTSEND_CACHE`):**
+  - `tenantId`, `timezone` (`Asia/Jakarta`), `scheduleJson` (Senin–Minggu jam buka/tutup), `greetingMessage`, `offHoursMessage`, `isEnabled`.
+- **Logika:** Jika pesan masuk pertama tiba di luar jam operasional, kirim `offHoursMessage` 1x per 6 jam sebelum/bersamaan dengan AI auto-reply.
 
-#### P0.3 SLA Policy & Breach Indicator
-- **Schema (`SlaPolicy`):** `tenantId`, `name`, `firstResponseTargetMin` (default 5), `resolutionTargetMin` (default 60), `isActive`.
+#### P0.4 SLA Policy, Breach Alert & Bulk Inbox Actions
+- **Schema (`SlaPolicy`):** `tenantId`, `name`, `firstResponseTargetMin` (default `5`), `resolutionTargetMin` (default `60`), `isActive`.
 - **Inbox UI (`ConversationList.tsx` & `ChatThread.tsx`):**
-  - Hitung sisa waktu / status SLA (`on_track`, `warning` >= 75% target, `breached` > target) untuk percakapan `open`/`pending` yang belum mendapat `firstResponseAt` atau belum `resolvedAt`.
-  - Tampilkan badge timer SLA di daftar & header percakapan + filter tab **SLA Risk** di Inbox.
+  - Hitung status SLA (`on_track`, `warning` >= 75% target, `breached` > target) + badge timer SLA + tab filter **SLA Risk**.
+  - **Bulk Actions:** Checkbox multi-select di `ConversationList.tsx` untuk **Bulk Resolve**, **Bulk Assign ke Agen**, dan **Bulk Tambah Label** (`POST /api/inbox/conversations/bulk`).
 
-#### P0.4 Inbox Analytics Dashboard & CSAT Survey
+#### P0.5 Inbox Analytics, Supervisor Live Monitor, CSAT & Export CSV
 - **CSAT (`CsatResponse`):**
-  - Setelah percakapan `resolved` (Livechat: kartu rating 1–5 bintang + komentar opsional di widget; WhatsApp: pesan opsional "Balas 1–5 untuk menilai layanan kami").
-  - Simpan ke `CsatResponse` (`tenantId`, `conversationId`, `agentId`, `rating`, `comment`).
-- **Halaman `/dashboard/analytics` (atau tab di `/dashboard/inbox`):**
-  - KPI: Total Percakapan, Rata-rata First Response Time (FRT), Rata-rata Resolution Time (ART), SLA Compliance %, Skor CSAT rata-rata, dan Leaderboard Performa Agen.
-  - Sumber data: query agregasi dari Neon (atau D1 untuk periode 30 hari terakhir agar Neon tetap idle).
+  - Setelah percakapan `resolved` (Livechat: kartu rating 1–5 bintang + komentar di widget; WA: opsional pesan survei 1–5).
+- **Dashboard `/dashboard/analytics`:**
+  - KPI: Total Percakapan, Rata-rata FRT, Rata-rata Resolution Time, SLA Compliance %, Rata-rata CSAT, Leaderboard Agen, serta tab **Supervisor Live Monitor** (antrean aktif, agen online/sibuk, percakapan berisiko SLA).
+- **Export/Import Data Tenant:**
+  - Tombol **Export CSV** untuk data Kontak, Leads, Riwayat Percakapan, dan Laporan Performa Agen; serta **Import Kontak CSV/Excel** di `/dashboard/kontak`.
 
 ---
 
-### Fase P1 — Ekspansi Kanal & Chatbot Terstruktur
-
-#### P1.1 Channel Adapters: Telegram, Instagram DM, Facebook Messenger, Email
-Menggunakan arsitektur `ChannelAdapter` di `src/lib/channels/registry.ts`:
-1. **`telegram`:** Bot Token (`credentialsEnc`), webhook `POST /api/webhooks/telegram/[channelAccountId]`, kirim via `sendMessage` / `sendPhoto` / `sendDocument`.
-2. **`instagram` & `facebook`:** Meta Graph API webhook (`POST /api/webhooks/meta`), verifikasi `x-hub-signature-256`, kirim via Graph `/me/messages`.
-3. **`email`:** Inbound via Cloudflare Email Routing / Webhook + outbound via Resend (`Reply-To` thread ID).
-- **UI `/dashboard/channels`:** Kartu koneksi untuk masing-masing kanal beserta panduan setup token/webhook.
-
-#### P1.2 Multi-Step Interactive Flow / Menu Bot (`BotFlow`)
-- **Schema:** `BotFlow` (`id`, `tenantId`, `name`, `triggerKeyword`, `nodesJson`, `isActive`).
-- **Eksekusi:** Berjalan **sebelum** AI LLM (0 token LLM!) untuk menu pilihan terstruktur (mis. `1. Cek Harga`, `2. Status Pesanan`, `3. Hubungi CS`), menyimpan state langkah terakhir per `Conversation` di KV (`PINTSEND_CACHE`, TTL 30 menit).
+### Fase P1 — Ekspansi Kanal & Menu Chatbot Terstruktur
+- **P1.1 Channel Adapters:** `telegram` (Bot API webhook), `instagram` & `facebook` (Meta Graph API), dan `email` (Cloudflare Email Routing + Resend).
+- **P1.2 Multi-Step Menu Bot (`BotFlow`):** Builder menu interaktif (mis. `1. Info Harga`, `2. Cek Order`, `3. Hubungi CS`) dengan state sesi di KV (`PINTSEND_CACHE`, TTL 30 menit) — **0 token LLM** sebelum eskalasi ke AI/CS.
 
 ---
 
-### Fase P2 — Mini CRM Pipeline & WhatsApp Official Cloud API
-
-#### P2.1 Mini CRM & Pipeline Prospek (`/dashboard/leads`)
-- Perluas `MarketingLead` menjadi Kanban Pipeline (`new` → `contacted` → `qualified` → `proposal` → `won` / `lost`), `dealValue`, `assignedToUserId`, dan `customFieldsJson` pada `Contact`.
-- Sinkronisasi dua arah dengan percakapan Inbox sehingga operator bisa ubah stage deal langsung dari sidebar kanan Inbox.
-
-#### P2.2 WhatsApp Official Cloud API (`whatsapp_cloud`)
-- Adapter baru di `src/lib/channels/whatsappCloud.ts` menggunakan Meta Cloud API (`graph.facebook.com`), mendukung template message resmi Meta, webhook verification challenge (`GET`), dan status ack resmi.
-- Cocok untuk paket **Enterprise** bagi klien korporat yang membutuhkan nomor WA resmi anti-blokir.
+### Fase P2 — Mini CRM Pipeline, Custom Fields & WhatsApp Official Cloud API
+- **P2.1 Mini CRM & Custom Fields Kontak:**
+  - Tambah entitas `Company` (perusahaan konsumen) + `customFieldsJson` pada `Contact` & `ContactCustomFieldDef` per tenant.
+  - Perluas `MarketingLead` menjadi Kanban Pipeline (`new` → `contacted` → `qualified` → `proposal` → `won` / `lost`) dengan `dealValue` & sinkronisasi ke sidebar kanan Inbox.
+- **P2.2 WhatsApp Official Cloud API (`whatsapp_cloud`):**
+  - Adapter resmi Meta Cloud API (`src/lib/channels/whatsappCloud.ts`) dengan estimasi biaya template Meta sebelum broadcast (*Broadcast Cost Estimator*) untuk paket Enterprise.
 
 ---
 
 ### Fase P3 — Marketplace & Mobile Experience
-
-#### P3.1 Marketplace Chat Connectors (Shopee & Tokopedia)
-- Integrasi via middleware/webhook resmi partner API Shopee Open Platform & Tokopedia Seller API ke adapter `shopee` & `tokopedia`.
-
-#### P3.2 PWA & Web Push Notification
-- Tambahkan `manifest.webmanifest`, Service Worker (`sw.js`), dan Web Push (VAPID) agar operator mendapat notifikasi pop-up di desktop & HP Android/iOS tanpa perlu install aplikasi native.
+- **P3.1 Marketplace Connectors:** Shopee & Tokopedia Seller Chat API.
+- **P3.2 Tenant Audit Log & PWA Push Notification:**
+  - Halaman **Audit Log Aktivitas Tim** untuk Owner/Admin tenant.
+  - `manifest.webmanifest` + Service Worker + Web Push (VAPID) untuk notifikasi real-time di HP & Desktop.
 
 ---
 
-## 3. Catatan Arsitektur & Efisiensi Cloudflare
-- Semua konfigurasi baru berfrekuensi baca tinggi (`BusinessHours`, `SlaPolicy`, `BotFlow`, `Team`) wajib di-cache di **KV (`PINTSEND_CACHE`)** dengan *write-through invalidation* agar tidak membangunkan Neon.
-- State sesi `BotFlow` disimpan di KV (TTL 30 menit) untuk 0 query DB.
-- Data transaksi chat kanal baru (`telegram`, `instagram`, `facebook`, `email`) otomatis masuk ke **D1 `pintasend-chat`** lewat `conversationStore.ts` & `messageStore.ts` dan disinkronkan oleh `chat-sync-pintasend` setiap 2 jam ke Neon.
+## 3. Catatan Arsitektur & Biaya Cloudflare
+- Konfigurasi berfrekuensi baca tinggi (`BusinessHours`, `SlaPolicy`, `BotFlow`, `Team`) di-cache di **KV (`PINTSEND_CACHE`)** agar 0 query Neon saat chat berlangsung.
+- Transaksi chat kanal baru tetap melalui `conversationStore.ts` & `messageStore.ts` ke **D1 `pintasend-chat`** dan disinkronkan tiap 2 jam ke Neon oleh `chat-sync-pintasend`.
+- Storage media R2 terukur per tenant via `MediaAsset` sehingga aman dalam batas gratis **10 GB R2** dan bisa dimonetisasi lewat Add-On Extra Storage.
