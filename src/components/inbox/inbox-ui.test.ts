@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildAgentWsUrl,
   buildRealtimeMessageItem,
+  canReplyInConversation,
   channelBadgeLabel,
   extractSlashQuery,
   extractTemplateVariables,
@@ -92,5 +93,28 @@ describe("inboxHelpers", () => {
     expect(
       renderTemplatePreview(body, { nama: "Budi", no_order: "INV-101" }),
     ).toBe("Halo Budi, pesanan INV-101 sebesar {{nominal}} sudah dikonfirmasi oleh Budi.");
+  });
+
+  it("canReplyInConversation hanya mengizinkan assignee atau permintaan waiting pertama", () => {
+    const me = { id: "m1" };
+    expect(canReplyInConversation(me, null)).toBe(false);
+    expect(
+      canReplyInConversation(me, { assignedAgentId: "m1", status: "open", waitingStatus: null }),
+    ).toBe(true);
+    expect(
+      canReplyInConversation(me, { assignedAgentId: "m1", status: "resolved", waitingStatus: null }),
+    ).toBe(false);
+    expect(
+      canReplyInConversation(me, { assignedAgentId: null, status: "open", waitingStatus: null }),
+    ).toBe(false);
+    expect(
+      canReplyInConversation(me, { assignedAgentId: null, status: "pending", waitingStatus: "waiting" }),
+    ).toBe(true);
+    expect(
+      canReplyInConversation(me, { assignedAgentId: null, status: "open", waitingStatus: "waiting" }),
+    ).toBe(true);
+    expect(
+      canReplyInConversation(me, { assignedAgentId: "u2", status: "pending", waitingStatus: "waiting" }),
+    ).toBe(false);
   });
 });

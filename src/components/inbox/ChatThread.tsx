@@ -39,6 +39,7 @@ import { computeSlaMetrics, formatSlaRemaining, type SlaPolicyLike } from "@/lib
 import {
   buildAgentWsUrl,
   buildRealtimeMessageItem,
+  canReplyInConversation,
   channelBadgeLabel,
   channelLabel,
   extractSlashQuery,
@@ -329,6 +330,19 @@ export function ChatThread({
     activeConvIdRef.current = conversation?.id ?? null;
     activeUnreadCountRef.current = conversation?.unreadCount ?? 0;
   }, [conversation?.id, conversation?.unreadCount]);
+
+  // Kunci komposer ke mode catatan internal selama percakapan tidak bisa dibalas operator.
+  useEffect(() => {
+    if (conversation && !canReplyInConversation(currentUser, conversation)) {
+      setIsInternalNote(true);
+    }
+  }, [
+    conversation?.id,
+    conversation?.assignedAgentId,
+    conversation?.status,
+    conversation?.waitingStatus,
+    currentUser.id,
+  ]);
 
   useEffect(() => {
     onConversationUpdatedRef.current = onConversationUpdated;
@@ -707,6 +721,7 @@ export function ChatThread({
     const text = rawText.trim();
     const att = includeAttachment ? attachment : null;
     if (!conversation || (!text && !att) || sending) return;
+    const replyAllowed = canReplyInConversation(currentUser, conversation);
 
     nearBottomRef.current = true;
     setSending(true);
@@ -721,7 +736,7 @@ export function ChatThread({
           ...(att
             ? { mediaUrl: att.url, filename: att.filename, mimetype: att.mimetype }
             : {}),
-          isInternalNote,
+          isInternalNote: !replyAllowed || isInternalNote,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -992,6 +1007,7 @@ export function ChatThread({
   }
   const isResolved = conversation.status === "resolved";
   const isMine = conversation.assignedAgentId === currentUser.id;
+  const canReply = canReplyInConversation(currentUser, conversation);
   const slaMetrics = computeSlaMetrics({
     status: conversation.status,
     createdAt: conversation.createdAt,
@@ -1105,7 +1121,11 @@ export function ChatThread({
               type="button"
               disabled={assigning}
               onClick={() => void handleAssignPatch({ assignedAgentId: currentUser.id })}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-50"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                canReply
+                  ? "border-line bg-surface text-fg hover:bg-surface-2"
+                  : "border-accent/50 bg-accent/10 text-accent-bright hover:bg-accent/20"
+              }`}
             >
               <UserCheck size={14} />
               Claim
@@ -1399,7 +1419,8 @@ export function ChatThread({
                   {msg.status === "failed" && !isIncoming && !isNote && (
                     <button
                       type="button"
-                      disabled={retryingId === msg.id}
+                      disabled={retryingId === msg.id || !canReply}
+                      title={canReply ? undefined : "Claim percakapan terlebih dahulu"}
                       onClick={() => void retryMessage(msg)}
                       className="mt-1 inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-50"
                     >
@@ -1485,8 +1506,12 @@ export function ChatThread({
           <div className="inline-flex rounded-xl bg-surface-2 p-1">
             <button
               type="button"
-              onClick={() => setIsInternalNote(false)}
-              className={`relative rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+              disabled={!canReply}
+              onClick={() => {
+                if (canReply) setIsInternalNote(false);
+              }}
+              title={canReply ? undefined : "Claim percakapan untuk membalas pelanggan"}
+              className={`relative rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                 !isInternalNote ? "text-fg" : "text-fg-muted"
               }`}
             >
@@ -1646,7 +1671,9 @@ export function ChatThread({
             }}
             placeholder={
               isInternalNote
-                ? "Tulis catatan internal untuk tim (tidak dikirim ke kontak)..."
+                ? canReply
+                  ? "Tulis catatan internal untuk tim (tidak dikirim ke kontak)..."
+                  : "Claim percakapan untuk membalas pelanggan — tulis catatan internal di sini..."
                 : "Tulis balasan pesan..."
             }
             className={`min-h-[44px] flex-1 resize-none rounded-xl border px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-faint focus:outline-none ${

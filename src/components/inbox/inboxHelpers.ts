@@ -1,4 +1,4 @@
-import type { CannedResponseItem, InboxMessageItem, PeerPresence } from "./types";
+import type { CannedResponseItem, ConversationItem, InboxMessageItem, PeerPresence } from "./types";
 
 /**
  * Menyusun URL WebSocket untuk agent inbox ke worker `realtime-hub`.
@@ -248,4 +248,21 @@ export function renderTemplatePreview(
     const val = values[key];
     return typeof val === "string" && val.trim() ? val : full;
   });
+}
+
+/**
+ * Cermin sisi klien dari gate operator kirim pesan (server tetap otoritatif):
+ * balasan keluar hanya untuk agen yang ditugaskan pada percakapan, atau balasan
+ * pertama atas permintaan user di waiting list (percakapan belum di-assign).
+ */
+export function canReplyInConversation(
+  currentUser: { id: string },
+  conversation: Pick<ConversationItem, "assignedAgentId" | "status" | "waitingStatus"> | null,
+): boolean {
+  if (!conversation) return false;
+  if (conversation.status === "resolved") return false;
+  if (conversation.assignedAgentId === currentUser.id) return true;
+  const openRequest =
+    conversation.status === "pending" || conversation.waitingStatus === "waiting";
+  return conversation.assignedAgentId === null && openRequest;
 }
