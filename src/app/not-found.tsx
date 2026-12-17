@@ -22,7 +22,7 @@ const enterSpring = {
 const quickLinks = [
   { href: "/", label: "Beranda", icon: HouseLine },
   { href: "/docs", label: "Dokumentasi", icon: BookOpenText },
-  { href: "/dashboard", label: "Dashboard", icon: Gauge },
+  { href: "/home", label: "Dashboard", icon: Gauge },
 ];
 
 export default function NotFound() {

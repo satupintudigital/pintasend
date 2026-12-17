@@ -192,7 +192,7 @@ export default function LabelsPage() {
                     </div>
                     <div className="min-w-0">
                       <Link
-                        href={`/dashboard/labels/${label.id}`}
+                        href={`/labels/${label.id}`}
                         className="truncate font-medium text-fg hover:text-accent-bright transition-colors"
                       >
                         {label.name}

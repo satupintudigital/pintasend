@@ -170,6 +170,36 @@ describe("ABAC inbox helpers", () => {
     expect(canManageInboxSettings(platformAdmin, "t1")).toBe(true);
   });
 
+  it("least privilege: member hanya punya izin inbox harian", () => {
+    const supervisor: Principal = { id: "sup1", email: "s@t.com", name: "Sup", role: "supervisor", tenantId: "t1" };
+    expect(hasPermission(member, "inbox:read")).toBe(true);
+    expect(hasPermission(member, "inbox:reply")).toBe(true);
+    expect(hasPermission(member, "inbox:assign")).toBe(true);
+    for (const perm of [
+      "inbox:manage",
+      "bot:manage",
+      "labels:manage",
+      "messages:manage",
+      "leads:manage",
+      "devices:manage",
+      "campaigns:manage",
+      "email:send",
+      "members:manage",
+      "livechat:manage",
+    ] as const) {
+      expect(hasPermission(member, perm)).toBe(false);
+    }
+    expect(hasPermission(supervisor, "inbox:manage")).toBe(true);
+    expect(hasPermission(supervisor, "bot:manage")).toBe(true);
+    expect(hasPermission(supervisor, "labels:manage")).toBe(true);
+    expect(hasPermission(supervisor, "messages:manage")).toBe(true);
+    expect(hasPermission(supervisor, "devices:manage")).toBe(false);
+    expect(hasPermission(supervisor, "campaigns:manage")).toBe(false);
+    expect(hasPermission(tenantAdmin, "devices:manage")).toBe(true);
+    expect(hasPermission(tenantAdmin, "campaigns:manage")).toBe(true);
+    expect(hasPermission(owner, "email:send")).toBe(true);
+  });
+
   it("granular template permissions enforce personal vs shared isolation", () => {
     const supervisor: Principal = { id: "sup1", email: "s@t.com", name: "Sup", role: "supervisor", tenantId: "t1" };
     const member2: Principal = { id: "u2", email: "b@t.com", name: "B", role: "member", tenantId: "t1" };

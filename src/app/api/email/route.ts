@@ -2,6 +2,7 @@
 // tenant+IP — pengiriman email = biaya API per email, jadi endpoint mutasi
 // ini butuh guard ganda (lihat pola device-create di api/devices).
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { sendEmail } from "@/lib/email";
 import { checkRateLimit, clientIp, rateLimitResponse } from "@/lib/rate-limit";
 
@@ -25,6 +26,10 @@ export async function POST(req: Request) {
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "email:send")) {
+    return forbidden("Hanya Admin Tenant atau Owner yang dapat mengirim email");
+  }
 
   const rl = await checkRateLimit(`email-send:${tenantId}:${clientIp(req)}`, 20, 60_000);
   if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);

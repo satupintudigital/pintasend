@@ -9,6 +9,9 @@ import {
 export async function GET() {
   const principal = parsePrincipal(await auth());
   if (!principal || !principal.tenantId) return unauthorized();
+  if (!hasPermission(principal, "bot:manage")) {
+    return forbidden("Hanya Supervisor, Admin Tenant, atau Owner yang dapat melihat Knowledge Base.");
+  }
 
   try {
     const entries = await listKnowledgeEntries(principal.tenantId, false);

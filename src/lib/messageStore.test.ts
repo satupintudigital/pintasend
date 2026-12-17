@@ -78,6 +78,34 @@ describe("insertMessageLog — kolom watermark", () => {
     const [, params] = queryMock.mock.calls[0];
     expect(params[15]).toBe(true);
   });
+
+  it("triggeredAt kosong diisi waktu sekarang agar dashboard menghitung pesan baru", async () => {
+    queryMock.mockResolvedValueOnce([]);
+    await insertMessageLog({
+      tenantId: "t1",
+      direction: "incoming",
+      chatId: "62812@c.us",
+      body: "Halo",
+    });
+
+    const [, params] = queryMock.mock.calls[0];
+    expect(params[13]).toBeInstanceOf(Date);
+  });
+
+  it("triggeredAt yang dikirim pemanggil tetap dipakai", async () => {
+    queryMock.mockResolvedValueOnce([]);
+    const t = new Date("2026-12-01T00:00:00.000Z");
+    await insertMessageLog({
+      tenantId: "t1",
+      direction: "outgoing",
+      chatId: "62812@c.us",
+      body: "Halo",
+      triggeredAt: t,
+    });
+
+    const [, params] = queryMock.mock.calls[0];
+    expect(params[13]).toEqual(t);
+  });
 });
 
 describe("isMessageDeliveryStatus", () => {
@@ -292,7 +320,7 @@ describe("insertMessageLog — akuntansi kuota", () => {
     expect(queryMock).toHaveBeenCalledTimes(2);
     const [updateSql, updateParams] = queryMock.mock.calls[1];
     expect(updateSql).toContain('UPDATE "Conversation"');
-    expect(updateParams).toEqual(["conv-1", "Pesan masuk", "incoming", 1, "t1"]);
+    expect(updateParams).toEqual(["conv-1", "Pesan masuk", "incoming", 1, "t1", false, false]);
   });
 });
 

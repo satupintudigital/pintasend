@@ -5,14 +5,26 @@ import Link from "next/link";
 import {
   Check,
   ChatCircleDots,
+  NotePencil,
   PencilSimple,
   Robot,
   SlidersHorizontal,
+  SpinnerGap,
   Tag,
   UserCircle,
+  WarningCircle,
   WhatsappLogo,
 } from "@phosphor-icons/react";
-import { channelBadgeLabel, formatContactTitle, formatRelativeTime, formatThreadIdentifier } from "./inboxHelpers";
+import {
+  channelBadgeLabel,
+  channelLabel,
+  formatContactTitle,
+  formatRelativeTime,
+  formatThreadIdentifier,
+  isUuidLike,
+  priorityLabel,
+  statusLabel,
+} from "./inboxHelpers";
 import type { ConversationItem } from "./types";
 
 interface ContactSidebarProps {
@@ -24,10 +36,15 @@ export function ContactSidebar({ conversation, onConversationUpdated }: ContactS
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(conversation?.contactName?.trim() || "");
   const [savingName, setSavingName] = useState(false);
+  const [notesDraft, setNotesDraft] = useState(conversation?.contactNotes?.trim() || "");
+  const [savingNotes, setSavingNotes] = useState(false);
+  const [notesSaved, setNotesSaved] = useState(false);
+  const [savingPriority, setSavingPriority] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   if (!conversation) {
     return (
-      <aside className="hidden h-full flex-col border-l border-line bg-surface p-5 lg:flex">
+      <aside className="flex h-full flex-col border-l border-line bg-surface p-5">
         <p className="text-xs text-fg-faint">
           Detail kontak dan identitas channel akan muncul di sini.
         </p>
@@ -48,11 +65,36 @@ export function ContactSidebar({ conversation, onConversationUpdated }: ContactS
   const formattedSub = formatThreadIdentifier(
     conversation.contactChatId || conversation.externalThreadId,
   );
+  const channelTypeRaw = (conversation.channelType ?? "").toLowerCase();
+  const hasReadableIdentifier = Boolean(
+    conversation.contactChatId || !isUuidLike(conversation.externalThreadId),
+  );
+
+  async function savePriority(nextPriority: string) {
+    if (!conversation || savingPriority || nextPriority === (conversation.priority || "normal")) return;
+    setSavingPriority(true);
+    setSaveError("");
+    try {
+      const res = await fetch(`/api/inbox/conversations/${conversation.id}/assign`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ priority: nextPriority }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error ?? "Gagal menyimpan prioritas");
+      onConversationUpdated?.({ id: conversation.id, priority: nextPriority });
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Gagal menyimpan prioritas");
+    } finally {
+      setSavingPriority(false);
+    }
+  }
 
   async function saveContactName(e: React.FormEvent) {
     e.preventDefault();
     if (!conversation) return;
     setSavingName(true);
+    setSaveError("");
     try {
       const res = await fetch(`/api/inbox/conversations/${conversation.id}/contact`, {
         method: "PATCH",
@@ -61,17 +103,51 @@ export function ContactSidebar({ conversation, onConversationUpdated }: ContactS
       });
       const json = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
+        error?: string;
         data?: { contactName?: string | null };
       };
-      if (res.ok && json.ok) {
-        onConversationUpdated?.({
-          id: conversation.id,
-          contactName: json.data?.contactName ?? null,
-        });
-        setEditingName(false);
-      }
+      if (!res.ok || !json.ok) throw new Error(json.error ?? "Gagal menyimpan nama kontak");
+      onConversationUpdated?.({
+        id: conversation.id,
+        contactName: json.data?.contactName ?? null,
+      });
+      setEditingName(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Gagal menyimpan nama kontak");
     } finally {
       setSavingName(false);
+    }
+  }
+
+  async function saveContactNotes(e: React.FormEvent) {
+    e.preventDefault();
+    if (!conversation) return;
+    setSavingNotes(true);
+    setNotesSaved(false);
+    setSaveError("");
+    try {
+      const res = await fetch(`/api/inbox/conversations/${conversation.id}/contact`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ notes: notesDraft }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        data?: { notes?: string | null };
+      };
+      if (!res.ok || !json.ok) throw new Error(json.error ?? "Gagal menyimpan catatan kontak");
+      onConversationUpdated?.({
+        id: conversation.id,
+        contactNotes: json.data?.notes ?? null,
+      });
+      setNotesDraft(json.data?.notes ?? "");
+      setNotesSaved(true);
+      setTimeout(() => setNotesSaved(false), 2000);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Gagal menyimpan catatan kontak");
+    } finally {
+      setSavingNotes(false);
     }
   }
 
@@ -163,22 +239,31 @@ export function ContactSidebar({ conversation, onConversationUpdated }: ContactS
 
         <div className="flex items-center justify-between">
           <span className="text-fg-muted">Status</span>
-          <span className="rounded-full bg-surface-2 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase text-fg">
-            {conversation.status}
+          <span className="rounded-full bg-surface-2 px-2 py-0.5 font-mono text-[11px] font-semibold text-fg">
+            {statusLabel(conversation.status)}
           </span>
         </div>
 
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-fg-muted">Prioritas</span>
-          <span className="font-mono text-[11px] font-medium text-fg">
-            {conversation.priority || "normal"}
-          </span>
+          <select
+            aria-label="Prioritas percakapan"
+            value={conversation.priority || "normal"}
+            disabled={savingPriority}
+            onChange={(e) => void savePriority(e.target.value)}
+            className="rounded-lg border border-line bg-ink-2 px-2 py-0.5 font-mono text-[11px] font-medium text-fg focus:border-accent focus:outline-none disabled:opacity-50"
+          >
+            <option value="low">{priorityLabel("low")}</option>
+            <option value="normal">{priorityLabel("normal")}</option>
+            <option value="high">{priorityLabel("high")}</option>
+            <option value="urgent">{priorityLabel("urgent")}</option>
+          </select>
         </div>
 
         <div className="flex items-center justify-between">
           <span className="text-fg-muted">Agen</span>
           <span className="truncate font-medium text-fg">
-            {conversation.assignedAgentName || "Unassigned"}
+            {conversation.assignedAgentName || "Belum ditugaskan"}
           </span>
         </div>
 
@@ -198,32 +283,82 @@ export function ContactSidebar({ conversation, onConversationUpdated }: ContactS
         </div>
       </div>
 
+      {/* Catatan Kontak */}
+      <form onSubmit={(e) => void saveContactNotes(e)} className="space-y-2 border-b border-line-soft pb-4 text-xs">
+        <p className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-fg-faint">
+          <NotePencil size={12} />
+          Catatan Kontak
+        </p>
+        <textarea
+          rows={3}
+          value={notesDraft}
+          onChange={(e) => {
+            setNotesDraft(e.target.value);
+            setNotesSaved(false);
+          }}
+          maxLength={1000}
+          placeholder="Catatan internal tentang kontak ini..."
+          className="w-full resize-none rounded-xl border border-line bg-ink-2 px-2.5 py-2 text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+        />
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-[10px] text-fg-faint">{notesDraft.length}/1000</span>
+          <button
+            type="submit"
+            disabled={savingNotes || notesDraft.trim() === (conversation.contactNotes?.trim() || "")}
+            className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink-2 px-2.5 py-1 text-[11px] font-semibold text-fg transition-colors hover:border-accent hover:text-accent-bright disabled:opacity-50"
+          >
+            {savingNotes ? (
+              <SpinnerGap size={11} className="animate-spin" />
+            ) : notesSaved ? (
+              <Check size={11} weight="bold" className="text-emerald-500" />
+            ) : null}
+            {savingNotes ? "Menyimpan..." : notesSaved ? "Tersimpan" : "Simpan Catatan"}
+          </button>
+        </div>
+        {saveError && (
+          <p className="flex items-center gap-1 text-[11px] text-rose-700">
+            <WarningCircle size={12} className="shrink-0" />
+            {saveError}
+          </p>
+        )}
+      </form>
+
       {/* ContactIdentity & Channel Links */}
       <div className="space-y-2.5 text-xs">
         <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-fg-faint">
           Identitas & Kanal
         </p>
-        <div className="rounded-xl border border-line-soft bg-ink-2 p-2.5 font-mono text-[11px] text-fg-muted">
-          <div className="flex items-center justify-between gap-2">
-            <span>Thread ID</span>
-            <span className="truncate text-fg">{conversation.externalThreadId}</span>
+        <dl className="divide-y divide-line-soft rounded-xl border border-line-soft bg-ink-2 px-3 text-[11px]">
+          <div className="flex items-center justify-between gap-3 py-2">
+            <dt className="shrink-0 text-fg-faint">Nama kontak</dt>
+            <dd className="truncate text-right font-medium text-fg">{displayName}</dd>
           </div>
-          <div className="mt-1 flex items-center justify-between gap-2">
-            <span>Contact ID</span>
-            <span className="truncate text-fg">{conversation.contactId}</span>
+          <div className="flex items-center justify-between gap-3 py-2">
+            <dt className="shrink-0 text-fg-faint">
+              {channelTypeRaw === "livechat" ? "Sesi" : isLid ? "WhatsApp LID" : "Nomor"}
+            </dt>
+            <dd className="truncate text-right font-medium text-fg">
+              {hasReadableIdentifier ? formattedSub : "Pengunjung webchat"}
+            </dd>
           </div>
-        </div>
+          <div className="flex items-center justify-between gap-3 py-2">
+            <dt className="shrink-0 text-fg-faint">Kanal</dt>
+            <dd className="truncate text-right font-medium text-fg">
+              {conversation.channelName || channelLabel(conversation.channelType)}
+            </dd>
+          </div>
+        </dl>
 
         <div className="flex flex-col gap-1.5 pt-1">
           <Link
-            href="/dashboard/kontak"
+            href="/kontak"
             className="inline-flex items-center gap-2 rounded-xl border border-line px-3 py-2 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
           >
             <Tag size={14} />
             Kelola Label & Kontak
           </Link>
           <Link
-            href="/dashboard/channels/livechat"
+            href="/channels/livechat"
             className="inline-flex items-center gap-2 rounded-xl border border-line px-3 py-2 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
           >
             <SlidersHorizontal size={14} />

@@ -62,7 +62,7 @@ export function DashboardOverview({
             <PaperPlaneTilt size={16} weight="bold" /> Kirim Pesan Cepat
           </button>
           <Link
-            href="/dashboard/devices"
+            href="/devices"
             className="inline-flex items-center gap-2 rounded-xl border border-line bg-surface px-4 py-2.5 text-sm font-medium text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
           >
             <Devices size={16} /> Kelola Device
@@ -167,7 +167,7 @@ export function DashboardOverview({
           <p className="bk-tabular mt-3 font-display text-2xl font-semibold text-fg">
             {metrics.totalContacts}
           </p>
-          <Link href="/dashboard/kontak" className="mt-2 block text-xs text-fg-faint hover:text-fg">
+          <Link href="/kontak" className="mt-2 block text-xs text-fg-faint hover:text-fg">
             Kelola buku kontak →
           </Link>
         </Spotlight>
@@ -210,7 +210,7 @@ export function DashboardOverview({
               <p className="text-xs text-fg-muted">Koneksi WhatsApp session aktif.</p>
             </div>
             <Link
-              href="/dashboard/devices"
+              href="/devices"
               className="inline-flex items-center gap-1 text-xs font-medium text-accent-bright hover:underline"
             >
               Lihat semua <ArrowRight size={14} />
@@ -224,7 +224,7 @@ export function DashboardOverview({
                 Tambahkan perangkat untuk mulai mengirim dan menerima pesan.
               </p>
               <Link
-                href="/dashboard/devices"
+                href="/devices"
                 className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-accent-ink"
               >
                 <Plus size={14} weight="bold" /> Tambah Device
@@ -276,7 +276,7 @@ export function DashboardOverview({
                       {d.status}
                     </span>
                     <Link
-                      href="/dashboard/devices"
+                      href="/devices"
                       className="rounded-lg p-1.5 text-fg-faint hover:bg-surface-2 hover:text-fg"
                       title="Kelola"
                     >
@@ -297,7 +297,7 @@ export function DashboardOverview({
               <p className="text-xs text-fg-muted">Log pesan terbaru masuk & keluar.</p>
             </div>
             <Link
-              href="/dashboard/pesan"
+              href="/pesan"
               className="inline-flex items-center gap-1 text-xs font-medium text-accent-bright hover:underline"
             >
               Riwayat lengkap <ArrowRight size={14} />
@@ -312,39 +312,71 @@ export function DashboardOverview({
               </p>
             </div>
           ) : (
-            <div className="mt-4 divide-y divide-line-soft">
+            <div className="mt-4 space-y-2">
               {recentMessages.map((m) => {
-                const cleanPhone = m.chatId.replace(/@c\.us$/, "");
+                const rawId = m.chatId.replace(/@(c\.us|lid|g\.us)$/i, "");
+                const isGroup = /@g\.us$/i.test(m.chatId);
+                const isPhone = /^\d{8,15}$/.test(rawId) && !/@lid$/i.test(m.chatId);
+                const fallbackContact = isPhone ? `+${rawId}` : isGroup ? `Grup ${rawId.slice(0, 12)}` : `ID ${rawId}`;
+                const contact = m.contactName?.trim() || fallbackContact;
                 const isOut = m.direction === "outgoing";
+                const channelLabel: Record<string, string> = {
+                  livechat: "Web Chat",
+                  whatsapp_baileys: "WhatsApp",
+                  whatsapp_cloud: "WhatsApp Cloud",
+                  instagram: "Instagram",
+                  facebook: "Facebook",
+                  telegram: "Telegram",
+                  email: "Email",
+                  custom_webhook: "Webhook",
+                };
+                const source = m.sourceName || (m.channelType ? channelLabel[m.channelType] ?? m.channelType : "-");
+                const sender = isOut
+                  ? m.senderName || (m.senderType === "bot" ? "Asisten AI" : m.senderType === "agent" ? "Agen" : null)
+                  : null;
+                const statusLabel: Record<string, string> = {
+                  sent: "Terkirim",
+                  read: "Dibaca",
+                  delivered: "Diterima",
+                  received: "Masuk",
+                  failed: "Gagal",
+                  pending: "Menunggu",
+                };
                 return (
-                  <div key={m.id} className="flex items-start justify-between gap-3 py-3">
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <span
-                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-semibold ${
-                          isOut ? "bg-accent/10 text-accent-bright" : "bg-sky-400/10 text-sky-400"
-                        }`}
-                      >
-                        {isOut ? "OUT" : "IN"}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate font-mono text-xs font-medium text-fg">{cleanPhone}</p>
-                        <p className="mt-0.5 truncate text-xs text-fg-muted max-w-[280px]">
-                          {m.body || "[Media / Kosong]"}
-                        </p>
+                  <div
+                    key={m.id}
+                    className="rounded-xl border border-line-soft px-3 py-2.5 transition-colors hover:bg-surface-2"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={`flex h-5 shrink-0 items-center justify-center rounded-md px-1.5 text-[10px] font-semibold ${
+                            isOut ? "bg-accent/10 text-accent-bright" : "bg-sky-400/10 text-sky-400"
+                          }`}
+                        >
+                          {isOut ? "OUT" : "IN"}
+                        </span>
+                        <p className="truncate text-xs font-semibold text-fg">{contact}</p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2 text-[10px] text-fg-faint">
+                        <span className="rounded bg-surface-2 px-1.5 py-0.5 font-medium">
+                          {statusLabel[m.status] ?? m.status}
+                        </span>
+                        <span className="font-mono">
+                          {new Date(m.triggeredAt).toLocaleTimeString("id-ID", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
                       </div>
                     </div>
-
-                    <div className="shrink-0 text-right">
-                      <span className="inline-block rounded px-1.5 py-0.5 text-[10px] font-medium text-fg-faint bg-surface-2">
-                        {m.status}
-                      </span>
-                      <p className="mt-0.5 font-mono text-[10px] text-fg-faint">
-                        {new Date(m.triggeredAt).toLocaleTimeString("id-ID", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </p>
-                    </div>
+                    <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-fg-faint">
+                      <span className="rounded bg-surface-2 px-1.5 py-0.5">{source}</span>
+                      {sender ? <span>dari {sender}</span> : null}
+                    </p>
+                    <p className="mt-1.5 line-clamp-2 break-words text-xs leading-relaxed text-fg-muted">
+                      {m.body || "[Media / Kosong]"}
+                    </p>
                   </div>
                 );
               })}

@@ -303,7 +303,7 @@ app.post("/webhooks/pintasend", express.raw({ type: "application/json" }), (req,
                   <span key="rp">
                     Riwayat pesan masuk &amp; keluar di{" "}
                     <a
-                      href="/dashboard/pesan"
+                      href="/pesan"
                       className="font-medium text-accent-bright underline decoration-accent/30 underline-offset-2 transition-colors hover:decoration-accent"
                     >
                       Dashboard → Riwayat Pesan

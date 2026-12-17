@@ -108,10 +108,15 @@ export async function hasInboundMessageByExternalId(
   return false;
 }
 
-/** Catat satu pesan (masuk/keluar) — best-effort oleh pemanggil. */
-export async function insertMessageLog(input: MessageLogInput): Promise<void> {
+/** Catat satu pesan (masuk/keluar) — best-effort oleh pemanggil. Mengembalikan id baris MessageLog. */
+export async function insertMessageLog(input: MessageLogInput): Promise<string> {
   const isInternalNote = input.isInternalNote ?? false;
-  const nowIso = new Date().toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  // Dashboard menghitung & mengurutkan pesan berdasarkan triggeredAt. Jalur inbox/
+  // omnichannel tidak mengirim triggeredAt, jadi isi dengan waktu sekarang alih-alih
+  // NULL agar aktivitas baru langsung terlihat di dashboard.
+  const triggeredAt = input.triggeredAt ? new Date(input.triggeredAt) : now;
   const id = uuidv7();
   const d1 = await getChatD1();
   if (d1) {
@@ -132,7 +137,7 @@ export async function insertMessageLog(input: MessageLogInput): Promise<void> {
         input.mediaUrl ?? null,
         input.mimetype ?? null,
         input.mediaKey ?? null,
-        input.triggeredAt ? new Date(input.triggeredAt).toISOString() : null,
+        triggeredAt.toISOString(),
         input.sentAt ? new Date(input.sentAt).toISOString() : null,
         isInternalNote ? 0 : input.watermark ? 1 : 0,
         input.conversationId ?? null,
@@ -164,7 +169,7 @@ export async function insertMessageLog(input: MessageLogInput): Promise<void> {
         input.mediaUrl ?? null,
         input.mimetype ?? null,
         input.mediaKey ?? null,
-        input.triggeredAt ? new Date(input.triggeredAt) : null,
+        triggeredAt,
         input.sentAt ? new Date(input.sentAt) : null,
         input.watermark ?? false,
         input.conversationId ?? null,
@@ -185,6 +190,10 @@ export async function insertMessageLog(input: MessageLogInput): Promise<void> {
       conversationId: input.conversationId,
       direction: input.direction,
       preview: input.body,
+      // Respons AI/bot (termasuk auto-greeting) = SLA respons AI.
+      firstResponse: input.direction === "outgoing" && !isInternalNote && input.senderType === "bot",
+      // Balasan agen = awal SLA penanganan operator.
+      operatorHandled: input.direction === "outgoing" && !isInternalNote && input.senderType === "agent",
     });
   }
   // Best-effort: hanya pesan keluar non-gagal yang memakan kuota bulanan.
@@ -201,6 +210,7 @@ export async function insertMessageLog(input: MessageLogInput): Promise<void> {
     );
     await runAfterResponse(increment);
   }
+  return id;
 }
 
 // ── Pelacakan status kirim (sent → delivered → read / failed) ──────────────

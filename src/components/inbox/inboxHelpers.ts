@@ -1,4 +1,4 @@
-import type { CannedResponseItem, PeerPresence } from "./types";
+import type { CannedResponseItem, InboxMessageItem, PeerPresence } from "./types";
 
 /**
  * Menyusun URL WebSocket untuk agent inbox ke worker `realtime-hub`.
@@ -58,6 +58,56 @@ export function filterActivePeerPresence(
   );
 }
 
+/**
+ * Cek apakah event realtime `message.created` sudah ada di daftar pesan lokal.
+ * Cocokkan id baris MessageLog lokal (payload.id) dan messageId kanal eksternal.
+ */
+export function isDuplicateRealtimeMessage(
+  messages: ReadonlyArray<Pick<InboxMessageItem, "id" | "messageId">>,
+  payload: Record<string, unknown>,
+): boolean {
+  const localId = payload.id ? String(payload.id) : "";
+  const externalId = payload.messageId ? String(payload.messageId) : "";
+  if (localId && messages.some((m) => m.id === localId)) return true;
+  if (
+    externalId &&
+    messages.some((m) => m.messageId === externalId || m.id === externalId)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Bentuk item pesan dari payload realtime `message.created`/`message.note`.
+ * `payload.id` = id baris MessageLog lokal (dipakai URL proxy media),
+ * `payload.messageId` = id pesan kanal eksternal.
+ */
+export function buildRealtimeMessageItem(
+  payload: Record<string, unknown>,
+  fallbackId?: string,
+): InboxMessageItem {
+  const localId = payload.id ? String(payload.id) : "";
+  const externalId = payload.messageId ? String(payload.messageId) : "";
+  return {
+    id: localId || fallbackId || `ws_${Date.now()}`,
+    messageId: externalId || null,
+    direction:
+      payload.direction === "incoming" || payload.senderType === "contact"
+        ? "incoming"
+        : "outgoing",
+    body: String(payload.body ?? ""),
+    type: String(payload.type ?? "text"),
+    mediaUrl: payload.mediaUrl ? String(payload.mediaUrl) : null,
+    mimetype: payload.mimetype ? String(payload.mimetype) : null,
+    status: payload.senderType === "contact" ? null : "sent",
+    senderType: payload.senderType ? String(payload.senderType) : null,
+    senderUserId: payload.senderUserId ? String(payload.senderUserId) : null,
+    isInternalNote: Boolean(payload.isInternalNote),
+    createdAt: String(payload.createdAt ?? new Date().toISOString()),
+  };
+}
+
 export function channelBadgeLabel(channelType?: string | null): string {
   if (
     channelType === "whatsapp_baileys" ||
@@ -67,7 +117,65 @@ export function channelBadgeLabel(channelType?: string | null): string {
     return "WA";
   }
   if (channelType === "livechat") return "Livechat";
-  return "Channel";
+  return "Kanal";
+}
+
+export function channelLabel(channelType?: string | null): string {
+  if (
+    channelType === "whatsapp_baileys" ||
+    channelType === "whatsapp_cloud" ||
+    channelType === "whatsapp"
+  ) {
+    return "WhatsApp";
+  }
+  switch (channelType) {
+    case "livechat":
+      return "Livechat";
+    case "instagram":
+      return "Instagram";
+    case "facebook":
+      return "Facebook";
+    case "telegram":
+      return "Telegram";
+    case "email":
+      return "Email";
+    default:
+      return "Kanal";
+  }
+}
+
+export function statusLabel(status?: string | null): string {
+  switch ((status ?? "").toLowerCase()) {
+    case "open":
+      return "Buka";
+    case "pending":
+      return "Menunggu";
+    case "resolved":
+      return "Selesai";
+    case "snoozed":
+      return "Ditunda";
+    default:
+      return status || "—";
+  }
+}
+
+export function priorityLabel(priority?: string | null): string {
+  switch ((priority ?? "").toLowerCase()) {
+    case "low":
+      return "Rendah";
+    case "high":
+      return "Tinggi";
+    case "urgent":
+      return "Mendesak";
+    case "normal":
+      return "Normal";
+    default:
+      return priority || "Normal";
+  }
+}
+
+export function isUuidLike(raw?: string | null): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test((raw ?? "").trim());
 }
 
 export function formatRelativeTime(iso: string | null | undefined): string {
@@ -95,6 +203,8 @@ export function formatThreadIdentifier(raw: string | null | undefined): string {
     const tail = idPart.length > 6 ? idPart.slice(-6) : idPart;
     return `WhatsApp LID (…${tail})`;
   }
+  if (isUuidLike(val)) return "Pengunjung webchat";
+  if (/^\d{8,15}$/.test(val)) return `+${val}`;
   return val;
 }
 

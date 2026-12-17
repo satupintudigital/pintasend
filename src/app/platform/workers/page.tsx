@@ -33,7 +33,7 @@ function Badge({ children, className }: { children: React.ReactNode; className?:
 export default async function PlatformWorkersPage() {
   const session = await auth();
   const principal = parsePrincipal(session as SessionLike | null);
-  if (!principal || !isPlatformAdmin(principal)) redirect("/dashboard");
+  if (!principal || !isPlatformAdmin(principal)) redirect("/home");
 
   const [token, configuredAccountId] = await Promise.all([
     getOptionalBinding<string>("CLOUDFLARE_API_TOKEN"),

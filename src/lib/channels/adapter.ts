@@ -33,6 +33,7 @@ export interface OutboundSendPayload {
   type: "text" | "image" | "document" | "video" | "audio";
   mediaUrl?: string | null;
   filename?: string | null;
+  mimetype?: string | null;
   senderName?: string | null;
 }
 

@@ -2,32 +2,51 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowClockwise,
   ArrowDown,
   ArrowLeft,
+  Check,
   CheckCircle,
+  Checks,
+  DownloadSimple,
+  File as FileIcon,
+  Image as ImageIcon,
   Lightning,
   LockSimple,
+  MagnifyingGlassPlus,
   PaperPlaneTilt,
+  Paperclip,
   Robot,
   SidebarSimple,
   SpinnerGap,
   UserCheck,
   Users,
   Warning,
+  WarningCircle,
   WifiHigh,
   WifiSlash,
+  X,
 } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
 import { FormattedChatText } from "@/components/chat/FormattedChatText";
+import { MediaLightbox, type LightboxImageItem } from "./MediaLightbox";
 import { QuickReplyModal } from "./QuickReplyModal";
 import {
+  downloadMediaToUserStorage,
+  type StructuredMediaMeta,
+} from "@/lib/inbox/mediaDownload";
+import { computeSlaMetrics, formatSlaRemaining, type SlaPolicyLike } from "@/lib/inbox/slaMath";
+import {
   buildAgentWsUrl,
+  buildRealtimeMessageItem,
   channelBadgeLabel,
+  channelLabel,
   extractSlashQuery,
   filterActivePeerPresence,
   filterCannedResponses,
   formatContactTitle,
   formatThreadIdentifier,
+  isDuplicateRealtimeMessage,
 } from "./inboxHelpers";
 import type {
   AgentOption,
@@ -40,6 +59,7 @@ import type {
 
 interface ChatThreadProps {
   conversation: ConversationItem | null;
+  slaPolicy?: SlaPolicyLike | null;
   currentUser: AgentOption;
   agents: AgentOption[];
   onConversationUpdated: (updated: Partial<ConversationItem> & { id: string }) => void;
@@ -48,6 +68,15 @@ interface ChatThreadProps {
   showContactPanel?: boolean;
   onToggleContactPanel?: () => void;
   aiBotEnabled?: boolean;
+  onWsStatusChange?: (connected: boolean) => void;
+}
+
+interface PendingAttachment {
+  url: string;
+  type: string;
+  filename: string;
+  mimetype: string;
+  size: number;
 }
 
 function formatDateDivider(iso: string): string {
@@ -65,6 +94,175 @@ function formatDateDivider(iso: string): string {
   return d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
 }
 
+function resolveMessageMediaUrl(msg: InboxMessageItem, conversationId: string): string | null {
+  return (
+    msg.mediaUrl ||
+    (msg.messageId
+      ? `/api/inbox/conversations/${conversationId}/messages/${msg.id}/media`
+      : null)
+  );
+}
+
+function isImageMedia(msg: InboxMessageItem): boolean {
+  const type = (msg.type ?? "text").toLowerCase();
+  const mime = (msg.mimetype ?? "").toLowerCase();
+  return type === "image" || type === "sticker" || mime.startsWith("image/");
+}
+
+function MessageMedia({
+  msg,
+  conversationId,
+  channelType,
+  contactName,
+  contactIdentifier,
+  downloadingId,
+  onPreviewImage,
+  onDownloadMedia,
+}: {
+  msg: InboxMessageItem;
+  conversationId: string;
+  channelType: string;
+  contactName: string;
+  contactIdentifier: string;
+  downloadingId: string | null;
+  onPreviewImage: (msgId: string) => void;
+  onDownloadMedia: (id: string, meta: StructuredMediaMeta) => void;
+}) {
+  const type = (msg.type ?? "text").toLowerCase();
+  if (type === "text" || type === "chat") return null;
+  const url = resolveMessageMediaUrl(msg, conversationId);
+  const mime = (msg.mimetype ?? "").toLowerCase();
+  const isImage = isImageMedia(msg);
+  const isVideo = type === "video" || mime.startsWith("video/");
+  const isAudio = type === "audio" || type === "ptt" || mime.startsWith("audio/");
+
+  if (!url) {
+    return (
+      <div className="mb-1.5 flex items-center gap-2 rounded-lg border border-dashed border-current/30 px-2.5 py-2 text-xs opacity-80">
+        {isImage ? <ImageIcon size={16} /> : <FileIcon size={16} />}
+        <span>
+          {isImage ? "Gambar" : isVideo ? "Video" : isAudio ? "Audio" : "Dokumen"} tidak tersedia
+        </span>
+      </div>
+    );
+  }
+
+  const buildMeta = (): StructuredMediaMeta => ({
+    url,
+    saveToStorageUrl: `/api/inbox/conversations/${conversationId}/messages/${msg.id}/media`,
+    channelType,
+    contactName,
+    contactIdentifier,
+    createdAt: msg.createdAt,
+    originalName: msg.body?.trim() || null,
+    mimetype: msg.mimetype,
+    mediaType: type,
+  });
+
+  const isBusy = downloadingId === msg.id;
+
+  if (isImage) {
+    return (
+      <div className="group relative mb-1.5 overflow-hidden rounded-xl border border-black/10 bg-black/5">
+        <button
+          type="button"
+          onClick={() => onPreviewImage(msg.id)}
+          aria-label="Buka pratinjau gambar"
+          className="block w-full cursor-zoom-in text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+        >
+          <img
+            src={url}
+            alt={msg.body || "Gambar"}
+            loading="lazy"
+            className="max-h-64 w-full max-w-full rounded-xl object-contain transition-transform duration-200 group-hover:scale-[1.015]"
+          />
+          <span className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
+        </button>
+        <div className="absolute right-2 bottom-2 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
+          <button
+            type="button"
+            onClick={() => onPreviewImage(msg.id)}
+            title="Pratinjau Blackbox"
+            aria-label="Pratinjau Blackbox"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-zinc-950/80 text-white backdrop-blur-xs transition-colors hover:bg-zinc-900"
+          >
+            <MagnifyingGlassPlus size={14} weight="bold" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDownloadMedia(msg.id, buildMeta());
+            }}
+            disabled={isBusy}
+            title="Simpan gambar dengan format rapi"
+            aria-label="Simpan gambar"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-zinc-950/80 text-white backdrop-blur-xs transition-colors hover:bg-emerald-600 disabled:opacity-60"
+          >
+            {isBusy ? (
+              <SpinnerGap size={13} className="animate-spin" />
+            ) : (
+              <DownloadSimple size={14} weight="bold" />
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (isVideo) {
+    return (
+      <div className="mb-1.5 space-y-1">
+        <video src={url} controls className="max-h-64 max-w-full rounded-lg" />
+        <button
+          type="button"
+          onClick={() => onDownloadMedia(msg.id, buildMeta())}
+          disabled={isBusy}
+          className="inline-flex items-center gap-1 rounded-full border border-current/20 px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-black/10 disabled:opacity-60"
+        >
+          {isBusy ? <SpinnerGap size={12} className="animate-spin" /> : <DownloadSimple size={12} />}
+          <span>Simpan Video</span>
+        </button>
+      </div>
+    );
+  }
+  if (isAudio) {
+    return (
+      <div className="mb-1.5 flex items-center gap-1.5">
+        <audio src={url} controls className="w-full max-w-[235px]" />
+        <button
+          type="button"
+          onClick={() => onDownloadMedia(msg.id, buildMeta())}
+          disabled={isBusy}
+          title="Simpan audio dengan format rapi"
+          aria-label="Simpan audio"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-current/20 transition-colors hover:bg-black/10 disabled:opacity-60"
+        >
+          {isBusy ? <SpinnerGap size={13} className="animate-spin" /> : <DownloadSimple size={14} />}
+        </button>
+      </div>
+    );
+  }
+
+  const name = msg.body?.trim() || "Dokumen";
+  return (
+    <button
+      type="button"
+      onClick={() => onDownloadMedia(msg.id, buildMeta())}
+      disabled={isBusy}
+      title="Unduh dokumen ke storage dengan nama terstruktur"
+      className="mb-1.5 flex w-full items-center gap-2 rounded-lg border border-current/20 px-2.5 py-2 text-left text-xs transition-colors hover:bg-black/5 disabled:opacity-60"
+    >
+      <FileIcon size={16} className="shrink-0" />
+      <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
+      {isBusy ? (
+        <SpinnerGap size={14} className="shrink-0 animate-spin" />
+      ) : (
+        <DownloadSimple size={14} className="shrink-0" />
+      )}
+    </button>
+  );
+}
+
 export function ChatThread({
   conversation,
   currentUser,
@@ -75,16 +273,33 @@ export function ChatThread({
   showContactPanel = true,
   onToggleContactPanel,
   aiBotEnabled = false,
+  slaPolicy = null,
+  onWsStatusChange,
 }: ChatThreadProps) {
   const [messages, setMessages] = useState<InboxMessageItem[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [oldestCursor, setOldestCursor] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [error, setError] = useState("");
   const [composerText, setComposerText] = useState("");
   const [isInternalNote, setIsInternalNote] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [attachment, setAttachment] = useState<PendingAttachment | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [previewPendingAttachment, setPreviewPendingAttachment] = useState(false);
+  const [downloadingMediaId, setDownloadingMediaId] = useState<string | null>(null);
+  const [downloadToast, setDownloadToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [storageDirHandle, setStorageDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const nearBottomRef = useRef(true);
+  const prevConvIdRef = useRef<string | null>(null);
+  const onWsStatusChangeRef = useRef(onWsStatusChange);
 
   // Canned responses (/shortcut) & Quick Reply Preview modal
   const [cannedList, setCannedList] = useState<CannedResponseItem[]>([]);
@@ -106,6 +321,7 @@ export function ChatThread({
   const endOfMessagesRef = useRef<HTMLDivElement>(null);
   const activeConvIdRef = useRef<string | null>(null);
   const activeUnreadCountRef = useRef<number>(0);
+  const loadSeqRef = useRef(0);
   const onConversationUpdatedRef = useRef(onConversationUpdated);
   const onRefreshListRef = useRef(onRefreshList);
 
@@ -117,7 +333,8 @@ export function ChatThread({
   useEffect(() => {
     onConversationUpdatedRef.current = onConversationUpdated;
     onRefreshListRef.current = onRefreshList;
-  }, [onConversationUpdated, onRefreshList]);
+    onWsStatusChangeRef.current = onWsStatusChange;
+  }, [onConversationUpdated, onRefreshList, onWsStatusChange]);
 
   // Periodically expire stale peer presence banners
   useEffect(() => {
@@ -128,22 +345,86 @@ export function ChatThread({
   const loadMessages = useCallback(async (convId: string, silent = false) => {
     if (!silent) setLoadingMessages(true);
     setError("");
+    const seq = ++loadSeqRef.current;
     try {
-      const res = await fetch(`/api/inbox/conversations/${convId}/messages`);
+      const res = await fetch(`/api/inbox/conversations/${convId}/messages?limit=50`);
       const json = await res.json().catch(() => ({}));
-      if (activeConvIdRef.current !== convId) return;
+      if (activeConvIdRef.current !== convId || seq !== loadSeqRef.current) return;
       if (!res.ok) throw new Error(json.error ?? "Gagal memuat pesan");
-      setMessages(Array.isArray(json.data) ? json.data : []);
+      const page = Array.isArray(json.data) ? (json.data as InboxMessageItem[]) : [];
+      const isSwitch = prevConvIdRef.current !== convId;
+      setHasMore(Boolean(json.hasMore));
+      setOldestCursor(json.nextCursor ?? page[0]?.createdAt ?? null);
+      if (isSwitch) {
+        setMessages(page);
+        prevConvIdRef.current = convId;
+        nearBottomRef.current = true;
+        requestAnimationFrame(() => {
+          endOfMessagesRef.current?.scrollIntoView({ behavior: "auto" });
+        });
+      } else {
+        // Gabungkan halaman terbaru tanpa menghapus pesan lama yang sudah dimuat.
+        setMessages((prev) => {
+          if (prev.length === 0) return page;
+          const merged = new Map<string, InboxMessageItem>();
+          for (const m of prev) merged.set(m.messageId || m.id, m);
+          for (const m of page) merged.set(m.messageId || m.id, m);
+          return [...merged.values()].sort(
+            (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+          );
+        });
+      }
       if (!silent || activeUnreadCountRef.current > 0) {
         onConversationUpdatedRef.current({ id: convId, unreadCount: 0 });
       }
     } catch (e) {
-      if (activeConvIdRef.current !== convId) return;
+      if (activeConvIdRef.current !== convId || seq !== loadSeqRef.current) return;
       if (!silent) setError(e instanceof Error ? e.message : "Gagal memuat pesan");
     } finally {
-      if (!silent && activeConvIdRef.current === convId) setLoadingMessages(false);
+      if (!silent && activeConvIdRef.current === convId && seq === loadSeqRef.current) {
+        setLoadingMessages(false);
+      }
     }
   }, []);
+
+  const loadOlderMessages = useCallback(async () => {
+    const convId = conversation?.id;
+    if (!convId || loadingOlder || !hasMore) return;
+    const cursor = oldestCursor ?? messages[0]?.createdAt;
+    if (!cursor) return;
+    setLoadingOlder(true);
+    const container = scrollContainerRef.current;
+    const prevScrollHeight = container?.scrollHeight ?? 0;
+    const prevScrollTop = container?.scrollTop ?? 0;
+    try {
+      const res = await fetch(
+        `/api/inbox/conversations/${convId}/messages?before=${encodeURIComponent(cursor)}&limit=50`,
+      );
+      const json = await res.json().catch(() => ({}));
+      if (activeConvIdRef.current !== convId) return;
+      if (!res.ok) throw new Error(json.error ?? "Gagal memuat pesan lama");
+      const older = Array.isArray(json.data) ? (json.data as InboxMessageItem[]) : [];
+      setMessages((prev) => {
+        const merged = new Map<string, InboxMessageItem>();
+        for (const m of older) merged.set(m.messageId || m.id, m);
+        for (const m of prev) merged.set(m.messageId || m.id, m);
+        return [...merged.values()].sort(
+          (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+        );
+      });
+      setHasMore(Boolean(json.hasMore));
+      setOldestCursor(json.nextCursor ?? older[0]?.createdAt ?? null);
+      requestAnimationFrame(() => {
+        const node = scrollContainerRef.current;
+        if (node) node.scrollTop = prevScrollTop + (node.scrollHeight - prevScrollHeight);
+      });
+    } catch (e) {
+      if (activeConvIdRef.current !== convId) return;
+      setError(e instanceof Error ? e.message : "Gagal memuat pesan lama");
+    } finally {
+      if (activeConvIdRef.current === convId) setLoadingOlder(false);
+    }
+  }, [conversation?.id, loadingOlder, hasMore, oldestCursor, messages]);
 
   // Load messages when conversation changes
   useEffect(() => {
@@ -153,13 +434,17 @@ export function ChatThread({
         setMessages([]);
         return;
       }
+      setAttachment(null);
+      setHasMore(false);
+      setOldestCursor(null);
       void loadMessages(convId);
     }, 0);
     return () => clearTimeout(t);
   }, [conversation?.id, loadMessages]);
 
-  // Auto-scroll to bottom when messages change
+  // Auto-scroll hanya bila agen sedang berada dekat bagian bawah percakapan
   useEffect(() => {
+    if (!nearBottomRef.current) return;
     endOfMessagesRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
@@ -189,16 +474,37 @@ export function ChatThread({
     }
   }, []);
 
-  // Connect WebSocket via /api/inbox/ws-token; graceful fallback to polling when disconnected
+  // Connect WebSocket via /api/inbox/ws-token; reconnect dengan backoff + fallback polling
   useEffect(() => {
     let closed = false;
     let ws: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+
+    const setStatus = (connected: boolean) => {
+      setWsConnected(connected);
+      onWsStatusChangeRef.current?.(connected);
+    };
+
+    function scheduleReconnect() {
+      if (closed) return;
+      const delay = Math.min(30_000, 1000 * 2 ** attempt);
+      attempt += 1;
+      reconnectTimer = setTimeout(() => {
+        void connect();
+      }, delay);
+    }
 
     async function connect() {
+      if (closed) return;
       try {
         const res = await fetch("/api/inbox/ws-token");
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data?.token || !data?.tenantId || closed) return;
+        if (!res.ok || !data?.token || !data?.tenantId || closed) {
+          if (!closed) setStatus(false);
+          scheduleReconnect();
+          return;
+        }
 
         const baseWsUrl =
           data.wsUrl ?? process.env.NEXT_PUBLIC_REALTIME_WS_URL ?? null;
@@ -208,14 +514,19 @@ export function ChatThread({
           data.token,
           currentUser.id,
         );
-        if (!fullUrl || closed) return;
+        if (!fullUrl || closed) {
+          if (!closed) setStatus(false);
+          scheduleReconnect();
+          return;
+        }
 
         ws = new WebSocket(fullUrl);
         wsRef.current = ws;
 
         ws.onopen = () => {
           if (closed) return;
-          setWsConnected(true);
+          attempt = 0;
+          setStatus(true);
           if (activeConvIdRef.current) {
             ws?.send(
               JSON.stringify({
@@ -225,15 +536,19 @@ export function ChatThread({
                 userName: currentUser.name || currentUser.email,
               }),
             );
+            void loadMessages(activeConvIdRef.current, true);
           }
+          onRefreshListRef.current();
         };
 
         ws.onclose = () => {
-          if (!closed) setWsConnected(false);
+          if (closed) return;
+          setStatus(false);
+          scheduleReconnect();
         };
 
         ws.onerror = () => {
-          if (!closed) setWsConnected(false);
+          if (!closed) setStatus(false);
         };
 
         ws.onmessage = (evt) => {
@@ -264,27 +579,41 @@ export function ChatThread({
               const p = msg.payload ?? {};
               if (p.conversationId && p.conversationId === activeConvIdRef.current) {
                 setMessages((prev) => {
-                  const idToCheck = String(p.messageId ?? "");
-                  if (idToCheck && prev.some((m) => m.messageId === idToCheck || m.id === idToCheck)) {
-                    return prev;
-                  }
-                  return [
-                    ...prev,
-                    {
-                      id: idToCheck || `ws_${Date.now()}`,
-                      messageId: idToCheck || null,
-                      direction: p.senderType === "contact" ? "incoming" : "outgoing",
-                      body: String(p.body ?? ""),
-                      type: String(p.type ?? "text"),
-                      senderType: p.senderType ? String(p.senderType) : null,
-                      senderUserId: p.senderUserId ? String(p.senderUserId) : null,
-                      isInternalNote: Boolean(p.isInternalNote),
-                      createdAt: String(p.createdAt ?? new Date().toISOString()),
-                    },
-                  ];
+                  if (isDuplicateRealtimeMessage(prev, p)) return prev;
+                  return [...prev, buildRealtimeMessageItem(p)];
                 });
+                // Pesan masuk saat agen sedang melihat percakapan ini dan tab aktif → tandai dibaca.
+                if (
+                  p.senderType === "contact" &&
+                  typeof document !== "undefined" &&
+                  document.visibilityState === "visible"
+                ) {
+                  void fetch(`/api/inbox/conversations/${String(p.conversationId)}/read`, {
+                    method: "POST",
+                  }).catch(() => {});
+                  onConversationUpdatedRef.current({
+                    id: String(p.conversationId),
+                    unreadCount: 0,
+                  });
+                }
               }
               onRefreshListRef.current();
+              return;
+            }
+
+            if (msg.type === "message.status") {
+              const p = msg.payload ?? {};
+              const target = String(p.localId ?? p.messageId ?? "");
+              const remoteId = String(p.messageId ?? "");
+              if (target || remoteId) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === target || m.id === remoteId || (remoteId && m.messageId === remoteId)
+                      ? { ...m, status: p.status ? String(p.status) : m.status }
+                      : m,
+                  ),
+                );
+              }
               return;
             }
 
@@ -294,6 +623,7 @@ export function ChatThread({
                 onConversationUpdatedRef.current({
                   id: String(p.conversationId),
                   status: p.status ? String(p.status) : undefined,
+                  priority: p.priority ? String(p.priority) : undefined,
                   assignedAgentId:
                     p.assignedAgentId !== undefined ? (p.assignedAgentId as string | null) : undefined,
                 });
@@ -303,7 +633,10 @@ export function ChatThread({
           } catch {}
         };
       } catch {
-        setWsConnected(false);
+        if (!closed) {
+          setStatus(false);
+          scheduleReconnect();
+        }
       }
     }
 
@@ -311,6 +644,7 @@ export function ChatThread({
 
     return () => {
       closed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       setWsConnected(false);
       if (ws) {
         try {
@@ -319,7 +653,7 @@ export function ChatThread({
       }
       wsRef.current = null;
     };
-  }, [currentUser.id, currentUser.name, currentUser.email]);
+  }, [currentUser.id, currentUser.name, currentUser.email, loadMessages]);
 
   // Broadcast conversation.focus whenever active conversation changes
   useEffect(() => {
@@ -342,6 +676,21 @@ export function ChatThread({
     return () => clearInterval(timer);
   }, [wsConnected, conversation?.id, loadMessages]);
 
+  // Saat tab kembali aktif, tandai percakapan yang sedang terbuka sudah dibaca
+  // (pesan yang masuk selagi tab tersembunyi sempat menambah unreadCount).
+  useEffect(() => {
+    const convId = conversation?.id;
+    const unread = conversation?.unreadCount ?? 0;
+    if (!convId || unread <= 0) return;
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      void fetch(`/api/inbox/conversations/${convId}/read`, { method: "POST" }).catch(() => {});
+      onConversationUpdatedRef.current({ id: convId, unreadCount: 0 });
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [conversation?.id, conversation?.unreadCount]);
+
   const activeConvId = conversation?.id ?? null;
   const activePeers = useMemo(() => {
     if (!activeConvId) return [];
@@ -354,10 +703,12 @@ export function ChatThread({
     return filterCannedResponses(cannedList, slashQuery).slice(0, 6);
   }, [cannedList, slashQuery]);
 
-  async function sendMessageText(rawText: string) {
+  async function sendMessageText(rawText: string, includeAttachment = true) {
     const text = rawText.trim();
-    if (!conversation || !text || sending) return;
+    const att = includeAttachment ? attachment : null;
+    if (!conversation || (!text && !att) || sending) return;
 
+    nearBottomRef.current = true;
     setSending(true);
     setError("");
     try {
@@ -366,7 +717,10 @@ export function ChatThread({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           body: text,
-          type: "text",
+          type: att?.type ?? "text",
+          ...(att
+            ? { mediaUrl: att.url, filename: att.filename, mimetype: att.mimetype }
+            : {}),
           isInternalNote,
         }),
       });
@@ -374,6 +728,7 @@ export function ChatThread({
       if (!res.ok) throw new Error(json.error ?? "Gagal mengirim pesan");
 
       setComposerText("");
+      if (att) setAttachment(null);
       const created = json.data;
       if (created) {
         setMessages((prev) => {
@@ -388,7 +743,10 @@ export function ChatThread({
               messageId: msgId || null,
               direction: "outgoing",
               body: String(created.body ?? text),
-              type: String(created.type ?? "text"),
+              type: String(created.type ?? att?.type ?? "text"),
+              mediaUrl: created.mediaUrl ?? att?.url ?? null,
+              mimetype: created.mimetype ?? att?.mimetype ?? null,
+              status: "sent",
               senderType: "agent",
               senderUserId: currentUser.id,
               senderName: currentUser.name || currentUser.email,
@@ -402,8 +760,61 @@ export function ChatThread({
       onRefreshList();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal mengirim pesan");
+      // Muat ulang agar pesan gagal (status failed) tampil dengan tombol kirim ulang.
+      void loadMessages(conversation.id, true);
     } finally {
       setSending(false);
+    }
+  }
+
+  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setError("Ukuran file maksimal 10 MB");
+      return;
+    }
+    setUploading(true);
+    setError("");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/inbox/attachments", { method: "POST", body: fd });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? "Gagal mengunggah lampiran");
+      setAttachment(json.data as PendingAttachment);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal mengunggah lampiran");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function retryMessage(msg: InboxMessageItem) {
+    if (!conversation || retryingId) return;
+    setRetryingId(msg.id);
+    setError("");
+    try {
+      const res = await fetch(`/api/inbox/conversations/${conversation.id}/messages/retry`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messageId: msg.id }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? "Gagal mengirim ulang pesan");
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msg.id
+            ? { ...m, status: "sent", messageId: json.data?.messageId ?? m.messageId }
+            : m,
+        ),
+      );
+      onRefreshList();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal mengirim ulang pesan");
+    } finally {
+      setRetryingId(null);
     }
   }
 
@@ -513,8 +924,83 @@ export function ChatThread({
     conversation.externalThreadId,
   );
   const threadSub = formatThreadIdentifier(conversation.externalThreadId);
+
+  const lightboxImages: LightboxImageItem[] = previewPendingAttachment && attachment?.type === "image"
+    ? [
+        {
+          id: "pending-attachment",
+          url: attachment.url,
+          title: attachment.filename,
+          caption: attachment.filename,
+          mimetype: attachment.mimetype,
+          mediaType: "image",
+          channelType: conversation.channelType,
+          contactName: contactTitle,
+          contactIdentifier: threadSub || conversation.externalThreadId,
+        },
+      ]
+    : messages
+        .filter((m) => isImageMedia(m) && Boolean(resolveMessageMediaUrl(m, conversation.id)))
+        .map((m) => ({
+          id: m.id,
+          url: resolveMessageMediaUrl(m, conversation.id)!,
+          saveToStorageUrl: `/api/inbox/conversations/${conversation.id}/messages/${m.id}/media`,
+          title: m.body?.trim() || "Gambar",
+          caption: m.body?.trim() || null,
+          createdAt: m.createdAt,
+          mimetype: m.mimetype,
+          mediaType: m.type,
+          channelType: conversation.channelType,
+          contactName: contactTitle,
+          contactIdentifier: threadSub || conversation.externalThreadId,
+        }));
+
+  const convId = conversation.id;
+  function handlePreviewMessageImage(msgId: string) {
+    setPreviewPendingAttachment(false);
+    const idx = messages
+      .filter((m) => isImageMedia(m) && Boolean(resolveMessageMediaUrl(m, convId)))
+      .findIndex((m) => m.id === msgId);
+    if (idx >= 0) setLightboxIndex(idx);
+  }
+
+  async function handleDownloadMessageMedia(msgId: string, meta: StructuredMediaMeta) {
+    if (downloadingMediaId) return;
+    setDownloadingMediaId(msgId);
+    setDownloadToast(null);
+    const result = await downloadMediaToUserStorage(meta, {
+      directoryHandle: storageDirHandle,
+    });
+    setDownloadingMediaId(null);
+    if (result.ok) {
+      const storageSuffix = result.accountStoragePath
+        ? ` · Tersimpan di Storage (${result.accountStoragePath})`
+        : "";
+      setDownloadToast({
+        ok: true,
+        text:
+          result.mode === "filesystem"
+            ? `Tersimpan rapi: ${result.displayPath}${storageSuffix}`
+            : `Diunduh: ${result.filename}${storageSuffix}`,
+      });
+    } else {
+      setDownloadToast({
+        ok: false,
+        text: result.error || "Gagal mengunduh media",
+      });
+    }
+  }
   const isResolved = conversation.status === "resolved";
   const isMine = conversation.assignedAgentId === currentUser.id;
+  const slaMetrics = computeSlaMetrics({
+    status: conversation.status,
+    createdAt: conversation.createdAt,
+    firstResponseAt: conversation.firstResponseAt,
+    operatorHandledAt: conversation.operatorHandledAt,
+    resolvedAt: conversation.resolvedAt,
+    policy: slaPolicy,
+  });
+  const sla = slaMetrics?.active ?? null;
   const trustLevel = conversation.contactTrustLevel ?? 5;
   const isAiLocked = trustLevel <= 1 && Boolean(conversation.contactAiLockedUntil);
 
@@ -557,6 +1043,27 @@ export function ChatThread({
                   Waiting List
                 </span>
               )}
+              {sla && (
+                <span
+                  title={
+                    (sla.state === "breached"
+                      ? `SLA ${sla.label} terlampaui (target ${sla.targetMin} menit)`
+                      : `SLA ${sla.label} — sisa ${formatSlaRemaining(sla.remainingSec)} (target ${sla.targetMin} menit)`) +
+                    (slaMetrics ? ` · Total percakapan ${formatSlaRemaining(slaMetrics.totalSec)}` : "")
+                  }
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                    sla.state === "breached"
+                      ? "bg-rose-500/15 text-rose-700"
+                      : sla.state === "warning"
+                        ? "bg-amber-500/15 text-amber-800"
+                        : "bg-emerald-500/10 text-emerald-700"
+                  }`}
+                >
+                  {sla.state === "breached"
+                    ? `SLA ${sla.label} terlampaui`
+                    : `${sla.label}: ${formatSlaRemaining(sla.remainingSec)}`}
+                </span>
+              )}
               <span
                 title={
                   isAiLocked
@@ -585,8 +1092,8 @@ export function ChatThread({
                 </button>
               )}
             </div>
-            <p className="truncate font-mono text-[11px] text-fg-faint">
-              {conversation.channelName || conversation.channelType} · {threadSub}
+            <p className="truncate text-[11px] text-fg-faint">
+              {conversation.channelName || channelLabel(conversation.channelType)} · {threadSub}
             </p>
           </div>
         </div>
@@ -616,7 +1123,7 @@ export function ChatThread({
             }
             className="rounded-xl border border-line bg-ink-2 px-2.5 py-1.5 text-xs font-medium text-fg focus:border-accent focus:outline-none disabled:opacity-50"
           >
-            <option value="">Unassigned</option>
+            <option value="">Belum ditugaskan</option>
             {agents.map((ag) => (
               <option key={ag.id} value={ag.id}>
                 {ag.name || ag.email}
@@ -632,7 +1139,7 @@ export function ChatThread({
               title={
                 conversation.botPaused
                   ? "AI dijeda — klik untuk mengaktifkan kembali AI auto-reply"
-                  : "AI aktif — akan membalas otomatis jika chat Unassigned"
+                  : "AI aktif — membalas otomatis saat percakapan belum ditugaskan"
               }
               className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
                 conversation.botPaused
@@ -645,7 +1152,7 @@ export function ChatThread({
             </button>
           ) : (
             <a
-              href="/dashboard/bot"
+              href="/bot"
               title="AI Auto-Reply belum diaktifkan di Pengaturan Bot"
               className="inline-flex items-center gap-1 rounded-xl border border-dashed border-line bg-ink-2 px-2.5 py-1.5 text-xs font-medium text-fg-faint hover:border-accent hover:text-fg"
             >
@@ -667,7 +1174,7 @@ export function ChatThread({
             }`}
           >
             <CheckCircle size={14} weight="bold" />
-            {isResolved ? "Buka Lagi" : "Resolve"}
+            {isResolved ? "Buka Lagi" : "Selesaikan"}
           </button>
 
           {onToggleContactPanel && (
@@ -676,7 +1183,7 @@ export function ChatThread({
               onClick={onToggleContactPanel}
               title={showContactPanel ? "Sembunyikan panel kontak" : "Tampilkan panel kontak"}
               aria-label="Toggle panel kontak"
-              className={`hidden h-8 w-8 items-center justify-center rounded-xl border transition-colors lg:inline-flex ${
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-xl border transition-colors ${
                 showContactPanel
                   ? "border-accent/30 bg-accent/10 text-accent-bright"
                   : "border-line bg-surface text-fg-muted hover:bg-surface-2 hover:text-fg"
@@ -738,6 +1245,7 @@ export function ChatThread({
         onScroll={(e) => {
           const el = e.currentTarget;
           const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+          nearBottomRef.current = distFromBottom <= 160;
           setShowScrollBottom(distFromBottom > 160);
         }}
         className="relative min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-5 py-4"
@@ -752,7 +1260,25 @@ export function ChatThread({
             Belum ada riwayat pesan pada percakapan ini.
           </div>
         ) : (
-          messages.map((msg, idx) => {
+          <>
+            {hasMore && (
+              <div className="flex justify-center pb-1">
+                <button
+                  type="button"
+                  disabled={loadingOlder}
+                  onClick={() => void loadOlderMessages()}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-[11px] font-semibold text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-50"
+                >
+                  {loadingOlder ? (
+                    <SpinnerGap size={12} className="animate-spin text-accent" />
+                  ) : (
+                    <ArrowClockwise size={12} />
+                  )}
+                  {loadingOlder ? "Memuat pesan lama..." : "Muat pesan lama"}
+                </button>
+              </div>
+            )}
+          {messages.map((msg, idx) => {
             const isIncoming = msg.direction === "incoming";
             const isNote = Boolean(msg.isInternalNote);
             const dateLabel = formatDateDivider(msg.createdAt);
@@ -815,7 +1341,17 @@ export function ChatThread({
                         Catatan Internal
                       </div>
                     )}
-                    <FormattedChatText text={msg.body} />
+                    <MessageMedia
+                      msg={msg}
+                      conversationId={conversation.id}
+                      channelType={conversation.channelType ?? ""}
+                      contactName={contactTitle}
+                      contactIdentifier={threadSub || conversation.externalThreadId}
+                      downloadingId={downloadingMediaId}
+                      onPreviewImage={handlePreviewMessageImage}
+                      onDownloadMedia={(id, meta) => void handleDownloadMessageMedia(id, meta)}
+                    />
+                    {msg.body ? <FormattedChatText text={msg.body} /> : null}
                     <div
                       className={`mt-1.5 flex items-center justify-end gap-1.5 font-mono text-[10px] ${
                         isNote
@@ -834,12 +1370,52 @@ export function ChatThread({
                         </>
                       )}
                       <span>{timeStr}</span>
+                      {!isIncoming && !isNote && (
+                        <span
+                          title={
+                            msg.status === "failed"
+                              ? "Gagal terkirim"
+                              : msg.status === "read"
+                                ? "Dibaca"
+                                : msg.status === "delivered"
+                                  ? "Terkirim ke perangkat"
+                                  : "Terkirim"
+                          }
+                          className="inline-flex items-center"
+                        >
+                          {msg.status === "failed" ? (
+                            <WarningCircle size={13} weight="fill" className="text-rose-200" />
+                          ) : msg.status === "read" ? (
+                            <Checks size={13} weight="bold" className="text-sky-200" />
+                          ) : msg.status === "delivered" ? (
+                            <Checks size={13} weight="bold" />
+                          ) : (
+                            <Check size={13} weight="bold" />
+                          )}
+                        </span>
+                      )}
                     </div>
                   </div>
+                  {msg.status === "failed" && !isIncoming && !isNote && (
+                    <button
+                      type="button"
+                      disabled={retryingId === msg.id}
+                      onClick={() => void retryMessage(msg)}
+                      className="mt-1 inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      {retryingId === msg.id ? (
+                        <SpinnerGap size={12} className="animate-spin" />
+                      ) : (
+                        <ArrowClockwise size={12} />
+                      )}
+                      Kirim ulang
+                    </button>
+                  )}
                 </motion.div>
               </div>
             );
-          })
+          })}
+          </>
         )}
         <div ref={endOfMessagesRef} />
       </div>
@@ -945,6 +1521,28 @@ export function ChatThread({
           </div>
 
           <div className="flex items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              className="hidden"
+              accept="image/*,audio/*,video/*,application/pdf,text/plain,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"
+              onChange={(e) => void handleFileSelect(e)}
+            />
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              title="Lampirkan file"
+              aria-label="Lampirkan file"
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink-2 px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:border-accent hover:text-accent-bright disabled:opacity-50"
+            >
+              {uploading ? (
+                <SpinnerGap size={13} className="animate-spin text-accent" />
+              ) : (
+                <Paperclip size={13} />
+              )}
+              Lampiran
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -962,6 +1560,77 @@ export function ChatThread({
           </div>
         </div>
 
+        {downloadToast && (
+          <div
+            className={`mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs ${
+              downloadToast.ok
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : "border-rose-200 bg-rose-50 text-rose-900"
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-1.5">
+              {downloadToast.ok ? (
+                <CheckCircle size={14} weight="fill" className="shrink-0 text-emerald-600" />
+              ) : (
+                <WarningCircle size={14} weight="fill" className="shrink-0 text-rose-600" />
+              )}
+              <span className="truncate font-mono text-[11px]">{downloadToast.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDownloadToast(null)}
+              aria-label="Tutup notifikasi unduhan"
+              className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+
+        {attachment && (
+          <div className="mb-2 flex items-center gap-2 rounded-xl border border-line bg-ink-2 p-2">
+            {attachment.type === "image" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewPendingAttachment(true);
+                  setLightboxIndex(0);
+                }}
+                title="Pratinjau gambar di Blackbox"
+                className="group relative h-10 w-10 shrink-0 overflow-hidden rounded-lg"
+              >
+                <img
+                  src={attachment.url}
+                  alt={attachment.filename}
+                  className="h-full w-full object-cover"
+                />
+                <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                  <MagnifyingGlassPlus size={14} weight="bold" />
+                </span>
+              </button>
+            ) : (
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface text-fg-muted">
+                <FileIcon size={18} />
+              </span>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-medium text-fg">{attachment.filename}</p>
+              <p className="font-mono text-[10px] text-fg-faint">
+                {attachment.type} · {(attachment.size / 1024).toFixed(0)} KB
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAttachment(null)}
+              title="Hapus lampiran"
+              aria-label="Hapus lampiran"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface hover:text-fg"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
         <div className="flex items-end gap-2">
           <textarea
             rows={2}
@@ -970,7 +1639,7 @@ export function ChatThread({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                if (composerText.trim() && !sending) {
+                if ((composerText.trim() || attachment) && !sending) {
                   void handleSend(e);
                 }
               }
@@ -988,7 +1657,7 @@ export function ChatThread({
           />
           <button
             type="submit"
-            disabled={sending || !composerText.trim()}
+            disabled={sending || uploading || (!composerText.trim() && !attachment)}
             className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-opacity disabled:opacity-50 ${
               isInternalNote
                 ? "bg-amber-500 text-white hover:opacity-90"
@@ -1029,11 +1698,23 @@ export function ChatThread({
               !isInternalNote ? currentUser.name || currentUser.email : null
             }
             onInsertToComposer={(rendered) => setComposerText(rendered)}
-            onSendNow={(rendered) => sendMessageText(rendered)}
+            onSendNow={(rendered) => sendMessageText(rendered, false)}
             onTemplatesChanged={(next) => setCannedList(next)}
           />
         )}
       </AnimatePresence>
+
+      <MediaLightbox
+        items={lightboxImages}
+        activeIndex={lightboxIndex}
+        onChangeIndex={(next) => setLightboxIndex(next)}
+        onClose={() => {
+          setLightboxIndex(null);
+          setPreviewPendingAttachment(false);
+        }}
+        directoryHandle={storageDirHandle}
+        onDirectoryHandleChange={setStorageDirHandle}
+      />
     </section>
   );
 }

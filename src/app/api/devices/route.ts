@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { GatewayError, publicGatewayError } from "@/lib/gateway";
 import { createDeviceAndStart, listDevicesForTenant } from "@/lib/devices";
 import { checkRateLimit, clientIp, rateLimitResponse } from "@/lib/rate-limit";
@@ -26,6 +27,10 @@ export async function POST(req: Request) {
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "devices:manage")) {
+    return forbidden("Hanya Admin Tenant atau Owner yang dapat menambah device");
+  }
 
   // Tenant pending (belum bayar paket) belum boleh membuat device.
   const gate = await assertTenantCanOperate(tenantId);

@@ -19,10 +19,15 @@ interface ConversationListRow {
   lastMessageAt: string;
   lastMessagePreview: string;
   lastDirection: string;
+  createdAt?: string | null;
+  firstResponseAt?: string | null;
+  operatorHandledAt?: string | null;
+  resolvedAt?: string | null;
   channelType?: string;
   channelName?: string;
   contactName?: string | null;
   contactChatId?: string | null;
+  contactNotes?: string | null;
   contactTrustLevel?: number;
   contactAiLockedUntil?: string | null;
   contactViolationCount?: number;
@@ -32,6 +37,26 @@ interface ConversationListRow {
 }
 
 const VALID_STATUSES = new Set(["open", "pending", "resolved", "snoozed"]);
+const PAGE_LIMIT_DEFAULT = 30;
+const PAGE_LIMIT_MAX = 100;
+
+function parseCursor(raw: string): { lastMessageAt: string; id: string | null } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const sep = trimmed.lastIndexOf("|");
+  const iso = sep > 0 ? trimmed.slice(0, sep) : trimmed;
+  const idPart = sep > 0 ? trimmed.slice(sep + 1).trim() : "";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return null;
+  return { lastMessageAt: new Date(ts).toISOString(), id: idPart || null };
+}
+
+function cursorFromRow(row: { id: string; lastMessageAt?: unknown }): string | null {
+  const v = row.lastMessageAt;
+  const iso =
+    v instanceof Date ? v.toISOString() : typeof v === "string" && v ? v : null;
+  return iso ? `${iso}|${row.id}` : null;
+}
 
 export async function GET(req: Request) {
   const authResult = await requireInboxPrincipal();
@@ -43,9 +68,22 @@ export async function GET(req: Request) {
   const filter = url.searchParams.get("filter") ?? "all";
   const channelType = url.searchParams.get("channelType") ?? "";
   const q = (url.searchParams.get("q") ?? "").trim();
+  const limitRaw = Number(url.searchParams.get("limit") ?? PAGE_LIMIT_DEFAULT);
+  const limit = Number.isFinite(limitRaw)
+    ? Math.min(PAGE_LIMIT_MAX, Math.max(1, Math.trunc(limitRaw)))
+    : PAGE_LIMIT_DEFAULT;
+  const beforeRaw = (url.searchParams.get("before") ?? "").trim();
 
   if (q.length > 100) {
     return Response.json({ error: "q maksimal 100 karakter" }, { status: 400 });
+  }
+
+  let cursor: { lastMessageAt: string; id: string | null } | null = null;
+  if (beforeRaw) {
+    cursor = parseCursor(beforeRaw);
+    if (!cursor) {
+      return Response.json({ error: "Parameter before tidak valid" }, { status: 400 });
+    }
   }
 
   const conditions: string[] = ['c."tenantId" = $1'];
@@ -83,12 +121,28 @@ export async function GET(req: Request) {
     );
   }
 
+  if (cursor) {
+    params.push(cursor.lastMessageAt);
+    const tsIdx = params.length;
+    if (cursor.id) {
+      params.push(cursor.id);
+      const idIdx = params.length;
+      conditions.push(
+        `(c."lastMessageAt" < $${tsIdx} OR (c."lastMessageAt" = $${tsIdx} AND c.id < $${idIdx}))`,
+      );
+    } else {
+      conditions.push(`c."lastMessageAt" < $${tsIdx}`);
+    }
+  }
+  params.push(limit + 1);
+  const limitIdx = params.length;
+
   const sql =
     'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
     'c.status, c.priority, c."assignedAgentId", c."teamId", c."unreadCount", c."botPaused", ' +
-    'c."lastMessageAt", c."lastMessagePreview", c."lastDirection", ' +
+    'c."lastMessageAt", c."lastMessagePreview", c."lastDirection", c."createdAt", c."firstResponseAt", c."operatorHandledAt", c."resolvedAt", ' +
     'ca.type AS "channelType", ca.name AS "channelName", ' +
-    'ct.name AS "contactName", ct."chatId" AS "contactChatId", ' +
+    'ct.name AS "contactName", ct."chatId" AS "contactChatId", ct.notes AS "contactNotes", ' +
     'ct."trustLevel" AS "contactTrustLevel", ct."aiLockedUntil" AS "contactAiLockedUntil", ct."violationCount" AS "contactViolationCount", ' +
     'ag.name AS "assignedAgentName", ' +
     'wq."waitingStatus", wq."waitingSince" ' +
@@ -98,7 +152,7 @@ export async function GET(req: Request) {
     'LEFT JOIN "User" ag ON ag.id = c."assignedAgentId" ' +
     'LEFT JOIN LATERAL (SELECT status AS "waitingStatus", "requestedAt" AS "waitingSince" FROM "AgentWaitingQueue" WHERE "conversationId" = c.id AND "tenantId" = c."tenantId" AND status = \'waiting\' ORDER BY "requestedAt" DESC LIMIT 1) wq ON true ' +
     `WHERE ${conditions.join(" AND ")} ` +
-    'ORDER BY c."lastMessageAt" DESC LIMIT 100';
+    `ORDER BY c."lastMessageAt" DESC, c.id DESC LIMIT $${limitIdx}`;
 
   try {
     const { scope, memberTeamIds } = await loadMemberInboxAccess(principal);
@@ -134,13 +188,28 @@ export async function GET(req: Request) {
           `(LOWER(COALESCE(ct.name, '')) LIKE ?${idx} OR LOWER(c."externalThreadId") LIKE ?${idx} OR LOWER(c."lastMessagePreview") LIKE ?${idx})`,
         );
       }
+      if (cursor) {
+        d1Params.push(cursor.lastMessageAt);
+        const tsIdx = d1Params.length;
+        if (cursor.id) {
+          d1Params.push(cursor.id);
+          const idIdx = d1Params.length;
+          d1Conds.push(
+            `(c."lastMessageAt" < ?${tsIdx} OR (c."lastMessageAt" = ?${tsIdx} AND c.id < ?${idIdx}))`,
+          );
+        } else {
+          d1Conds.push(`c."lastMessageAt" < ?${tsIdx}`);
+        }
+      }
+      d1Params.push(limit + 1);
+      const d1LimitIdx = d1Params.length;
 
       const d1Sql =
         'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
         'c.status, c.priority, c."assignedAgentId", c."teamId", c."unreadCount", c."botPaused", ' +
-        'c."lastMessageAt", c."lastMessagePreview", c."lastDirection", ' +
+        'c."lastMessageAt", c."lastMessagePreview", c."lastDirection", c."createdAt", c."firstResponseAt", c."operatorHandledAt", c."resolvedAt", ' +
         'ca.type AS "channelType", ca.name AS "channelName", ' +
-        'ct.name AS "contactName", ct."chatId" AS "contactChatId", ' +
+        'ct.name AS "contactName", ct."chatId" AS "contactChatId", ct.notes AS "contactNotes", ' +
         'ct."trustLevel" AS "contactTrustLevel", ct."aiLockedUntil" AS "contactAiLockedUntil", ct."violationCount" AS "contactViolationCount", ' +
         '(SELECT wq.status FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status = \'waiting\' ORDER BY wq."requestedAt" DESC LIMIT 1) AS "waitingStatus", ' +
         '(SELECT wq."requestedAt" FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status = \'waiting\' ORDER BY wq."requestedAt" DESC LIMIT 1) AS "waitingSince" ' +
@@ -148,7 +217,7 @@ export async function GET(req: Request) {
         'JOIN "ChannelAccount" ca ON ca.id = c."channelAccountId" ' +
         'JOIN "Contact" ct ON ct.id = c."contactId" ' +
         `WHERE ${d1Conds.join(" AND ")} ` +
-        'ORDER BY c."lastMessageAt" DESC LIMIT 100';
+        `ORDER BY c."lastMessageAt" DESC, c.id DESC LIMIT ?${d1LimitIdx}`;
 
       const [d1Rows, users] = await Promise.all([
         queryChatD1<Omit<ConversationListRow, "botPaused"> & { botPaused: number | boolean }>(d1Sql, d1Params, d1),
@@ -167,7 +236,12 @@ export async function GET(req: Request) {
       rows = await query<ConversationListRow>(sql, params);
     }
 
-    const visible = rows.filter((row) =>
+    const hasMore = rows.length > limit;
+    const pageRows = rows.slice(0, limit);
+    const nextCursor = hasMore && pageRows.length > 0
+      ? cursorFromRow(pageRows[pageRows.length - 1])
+      : null;
+    const visible = pageRows.filter((row) =>
       canViewConversation(
         principal,
         scope,
@@ -179,7 +253,7 @@ export async function GET(req: Request) {
         memberTeamIds,
       ),
     );
-    return Response.json({ ok: true, data: visible });
+    return Response.json({ ok: true, data: visible, hasMore, nextCursor });
   } catch (err) {
     console.error("api/inbox/conversations GET:", err);
     return Response.json({ error: "Gagal memuat daftar percakapan" }, { status: 500 });

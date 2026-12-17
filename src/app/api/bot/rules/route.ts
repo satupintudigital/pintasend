@@ -1,11 +1,14 @@
 import { auth } from "@/lib/auth";
-import { parsePrincipal, unauthorized } from "@/lib/abac";
+import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
 import { listBotRules, createBotRule } from "@/lib/botRules";
 
 export async function GET(req: Request) {
   const session = await auth();
   const principal = parsePrincipal(session);
   if (!principal) return unauthorized();
+  if (!hasPermission(principal, "bot:manage")) {
+    return forbidden("Hanya Supervisor, Admin Tenant, atau Owner yang dapat melihat bot rules.");
+  }
 
   try {
     const rules = await listBotRules(principal.tenantId);
@@ -20,6 +23,9 @@ export async function POST(req: Request) {
   const session = await auth();
   const principal = parsePrincipal(session);
   if (!principal) return unauthorized();
+  if (!hasPermission(principal, "bot:manage")) {
+    return forbidden("Hanya Supervisor, Admin Tenant, atau Owner yang dapat membuat bot rules.");
+  }
 
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) {

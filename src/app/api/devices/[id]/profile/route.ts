@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { getOptionalBinding } from "@/lib/cf";
 import { getDeviceForTenant } from "@/lib/devices";
 import { gateway, GatewayError } from "@/lib/gateway";
@@ -55,6 +56,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "devices:manage")) {
+    return forbidden("Hanya Admin Tenant atau Owner yang dapat melihat profil device");
+  }
 
   const { id: deviceId } = await params;
 
@@ -87,6 +92,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "devices:manage")) {
+    return forbidden("Hanya Admin Tenant atau Owner yang dapat mengubah profil device");
+  }
 
   const { id: deviceId } = await params;
   const body = (await req.json().catch(() => null)) as { name?: unknown; about?: unknown } | null;

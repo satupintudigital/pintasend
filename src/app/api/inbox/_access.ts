@@ -25,8 +25,12 @@ export async function loadMemberInboxAccess(principal: Principal): Promise<{
     'SELECT "inboxScope" FROM "User" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
     [principal.id, principal.tenantId],
   );
-  const rawScope = userRow?.inboxScope ?? "all";
-  const scope: InboxScope = VALID_SCOPES.has(rawScope as InboxScope) ? (rawScope as InboxScope) : "all";
+  // Least privilege: member tanpa pengaturan eksplisit hanya melihat
+  // percakapan unassigned dan miliknya sendiri.
+  const rawScope = userRow?.inboxScope ?? "assigned_only";
+  const scope: InboxScope = VALID_SCOPES.has(rawScope as InboxScope)
+    ? (rawScope as InboxScope)
+    : "assigned_only";
 
   if (scope !== "team") {
     return { scope, memberTeamIds: [] };

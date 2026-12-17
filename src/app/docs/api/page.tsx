@@ -188,7 +188,7 @@ export default function DocsApi() {
           <p className="mt-3 text-xs text-fg-faint">
             Riwayat pesan masuk &amp; keluar bisa dilihat di{" "}
             <a
-              href="/dashboard/pesan"
+              href="/pesan"
               className="font-medium text-accent-bright underline decoration-accent/30 underline-offset-2 transition-colors hover:decoration-accent"
             >
               Dashboard → Riwayat Pesan

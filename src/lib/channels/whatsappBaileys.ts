@@ -1,5 +1,13 @@
-import { gateway } from "@/lib/gateway";
+import { gateway, GatewayError } from "@/lib/gateway";
 import type { ChannelAdapter, NormalizedInboundMessage, OutboundSendPayload } from "./adapter";
+
+const DEFAULT_APP_ORIGIN = "https://pintasend.satupintudigital.co.id";
+
+function absoluteMediaUrl(url: string): string {
+  if (/^https?:\/\//i.test(url)) return url;
+  const origin = (process.env.NEXT_PUBLIC_APP_URL ?? DEFAULT_APP_ORIGIN).replace(/\/+$/, "");
+  return `${origin}${url.startsWith("/") ? "" : "/"}${url}`;
+}
 
 /**
  * Adapter kanal WhatsApp Baileys yang membungkus REST client Gateway (`src/lib/gateway.ts`).
@@ -32,10 +40,41 @@ export const whatsappBaileysAdapter: ChannelAdapter = {
   },
 
   async sendMessage(account, conversation, payload: OutboundSendPayload) {
-    const res = await gateway.sendText(account.externalId, conversation.externalThreadId, payload.body);
-    return {
-      externalMessageId: res?.messageId ?? res?.id ?? null,
-      status: "sent",
-    };
+    try {
+      if (payload.mediaUrl && payload.type !== "text") {
+        const res = await gateway.sendMedia(
+          account.externalId,
+          conversation.externalThreadId,
+          payload.type,
+          {
+            url: absoluteMediaUrl(payload.mediaUrl),
+            ...(payload.filename ? { filename: payload.filename } : {}),
+            ...(payload.body ? { caption: payload.body } : {}),
+          },
+        );
+        return {
+          externalMessageId: res?.messageId ?? res?.id ?? null,
+          status: "sent",
+        };
+      }
+
+      const res = await gateway.sendText(
+        account.externalId,
+        conversation.externalThreadId,
+        payload.body,
+      );
+      return {
+        externalMessageId: res?.messageId ?? res?.id ?? null,
+        status: "sent",
+      };
+    } catch (err) {
+      const message =
+        err instanceof GatewayError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Gagal mengirim pesan ke Gateway";
+      return { externalMessageId: null, status: "failed", error: message };
+    }
   },
 };

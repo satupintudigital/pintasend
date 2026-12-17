@@ -94,6 +94,7 @@ export interface PlanRow {
   maxDevices: number;
   maxUsers: number;
   maxMessagesPerMonth: number | null;
+  maxStorageMb: number;
   includesDelay: boolean;
   isActive: boolean;
   /** Jenis plan: "subscription" (bulanan) | "prepaid" (per pesan). */
@@ -106,7 +107,7 @@ export interface PlanRow {
 
 export async function listPlans(): Promise<PlanRow[]> {
   return query<PlanRow>(
-    'SELECT id, name, tagline, "priceDisplay", "priceMonthly", "maxDevices", "maxUsers", "maxMessagesPerMonth", "includesDelay", "isActive", kind, "isPublic", "sortOrder" FROM "Plan" ORDER BY "sortOrder" ASC, name ASC',
+    'SELECT id, name, tagline, "priceDisplay", "priceMonthly", "maxDevices", "maxUsers", "maxMessagesPerMonth", "maxStorageMb", "includesDelay", "isActive", kind, "isPublic", "sortOrder" FROM "Plan" ORDER BY "sortOrder" ASC, name ASC',
   );
 }
 
@@ -243,6 +244,7 @@ export interface PlanPatch {
   maxDevices?: number;
   maxUsers?: number;
   maxMessagesPerMonth?: number | null;
+  maxStorageMb?: number;
   includesDelay?: boolean;
   isActive?: boolean;
   isPublic?: boolean;
@@ -284,6 +286,10 @@ export async function updatePlan(id: string, patch: PlanPatch): Promise<boolean>
   if (patch.maxMessagesPerMonth !== undefined) {
     args.push(patch.maxMessagesPerMonth);
     sets.push(`"maxMessagesPerMonth" = $${args.length}`);
+  }
+  if (patch.maxStorageMb !== undefined) {
+    args.push(Math.max(0, Math.floor(patch.maxStorageMb)));
+    sets.push(`"maxStorageMb" = $${args.length}`);
   }
   if (patch.includesDelay !== undefined) {
     args.push(patch.includesDelay);
@@ -352,6 +358,7 @@ export function parsePlanCreateBody(
         b.maxMessagesPerMonth === null || b.maxMessagesPerMonth === undefined
           ? null
           : int(b.maxMessagesPerMonth, 0, "maxMessagesPerMonth"),
+      maxStorageMb: int(b.maxStorageMb, 1024, "maxStorageMb"),
       includesDelay: b.includesDelay === true,
       isActive: b.isActive !== false,
       isPublic: b.isPublic !== false,
@@ -372,6 +379,7 @@ export interface PlanCreateInput {
   maxDevices: number;
   maxUsers: number;
   maxMessagesPerMonth: number | null;
+  maxStorageMb: number;
   includesDelay: boolean;
   isActive: boolean;
   isPublic: boolean;
@@ -383,10 +391,10 @@ export async function createPlan(input: PlanCreateInput): Promise<PlanRow | null
   const rows = await query<PlanRow>(
     `INSERT INTO "Plan" (id, name, tagline, "priceDisplay", "priceMonthly", kind,
        "isPublic", "sortOrder", "maxDevices", "maxUsers", "maxMessagesPerMonth",
-       "includesDelay", "isActive", "createdAt", "updatedAt")
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), now())
+       "maxStorageMb", "includesDelay", "isActive", "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now(), now())
      RETURNING id, name, tagline, "priceDisplay", "priceMonthly", "maxDevices",
-       "maxUsers", "maxMessagesPerMonth", "includesDelay", "isActive", kind,
+       "maxUsers", "maxMessagesPerMonth", "maxStorageMb", "includesDelay", "isActive", kind,
        "isPublic", "sortOrder"`,
     [
       uuidv7(),
@@ -400,6 +408,7 @@ export async function createPlan(input: PlanCreateInput): Promise<PlanRow | null
       input.maxDevices,
       input.maxUsers,
       input.maxMessagesPerMonth,
+      input.maxStorageMb,
       input.includesDelay,
       input.isActive,
     ],

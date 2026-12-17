@@ -99,7 +99,7 @@ export async function recordLivechatInboundMessage(input: LivechatInboundInput):
   const messageId = input.externalMessageId ?? `lc_${uuidv7()}`;
   const now = new Date();
 
-  await insertMessageLog({
+  const inboundLogId = await insertMessageLog({
     tenantId: input.tenantId,
     direction: "incoming",
     chatId: input.visitorSessionId,
@@ -121,14 +121,61 @@ export async function recordLivechatInboundMessage(input: LivechatInboundInput):
     tenantId: input.tenantId,
     type: "message.created",
     payload: {
+      id: inboundLogId,
       conversationId: conversation.id,
       messageId,
       body: input.body,
       type: input.type,
+      mediaUrl: input.mediaUrl ?? null,
+      mimetype: input.mimetype ?? null,
       senderType: "contact",
       createdAt: now.toISOString(),
     },
   }).catch((e) => console.error("livechat publishRealtimeEvent error:", e));
+
+  // Auto-greeting / off-hours auto-reply (dibatasi cooldown 6 jam per sesi).
+  try {
+    const { maybeSendAutoGreeting } = await import("@/lib/inbox/businessHours");
+    await maybeSendAutoGreeting({
+      tenantId: input.tenantId,
+      conversationId: conversation.id,
+      botPaused: conversation.botPaused,
+      send: async (text) => {
+        const botMsgId = `lc_bot_${uuidv7()}`;
+        const botNow = new Date();
+        await insertMessageLog({
+          tenantId: input.tenantId,
+          direction: "outgoing",
+          chatId: input.visitorSessionId,
+          body: text,
+          type: "text",
+          status: "sent",
+          messageId: botMsgId,
+          sentAt: botNow,
+          conversationId: conversation.id,
+          channelAccountId: input.channelAccountId,
+          senderType: "bot",
+          externalMessageId: botMsgId,
+          quotaCount: 0,
+        });
+        await publishRealtimeEvent({
+          tenantId: input.tenantId,
+          type: "message.created",
+          payload: {
+            conversationId: conversation.id,
+            messageId: botMsgId,
+            body: text,
+            type: "text",
+            senderType: "bot",
+            createdAt: botNow.toISOString(),
+          },
+          livechatSessionKey: `${input.tenantId}:${input.visitorSessionId}`,
+        }).catch(() => {});
+      },
+    });
+  } catch (e) {
+    console.error("livechat auto-greeting error:", e);
+  }
 
   if (conversation.assignedAgentId === null && !conversation.botPaused && input.body.trim()) {
     const { maybeRunAiAutoReply } = await import("@/lib/ai/autoResponder");
@@ -190,6 +237,9 @@ export const livechatAdapter: ChannelAdapter = {
         type: payload.type,
         senderType: "agent",
         senderName: payload.senderName ?? null,
+        ...(payload.mediaUrl ? { mediaUrl: payload.mediaUrl } : {}),
+        ...(payload.filename ? { filename: payload.filename } : {}),
+        ...(payload.mimetype ? { mimetype: payload.mimetype } : {}),
       },
       livechatSessionKey: `${account.tenantId}:${conversation.externalThreadId}`,
     });

@@ -1,4 +1,4 @@
-import { canViewConversation, forbidden } from "@/lib/abac";
+import { canViewConversation, forbidden, hasPermission } from "@/lib/abac";
 import { queryD1One } from "@/lib/d1";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
@@ -7,6 +7,7 @@ import { uuidv7 } from "@/lib/uuidv7";
 import { loadMemberInboxAccess, requireInboxPrincipal } from "../../../_access";
 
 const ALLOWED_STATUSES = new Set(["open", "pending", "resolved", "snoozed"]);
+const ALLOWED_PRIORITIES = new Set(["low", "normal", "high", "urgent"]);
 
 export async function PATCH(
   req: Request,
@@ -21,6 +22,7 @@ export async function PATCH(
     assignedAgentId?: string | null;
     teamId?: string | null;
     status?: string;
+    priority?: string;
     botPaused?: boolean;
   } | null;
 
@@ -30,6 +32,9 @@ export async function PATCH(
 
   if (body.status !== undefined && !ALLOWED_STATUSES.has(body.status)) {
     return Response.json({ error: "Status percakapan tidak valid" }, { status: 400 });
+  }
+  if (body.priority !== undefined && !ALLOWED_PRIORITIES.has(body.priority)) {
+    return Response.json({ error: "Prioritas percakapan tidak valid" }, { status: 400 });
   }
 
   try {
@@ -72,6 +77,30 @@ export async function PATCH(
       return forbidden();
     }
 
+    // Least privilege: operator (member) hanya boleh claim percakapan yang
+    // belum dipegang agen lain, melepas miliknya sendiri, dan tidak boleh
+    // memindahkan percakapan ke agen/tim lain.
+    if (!hasPermission(principal, "inbox:manage")) {
+      if (body.teamId !== undefined) {
+        return forbidden("Hanya supervisor atau admin yang dapat mengatur tim percakapan");
+      }
+      if (typeof body.assignedAgentId === "string" && body.assignedAgentId) {
+        if (body.assignedAgentId !== principal.id) {
+          return forbidden("Operator hanya dapat meng-claim percakapan untuk dirinya sendiri");
+        }
+        if (conv.assignedAgentId && conv.assignedAgentId !== principal.id) {
+          return forbidden("Percakapan sedang ditangani agen lain");
+        }
+      }
+      if (
+        body.assignedAgentId === null &&
+        conv.assignedAgentId &&
+        conv.assignedAgentId !== principal.id
+      ) {
+        return forbidden("Operator tidak dapat melepas percakapan milik agen lain");
+      }
+    }
+
     if (typeof body.assignedAgentId === "string" && body.assignedAgentId) {
       const agent = d1
         ? await queryD1One<{ id: string }>(
@@ -108,6 +137,7 @@ export async function PATCH(
 
       if ("assignedAgentId" in body) pushSet('"assignedAgentId"', body.assignedAgentId ?? null);
       if ("teamId" in body) pushSet('"teamId"', body.teamId ?? null);
+      if (body.priority !== undefined) pushSet("priority", body.priority);
       if (body.status !== undefined) {
         pushSet("status", body.status);
         if (body.status === "resolved") pushSet('"resolvedAt"', nowIso);
@@ -143,9 +173,10 @@ export async function PATCH(
         assignedAgentId: string | null;
         teamId: string | null;
         status: string;
+        priority: string;
         botPaused: number | boolean;
       }>(
-        'SELECT id, "tenantId", "assignedAgentId", "teamId", status, "botPaused" FROM "Conversation" WHERE id = ?1 AND "tenantId" = ?2 LIMIT 1',
+        'SELECT id, "tenantId", "assignedAgentId", "teamId", status, priority, "botPaused" FROM "Conversation" WHERE id = ?1 AND "tenantId" = ?2 LIMIT 1',
         [conv.id, conv.tenantId],
         d1,
       );
@@ -178,6 +209,11 @@ export async function PATCH(
         ).catch(() => {});
       }
 
+      if (body.status === "resolved") {
+        const { sendWhatsappCsatPrompt } = await import("@/lib/inbox/csat");
+        await sendWhatsappCsatPrompt(principal.tenantId, conv.id).catch(() => {});
+      }
+
       await publishRealtimeEvent({
         tenantId: conv.tenantId,
         type: "conversation.updated",
@@ -186,6 +222,7 @@ export async function PATCH(
           assignedAgentId: updated?.assignedAgentId ?? null,
           teamId: updated?.teamId ?? null,
           status: updated?.status ?? conv.status,
+          priority: updated?.priority,
           botPaused: updated?.botPaused ?? false,
         },
       }).catch((e) => console.error("publishRealtimeEvent error:", e));
@@ -203,6 +240,10 @@ export async function PATCH(
     if ("teamId" in body) {
       params.push(body.teamId ?? null);
       sets.push(`"teamId" = $${params.length}`);
+    }
+    if (body.priority !== undefined) {
+      params.push(body.priority);
+      sets.push(`priority = $${params.length}`);
     }
     if (body.status !== undefined) {
       params.push(body.status);
@@ -245,10 +286,11 @@ export async function PATCH(
       assignedAgentId: string | null;
       teamId: string | null;
       status: string;
+      priority: string;
       botPaused: boolean;
     }>(
       `UPDATE "Conversation" SET ${sets.join(", ")} WHERE id = $1 AND "tenantId" = $2 ` +
-        'RETURNING id, "tenantId", "assignedAgentId", "teamId", status, "botPaused"',
+        'RETURNING id, "tenantId", "assignedAgentId", "teamId", status, priority, "botPaused"',
       params,
     );
 
@@ -294,10 +336,16 @@ export async function PATCH(
         JSON.stringify({
           assignedAgentId: body.assignedAgentId,
           teamId: body.teamId,
-          status: body.status,
-        }),
+                  status: body.status,
+        priority: body.priority,
+      }),
       ],
     );
+
+    if (body.status === "resolved") {
+      const { sendWhatsappCsatPrompt } = await import("@/lib/inbox/csat");
+      await sendWhatsappCsatPrompt(principal.tenantId, conv.id).catch(() => {});
+    }
 
     await publishRealtimeEvent({
       tenantId: conv.tenantId,
@@ -307,6 +355,7 @@ export async function PATCH(
         assignedAgentId: updated?.assignedAgentId ?? null,
         teamId: updated?.teamId ?? null,
         status: updated?.status ?? conv.status,
+        priority: updated?.priority,
         botPaused: updated?.botPaused ?? false,
       },
     }).catch((e) => console.error("publishRealtimeEvent error:", e));

@@ -1,4 +1,4 @@
-export type InboxFilterTab = "mine" | "waiting" | "unassigned" | "all" | "resolved";
+export type InboxFilterTab = "mine" | "waiting" | "unassigned" | "all" | "resolved" | "sla";
 
 export type ChannelFilter = "" | "whatsapp_baileys" | "livechat";
 
@@ -21,12 +21,17 @@ export interface ConversationItem {
   channelName?: string;
   contactName?: string | null;
   contactChatId?: string | null;
+  contactNotes?: string | null;
   contactTrustLevel?: number;
   contactAiLockedUntil?: string | null;
   contactViolationCount?: number;
   assignedAgentName?: string | null;
   waitingStatus?: string | null;
   waitingSince?: string | null;
+  createdAt?: string | null;
+  firstResponseAt?: string | null;
+  operatorHandledAt?: string | null;
+  resolvedAt?: string | null;
 }
 
 export interface InboxMessageItem {

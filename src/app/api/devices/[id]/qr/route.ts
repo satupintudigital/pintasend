@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { gateway, GatewayError, publicGatewayError } from "@/lib/gateway";
 import { getDeviceForTenant } from "@/lib/devices";
 
@@ -6,6 +7,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "devices:manage")) {
+    return forbidden("Hanya Admin Tenant atau Owner yang dapat melihat QR device");
+  }
   const { id } = await params;
 
   const device = await getDeviceForTenant(id, tenantId);

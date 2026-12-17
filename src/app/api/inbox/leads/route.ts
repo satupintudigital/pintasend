@@ -1,5 +1,5 @@
 import { auth } from "@/lib/auth";
-import { parsePrincipal, unauthorized } from "@/lib/abac";
+import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
 import { query } from "@/lib/db";
 
 const VALID_LEAD_STATUSES = new Set(["new", "contacted", "qualified", "closed"]);
@@ -7,6 +7,9 @@ const VALID_LEAD_STATUSES = new Set(["new", "contacted", "qualified", "closed"])
 export async function GET() {
   const principal = parsePrincipal(await auth());
   if (!principal || !principal.tenantId) return unauthorized();
+  if (!hasPermission(principal, "leads:manage")) {
+    return forbidden("Hanya Supervisor ke atas yang dapat melihat leads");
+  }
 
   try {
     const rows = await query<{
@@ -38,6 +41,9 @@ export async function GET() {
 export async function PATCH(req: Request) {
   const principal = parsePrincipal(await auth());
   if (!principal || !principal.tenantId) return unauthorized();
+  if (!hasPermission(principal, "leads:manage")) {
+    return forbidden("Hanya Supervisor ke atas yang dapat mengubah status leads");
+  }
 
   const body = (await req.json().catch(() => null)) as { id?: unknown; status?: unknown } | null;
   const id = typeof body?.id === "string" ? body.id.trim() : "";

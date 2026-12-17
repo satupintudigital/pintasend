@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { getTenantDashboardOverview } from "./dashboard";
+import { getTenantDashboardOverview } from "./home";
 import { query, queryOne } from "@/lib/db";
 import { getTenantQuota } from "@/lib/quota";
 
@@ -95,5 +95,20 @@ describe("getTenantDashboardOverview", () => {
     expect(result.recentMessages[0].chatId).toBe("628123456789@c.us");
     expect(result.devices).toHaveLength(1);
     expect(result.devices[0].label).toBe("Kasir");
+  });
+
+  it("menghitung pesan dengan fallback createdAt saat triggeredAt NULL", async () => {
+    mockedQuota.mockResolvedValue(null);
+    mockedQueryOne.mockResolvedValue(undefined);
+    mockedQuery.mockResolvedValue([]);
+
+    await getTenantDashboardOverview("t1");
+
+    const todaySql = String(mockedQueryOne.mock.calls[1]?.[0]);
+    expect(todaySql).toContain('COALESCE("triggeredAt", "createdAt")');
+    const recentSql = String(mockedQuery.mock.calls[0]?.[0]);
+    expect(recentSql).toContain('COALESCE(m."triggeredAt", m."createdAt")');
+    const trendSql = String(mockedQuery.mock.calls[1]?.[0]);
+    expect(trendSql).toContain('COALESCE("triggeredAt", "createdAt")');
   });
 });

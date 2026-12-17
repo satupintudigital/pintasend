@@ -70,6 +70,12 @@ export function StandaloneWebchatClient({
   const [endingChat, setEndingChat] = useState(false);
   const [chatEnded, setChatEnded] = useState(false);
   const [endedNotice, setEndedNotice] = useState("");
+  const [csatResolved, setCsatResolved] = useState(false);
+  const [csatRating, setCsatRating] = useState(0);
+  const [csatComment, setCsatComment] = useState("");
+  const [csatSubmitting, setCsatSubmitting] = useState(false);
+  const [csatDone, setCsatDone] = useState(false);
+  const [csatError, setCsatError] = useState("");
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const persistSession = useCallback(
@@ -91,10 +97,19 @@ export function StandaloneWebchatClient({
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!r.ok) return;
-      const res = (await r.json()) as { ok?: boolean; data?: ChatMessage[] };
+      const res = (await r.json()) as {
+        ok?: boolean;
+        data?: ChatMessage[];
+        conversation?: { status?: string; resolvedAt?: string | null };
+      };
       if (res.ok && Array.isArray(res.data)) {
         setMessages(res.data);
         if (res.data.length > 0) setPreChatDone(true);
+        if (res.conversation?.status === "resolved" || res.conversation?.resolvedAt) {
+          setCsatResolved(true);
+        } else if (res.conversation?.status === "open") {
+          setCsatResolved(false);
+        }
       }
     } catch {}
   }, []);
@@ -351,6 +366,7 @@ export function StandaloneWebchatClient({
         throw new Error(json.error ?? "Gagal mengakhiri sesi livechat");
       }
       setChatEnded(true);
+      setCsatResolved(true);
       setShowEndPanel(false);
       setShowProfile(false);
       if (sendTranscript && targetEmail) {
@@ -366,6 +382,31 @@ export function StandaloneWebchatClient({
       setError(e instanceof Error ? e.message : "Gagal mengakhiri sesi livechat");
     } finally {
       setEndingChat(false);
+    }
+  }
+
+  async function handleSubmitCsat(e: React.FormEvent) {
+    e.preventDefault();
+    if (!visitorToken || csatSubmitting || csatRating < 1) return;
+    setCsatSubmitting(true);
+    setCsatError("");
+    try {
+      const r = await fetch("/api/public/livechat/csat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${visitorToken}`,
+        },
+        body: JSON.stringify({ rating: csatRating, comment: csatComment || undefined }),
+      });
+      const json = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!r.ok || !json.ok) throw new Error(json.error ?? "Gagal mengirim penilaian");
+      setCsatDone(true);
+      if (!endedNotice) setEndedNotice("Terima kasih atas penilaian Anda!");
+    } catch (err: unknown) {
+      setCsatError(err instanceof Error ? err.message : "Gagal mengirim penilaian");
+    } finally {
+      setCsatSubmitting(false);
     }
   }
 
@@ -612,8 +653,62 @@ export function StandaloneWebchatClient({
           )}
         </div>
 
-        {/* Composer / Ended state */}
-        {chatEnded ? (
+        {/* Composer / Ended state / CSAT */}
+        {(chatEnded || csatResolved) && !csatDone ? (
+          <form
+            onSubmit={handleSubmitCsat}
+            className="shrink-0 space-y-3 border-t border-line bg-surface p-4"
+          >
+            <div className="text-center">
+              <p className="text-sm font-semibold text-fg">Bagaimana layanan kami?</p>
+              <p className="mt-0.5 text-xs text-fg-muted">
+                Beri penilaian 1–5 bintang untuk membantu kami meningkatkan layanan.
+              </p>
+            </div>
+            <div className="flex justify-center gap-1.5">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setCsatRating(n)}
+                  aria-label={`Nilai ${n} bintang`}
+                  title={`${n} bintang`}
+                  className={`rounded-lg px-1.5 text-2xl leading-none transition-transform hover:scale-110 ${
+                    n <= csatRating ? "opacity-100" : "opacity-30"
+                  }`}
+                >
+                  ★
+                </button>
+              ))}
+            </div>
+            <textarea
+              rows={2}
+              maxLength={1000}
+              value={csatComment}
+              onChange={(e) => setCsatComment(e.target.value)}
+              placeholder="Komentar opsional..."
+              className="w-full resize-none rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+            />
+            {csatError && <p className="text-xs text-rose-600">{csatError}</p>}
+            <div className="flex justify-center gap-2">
+              <button
+                type="submit"
+                disabled={csatRating < 1 || csatSubmitting}
+                className="inline-flex items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                style={{ backgroundColor: primaryColor }}
+              >
+                {csatSubmitting ? "Mengirim..." : "Kirim Penilaian"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCsatDone(true)}
+                className="rounded-xl border border-line px-4 py-2 text-xs font-medium text-fg-muted hover:bg-surface-2"
+              >
+                Lewati
+              </button>
+            </div>
+          </form>
+        ) : chatEnded ? (
           <div className="shrink-0 space-y-2 border-t border-line bg-surface p-4 text-center">
             <p className="text-xs font-medium text-fg">{endedNotice}</p>
             <button

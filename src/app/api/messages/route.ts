@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { assertTenantCanOperate } from "@/lib/tenantGate";
 import { listMessagesPaginated, insertMessageLog } from "@/lib/messageStore";
 import { resolveReadyDeviceForTenant } from "@/lib/devices";
@@ -6,12 +7,16 @@ import { normalizeChatId } from "@/lib/chat";
 import { gateway } from "@/lib/gateway";
 
 // Riwayat pesan tenant — baca Neon (tabel MessageLog, source of truth).
-// Halaman dashboard /dashboard/pesan memakai endpoint ini.
+// Halaman dashboard /pesan memakai endpoint ini.
 // Query: q (cari body/chatId) · direction (incoming|outgoing) · page · limit
 export async function GET(req: Request) {
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "messages:manage")) {
+    return forbidden("Hanya Supervisor ke atas yang dapat melihat riwayat pesan");
+  }
 
   const url = new URL(req.url);
   const q = url.searchParams.get("q") ?? "";
@@ -57,6 +62,10 @@ export async function POST(req: Request) {
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "messages:manage")) {
+    return forbidden("Hanya Supervisor ke atas yang dapat mengirim pesan dari dashboard");
+  }
 
   const body = (await req.json().catch(() => null)) as {
     deviceId?: string;

@@ -4,6 +4,7 @@ import { queryD1 } from "@/lib/d1";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { insertMessageLog } from "@/lib/messageStore";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
 import { assertTenantCanOperate } from "@/lib/tenantGate";
 import { uuidv7 } from "@/lib/uuidv7";
@@ -19,6 +20,8 @@ interface ConversationDetailRow {
   assignedAgentId: string | null;
   teamId: string | null;
   botPaused: boolean;
+  unreadCount?: number;
+  hasOperatorRequest?: number | boolean | null;
   channelType: string;
   channelExternalId: string;
   channelConfigJson: string;
@@ -32,6 +35,22 @@ interface ConversationDetailRow {
 }
 
 const ALLOWED_TYPES = new Set(["text", "image", "document", "video", "audio"]);
+const PAGE_LIMIT_DEFAULT = 50;
+const PAGE_LIMIT_MAX = 100;
+
+function isAllowedMediaUrl(raw: string, req: Request): boolean {
+  try {
+    const origin = new URL(req.url).origin;
+    const parsed = new URL(raw, origin);
+    if (!parsed.pathname.startsWith("/api/media/")) return false;
+    const allowedOrigins = new Set([origin]);
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+    if (appUrl) allowedOrigins.add(new URL(appUrl).origin);
+    return allowedOrigins.has(parsed.origin);
+  } catch {
+    return false;
+  }
+}
 
 async function loadAuthorizedConversation(
   conversationId: string,
@@ -42,7 +61,8 @@ async function loadAuthorizedConversation(
     const conv = d1
       ? await queryChatD1One<Omit<ConversationDetailRow, "botPaused"> & { botPaused: number | boolean }>(
           'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
-            'c.status, c."assignedAgentId", c."teamId", c."botPaused", ' +
+            'c.status, c."assignedAgentId", c."teamId", c."botPaused", c."unreadCount", ' +
+            'EXISTS (SELECT 1 FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status IN (\'waiting\', \'claimed\')) AS "hasOperatorRequest", ' +
             'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
             'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId", ca.name AS "channelName", ' +
             'ct.name AS "contactName", ct."chatId" AS "contactChatId", ' +
@@ -56,7 +76,8 @@ async function loadAuthorizedConversation(
         ).then((r) => (r ? { ...r, botPaused: Boolean(r.botPaused) } : undefined))
       : await queryOne<ConversationDetailRow>(
           'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
-            'c.status, c."assignedAgentId", c."teamId", c."botPaused", ' +
+            'c.status, c."assignedAgentId", c."teamId", c."botPaused", c."unreadCount", ' +
+            'EXISTS (SELECT 1 FROM "AgentWaitingQueue" wq WHERE wq."conversationId" = c.id AND wq."tenantId" = c."tenantId" AND wq.status IN (\'waiting\', \'claimed\')) AS "hasOperatorRequest", ' +
             'ca.type AS "channelType", ca."externalId" AS "channelExternalId", ' +
             'ca."configJson" AS "channelConfigJson", ca."deviceId" AS "channelDeviceId", ca.name AS "channelName", ' +
             'ct.name AS "contactName", ct."chatId" AS "contactChatId", ' +
@@ -93,13 +114,28 @@ async function loadAuthorizedConversation(
 }
 
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const authResult = await requireInboxPrincipal();
   if (!authResult.ok) return authResult.response;
   const { principal } = authResult;
   const { id } = await context.params;
+
+  const url = new URL(req.url);
+  const beforeRaw = (url.searchParams.get("before") ?? "").trim();
+  const limitRaw = Number(url.searchParams.get("limit") ?? PAGE_LIMIT_DEFAULT);
+  const limit = Number.isFinite(limitRaw)
+    ? Math.min(PAGE_LIMIT_MAX, Math.max(1, Math.trunc(limitRaw)))
+    : PAGE_LIMIT_DEFAULT;
+  let before: string | null = null;
+  if (beforeRaw) {
+    const parsed = Date.parse(beforeRaw);
+    if (Number.isNaN(parsed)) {
+      return Response.json({ error: "Parameter before tidak valid" }, { status: 400 });
+    }
+    before = new Date(parsed).toISOString();
+  }
 
   const loaded = await loadAuthorizedConversation(id, principal);
   if (!loaded.ok) return loaded.response;
@@ -109,28 +145,39 @@ export async function GET(
     const d1 = await getChatD1();
     if (d1) {
       const nowIso = new Date().toISOString();
+      const d1Params: unknown[] = [conv.id, conv.tenantId];
+      let beforeCond = "";
+      if (before) {
+        d1Params.push(before);
+        beforeCond = ` AND m."createdAt" < ?${d1Params.length}`;
+      }
+      d1Params.push(limit + 1);
       const [rawMessages, users] = await Promise.all([
         queryChatD1<Record<string, unknown>>(
           'SELECT m.id, m."tenantId", m.direction, m."chatId", m.body, m.type, m.status, m."messageId", ' +
             'm."mediaUrl", m.mimetype, m."senderType", m."senderUserId", m."isInternalNote", m."externalMessageId", m."createdAt" ' +
             'FROM "MessageLog" m ' +
-            'WHERE m."conversationId" = ?1 AND m."tenantId" = ?2 ' +
-            'ORDER BY m."createdAt" ASC LIMIT 200',
-          [conv.id, conv.tenantId],
+            `WHERE m."conversationId" = ?1 AND m."tenantId" = ?2${beforeCond} ` +
+            `ORDER BY m."createdAt" DESC, m.id DESC LIMIT ?${d1Params.length}`,
+          d1Params,
           d1,
         ),
         queryD1<{ id: string; name: string | null; email: string; role: string }>(
           'SELECT id, name, email, role FROM "User" WHERE "tenantId" = ?',
           [conv.tenantId],
         ).catch(() => []),
-        queryChatD1(
+      ]);
+      if ((conv.unreadCount ?? 1) > 0) {
+        await queryChatD1(
           'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = ?1 WHERE id = ?2 AND "tenantId" = ?3',
           [nowIso, conv.id, conv.tenantId],
           d1,
-        ),
-      ]);
+        );
+      }
+      const hasMore = rawMessages.length > limit;
+      const pageRows = rawMessages.slice(0, limit).reverse();
       const userMap = new Map(users.map((u) => [u.id, u]));
-      const messages = rawMessages.map((m) => {
+      const messages = pageRows.map((m) => {
         const uid = typeof m.senderUserId === "string" ? m.senderUserId : null;
         const u = uid ? userMap.get(uid) : undefined;
         return {
@@ -141,27 +188,58 @@ export async function GET(
           senderRole: u?.role ?? null,
         };
       });
-      return Response.json({ ok: true, data: messages, conversation: conv });
+      const oldestRow = pageRows[0];
+      const nextCursor =
+        hasMore && oldestRow && typeof oldestRow.createdAt === "string"
+          ? oldestRow.createdAt
+          : null;
+      return Response.json({
+        ok: true,
+        data: messages,
+        hasMore,
+        nextCursor,
+        conversation: conv,
+      });
     }
 
-    const [messages] = await Promise.all([
-      query<Record<string, unknown>>(
-        'SELECT m.id, m."tenantId", m.direction, m."chatId", m.body, m.type, m.status, m."messageId", ' +
-          'm."mediaUrl", m.mimetype, m."senderType", m."senderUserId", m."isInternalNote", m."externalMessageId", m."createdAt", ' +
-          'u.name AS "senderName", u.email AS "senderEmail", u.role AS "senderRole" ' +
-          'FROM "MessageLog" m ' +
-          'LEFT JOIN "User" u ON u.id = m."senderUserId" ' +
-          'WHERE m."conversationId" = $1 AND m."tenantId" = $2 ' +
-          'ORDER BY m."createdAt" ASC LIMIT 200',
-        [conv.id, conv.tenantId],
-      ),
-      query(
+    const params: unknown[] = [conv.id, conv.tenantId];
+    let beforeCond = "";
+    if (before) {
+      params.push(before);
+      beforeCond = ` AND m."createdAt" < $${params.length}`;
+    }
+    params.push(limit + 1);
+    const rawMessages = await query<Record<string, unknown>>(
+      'SELECT m.id, m."tenantId", m.direction, m."chatId", m.body, m.type, m.status, m."messageId", ' +
+        'm."mediaUrl", m.mimetype, m."senderType", m."senderUserId", m."isInternalNote", m."externalMessageId", m."createdAt", ' +
+        'u.name AS "senderName", u.email AS "senderEmail", u.role AS "senderRole" ' +
+        'FROM "MessageLog" m ' +
+        'LEFT JOIN "User" u ON u.id = m."senderUserId" ' +
+        `WHERE m."conversationId" = $1 AND m."tenantId" = $2${beforeCond} ` +
+        `ORDER BY m."createdAt" DESC, m.id DESC LIMIT $${params.length}`,
+      params,
+    );
+    if ((conv.unreadCount ?? 1) > 0) {
+      await query(
         'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
         [conv.id, conv.tenantId],
-      ),
-    ]);
+      );
+    }
+    const hasMore = rawMessages.length > limit;
+    const messages = rawMessages.slice(0, limit).reverse();
 
-    return Response.json({ ok: true, data: messages, conversation: conv });
+    const oldestRow = messages[0];
+    const nextCursor =
+      hasMore && oldestRow && typeof oldestRow.createdAt === "string"
+        ? oldestRow.createdAt
+        : null;
+    return Response.json({
+      ok: true,
+      data: messages,
+      hasMore,
+      nextCursor,
+      conversation: conv,
+    });
   } catch (err) {
     console.error("api/inbox/conversations/[id]/messages GET:", err);
     return Response.json({ error: "Gagal memuat pesan percakapan" }, { status: 500 });
@@ -182,11 +260,19 @@ export async function POST(
     return Response.json({ error: gate.error }, { status: 403 });
   }
 
+  const rl = await checkRateLimit(
+    `inbox-send:${principal.tenantId}:${principal.id}`,
+    30,
+    60_000,
+  );
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);
+
   const rawBody = (await req.json().catch(() => null)) as {
     body?: unknown;
     type?: unknown;
     mediaUrl?: unknown;
     filename?: unknown;
+    mimetype?: unknown;
     isInternalNote?: unknown;
   } | null;
 
@@ -197,6 +283,7 @@ export async function POST(
   const text = typeof rawBody.body === "string" ? rawBody.body.trim() : "";
   const mediaUrl = typeof rawBody.mediaUrl === "string" ? rawBody.mediaUrl.trim() || null : null;
   const filename = typeof rawBody.filename === "string" ? rawBody.filename.trim() || null : null;
+  const mimetype = typeof rawBody.mimetype === "string" ? rawBody.mimetype.trim() || null : null;
   const isInternalNote = Boolean(rawBody.isInternalNote);
   const rawType = typeof rawBody.type === "string" ? rawBody.type : "text";
   const msgType = ALLOWED_TYPES.has(rawType)
@@ -206,10 +293,29 @@ export async function POST(
   if (!text && !mediaUrl) {
     return Response.json({ error: "Pesan tidak boleh kosong" }, { status: 400 });
   }
+  if (mediaUrl && !isAllowedMediaUrl(mediaUrl, req)) {
+    return Response.json({ error: "URL media tidak valid" }, { status: 400 });
+  }
 
   const loaded = await loadAuthorizedConversation(id, principal);
   if (!loaded.ok) return loaded.response;
   const { conv } = loaded;
+
+  // Validasi: operator hanya boleh membalas chat yang sudah memiliki permintaan
+  // untuk terhubung ke operator (waiting/claimed) atau sudah di-assign ke agen.
+  // Catatan internal tidak dikirim ke pelanggan sehingga tetap diizinkan.
+  const hasOperatorConnection =
+    Boolean(conv.hasOperatorRequest) ||
+    (Boolean(conv.assignedAgentId) && conv.status !== "resolved");
+  if (!isInternalNote && !hasOperatorConnection) {
+    return Response.json(
+      {
+        error:
+          "Pesan tidak dapat dikirim karena belum ada permintaan untuk terhubung ke operator pada chat ini.",
+      },
+      { status: 409 },
+    );
+  }
 
   const senderName = (principal.name?.trim() || principal.email || "").trim() || null;
 
@@ -234,11 +340,33 @@ export async function POST(
         configJson: conv.channelConfigJson,
       },
       { id: conv.id, externalThreadId: conv.externalThreadId },
-      { body: outboundBody, type: msgType, mediaUrl, filename, senderName },
+      { body: outboundBody, type: msgType, mediaUrl, filename, mimetype, senderName },
     );
 
     if (sendRes.status === "failed") {
-      return Response.json({ error: sendRes.error ?? "Gagal mengirim pesan ke kanal" }, { status: 502 });
+      await insertMessageLog({
+        tenantId: conv.tenantId,
+        deviceId: conv.channelDeviceId,
+        direction: "outgoing",
+        chatId: conv.externalThreadId,
+        body: text,
+        type: msgType,
+        status: "failed",
+        messageId: null,
+        mediaUrl,
+        mimetype,
+        sentAt: new Date(),
+        quotaCount: 0,
+        conversationId: conv.id,
+        channelAccountId: conv.channelAccountId,
+        senderType: "agent",
+        senderUserId: principal.id,
+        isInternalNote,
+      }).catch((e) => console.error("insertMessageLog failed-send error:", e));
+      return Response.json(
+        { error: sendRes.error ?? "Gagal mengirim pesan ke kanal" },
+        { status: 502 },
+      );
     }
     externalMessageId = sendRes.externalMessageId;
   }
@@ -256,6 +384,7 @@ export async function POST(
     status: "sent",
     messageId,
     mediaUrl,
+    mimetype,
     sentAt: now,
     quotaCount: !isInternalNote && conv.channelType === "whatsapp_baileys" ? 1 : 0,
     conversationId: conv.id,
@@ -277,7 +406,10 @@ export async function POST(
       );
     } else {
       await queryChatD1(
-        'UPDATE "Conversation" SET "unreadCount" = 0, "botPaused" = 1, status = CASE WHEN status = \'pending\' THEN \'open\' ELSE status END, "firstResponseAt" = COALESCE("firstResponseAt", ?1), "updatedAt" = ?1 WHERE id = ?2 AND "tenantId" = ?3',
+        'UPDATE "Conversation" SET "unreadCount" = 0, "botPaused" = 1, ' +
+          'status = CASE WHEN status IN (\'pending\', \'resolved\') THEN \'open\' ELSE status END, ' +
+          '"resolvedAt" = CASE WHEN status = \'resolved\' THEN NULL ELSE "resolvedAt" END, ' +
+          '"operatorHandledAt" = COALESCE("operatorHandledAt", ?1), "updatedAt" = ?1 WHERE id = ?2 AND "tenantId" = ?3',
         [nowIso, conv.id, conv.tenantId],
         d1,
       );
@@ -300,7 +432,10 @@ export async function POST(
     );
   } else {
     await query(
-      'UPDATE "Conversation" SET "unreadCount" = 0, "botPaused" = true, status = CASE WHEN status = \'pending\' THEN \'open\' ELSE status END, "firstResponseAt" = COALESCE("firstResponseAt", NOW()), "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
+      'UPDATE "Conversation" SET "unreadCount" = 0, "botPaused" = true, ' +
+        'status = CASE WHEN status IN (\'pending\', \'resolved\') THEN \'open\' ELSE status END, ' +
+        '"resolvedAt" = CASE WHEN status = \'resolved\' THEN NULL ELSE "resolvedAt" END, ' +
+        '"operatorHandledAt" = COALESCE("operatorHandledAt", NOW()), "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
       [conv.id, conv.tenantId],
     );
     await Promise.resolve(
@@ -325,6 +460,8 @@ export async function POST(
       messageId,
       body: text,
       type: msgType,
+      mediaUrl,
+      mimetype,
       senderType: "agent",
       senderUserId: principal.id,
       senderName: principal.name ?? principal.email,
@@ -342,6 +479,9 @@ export async function POST(
         conversationId: conv.id,
         body: text,
         type: msgType,
+        mediaUrl,
+        mimetype,
+        filename,
         isInternalNote,
         senderType: "agent",
         senderUserId: principal.id,

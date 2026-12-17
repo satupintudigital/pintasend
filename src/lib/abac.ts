@@ -143,14 +143,24 @@ export type Permission =
   | "inbox:read"
   | "inbox:reply"
   | "inbox:assign"
+  | "inbox:manage"
   | "template:create_personal"
   | "template:publish_shared"
   | "template:view_all"
   | "template:manage_any"
   | "bot:manage"
   | "livechat:manage"
-  | "members:manage";
+  | "members:manage"
+  | "labels:manage"
+  | "messages:manage"
+  | "leads:manage"
+  | "devices:manage"
+  | "campaigns:manage"
+  | "email:send";
 
+// Least privilege: member (operator) hanya mendapat izin kerja inbox harian.
+// Izin pengelolaan (bot, devices, campaigns, pesan massal, email, label) hanya
+// untuk supervisor ke atas; pengaturan admin tenant untuk tenant_admin/owner.
 const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
   member: new Set<Permission>([
     "inbox:read",
@@ -162,16 +172,21 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "inbox:read",
     "inbox:reply",
     "inbox:assign",
+    "inbox:manage",
     "template:create_personal",
     "template:publish_shared",
     "template:view_all",
     "template:manage_any",
     "bot:manage",
+    "labels:manage",
+    "messages:manage",
+    "leads:manage",
   ]),
   tenant_admin: new Set<Permission>([
     "inbox:read",
     "inbox:reply",
     "inbox:assign",
+    "inbox:manage",
     "template:create_personal",
     "template:publish_shared",
     "template:view_all",
@@ -179,11 +194,18 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "bot:manage",
     "livechat:manage",
     "members:manage",
+    "labels:manage",
+    "messages:manage",
+    "leads:manage",
+    "devices:manage",
+    "campaigns:manage",
+    "email:send",
   ]),
   owner: new Set<Permission>([
     "inbox:read",
     "inbox:reply",
     "inbox:assign",
+    "inbox:manage",
     "template:create_personal",
     "template:publish_shared",
     "template:view_all",
@@ -191,11 +213,18 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "bot:manage",
     "livechat:manage",
     "members:manage",
+    "labels:manage",
+    "messages:manage",
+    "leads:manage",
+    "devices:manage",
+    "campaigns:manage",
+    "email:send",
   ]),
   platform_admin: new Set<Permission>([
     "inbox:read",
     "inbox:reply",
     "inbox:assign",
+    "inbox:manage",
     "template:create_personal",
     "template:publish_shared",
     "template:view_all",
@@ -203,6 +232,12 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "bot:manage",
     "livechat:manage",
     "members:manage",
+    "labels:manage",
+    "messages:manage",
+    "leads:manage",
+    "devices:manage",
+    "campaigns:manage",
+    "email:send",
   ]),
 };
 

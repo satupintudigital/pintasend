@@ -12,6 +12,7 @@ interface PlanRow {
   maxDevices: number;
   maxUsers: number;
   maxMessagesPerMonth: number | null;
+  maxStorageMb: number;
   includesDelay: boolean;
   isActive: boolean;
   kind: string;
@@ -39,6 +40,7 @@ export function PlansTable({ initial }: PlansTableProps) {
     maxDevices: "1",
     maxUsers: "1",
     maxMessagesPerMonth: "",
+    maxStorageMb: "1024",
     sortOrder: "0",
     includesDelay: false,
   };
@@ -63,6 +65,7 @@ export function PlansTable({ initial }: PlansTableProps) {
           maxDevices: p.maxDevices,
           maxUsers: p.maxUsers,
           maxMessagesPerMonth: p.maxMessagesPerMonth,
+          maxStorageMb: p.maxStorageMb,
           includesDelay: p.includesDelay,
           isActive: p.isActive,
           isPublic: p.isPublic,
@@ -100,6 +103,7 @@ export function PlansTable({ initial }: PlansTableProps) {
           maxUsers: num(draft.maxUsers) ?? 1,
           maxMessagesPerMonth:
             draft.maxMessagesPerMonth === "" ? null : (num(draft.maxMessagesPerMonth) ?? null),
+          maxStorageMb: num(draft.maxStorageMb) ?? 1024,
           sortOrder: num(draft.sortOrder) ?? 0,
           includesDelay: draft.includesDelay,
         }),
@@ -213,6 +217,14 @@ export function PlansTable({ initial }: PlansTableProps) {
           <input
             type="number"
             min={0}
+            value={draft.maxStorageMb}
+            onChange={(e) => setDraft((d) => ({ ...d, maxStorageMb: e.target.value }))}
+            placeholder="Storage (MB)"
+            className={inputCls}
+          />
+          <input
+            type="number"
+            min={0}
             value={draft.sortOrder}
             onChange={(e) => setDraft((d) => ({ ...d, sortOrder: e.target.value }))}
             placeholder="Urutan"
@@ -244,6 +256,7 @@ export function PlansTable({ initial }: PlansTableProps) {
             <th className="px-4 py-3 text-right">Device</th>
             <th className="px-4 py-3 text-right">User</th>
             <th className="px-4 py-3 text-right">Pesan/bulan</th>
+            <th className="px-4 py-3 text-right">Storage (MB)</th>
             <th className="px-4 py-3 text-right">Rp/bulan</th>
             <th className="px-4 py-3 text-center">Katalog</th>
             <th className="px-4 py-3 text-right">Urutan</th>
@@ -334,6 +347,21 @@ export function PlansTable({ initial }: PlansTableProps) {
                     )
                   }
                   className="bk-tabular w-24 rounded-lg border border-line bg-ink-2 px-2 py-1.5 text-right text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+                />
+              </td>
+              <td className="px-4 py-3 text-right">
+                <input
+                  type="number"
+                  min={0}
+                  value={p.maxStorageMb}
+                  onChange={(e) =>
+                    setPlans((ps) =>
+                      ps.map((x) =>
+                        x.id === p.id ? { ...x, maxStorageMb: num(e.target.value) ?? 0 } : x,
+                      ),
+                    )
+                  }
+                  className="bk-tabular w-20 rounded-lg border border-line bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:outline-none"
                 />
               </td>
               <td className="px-4 py-3 text-right">

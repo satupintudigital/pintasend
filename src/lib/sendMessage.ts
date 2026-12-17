@@ -20,6 +20,7 @@ import { parseMediaPayload, MEDIA_LIMITS, type MediaPayload } from "./media";
 import { appendFootnote, resolveWatermarkFootnote } from "./watermark";
 import { MultipartError, parseMultipartForm, sanitizeFilename, type MultipartForm } from "./multipart";
 import { putMediaObject } from "./r2";
+import { checkStorageQuota, recordMediaAsset } from "./storage";
 import { uuidv7 } from "./uuidv7";
 import { checkRateLimit } from "./rate-limit";
 import { getTenantConfig } from "./tenantConfig";
@@ -347,10 +348,25 @@ export async function executeSendMessage(
   // 8. Upload file ke R2 — hanya setelah device ready (hindari tulis sia-sia).
   let mediaKey: string | null = null;
   if (upload) {
+    const quotaCheck = await checkStorageQuota(ctx.tenantId, upload.data.byteLength).catch(
+      () => null,
+    );
+    if (quotaCheck && !quotaCheck.ok) {
+      return { ok: false, status: 413, error: quotaCheck.error };
+    }
     const key = `${ctx.tenantId}/${uuidv7()}-${upload.filename}`;
     try {
       await putMediaObject(key, upload.data, upload.contentType);
       mediaKey = key;
+      await recordMediaAsset({
+        tenantId: ctx.tenantId,
+        r2Key: key,
+        filename: upload.filename,
+        mimeType: upload.contentType,
+        sizeBytes: upload.data.byteLength,
+        uploadedByUserId: ctx.keyId,
+        source: "send",
+      }).catch((e) => console.error("sendMessage recordMediaAsset:", e));
     } catch (e) {
       logEvent("error", "send_media_upload_failed", ctx.requestId, {
         tenantId: ctx.tenantId,

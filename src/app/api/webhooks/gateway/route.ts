@@ -46,6 +46,8 @@ import {
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 import { getBotRulesCached, matchBotRule } from "@/lib/botRules";
 import { maybeRunAiAutoReply } from "@/lib/ai/autoResponder";
+import { maybeSendAutoGreeting } from "@/lib/inbox/businessHours";
+import { maybeCaptureWhatsappCsat } from "@/lib/inbox/csat";
 import {
   ensureDeviceChannelAccount,
   resolveOrCreateContact,
@@ -208,6 +210,22 @@ export async function POST(req: Request) {
       );
     }
 
+    // Tangkap balasan CSAT angka 1–5 untuk percakapan yang sudah resolved.
+    if (!Boolean(d.fromMe) && chatId && /^[1-5]$/.test(bodyText.trim())) {
+      const csat = await maybeCaptureWhatsappCsat({
+        tenantId: device.tenantId,
+        chatId,
+        body: bodyText,
+      }).catch(() => null);
+      if (csat) {
+        logEvent("info", "csat_captured", requestId, {
+          tenantId: device.tenantId,
+          conversationId: csat.conversationId,
+          rating: Number(bodyText.trim()),
+        });
+      }
+    }
+
     let channelAccountId: string | null = null;
     let conv: ConversationRow | null = null;
     if (chatId && !chatId.includes("@g.us") && !chatId.includes("status")) {
@@ -251,7 +269,11 @@ export async function POST(req: Request) {
       }
     }
 
-    await insertMessageLog({
+    const inboundMimetype =
+      (typeof media.mimetype === "string" ? media.mimetype : "") ||
+      (typeof d.mimetype === "string" ? d.mimetype : null);
+    const inboundCreatedAt = new Date().toISOString();
+    const inboundLogId = await insertMessageLog({
       tenantId: device.tenantId,
       deviceId: device.id,
       deviceLabel: device.label ?? null,
@@ -265,14 +287,15 @@ export async function POST(req: Request) {
       messageId: externalMessageId,
       // Tidak ada URL publik dari event — hanya mimetype (+ filename via body).
       mediaUrl: null,
-      mimetype:
-        (typeof media.mimetype === "string" ? media.mimetype : "") ||
-        (typeof d.mimetype === "string" ? d.mimetype : null),
+      mimetype: inboundMimetype,
       conversationId: conv?.id ?? null,
       channelAccountId,
       senderType: Boolean(d.fromMe) ? "agent" : "contact",
       externalMessageId,
-    }).catch((e) => logEvent("error", "webhook_log_failed", requestId, { tenantId: device.tenantId, detail: String(e) }));
+    }).catch((e) => {
+      logEvent("error", "webhook_log_failed", requestId, { tenantId: device.tenantId, detail: String(e) });
+      return "";
+    });
 
     if (conv) {
       try {
@@ -280,11 +303,17 @@ export async function POST(req: Request) {
           tenantId: device.tenantId,
           type: "message.created",
           payload: {
+            // id = baris MessageLog lokal; dipakai klien untuk URL proxy media
+            // (/api/inbox/conversations/:id/messages/:messageRowId/media).
+            id: inboundLogId || undefined,
+            messageId: externalMessageId,
             conversationId: conv.id,
             body: bodyText,
             type: typeof d.type === "string" ? d.type : null,
             direction: "incoming",
             senderType: Boolean(d.fromMe) ? "agent" : "contact",
+            mimetype: inboundMimetype,
+            createdAt: inboundCreatedAt,
           },
         });
       } catch (rtErr) {
@@ -303,6 +332,59 @@ export async function POST(req: Request) {
       !conv?.botPaused
     ) {
       try {
+        const replyChatId =
+          typeof d.chatId === "string" ? d.chatId : typeof d.from === "string" ? d.from : "";
+        if (conv && replyChatId) {
+          await maybeSendAutoGreeting({
+            tenantId: device.tenantId,
+            conversationId: conv.id,
+            botPaused: conv.botPaused,
+            send: async (text) => {
+              const greetRes = await gateway.sendText(sessionId, replyChatId, text);
+              const greetMsgId = greetRes?.messageId ?? greetRes?.id ?? `greet_${Date.now()}`;
+              const greetLogId = await insertMessageLog({
+                tenantId: device.tenantId,
+                deviceId: device.id,
+                deviceLabel: device.label ?? null,
+                direction: "outgoing",
+                chatId: replyChatId,
+                body: text,
+                type: "text",
+                status: typeof greetRes?.status === "string" ? greetRes.status : "sent",
+                messageId: greetMsgId,
+                sentAt: new Date(),
+                conversationId: conv.id,
+                channelAccountId,
+                senderType: "bot",
+                externalMessageId: greetMsgId,
+              }).catch((logErr) => {
+                logEvent("error", "auto_greeting_log_failed", requestId, {
+                  tenantId: device.tenantId,
+                  detail: String(logErr),
+                });
+                return "";
+              });
+              await publishRealtimeEvent({
+                tenantId: device.tenantId,
+                type: "message.created",
+                payload: {
+                  id: greetLogId || undefined,
+                  messageId: greetMsgId,
+                  conversationId: conv.id,
+                  body: text,
+                  type: "text",
+                  direction: "outgoing",
+                  senderType: "bot",
+                },
+              }).catch(() => {});
+            },
+          }).catch((greetErr) =>
+            logEvent("warn", "auto_greeting_failed", requestId, {
+              tenantId: device.tenantId,
+              detail: String(greetErr),
+            }),
+          );
+        }
         const rules = await getBotRulesCached(device.tenantId);
         const matched = matchBotRule(rules, bodyText);
         if (matched) {
@@ -312,7 +394,7 @@ export async function POST(req: Request) {
             const botMessageId = botResult?.messageId ?? botResult?.id ?? null;
             // Balasan bot juga pesan keluar — catat ke riwayat agar terlihat di
             // dashboard (jalur ini tidak lewat sendMessage, jadi log manual).
-            await insertMessageLog({
+            const botLogId = await insertMessageLog({
               tenantId: device.tenantId,
               deviceId: device.id,
               deviceLabel: device.label ?? null,
@@ -327,18 +409,21 @@ export async function POST(req: Request) {
               channelAccountId,
               senderType: "bot",
               externalMessageId: botMessageId,
-            }).catch((logErr) =>
+            }).catch((logErr) => {
               logEvent("error", "bot_reply_log_failed", requestId, {
                 tenantId: device.tenantId,
                 detail: String(logErr),
-              }),
-            );
+              });
+              return "";
+            });
             if (conv) {
               try {
                 await publishRealtimeEvent({
                   tenantId: device.tenantId,
                   type: "message.created",
                   payload: {
+                    id: botLogId || undefined,
+                    messageId: botMessageId,
                     conversationId: conv.id,
                     body: matched.response,
                     type: "text",
@@ -404,15 +489,30 @@ export async function POST(req: Request) {
       "";
     const ackStatus = typeof d.status === "string" ? d.status.toLowerCase() : "";
     if (ackMessageId && isMessageDeliveryStatus(ackStatus)) {
-      await updateMessageDeliveryStatus(device.tenantId, ackMessageId, ackStatus).catch((e) =>
-        logEvent("error", "webhook_ack_update_failed", requestId, {
-          tenantId: device.tenantId,
-          deviceId: device.id,
-          messageId: ackMessageId,
-          status: ackStatus,
-          detail: String(e),
-        }),
+      const changed = await updateMessageDeliveryStatus(device.tenantId, ackMessageId, ackStatus).catch(
+        (e) => {
+          logEvent("error", "webhook_ack_update_failed", requestId, {
+            tenantId: device.tenantId,
+            deviceId: device.id,
+            messageId: ackMessageId,
+            status: ackStatus,
+            detail: String(e),
+          });
+          return false;
+        },
       );
+      if (changed) {
+        await publishRealtimeEvent({
+          tenantId: device.tenantId,
+          type: "message.status",
+          payload: { messageId: ackMessageId, status: ackStatus },
+        }).catch((e) =>
+          logEvent("warn", "webhook_ack_realtime_failed", requestId, {
+            tenantId: device.tenantId,
+            detail: String(e),
+          }),
+        );
+      }
     }
   }
 

@@ -1,4 +1,4 @@
-import { canViewConversation, forbidden } from "@/lib/abac";
+import { canViewConversation, forbidden, hasPermission } from "@/lib/abac";
 import { setContactTrustLevel } from "@/lib/ai/trustLevel";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
@@ -83,6 +83,9 @@ export async function PATCH(
 
     let trustResult: { trustLevel: number; aiLockedUntil: string | null } | undefined;
     if (nextTrustLevel !== undefined || unlockAi) {
+      if (!hasPermission(principal, "bot:manage")) {
+        return forbidden("Hanya supervisor atau admin yang dapat mengubah level kepercayaan kontak");
+      }
       trustResult = await setContactTrustLevel(
         conv.tenantId,
         conv.contactId,

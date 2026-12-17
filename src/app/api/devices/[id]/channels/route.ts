@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { queryD1One } from "@/lib/d1";
 import { gateway, GatewayError } from "@/lib/gateway";
 import { assertTenantCanOperate } from "@/lib/tenantGate";
@@ -35,6 +36,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "devices:manage")) {
+    return forbidden("Hanya Admin Tenant atau Owner yang dapat mengelola channel device");
+  }
 
   const { id: deviceId } = await params;
   const body = (await req.json().catch(() => null)) as { name?: unknown; description?: unknown } | null;

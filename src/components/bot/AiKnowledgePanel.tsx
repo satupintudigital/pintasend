@@ -5,6 +5,7 @@ import {
   BookOpen,
   ChartBar,
   Check,
+  DownloadSimple,
   Lightning,
   PaperPlaneTilt,
   Plus,
@@ -610,13 +611,21 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
 
       {tab === "leads" && (
         <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-          <div className="border-b border-line px-5 py-4">
-            <h2 className="font-display text-base font-semibold text-fg">
-              Calon Pelanggan (Marketing Leads dari AI)
-            </h2>
-            <p className="mt-1 text-xs text-fg-muted">
-              Data calon pelanggan yang otomatis tersimpan saat pelanggan mengisi format penawaran marketing.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
+            <div>
+              <h2 className="font-display text-base font-semibold text-fg">
+                Calon Pelanggan (Marketing Leads dari AI)
+              </h2>
+              <p className="mt-1 text-xs text-fg-muted">
+                Data calon pelanggan yang otomatis tersimpan saat pelanggan mengisi format penawaran marketing.
+              </p>
+            </div>
+            <a
+              href="/api/inbox/export?type=leads"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-accent"
+            >
+              <DownloadSimple size={14} /> Export CSV
+            </a>
           </div>
           {leads.length === 0 ? (
             <p className="p-8 text-center text-xs text-fg-muted">

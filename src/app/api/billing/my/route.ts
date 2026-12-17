@@ -15,7 +15,7 @@ import { getPublicCatalog } from "@/lib/catalog";
 import { queryOne } from "@/lib/db";
 
 // ─── GET /api/billing/my ────────────────────────────────────────────────────
-// Ringkasan langganan tenant sendiri (dashboard /dashboard/langganan):
+// Ringkasan langganan tenant sendiri (dashboard /langganan):
 // katalog harga + plan aktif (join Tenant×Plan) + saldo prepaid + daftar order
 // + flag pending + jumlah device. Sebelum membaca, periode yang sudah habis
 // dipicu renewal lazy (ensureCurrentPeriod) supaya tagihan bulan baru tampil.

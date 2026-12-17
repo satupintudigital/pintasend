@@ -1,10 +1,15 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { query, queryOne } from "@/lib/db";
 
 export async function PUT(req: Request, { params }: { params: Promise<{ labelId: string }> }) {
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "labels:manage")) {
+    return forbidden("Hanya Supervisor ke atas yang dapat mengubah label");
+  }
 
   const { labelId } = await params;
   const body = (await req.json().catch(() => null)) as { name?: unknown; color?: unknown } | null;
@@ -56,6 +61,10 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ labe
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "labels:manage")) {
+    return forbidden("Hanya Supervisor ke atas yang dapat menghapus label");
+  }
 
   const { labelId } = await params;
 

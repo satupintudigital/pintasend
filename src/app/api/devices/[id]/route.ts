@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { query } from "@/lib/db";
 import { queryD1 } from "@/lib/d1";
 import { describeSessionFailure, gateway, GatewayError, publicGatewayError } from "@/lib/gateway";
@@ -93,6 +94,10 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "devices:manage")) {
+    return forbidden("Hanya Admin Tenant atau Owner yang dapat menghapus device");
+  }
 
   // Tenant yang suspended / pending tidak boleh menghapus device.
   const gate = await assertTenantCanOperate(tenantId);

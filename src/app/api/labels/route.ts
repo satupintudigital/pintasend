@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { query, queryOne } from "@/lib/db";
 
 export async function GET() {
@@ -45,6 +46,10 @@ export async function POST(req: Request) {
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "labels:manage")) {
+    return forbidden("Hanya Supervisor ke atas yang dapat membuat label");
+  }
 
   const body = (await req.json().catch(() => null)) as { name?: unknown; color?: unknown } | null;
   const name = typeof body?.name === "string" ? body.name.trim() : "";

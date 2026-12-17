@@ -223,8 +223,8 @@ function LoginForm() {
         const session = await getSession();
         isPlatformAdmin = session?.user?.role === "platform_admin";
       }
-      const rawCb = cb || (isPlatformAdmin ? "/platform" : "/dashboard");
-      const safe = rawCb.startsWith("/") && !rawCb.startsWith("//") ? rawCb : "/dashboard";
+      const rawCb = cb || (isPlatformAdmin ? "/platform" : "/home");
+      const safe = rawCb.startsWith("/") && !rawCb.startsWith("//") ? rawCb : "/home";
       router.push(safe);
       router.refresh();
     } catch {

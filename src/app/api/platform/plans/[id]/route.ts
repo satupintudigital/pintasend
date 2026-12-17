@@ -19,6 +19,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     maxDevices?: unknown;
     maxUsers?: unknown;
     maxMessagesPerMonth?: unknown;
+    maxStorageMb?: unknown;
     includesDelay?: unknown;
     isActive?: unknown;
     isPublic?: unknown;
@@ -50,6 +51,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     body.maxMessagesPerMonth >= 0
   ) {
     patch.maxMessagesPerMonth = Math.floor(body.maxMessagesPerMonth);
+  }
+  if (typeof body?.maxStorageMb === "number" && body.maxStorageMb >= 0) {
+    patch.maxStorageMb = Math.floor(body.maxStorageMb);
   }
   if (typeof body?.includesDelay === "boolean") patch.includesDelay = body.includesDelay;
   if (typeof body?.isActive === "boolean") patch.isActive = body.isActive;

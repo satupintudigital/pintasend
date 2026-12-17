@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { createCampaign, listCampaigns, tenantHasCampaignAddon } from "@/lib/campaigns";
 
 // Dashboard — modul Campaign.
@@ -9,6 +10,10 @@ export async function GET() {
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "campaigns:manage")) {
+    return forbidden("Hanya Admin Tenant atau Owner yang dapat mengakses campaign");
+  }
 
   try {
     const [campaigns, addonActive] = await Promise.all([listCampaigns(tenantId), tenantHasCampaignAddon(tenantId)]);
@@ -23,6 +28,10 @@ export async function POST(req: Request) {
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "campaigns:manage")) {
+    return forbidden("Hanya Admin Tenant atau Owner yang dapat membuat campaign");
+  }
 
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body || typeof body !== "object") {

@@ -16,7 +16,12 @@ describe("addonKeys — single source", () => {
   });
 
   it("ADDON_KEYS = subset KNOWN_ADDON_KEYS, tanpa duplikat", () => {
-    expect(ADDON_KEYS).toEqual(["random_delay", "remove_watermark"]);
+    expect(ADDON_KEYS).toEqual([
+      "random_delay",
+      "remove_watermark",
+      "extra_storage_5gb",
+      "extra_storage_10gb",
+    ]);
     expect(new Set(ADDON_KEYS).size).toBe(ADDON_KEYS.length);
     for (const k of ADDON_KEYS) {
       expect(KNOWN_ADDON_KEYS).toContain(k);
@@ -24,9 +29,11 @@ describe("addonKeys — single source", () => {
     expect(KNOWN_ADDON_KEYS).toContain(CAMPAIGN_ADDON_KEY);
   });
 
-  it("isGrantableAddonKey menerima 2 whitelist, menolak campaign & random", () => {
+  it("isGrantableAddonKey menerima whitelist, menolak campaign", () => {
     expect(isGrantableAddonKey("random_delay")).toBe(true);
     expect(isGrantableAddonKey("remove_watermark")).toBe(true);
+    expect(isGrantableAddonKey("extra_storage_5gb")).toBe(true);
+    expect(isGrantableAddonKey("extra_storage_10gb")).toBe(true);
     expect(isGrantableAddonKey("campaign")).toBe(false);
     expect(isGrantableAddonKey("hack_key")).toBe(false);
     expect(isGrantableAddonKey("")).toBe(false);

@@ -122,14 +122,14 @@ export async function runChatSync(env) {
     synced.conversation = await batchUpsert(
       client,
       "Conversation",
-      ["id", "tenantId", "channelAccountId", "contactId", "externalThreadId", "status", "priority", "assignedAgentId", "teamId", "unreadCount", "botPaused", "lastMessageAt", "lastMessagePreview", "lastDirection", "firstResponseAt", "resolvedAt", "snoozedUntil", "createdAt", "updatedAt"],
+      ["id", "tenantId", "channelAccountId", "contactId", "externalThreadId", "status", "priority", "assignedAgentId", "teamId", "unreadCount", "botPaused", "lastMessageAt", "lastMessagePreview", "lastDirection", "firstResponseAt", "operatorHandledAt", "resolvedAt", "snoozedUntil", "createdAt", "updatedAt"],
       ["id"],
-      ["status", "priority", "assignedAgentId", "teamId", "unreadCount", "botPaused", "lastMessageAt", "lastMessagePreview", "lastDirection", "firstResponseAt", "resolvedAt", "snoozedUntil", "updatedAt"],
+      ["status", "priority", "assignedAgentId", "teamId", "unreadCount", "botPaused", "lastMessageAt", "lastMessagePreview", "lastDirection", "firstResponseAt", "operatorHandledAt", "resolvedAt", "snoozedUntil", "updatedAt"],
       convRows,
       (r) => [
         r.id, r.tenantId, r.channelAccountId, r.contactId, r.externalThreadId, r.status, r.priority ?? "normal",
         r.assignedAgentId, r.teamId, Number(r.unreadCount ?? 0), toBool(r.botPaused), r.lastMessageAt, r.lastMessagePreview ?? "",
-        r.lastDirection ?? "incoming", r.firstResponseAt, r.resolvedAt, r.snoozedUntil, r.createdAt, r.updatedAt,
+        r.lastDirection ?? "incoming", r.firstResponseAt, r.operatorHandledAt ?? null, r.resolvedAt, r.snoozedUntil, r.createdAt, r.updatedAt,
       ],
     );
     synced.agentWaitingQueue = await batchUpsert(

@@ -165,7 +165,7 @@ function CheckoutContent() {
         if (st === "paid") {
           paidRef.current = true;
           setPaid(true);
-          setTimeout(() => router.push("/dashboard/langganan?paid=1"), 1400);
+          setTimeout(() => router.push("/langganan?paid=1"), 1400);
         } else if (st === "expired") {
           setExpired(true);
         } else {
@@ -356,7 +356,7 @@ function CheckoutContent() {
           {activeSubscriptionOnly && (
             <p className="mt-5 rounded-xl border border-line bg-ink-2 p-4 text-sm text-fg-muted">
               Akunmu sudah aktif. Kelola perpanjangan, top-up, dan add-on lewat{" "}
-              <Link href="/dashboard/langganan" className="font-semibold text-accent-bright hover:underline">
+              <Link href="/langganan" className="font-semibold text-accent-bright hover:underline">
                 menu Langganan
               </Link>
               .
@@ -436,7 +436,7 @@ function CheckoutContent() {
                     if (d.order.status === "paid") {
                       paidRef.current = true;
                       setPaid(true);
-                      setTimeout(() => router.push("/dashboard/langganan?paid=1"), 1400);
+                      setTimeout(() => router.push("/langganan?paid=1"), 1400);
                     } else {
                       setOrder(d.order);
                     }

@@ -4,15 +4,34 @@
 // "remove_watermark" / "campaign" tercecer di query.
 
 /** Whitelist addon yang bisa di-grant/cabut platform admin (route addons). */
-export const ADDON_KEYS = ["random_delay", "remove_watermark"] as const;
+export const ADDON_KEYS = [
+  "random_delay",
+  "remove_watermark",
+  "extra_storage_5gb",
+  "extra_storage_10gb",
+] as const;
 export type AddonKey = (typeof ADDON_KEYS)[number];
 
 /** Key addon yang dikenal sistem (termasuk campaign — dibaca tenantConfig). */
-export const KNOWN_ADDON_KEYS = ["random_delay", "remove_watermark", "campaign"] as const;
+export const KNOWN_ADDON_KEYS = [
+  "random_delay",
+  "remove_watermark",
+  "campaign",
+  "extra_storage_5gb",
+  "extra_storage_10gb",
+] as const;
 
 export const RANDOM_DELAY_ADDON_KEY = "random_delay" as const;
 export const REMOVE_WATERMARK_ADDON_KEY = "remove_watermark" as const;
 export const CAMPAIGN_ADDON_KEY = "campaign" as const;
+export const EXTRA_STORAGE_5GB_ADDON_KEY = "extra_storage_5gb" as const;
+export const EXTRA_STORAGE_10GB_ADDON_KEY = "extra_storage_10gb" as const;
+
+/** Tambahan kuota storage (MB) per addon Extra Storage. */
+export const ADDON_STORAGE_MB: Record<string, number> = {
+  [EXTRA_STORAGE_5GB_ADDON_KEY]: 5 * 1024,
+  [EXTRA_STORAGE_10GB_ADDON_KEY]: 10 * 1024,
+};
 
 export const ADDON_KEY_LABELS: Record<string, { label: string; desc: string }> = {
   random_delay: {
@@ -26,6 +45,14 @@ export const ADDON_KEY_LABELS: Record<string, { label: string; desc: string }> =
   campaign: {
     label: "Campaign",
     desc: "Modul blast massal WA Campaign.",
+  },
+  extra_storage_5gb: {
+    label: "Extra Storage 5 GB",
+    desc: "Tambah kuota penyimpanan media 5 GB.",
+  },
+  extra_storage_10gb: {
+    label: "Extra Storage 10 GB",
+    desc: "Tambah kuota penyimpanan media 10 GB.",
   },
 };
 

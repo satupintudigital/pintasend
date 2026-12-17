@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { query, queryOne } from "@/lib/db";
 import { gateway } from "@/lib/gateway";
 
@@ -22,6 +23,10 @@ export async function GET(req: Request) {
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "messages:manage")) {
+    return forbidden("Hanya Supervisor ke atas yang dapat melihat template pesan");
+  }
 
   const url = new URL(req.url);
   const deviceId = (url.searchParams.get("deviceId") ?? "").trim();

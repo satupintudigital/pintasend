@@ -1,6 +1,6 @@
 // Backfill idempoten: hubungkan MessageLog existing (yang conversationId IS NULL)
 // ke ChannelAccount, Contact, ContactIdentity, dan Conversation agar langsung
-// muncul di /dashboard/inbox.
+// muncul di /inbox.
 //
 // Pemakaian: node prisma/backfill-omnichannel-conversations.mjs
 import { Client } from "@neondatabase/serverless";

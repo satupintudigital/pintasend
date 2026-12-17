@@ -1,8 +1,8 @@
 import { verifyVisitorToken } from "@/lib/channels/livechat";
 import { recordLivechatInboundMessage } from "@/lib/channels/livechat";
 import { queryD1 } from "@/lib/d1";
-import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
-import { query } from "@/lib/db";
+import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
+import { query, queryOne } from "@/lib/db";
 import { buildLivechatCorsHeaders, getLivechatWidgetByKey, isOriginAllowed } from "@/lib/inbox/livechatStore";
 
 const ALLOWED_TYPES = new Set(["text", "image", "document", "video", "audio"]);
@@ -60,7 +60,7 @@ export async function GET(req: Request) {
 
   const d1 = await getChatD1();
   if (d1) {
-    const [rawRows, users] = await Promise.all([
+    const [rawRows, users, convRow] = await Promise.all([
       queryChatD1<Record<string, unknown>>(
         'SELECT m.id, m.direction, m.body, m.type, m."mediaUrl", m."senderType", m."senderUserId", m."messageId", m."createdAt" ' +
           'FROM "MessageLog" m ' +
@@ -75,13 +75,28 @@ export async function GET(req: Request) {
         'SELECT id, name, email FROM "User" WHERE "tenantId" = ?',
         [claims.tenantId],
       ).catch(() => []),
+      queryChatD1One<{ status: string; resolvedAt: string | null }>(
+        'SELECT status, "resolvedAt" FROM "Conversation" WHERE "tenantId" = ?1 AND "channelAccountId" = ?2 AND "externalThreadId" = ?3 ORDER BY "updatedAt" DESC LIMIT 1',
+        [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
+        d1,
+      ).catch(() => undefined),
     ]);
     const userMap = new Map(users.map((u) => [u.id, (u.name?.trim() || u.email) ?? null]));
     const rows = rawRows.map((m) => {
       const uid = typeof m.senderUserId === "string" ? m.senderUserId : null;
       return { ...m, senderName: uid ? (userMap.get(uid) ?? null) : null };
     });
-    return Response.json({ ok: true, data: rows }, { status: 200, headers: corsHeaders });
+    return Response.json(
+      {
+        ok: true,
+        data: rows,
+        conversation: {
+          status: convRow?.status ?? "open",
+          resolvedAt: convRow?.resolvedAt ?? null,
+        },
+      },
+      { status: 200, headers: corsHeaders },
+    );
   }
 
   const rows = await query<Record<string, unknown>>(
@@ -95,8 +110,22 @@ export async function GET(req: Request) {
       'ORDER BY m."createdAt" ASC LIMIT 200',
     [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
   );
+  const convRow = await queryOne<{ status: string; resolvedAt: string | null }>(
+    'SELECT status, "resolvedAt" FROM "Conversation" WHERE "tenantId" = $1 AND "channelAccountId" = $2 AND "externalThreadId" = $3 ORDER BY "updatedAt" DESC LIMIT 1',
+    [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
+  ).catch(() => undefined);
 
-  return Response.json({ ok: true, data: rows }, { status: 200, headers: corsHeaders });
+  return Response.json(
+    {
+      ok: true,
+      data: rows,
+      conversation: {
+        status: convRow?.status ?? "open",
+        resolvedAt: convRow?.resolvedAt ?? null,
+      },
+    },
+    { status: 200, headers: corsHeaders },
+  );
 }
 
 export async function POST(req: Request) {

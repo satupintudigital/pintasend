@@ -7,7 +7,7 @@ import { CampaignPanel } from "@/components/dashboard/CampaignPanel";
 export default async function CampaignPage() {
   const session = await auth();
   if (!session?.user) redirect("/login");
-  if (session.user.role !== "owner") redirect("/dashboard");
+  if (session.user.role !== "owner") redirect("/home");
   const hasAddon = session.user.tenantId
     ? await tenantHasCampaignAddon(session.user.tenantId).catch(() => false)
     : false;

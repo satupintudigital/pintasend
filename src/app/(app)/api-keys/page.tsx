@@ -6,7 +6,7 @@ import { ApiKeysPanel } from "@/components/dashboard/ApiKeysPanel";
 export default async function ApiKeysPage() {
   const session = await auth();
   if (!session?.user) redirect("/login");
-  if (session.user.role !== "owner") redirect("/dashboard");
+  if (session.user.role !== "owner") redirect("/home");
 
   return <ApiKeysPanel />;
 }

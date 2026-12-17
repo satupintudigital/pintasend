@@ -17,7 +17,7 @@ import {
 
 export interface ContactView {
   id: string;
-  chatId: string;
+  chatId: string | null;
   name: string | null;
   tags: string;
   optedOut: boolean;
@@ -39,6 +39,10 @@ function parseTags(raw: string): string[] {
     .split(/[;,|]/)
     .map((t) => t.trim())
     .filter(Boolean);
+}
+
+function cleanPhoneOf(contact: ContactView): string {
+  return contact.chatId ? contact.chatId.replace(/@c\.us$/, "") : "";
 }
 
 function tagsOf(contact: ContactView): string[] {
@@ -230,7 +234,7 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
       const rows = [["Nomor", "Nama", "Tags", "OptOut", "Catatan", "Dibuat"]];
       for (const c of list) {
         rows.push([
-          c.chatId.replace(/@c\.us$/, ""),
+          cleanPhoneOf(c),
           c.name ?? "",
           tagsOf(c).join(";"),
           c.optedOut ? "Ya" : "Tidak",
@@ -437,12 +441,14 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
               <tbody className="divide-y divide-line-soft">
                 {contacts.map((c) => {
                   const tagList = tagsOf(c);
-                  const cleanPhone = c.chatId.replace(/@c\.us$/, "");
+                  const cleanPhone = cleanPhoneOf(c);
                   return (
                     <tr key={c.id} className="transition-colors hover:bg-surface-2/40">
                       <td className="px-4 py-3.5">
-                        <div className="font-medium text-fg">{c.name || cleanPhone}</div>
-                        <div className="font-mono text-xs text-fg-faint">{cleanPhone}</div>
+                        <div className="font-medium text-fg">{c.name || cleanPhone || "Tanpa nomor"}</div>
+                        <div className="font-mono text-xs text-fg-faint">
+                          {cleanPhone || "Tanpa nomor WhatsApp"}
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         <div className="flex flex-wrap gap-1.5">
@@ -480,15 +486,17 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
                       </td>
                       <td className="px-4 py-3.5 text-right">
                         <div className="inline-flex items-center gap-1">
-                          <a
-                            href={`https://wa.me/${cleanPhone}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            title="Chat di WhatsApp"
-                            className="rounded-lg p-1.5 text-fg-faint hover:bg-surface-2 hover:text-emerald-400"
-                          >
-                            <WhatsappLogo size={16} />
-                          </a>
+                          {cleanPhone && (
+                            <a
+                              href={`https://wa.me/${cleanPhone}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              title="Chat di WhatsApp"
+                              className="rounded-lg p-1.5 text-fg-faint hover:bg-surface-2 hover:text-emerald-400"
+                            >
+                              <WhatsappLogo size={16} />
+                            </a>
+                          )}
                           <button
                             onClick={() => openEdit(c)}
                             title="Edit kontak"
@@ -504,7 +512,7 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
                             {c.optedOut ? "Aktifkan" : "Opt-out"}
                           </button>
                           <button
-                            onClick={() => void removeContact(c.id, c.name || cleanPhone)}
+                            onClick={() => void removeContact(c.id, c.name || cleanPhone || "Tanpa nomor")}
                             title="Hapus kontak"
                             className="rounded-lg p-1.5 text-fg-faint hover:bg-surface-2 hover:text-red-400"
                           >
@@ -560,7 +568,7 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
               </button>
             </div>
             <p className="mt-1 font-mono text-xs text-fg-faint">
-              {editingContact.chatId.replace(/@c\.us$/, "")}
+              {cleanPhoneOf(editingContact) || "Tanpa nomor WhatsApp"}
             </p>
 
             <div className="mt-4 space-y-3.5">

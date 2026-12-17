@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   buildAgentWsUrl,
+  buildRealtimeMessageItem,
   channelBadgeLabel,
   extractSlashQuery,
   extractTemplateVariables,
   filterCannedResponses,
   filterActivePeerPresence,
+  isDuplicateRealtimeMessage,
   renderTemplatePreview,
 } from "./inboxHelpers";
 
@@ -51,7 +53,37 @@ describe("inboxHelpers", () => {
     expect(channelBadgeLabel("whatsapp_baileys")).toBe("WA");
     expect(channelBadgeLabel("whatsapp_cloud")).toBe("WA");
     expect(channelBadgeLabel("livechat")).toBe("Livechat");
-    expect(channelBadgeLabel(undefined)).toBe("Channel");
+    expect(channelBadgeLabel(undefined)).toBe("Kanal");
+  });
+
+  it("buildRealtimeMessageItem mempertahankan id lokal + messageId agar gambar masuk dirender via proxy media", () => {
+    const item = buildRealtimeMessageItem({
+      id: "ml-local-1",
+      messageId: "wamid-img-1",
+      conversationId: "conv-1",
+      body: "",
+      type: "image",
+      direction: "incoming",
+      senderType: "contact",
+      mimetype: "image/jpeg",
+      createdAt: "2026-12-17T08:37:34.110Z",
+    });
+    expect(item.id).toBe("ml-local-1");
+    expect(item.messageId).toBe("wamid-img-1");
+    expect(item.direction).toBe("incoming");
+    expect(item.mimetype).toBe("image/jpeg");
+    // Path proxy media memakai item.id (baris MessageLog lokal), bukan id pesan WA.
+    expect(`/api/inbox/conversations/conv-1/messages/${item.id}/media`).toBe(
+      "/api/inbox/conversations/conv-1/messages/ml-local-1/media",
+    );
+  });
+
+  it("isDuplicateRealtimeMessage mendeteksi duplikat berdasarkan id lokal maupun messageId", () => {
+    const existing = [{ id: "ml-1", messageId: "wamid-1" }];
+    expect(isDuplicateRealtimeMessage(existing, { id: "ml-1" })).toBe(true);
+    expect(isDuplicateRealtimeMessage(existing, { messageId: "wamid-1" })).toBe(true);
+    expect(isDuplicateRealtimeMessage(existing, { id: "ml-2", messageId: "wamid-2" })).toBe(false);
+    expect(isDuplicateRealtimeMessage(existing, {})).toBe(false);
   });
 
   it("extractTemplateVariables dan renderTemplatePreview memproses format variabel template", () => {

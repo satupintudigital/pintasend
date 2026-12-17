@@ -104,7 +104,7 @@ export default function LabelDetailPage() {
       {/* Header */}
       <div className="flex items-center gap-3">
         <button
-          onClick={() => router.push("/dashboard/labels")}
+          onClick={() => router.push("/labels")}
           className="flex h-10 w-10 items-center justify-center rounded-xl text-fg-faint transition-colors hover:bg-surface-2 hover:text-fg"
         >
           <ArrowLeft size={18} />

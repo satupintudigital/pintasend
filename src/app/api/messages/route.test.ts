@@ -99,7 +99,7 @@ describe("Dashboard Messages API route", () => {
     mockedGatewaySendText.mockResolvedValue({
       messageId: "owa_msg_123",
     });
-    mockedInsertLog.mockResolvedValue();
+    mockedInsertLog.mockResolvedValue("ml-test");
 
     const req = new Request("http://localhost/api/messages", {
       method: "POST",

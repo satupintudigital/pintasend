@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   Lightning,
@@ -56,6 +56,15 @@ export function QuickReplyModal({
     initialTemplate ?? templates[0] ?? null,
   );
   const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   const [creating, setCreating] = useState(templates.length === 0 && !initialTemplate);
   const [varValues, setVarValues] = useState<Record<string, string>>(() => ({
     nama: contextDefaults.nama,

@@ -168,7 +168,7 @@ export async function POST(req: Request) {
       }
     }
 
-    const returnUrl = `${new URL(req.url).origin}/dashboard/langganan`;
+    const returnUrl = `${new URL(req.url).origin}/langganan`;
     const order = await createOrder({
       tenantId,
       userId,

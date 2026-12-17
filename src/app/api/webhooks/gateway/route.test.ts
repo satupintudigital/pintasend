@@ -38,6 +38,7 @@ const mocks = {
   ensureDeviceChannelAccount: vi.fn(),
   resolveOrCreateContact: vi.fn(),
   resolveOrCreateConversation: vi.fn(),
+  publishRealtimeEvent: vi.fn(),
 };
 
 vi.mock("@/lib/gateway", () => {
@@ -107,6 +108,9 @@ vi.mock("@/lib/webhookDelivery", () => ({
   markWebhookDelivery: (...a: unknown[]) => mocks.markWebhookDelivery(...a),
   nextRetryDelayMs: (...a: unknown[]) => mocks.nextRetryDelayMs(...a),
   DELIVERY_MAX_ATTEMPTS: 3,
+}));
+vi.mock("@/lib/realtime/publisher", () => ({
+  publishRealtimeEvent: (...a: unknown[]) => mocks.publishRealtimeEvent(...a),
 }));
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
@@ -185,6 +189,7 @@ beforeEach(() => {
     assignedAgentId: null,
     botPaused: false,
   });
+  mocks.publishRealtimeEvent.mockResolvedValue({ ok: true, skipped: false });
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -594,6 +599,38 @@ describe("POST /api/webhooks/gateway — omnichannel conversation linking", () =
         channelAccountId: "ca-1",
         senderType: "contact",
         externalMessageId: "wamid-1",
+      }),
+    );
+  });
+
+  it("gambar masuk → realtime message.created membawa id lokal, messageId, dan mimetype (agar media inbox bisa dirender)", async () => {
+    mocks.insertMessageLog.mockResolvedValueOnce("ml-local-img-1");
+    const msgBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: {
+        id: "wamid-img-1",
+        from: "62812@c.us",
+        chatId: "62812@c.us",
+        type: "image",
+        media: { mimetype: "image/jpeg", filename: "foto.jpg" },
+      },
+    });
+    const res = await post({ "x-request-id": "req-img-1" }, msgBody);
+    expect(res.status).toBe(200);
+    expect(mocks.publishRealtimeEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "t1",
+        type: "message.created",
+        payload: expect.objectContaining({
+          id: "ml-local-img-1",
+          messageId: "wamid-img-1",
+          conversationId: "conv-1",
+          type: "image",
+          mimetype: "image/jpeg",
+          direction: "incoming",
+          senderType: "contact",
+        }),
       }),
     );
   });

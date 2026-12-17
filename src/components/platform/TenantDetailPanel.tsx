@@ -382,7 +382,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
                 const res = await fetch(`/api/platform/tenants/${tenantId}/impersonate`, { method: "POST" });
                 const data = (await res.json().catch(() => ({}))) as { error?: string; redirectTo?: string };
                 if (!res.ok) throw new Error(data.error || "Gagal impersonasi tenant");
-                router.push(data.redirectTo || "/dashboard");
+                router.push(data.redirectTo || "/home");
                 router.refresh();
               } catch (e: unknown) {
                 setActionError(e instanceof Error ? e.message : "Terjadi kesalahan");

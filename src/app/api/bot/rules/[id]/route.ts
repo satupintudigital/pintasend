@@ -1,5 +1,5 @@
 import { auth } from "@/lib/auth";
-import { parsePrincipal, unauthorized } from "@/lib/abac";
+import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
 import { updateBotRule, deleteBotRule } from "@/lib/botRules";
 
 export async function PUT(
@@ -9,6 +9,9 @@ export async function PUT(
   const session = await auth();
   const principal = parsePrincipal(session);
   if (!principal) return unauthorized();
+  if (!hasPermission(principal, "bot:manage")) {
+    return forbidden("Hanya Supervisor, Admin Tenant, atau Owner yang dapat mengubah bot rules.");
+  }
 
   const { id } = await context.params;
   if (!id) {
@@ -59,6 +62,9 @@ export async function DELETE(
   const session = await auth();
   const principal = parsePrincipal(session);
   if (!principal) return unauthorized();
+  if (!hasPermission(principal, "bot:manage")) {
+    return forbidden("Hanya Supervisor, Admin Tenant, atau Owner yang dapat menghapus bot rules.");
+  }
 
   const { id } = await context.params;
   if (!id) {

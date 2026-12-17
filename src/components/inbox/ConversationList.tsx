@@ -1,20 +1,30 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
+  ArrowClockwise,
   ChatCircleDots,
   Check,
   LinkSimple,
   MagnifyingGlass,
   SpinnerGap,
+  WarningCircle,
   WhatsappLogo,
 } from "@phosphor-icons/react";
 import { motion } from "motion/react";
-import { channelBadgeLabel, formatContactTitle, formatRelativeTime } from "./inboxHelpers";
+import {
+  channelBadgeLabel,
+  formatContactTitle,
+  formatRelativeTime,
+  priorityLabel,
+  statusLabel,
+} from "./inboxHelpers";
+import { computeSlaMetrics, formatSlaRemaining, type SlaPolicyLike } from "@/lib/inbox/slaMath";
 import type { ChannelFilter, ConversationItem, InboxFilterTab } from "./types";
 
 interface ConversationListProps {
   conversations: ConversationItem[];
+  slaPolicy?: SlaPolicyLike | null;
   selectedId: string | null;
   onSelect: (conv: ConversationItem) => void;
   activeTab: InboxFilterTab;
@@ -25,18 +35,31 @@ interface ConversationListProps {
   onSearchChange: (q: string) => void;
   loading?: boolean;
   livechatWidgetKey?: string | null;
+  error?: string;
+  onRetry?: () => void;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
+  /** Bulk multi-select (P0.4). */
+  selectedIds?: Set<string>;
+  onToggleSelect?: (id: string) => void;
+  onSelectAll?: () => void;
+  bulkBar?: ReactNode;
+  notice?: string;
 }
 
 const TABS: { id: InboxFilterTab; label: string }[] = [
-  { id: "mine", label: "Mine" },
-  { id: "waiting", label: "Waiting" },
-  { id: "unassigned", label: "Unassigned" },
-  { id: "all", label: "All" },
-  { id: "resolved", label: "Resolved" },
+  { id: "all", label: "Semua" },
+  { id: "mine", label: "Saya" },
+  { id: "waiting", label: "Menunggu" },
+  { id: "unassigned", label: "Belum Ditugaskan" },
+  { id: "resolved", label: "Selesai" },
+  { id: "sla", label: "Risiko SLA" },
 ];
 
 export function ConversationList({
   conversations,
+  slaPolicy = null,
   selectedId,
   onSelect,
   activeTab,
@@ -47,8 +70,21 @@ export function ConversationList({
   onSearchChange,
   loading = false,
   livechatWidgetKey = null,
+  error = "",
+  onRetry,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
+  selectedIds,
+  onToggleSelect,
+  onSelectAll,
+  bulkBar,
+  notice = "",
 }: ConversationListProps) {
   const [copiedLink, setCopiedLink] = useState(false);
+  const selectedCount = selectedIds?.size ?? 0;
+  const allVisibleSelected =
+    conversations.length > 0 && conversations.every((c) => selectedIds?.has(c.id));
 
   async function handleCopyWebchatLink() {
     if (!livechatWidgetKey || typeof window === "undefined") return;
@@ -65,7 +101,19 @@ export function ConversationList({
       {/* Header & Search */}
       <div className="shrink-0 space-y-3 border-b border-line p-3.5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="font-display text-base font-semibold text-fg">Percakapan</h2>
+          <div className="flex items-center gap-2">
+            {onSelectAll && conversations.length > 0 && (
+              <input
+                type="checkbox"
+                aria-label="Pilih semua percakapan"
+                title="Pilih semua percakapan"
+                checked={allVisibleSelected}
+                onChange={() => onSelectAll()}
+                className="h-3.5 w-3.5 rounded border-line accent-accent"
+              />
+            )}
+            <h2 className="font-display text-base font-semibold text-fg">Percakapan</h2>
+          </div>
           <div className="flex items-center gap-1.5">
             {livechatWidgetKey && (
               <button
@@ -93,7 +141,7 @@ export function ConversationList({
               onChange={(e) => onChannelFilterChange(e.target.value as ChannelFilter)}
               className="rounded-lg border border-line bg-ink-2 px-2 py-1 text-xs font-medium text-fg-muted focus:border-accent focus:outline-none"
             >
-              <option value="">Semua Channel</option>
+              <option value="">Semua Kanal</option>
               <option value="whatsapp_baileys">WhatsApp</option>
               <option value="livechat">Livechat</option>
             </select>
@@ -114,35 +162,63 @@ export function ConversationList({
           />
         </div>
 
-        {/* Filter Tabs */}
-        <div className="grid grid-cols-5 gap-1 rounded-xl bg-surface-2 p-1">
-          {TABS.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => onTabChange(tab.id)}
-                className={`relative rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
-                  active ? "text-fg" : "text-fg-muted hover:text-fg"
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="inbox-tab-pill"
-                    transition={{ type: "spring", stiffness: 450, damping: 34 }}
-                    className="absolute inset-0 rounded-lg bg-surface shadow-xs"
-                  />
-                )}
-                <span className="relative z-10">{tab.label}</span>
-              </button>
-            );
-          })}
+        {/* Filter Tabs — wrap ke baris baru agar semua tab terlihat di sidebar sempit */}
+        <div className="flex flex-wrap items-center gap-1 rounded-xl bg-surface-2 p-1">
+            {TABS.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => onTabChange(tab.id)}
+                  className={`relative shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                    active ? "text-fg" : "text-fg-muted hover:text-fg"
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="inbox-tab-pill"
+                      transition={{ type: "spring", stiffness: 450, damping: 34 }}
+                      className="absolute inset-0 rounded-lg bg-surface shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
+                </button>
+              );
+            })}
         </div>
       </div>
 
+      {notice && (
+        <div className="shrink-0 border-b border-emerald-200 bg-emerald-50 px-3.5 py-2 text-[11px] text-emerald-700">
+          {notice}
+        </div>
+      )}
+
+      {selectedCount > 0 && bulkBar && (
+        <div className="shrink-0 border-b border-line bg-accent/5 px-3 py-2">{bulkBar}</div>
+      )}
+
       {/* Conversation items */}
       <div className="min-h-0 flex-1 divide-y divide-line-soft overflow-y-auto overscroll-contain">
+        {error && (
+          <div className="flex items-center justify-between gap-2 border-b border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
+            <span className="inline-flex items-center gap-1.5">
+              <WarningCircle size={14} className="shrink-0" />
+              {error}
+            </span>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-300 bg-white px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+              >
+                <ArrowClockwise size={11} />
+                Coba lagi
+              </button>
+            )}
+          </div>
+        )}
         {loading && conversations.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-12 text-xs text-fg-muted">
             <SpinnerGap size={16} className="animate-spin text-accent" />
@@ -164,17 +240,37 @@ export function ConversationList({
               conv.channelType === "whatsapp_baileys" ||
               conv.channelType === "whatsapp_cloud" ||
               conv.channelType === "whatsapp";
+            const sla = computeSlaMetrics({
+              status: conv.status,
+              createdAt: conv.createdAt,
+              firstResponseAt: conv.firstResponseAt,
+              operatorHandledAt: conv.operatorHandledAt,
+              resolvedAt: conv.resolvedAt,
+              policy: slaPolicy,
+            })?.active ?? null;
             return (
-              <button
+              <div
                 key={conv.id}
-                type="button"
-                onClick={() => onSelect(conv)}
-                className={`flex w-full flex-col gap-1.5 px-3.5 py-3 text-left transition-all duration-150 ${
+                className={`flex items-start gap-2 px-3.5 py-3 transition-all duration-150 ${
                   selected
                     ? "bg-accent/10 ring-1 ring-inset ring-accent/25"
-                    : "hover:bg-surface-2/70 active:scale-[0.995]"
+                    : "hover:bg-surface-2/70"
                 }`}
               >
+                {onToggleSelect && (
+                  <input
+                    type="checkbox"
+                    aria-label={`Pilih percakapan ${title}`}
+                    checked={selectedIds?.has(conv.id) ?? false}
+                    onChange={() => onToggleSelect(conv.id)}
+                    className="mt-1 h-3.5 w-3.5 shrink-0 rounded border-line accent-accent"
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => onSelect(conv)}
+                  className="flex min-w-0 flex-1 flex-col gap-1.5 text-left active:scale-[0.995]"
+                >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
                     <span
@@ -209,25 +305,72 @@ export function ConversationList({
 
                 <div className="flex items-center justify-between gap-2 text-[10px] text-fg-faint">
                   <span className="truncate">
-                    {conv.assignedAgentName ? `Agen: ${conv.assignedAgentName}` : "Belum di-assign"}
+                    {conv.assignedAgentName ? `Agen: ${conv.assignedAgentName}` : "Belum ditugaskan"}
                   </span>
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 font-mono uppercase ${
-                      conv.status === "resolved"
-                        ? "bg-slate-200/80 text-slate-600"
-                        : conv.status === "pending" || conv.waitingStatus === "waiting"
-                          ? "bg-amber-500/15 text-amber-800"
-                          : "bg-emerald-500/10 text-emerald-700"
-                    }`}
-                  >
-                    {conv.status === "pending" || conv.waitingStatus === "waiting"
-                      ? "Waiting List"
-                      : conv.status}
+                  <span className="flex shrink-0 items-center gap-1">
+                    {sla && (
+                      <span
+                        title={
+                          sla.state === "breached"
+                            ? `SLA ${sla.label} terlampaui (target ${sla.targetMin} menit)`
+                            : `SLA ${sla.label} — sisa ${formatSlaRemaining(sla.remainingSec)} (target ${sla.targetMin} menit)`
+                        }
+                        className={`rounded-full px-1.5 py-0.5 font-mono uppercase ${
+                          sla.state === "breached"
+                            ? "bg-rose-500/15 text-rose-700"
+                            : sla.state === "warning"
+                              ? "bg-amber-500/15 text-amber-800"
+                              : "bg-emerald-500/10 text-emerald-700"
+                        }`}
+                      >
+                        {sla.state === "breached"
+                          ? `${sla.key === "ai_first_response" ? "AI" : "OPR"} SLA !`
+                          : `${sla.key === "ai_first_response" ? "AI" : "OPR"} ${formatSlaRemaining(sla.remainingSec)}`}
+                      </span>
+                    )}
+                    {(conv.priority === "high" || conv.priority === "urgent") && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 font-mono uppercase ${
+                          conv.priority === "urgent"
+                            ? "bg-rose-500/15 text-rose-700"
+                            : "bg-orange-500/15 text-orange-700"
+                        }`}
+                      >
+                        {priorityLabel(conv.priority)}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 font-mono uppercase ${
+                        conv.status === "resolved"
+                          ? "bg-slate-200/80 text-slate-600"
+                          : conv.status === "pending" || conv.waitingStatus === "waiting"
+                            ? "bg-amber-500/15 text-amber-800"
+                            : "bg-emerald-500/10 text-emerald-700"
+                      }`}
+                    >
+                      {conv.status === "pending" || conv.waitingStatus === "waiting"
+                        ? "Menunggu"
+                        : statusLabel(conv.status)}
+                    </span>
                   </span>
                 </div>
-              </button>
+                </button>
+              </div>
             );
           })
+        )}
+        {hasMore && onLoadMore && (
+          <div className="flex justify-center p-3">
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={onLoadMore}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-[11px] font-semibold text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-50"
+            >
+              {loadingMore && <SpinnerGap size={12} className="animate-spin text-accent" />}
+              {loadingMore ? "Memuat..." : "Muat lebih banyak"}
+            </button>
+          </div>
         )}
       </div>
     </aside>

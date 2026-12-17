@@ -1,10 +1,13 @@
 import { auth } from "@/lib/auth";
-import { parsePrincipal, unauthorized } from "@/lib/abac";
+import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
 import { generateKnowledgeReplyPreview } from "@/lib/ai/autoResponder";
 
 export async function POST(req: Request) {
   const principal = parsePrincipal(await auth());
   if (!principal || !principal.tenantId) return unauthorized();
+  if (!hasPermission(principal, "bot:manage")) {
+    return forbidden("Hanya Supervisor, Admin Tenant, atau Owner yang dapat menjalankan simulasi AI.");
+  }
 
   const raw = (await req.json().catch(() => null)) as { question?: unknown } | null;
   const question = typeof raw?.question === "string" ? raw.question.trim() : "";

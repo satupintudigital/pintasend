@@ -25,6 +25,20 @@ describe("GET /api/inbox/conversations", () => {
     expect(json.data).toHaveLength(1);
   });
 
+  it("defaults member without explicit inboxScope to assigned_only", async () => {
+    vi.mocked(auth).mockResolvedValue({ user: { id: "u1", tenantId: "t1", role: "member" } } as never);
+    vi.mocked(queryOne).mockResolvedValueOnce({});
+    vi.mocked(query).mockResolvedValueOnce([
+      { id: "conv-mine", tenantId: "t1", assignedAgentId: "u1", teamId: null },
+      { id: "conv-unassigned", tenantId: "t1", assignedAgentId: null, teamId: null },
+      { id: "conv-other", tenantId: "t1", assignedAgentId: "u2", teamId: null },
+    ]);
+    const res = await GET(new Request("http://localhost/api/inbox/conversations"));
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { data: Array<{ id: string }> };
+    expect(json.data.map((c) => c.id)).toEqual(["conv-mine", "conv-unassigned"]);
+  });
+
   it("filters conversations using ABAC canViewConversation for member with assigned_only scope", async () => {
     vi.mocked(auth).mockResolvedValue({ user: { id: "u1", tenantId: "t1", role: "member" } } as never);
     vi.mocked(queryOne).mockResolvedValueOnce({ inboxScope: "assigned_only" });

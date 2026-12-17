@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { auth } from "@/lib/auth";
+import { hasPermission, parsePrincipal } from "@/lib/abac";
 import { tenantHasCampaignAddon } from "@/lib/campaigns";
 import { getTenantActivation } from "@/lib/tenantGate";
 import { SignOutButton } from "@/components/dashboard/SignOutButton";
@@ -34,6 +35,7 @@ export default async function DashboardLayout({
     : { pending: false };
 
   const isPlatformAdmin = session.user.role === "platform_admin";
+  const principal = parsePrincipal(session);
   const name = session.user.name ?? session.user.email;
   const initial = (name ?? "?").charAt(0).toUpperCase();
 
@@ -51,6 +53,11 @@ export default async function DashboardLayout({
             isPlatformAdmin={isPlatformAdmin}
             hasCampaign={hasCampaign}
             pending={activation.pending}
+            canManageBot={principal ? hasPermission(principal, "bot:manage") : false}
+            canManageDevices={principal ? hasPermission(principal, "devices:manage") : false}
+            canManageMessages={principal ? hasPermission(principal, "messages:manage") : false}
+            canManageLabels={principal ? hasPermission(principal, "labels:manage") : false}
+            canManageInbox={principal ? hasPermission(principal, "inbox:manage") : false}
           />
           <div className="mt-auto space-y-4 border-t border-line-soft pt-5">
             <div className="flex items-center gap-3">
@@ -81,6 +88,11 @@ export default async function DashboardLayout({
             isPlatformAdmin={isPlatformAdmin}
             hasCampaign={hasCampaign}
             pending={activation.pending}
+            canManageBot={principal ? hasPermission(principal, "bot:manage") : false}
+            canManageDevices={principal ? hasPermission(principal, "devices:manage") : false}
+            canManageMessages={principal ? hasPermission(principal, "messages:manage") : false}
+            canManageLabels={principal ? hasPermission(principal, "labels:manage") : false}
+            canManageInbox={principal ? hasPermission(principal, "inbox:manage") : false}
           />
         </div>
 

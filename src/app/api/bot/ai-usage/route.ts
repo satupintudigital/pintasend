@@ -1,10 +1,13 @@
 import { auth } from "@/lib/auth";
-import { parsePrincipal, unauthorized } from "@/lib/abac";
+import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
 import { getAiUsageSummary } from "@/lib/ai/knowledgeStore";
 
 export async function GET(req: Request) {
   const principal = parsePrincipal(await auth());
   if (!principal || !principal.tenantId) return unauthorized();
+  if (!hasPermission(principal, "bot:manage")) {
+    return forbidden("Hanya Supervisor, Admin Tenant, atau Owner yang dapat melihat pemakaian AI.");
+  }
 
   const url = new URL(req.url);
   const feature = url.searchParams.get("feature") ?? undefined;

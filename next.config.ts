@@ -29,6 +29,15 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
+  async redirects() {
+    // URL lama /dashboard/* dialihkan ke route root yang baru.
+    // /dashboard → /home, sedangkan sub-path (termasuk nested seperti
+    // /dashboard/labels/[labelId]) dipetakan langsung ke path yang sama tanpa prefix.
+    return [
+      { source: "/dashboard", destination: "/home", permanent: false },
+      { source: "/dashboard/:path*", destination: "/:path*", permanent: false },
+    ];
+  },
 };
 
 export default nextConfig;

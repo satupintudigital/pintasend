@@ -9,7 +9,7 @@ export default async function DashboardMembers() {
   const session = await auth();
   const p = parsePrincipal(session);
   if (!p) redirect("/login");
-  if (!canManageTenantMembers(p, p.tenantId)) redirect("/dashboard");
+  if (!canManageTenantMembers(p, p.tenantId)) redirect("/home");
 
   // SSR best-effort: saat binding D1 tidak tersedia (dev/build), halaman tetap
   // render kosong dan MembersTable me-refresh via API di sisi client.

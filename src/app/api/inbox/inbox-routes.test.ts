@@ -24,7 +24,7 @@ describe("Inbox REST API routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(assertTenantCanOperate).mockResolvedValue({ ok: true });
-    vi.mocked(insertMessageLog).mockResolvedValue(undefined);
+    vi.mocked(insertMessageLog).mockResolvedValue("ml-test");
     vi.mocked(publishRealtimeEvent).mockResolvedValue({ ok: true, skipped: false });
   });
 
@@ -77,6 +77,7 @@ describe("Inbox REST API routes", () => {
       assignedAgentId: null,
       teamId: null,
       botPaused: false,
+      hasOperatorRequest: 1,
       channelType: "whatsapp_baileys",
       channelExternalId: "sess-1",
       channelConfigJson: "{}",
@@ -134,6 +135,7 @@ describe("Inbox REST API routes", () => {
       assignedAgentId: null,
       teamId: null,
       botPaused: false,
+      hasOperatorRequest: 1,
       channelType: "livechat",
       channelExternalId: "wk-1",
       channelConfigJson: "{}",
@@ -209,6 +211,42 @@ describe("Inbox REST API routes", () => {
     );
   });
 
+  it("POST /conversations/[id]/messages blocks operator reply when no operator request exists", async () => {
+    vi.mocked(auth).mockResolvedValue(OWNER_SESSION);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1",
+      tenantId: "t1",
+      channelAccountId: "ca-1",
+      contactId: "ct-1",
+      externalThreadId: "62812@c.us",
+      status: "open",
+      assignedAgentId: null,
+      teamId: null,
+      botPaused: false,
+      hasOperatorRequest: 0,
+      channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1",
+      channelConfigJson: "{}",
+      channelDeviceId: "dev-1",
+      channelName: "WA Utama",
+      contactName: "Budi",
+      contactChatId: "62812@c.us",
+    });
+
+    const res = await postMessage(
+      new Request("http://localhost/api/inbox/conversations/conv-1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "Halo" }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+
+    expect(res.status).toBe(409);
+    expect(getChannelAdapter).not.toHaveBeenCalled();
+    expect(insertMessageLog).not.toHaveBeenCalled();
+  });
+
   it("PATCH /conversations/[id]/assign updates assignment, records ConversationEvent, and publishes event", async () => {
     vi.mocked(auth).mockResolvedValue(OWNER_SESSION);
     vi.mocked(queryOne)
@@ -247,6 +285,33 @@ describe("Inbox REST API routes", () => {
     expect(publishRealtimeEvent).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: "t1", type: "conversation.updated" }),
     );
+  });
+
+  it("PATCH /conversations/[id]/assign blocks member from assigning to another agent", async () => {
+    vi.mocked(auth).mockResolvedValue({
+      user: { id: "m1", tenantId: "t1", role: "member" },
+    } as never);
+    vi.mocked(queryOne)
+      .mockResolvedValueOnce({
+        id: "conv-1",
+        tenantId: "t1",
+        assignedAgentId: null,
+        teamId: null,
+        status: "open",
+      })
+      .mockResolvedValueOnce({ inboxScope: "assigned_only" });
+
+    const res = await patchAssign(
+      new Request("http://localhost/api/inbox/conversations/conv-1/assign", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ assignedAgentId: "u2" }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+
+    expect(res.status).toBe(403);
+    expect(publishRealtimeEvent).not.toHaveBeenCalled();
   });
 
   it("PATCH /conversations/[id]/assign rejects cross-tenant assignedAgentId with 400", async () => {

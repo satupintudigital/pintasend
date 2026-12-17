@@ -155,14 +155,15 @@ describe("recordConversationMessage", () => {
       direction: "incoming",
       preview: "Halo kak",
     });
-    expect(mockedQuery.mock.calls[0][1]).toEqual(["conv-1", "Halo kak", "incoming", 1, "t1"]);
+    expect(mockedQuery.mock.calls[0][1]).toEqual(["conv-1", "Halo kak", "incoming", 1, "t1", false, false]);
 
     await recordConversationMessage({
       tenantId: "t1",
       conversationId: "conv-1",
       direction: "outgoing",
       preview: "Siap kak",
+      operatorHandled: true,
     });
-    expect(mockedQuery.mock.calls[1][1]).toEqual(["conv-1", "Siap kak", "outgoing", 0, "t1"]);
+    expect(mockedQuery.mock.calls[1][1]).toEqual(["conv-1", "Siap kak", "outgoing", 0, "t1", false, true]);
   });
 });

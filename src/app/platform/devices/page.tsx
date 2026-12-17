@@ -7,7 +7,7 @@ import { redirect } from "next/navigation";
 function requirePlatformAdminServer(session: SessionLike | null) {
   const p = parsePrincipal(session);
   if (!p || !isPlatformAdmin(p)) {
-    redirect("/dashboard");
+    redirect("/home");
   }
 }
 

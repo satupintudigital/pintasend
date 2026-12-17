@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { query, queryOne } from "@/lib/db";
 
 export async function DELETE(
@@ -8,6 +9,10 @@ export async function DELETE(
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "labels:manage")) {
+    return forbidden("Hanya Supervisor ke atas yang dapat menghapus kontak dari label");
+  }
 
   const { labelId, chatId: rawChatId } = await params;
   const chatId = decodeURIComponent(rawChatId);

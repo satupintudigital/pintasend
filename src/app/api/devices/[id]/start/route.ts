@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { query } from "@/lib/db";
 import { queryD1 } from "@/lib/d1";
 import { gateway, GatewayError, publicGatewayError } from "@/lib/gateway";
@@ -11,6 +12,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "devices:manage")) {
+    return forbidden("Hanya Admin Tenant atau Owner yang dapat menjalankan device");
+  }
 
   const rl = await checkRateLimit(`device-mutate:${tenantId}:${clientIp(req)}`, 20, 60_000);
   if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);

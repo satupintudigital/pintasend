@@ -5,7 +5,7 @@ import { PasswordForm } from "@/components/platform/PasswordForm";
 
 export default async function ProfilePage() {
   const session = await auth();
-  if (session?.user?.role !== "platform_admin") redirect("/dashboard");
+  if (session?.user?.role !== "platform_admin") redirect("/home");
 
   const email = session.user.email ?? "";
   const name = session.user.name ?? session.user.email ?? "";

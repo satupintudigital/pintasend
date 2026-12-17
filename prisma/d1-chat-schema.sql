@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS "Conversation" (
   "lastMessagePreview" TEXT NOT NULL DEFAULT '',
   "lastDirection" TEXT NOT NULL DEFAULT 'incoming',
   "firstResponseAt" TEXT,
+  "operatorHandledAt" TEXT,
   "resolvedAt" TEXT,
   "snoozedUntil" TEXT,
   "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
@@ -148,6 +149,21 @@ CREATE TABLE IF NOT EXISTS "AiUsageLog" (
   "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS "idx_ai_tenant_created" ON "AiUsageLog" ("tenantId", "createdAt");
+
+CREATE TABLE IF NOT EXISTS "MediaAsset" (
+  "id" TEXT PRIMARY KEY,
+  "tenantId" TEXT NOT NULL,
+  "r2Key" TEXT NOT NULL UNIQUE,
+  "filename" TEXT NOT NULL,
+  "mimeType" TEXT NOT NULL,
+  "sizeBytes" INTEGER NOT NULL,
+  "conversationId" TEXT,
+  "uploadedByUserId" TEXT,
+  "source" TEXT NOT NULL DEFAULT 'inbox',
+  "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS "idx_media_asset_tenant_created" ON "MediaAsset" ("tenantId", "createdAt");
+CREATE INDEX IF NOT EXISTS "idx_media_asset_tenant_size" ON "MediaAsset" ("tenantId", "sizeBytes");
 
 CREATE TABLE IF NOT EXISTS "ChatSyncMeta" (
   "key" TEXT PRIMARY KEY,

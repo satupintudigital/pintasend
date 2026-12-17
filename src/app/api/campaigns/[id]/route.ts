@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { getCampaignDetail } from "@/lib/campaigns";
 
 // Dashboard — detail campaign + progress per penerima.
@@ -10,6 +11,10 @@ export async function GET(
   const session = await auth();
   const tenantId = session?.user?.tenantId;
   if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "campaigns:manage")) {
+    return forbidden("Hanya Admin Tenant atau Owner yang dapat mengakses campaign");
+  }
 
   const { id } = await params;
   try {

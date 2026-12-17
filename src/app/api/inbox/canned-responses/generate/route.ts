@@ -1,4 +1,6 @@
 import { callGeminiJson, recordAiUsage } from "@/lib/ai/gemini";
+import { forbidden, hasPermission } from "@/lib/abac";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { requireInboxPrincipal } from "../../_access";
 
 function slugifyShortcut(raw: string): string {
@@ -13,6 +15,16 @@ export async function POST(req: Request) {
   const authResult = await requireInboxPrincipal();
   if (!authResult.ok) return authResult.response;
   const { principal } = authResult;
+  if (!hasPermission(principal, "template:create_personal")) {
+    return forbidden("Role ini tidak dapat membuat template pesan cepat");
+  }
+
+  const rl = await checkRateLimit(
+    `inbox-template-generate:${principal.tenantId}:${principal.id}`,
+    10,
+    60_000,
+  );
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);
 
   const raw = (await req.json().catch(() => null)) as {
     prompt?: unknown;

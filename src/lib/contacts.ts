@@ -148,7 +148,7 @@ export async function importContacts(
 
 export interface ContactRow {
   id: string;
-  chatId: string;
+  chatId: string | null;
   name: string | null;
   tags: string;
   optedOut: boolean;

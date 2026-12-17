@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
 import { executeSendTemplate } from "@/lib/sendTemplate";
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 
@@ -16,6 +17,13 @@ export async function POST(req: Request) {
     return Response.json(
       { error: "Unauthorized" },
       { status: 401, headers: { "x-request-id": requestId } },
+    );
+  }
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "messages:manage")) {
+    return Response.json(
+      { error: "Hanya Supervisor ke atas yang dapat mengirim template dari dashboard" },
+      { status: 403, headers: { "x-request-id": requestId } },
     );
   }
 

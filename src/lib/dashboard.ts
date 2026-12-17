@@ -32,6 +32,11 @@ export interface RecentMessageItem {
   status: string;
   triggeredAt: string;
   deviceLabel: string | null;
+  contactName: string | null;
+  sourceName: string | null;
+  channelType: string | null;
+  senderType: string | null;
+  senderName: string | null;
 }
 
 export interface DeviceHealthItem {
@@ -104,19 +109,19 @@ export async function getTenantDashboardOverview(tenantId: string): Promise<Dash
 
     queryOne<{ count: number }>(
       `SELECT COUNT(*)::int as count FROM "MessageLog"
-       WHERE "tenantId" = $1 AND "triggeredAt" >= $2`,
+       WHERE "tenantId" = $1 AND COALESCE("triggeredAt", "createdAt") >= $2`,
       [tenantId, todayStart]
     ),
 
     queryOne<{ count: number }>(
       `SELECT COUNT(*)::int as count FROM "MessageLog"
-       WHERE "tenantId" = $1 AND "triggeredAt" >= $2 AND "triggeredAt" < $3`,
+       WHERE "tenantId" = $1 AND COALESCE("triggeredAt", "createdAt") >= $2 AND COALESCE("triggeredAt", "createdAt") < $3`,
       [tenantId, yesterdayStart, todayStart]
     ),
 
     queryOne<{ count: number }>(
       `SELECT COUNT(*)::int as count FROM "MessageLog"
-       WHERE "tenantId" = $1 AND "triggeredAt" >= $2`,
+       WHERE "tenantId" = $1 AND COALESCE("triggeredAt", "createdAt") >= $2`,
       [tenantId, startMonth]
     ),
 
@@ -147,22 +152,32 @@ export async function getTenantDashboardOverview(tenantId: string): Promise<Dash
     ),
 
     query<RecentMessageItem>(
-      `SELECT id, direction, "chatId", body, status, "triggeredAt", "deviceLabel"
-       FROM "MessageLog"
-       WHERE "tenantId" = $1
-       ORDER BY "triggeredAt" DESC
+      `SELECT m.id, m.direction, m."chatId", m.body, m.status,
+         COALESCE(m."triggeredAt", m."createdAt") AS "triggeredAt", m."deviceLabel",
+         ct.name AS "contactName",
+         COALESCE(NULLIF(ca.name, ''), NULLIF(m."deviceLabel", '')) AS "sourceName",
+         ca.type AS "channelType",
+         m."senderType" AS "senderType",
+         u.name AS "senderName"
+       FROM "MessageLog" m
+       LEFT JOIN "Conversation" c ON c.id = m."conversationId"
+       LEFT JOIN "Contact" ct ON ct.id = c."contactId"
+       LEFT JOIN "ChannelAccount" ca ON ca.id = COALESCE(m."channelAccountId", c."channelAccountId")
+       LEFT JOIN "User" u ON u.id = m."senderUserId"
+       WHERE m."tenantId" = $1
+       ORDER BY COALESCE(m."triggeredAt", m."createdAt") DESC
        LIMIT 8`,
       [tenantId]
     ),
 
     query<{ dateStr: string; direction: string; count: number }>(
       `SELECT
-         TO_CHAR(("triggeredAt" AT TIME ZONE 'Asia/Jakarta'), 'YYYY-MM-DD') as "dateStr",
+         TO_CHAR((COALESCE("triggeredAt", "createdAt") AT TIME ZONE 'Asia/Jakarta'), 'YYYY-MM-DD') as "dateStr",
          direction,
          COUNT(*)::int as count
        FROM "MessageLog"
        WHERE "tenantId" = $1
-         AND "triggeredAt" >= (NOW() AT TIME ZONE 'Asia/Jakarta' - INTERVAL '6 days')::date
+         AND COALESCE("triggeredAt", "createdAt") >= (date_trunc('day', NOW() AT TIME ZONE 'Asia/Jakarta') - INTERVAL '6 days') AT TIME ZONE 'Asia/Jakarta'
        GROUP BY 1, 2
        ORDER BY 1 ASC`,
       [tenantId]

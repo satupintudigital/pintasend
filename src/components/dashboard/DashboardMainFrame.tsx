@@ -10,7 +10,9 @@ export function DashboardMainFrame({
   banners?: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const isFullPageInbox = pathname.startsWith("/dashboard/inbox");
+  const isFullPageInbox =
+    pathname === "/inbox" ||
+    (pathname.startsWith("/inbox/") && !pathname.startsWith("/inbox/settings"));
 
   if (isFullPageInbox) {
     return (

@@ -1,6 +1,7 @@
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
+import { autoRouteNewConversation } from "./routing";
 
 export interface ConversationRow {
   id: string;
@@ -11,6 +12,7 @@ export interface ConversationRow {
   status: string;
   assignedAgentId: string | null;
   botPaused: boolean;
+  teamId?: string | null;
 }
 
 export async function ensureDeviceChannelAccount(input: {
@@ -242,7 +244,18 @@ export async function resolveOrCreateConversation(input: {
       d1,
     );
     if (!created) throw new Error("Failed to create Conversation in D1");
-    return { ...created, botPaused: Boolean(created.botPaused) };
+    const routed = await autoRouteNewConversation({
+      tenantId: input.tenantId,
+      conversationId: created.id,
+      channelAccountId: input.channelAccountId,
+    });
+    return {
+      ...created,
+      botPaused: Boolean(created.botPaused),
+      ...(routed
+        ? { assignedAgentId: routed.assignedAgentId, teamId: routed.teamId, botPaused: true }
+        : {}),
+    };
   }
 
   const existing = await queryOne<ConversationRow>(
@@ -262,7 +275,14 @@ export async function resolveOrCreateConversation(input: {
     [id, input.tenantId, input.channelAccountId, input.contactId, input.externalThreadId],
   );
   if (!created) throw new Error("Failed to create Conversation");
-  return created;
+  const routed = await autoRouteNewConversation({
+    tenantId: input.tenantId,
+    conversationId: created.id,
+    channelAccountId: input.channelAccountId,
+  });
+  return routed
+    ? { ...created, assignedAgentId: routed.assignedAgentId, teamId: routed.teamId, botPaused: true }
+    : created;
 }
 
 export async function recordConversationMessage(input: {
@@ -270,21 +290,33 @@ export async function recordConversationMessage(input: {
   conversationId: string;
   direction: "incoming" | "outgoing";
   preview: string;
+  /** Balasan AI/bot pertama mengisi firstResponseAt (SLA respons AI). */
+  firstResponse?: boolean;
+  /** Balasan agen/operator pertama mengisi operatorHandledAt (SLA operator). */
+  operatorHandled?: boolean;
 }): Promise<void> {
   const unreadDelta = input.direction === "incoming" ? 1 : 0;
+  const firstResponse = input.firstResponse ?? false;
+  const operatorHandled = input.operatorHandled ?? false;
   const d1 = await getChatD1();
   if (d1) {
     const now = new Date().toISOString();
     await queryChatD1(
-      'UPDATE "Conversation" SET "lastMessageAt" = ?1, "lastMessagePreview" = ?2, "lastDirection" = ?3, "unreadCount" = "unreadCount" + ?4, "updatedAt" = ?5 WHERE id = ?6 AND "tenantId" = ?7',
-      [now, input.preview.slice(0, 200), input.direction, unreadDelta, now, input.conversationId, input.tenantId],
+      'UPDATE "Conversation" SET "lastMessageAt" = ?1, "lastMessagePreview" = ?2, "lastDirection" = ?3, "unreadCount" = "unreadCount" + ?4, '
+        + '"firstResponseAt" = CASE WHEN ?8 = 1 THEN COALESCE("firstResponseAt", ?1) ELSE "firstResponseAt" END, '
+        + '"operatorHandledAt" = CASE WHEN ?9 = 1 THEN COALESCE("operatorHandledAt", ?1) ELSE "operatorHandledAt" END, '
+        + '"updatedAt" = ?5 WHERE id = ?6 AND "tenantId" = ?7',
+      [now, input.preview.slice(0, 200), input.direction, unreadDelta, now, input.conversationId, input.tenantId, firstResponse ? 1 : 0, operatorHandled ? 1 : 0],
       d1,
     );
     return;
   }
 
   await query(
-    'UPDATE "Conversation" SET "lastMessageAt" = NOW(), "lastMessagePreview" = $2, "lastDirection" = $3, "unreadCount" = "unreadCount" + $4, "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $5',
-    [input.conversationId, input.preview.slice(0, 200), input.direction, unreadDelta, input.tenantId],
+    'UPDATE "Conversation" SET "lastMessageAt" = NOW(), "lastMessagePreview" = $2, "lastDirection" = $3, "unreadCount" = "unreadCount" + $4, '
+      + '"firstResponseAt" = CASE WHEN $6 THEN COALESCE("firstResponseAt", NOW()) ELSE "firstResponseAt" END, '
+      + '"operatorHandledAt" = CASE WHEN $7 THEN COALESCE("operatorHandledAt", NOW()) ELSE "operatorHandledAt" END, '
+      + '"updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $5',
+    [input.conversationId, input.preview.slice(0, 200), input.direction, unreadDelta, input.tenantId, firstResponse, operatorHandled],
   );
 }

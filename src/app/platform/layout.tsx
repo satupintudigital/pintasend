@@ -7,7 +7,7 @@ export default async function PlatformLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   const session = await auth();
-  if (session?.user?.role !== "platform_admin") redirect("/dashboard");
+  if (session?.user?.role !== "platform_admin") redirect("/home");
 
   const name = session.user.name ?? session.user.email ?? "Platform Admin";
   const initial = (name ?? "?").charAt(0).toUpperCase();
