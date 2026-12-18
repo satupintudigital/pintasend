@@ -1,6 +1,7 @@
 import { auth } from "@/lib/auth";
 import { parsePrincipal, unauthorized, type InboxScope, type Principal } from "@/lib/abac";
 import { query, queryOne } from "@/lib/db";
+import { readMemberAccessCache, writeMemberAccessCache } from "@/lib/inbox/memberAccess";
 
 const VALID_SCOPES = new Set<InboxScope>(["all", "team", "assigned_only"]);
 
@@ -21,6 +22,10 @@ export async function loadMemberInboxAccess(principal: Principal): Promise<{
   if (principal.role !== "member") {
     return { scope: "all", memberTeamIds: [] };
   }
+
+  const cached = await readMemberAccessCache(principal.tenantId, principal.id);
+  if (cached) return cached;
+
   const userRow = await queryOne<{ inboxScope: string | null }>(
     'SELECT "inboxScope" FROM "User" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
     [principal.id, principal.tenantId],
@@ -32,13 +37,16 @@ export async function loadMemberInboxAccess(principal: Principal): Promise<{
     ? (rawScope as InboxScope)
     : "assigned_only";
 
-  if (scope !== "team") {
-    return { scope, memberTeamIds: [] };
+  let memberTeamIds: string[] = [];
+  if (scope === "team") {
+    const teamRows = await query<{ teamId: string }>(
+      'SELECT "teamId" FROM "TeamMember" WHERE "userId" = $1',
+      [principal.id],
+    );
+    memberTeamIds = teamRows.map((r) => r.teamId);
   }
 
-  const teamRows = await query<{ teamId: string }>(
-    'SELECT "teamId" FROM "TeamMember" WHERE "userId" = $1',
-    [principal.id],
-  );
-  return { scope, memberTeamIds: teamRows.map((r) => r.teamId) };
+  const result = { scope, memberTeamIds };
+  await writeMemberAccessCache(principal.tenantId, principal.id, result);
+  return result;
 }

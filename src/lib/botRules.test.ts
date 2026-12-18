@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { matchBotRule, type BotRule } from "./botRules";
+
+const { kvGet, kvPut } = vi.hoisted(() => ({ kvGet: vi.fn(), kvPut: vi.fn() }));
+vi.mock("@/lib/cf", () => ({
+  getBinding: vi.fn(async () => ({ get: kvGet, put: kvPut, delete: vi.fn() })),
+}));
+vi.mock("./db", () => ({ query: vi.fn(), queryOne: vi.fn() }));
+
+import { getBotRulesCached, matchBotRule, type BotRule } from "./botRules";
+import { query as dbQuery } from "./db";
 
 const sampleRules: BotRule[] = [
   {
@@ -47,6 +55,31 @@ const sampleRules: BotRule[] = [
     updatedAt: new Date().toISOString(),
   },
 ];
+
+describe("getBotRulesCached", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("caches empty rule list so tenants without rules skip Neon", async () => {
+    kvGet.mockResolvedValueOnce(null);
+    vi.mocked(dbQuery).mockResolvedValueOnce([]);
+
+    const first = await getBotRulesCached("t1");
+    expect(first).toEqual([]);
+    expect(dbQuery).toHaveBeenCalledTimes(1);
+    expect(kvPut).toHaveBeenCalledWith(
+      "tenant:cfg:t1:bot_rules",
+      "[]",
+      { expirationTtl: 300 },
+    );
+
+    kvGet.mockResolvedValueOnce("[]");
+    const second = await getBotRulesCached("t1");
+    expect(second).toEqual([]);
+    expect(dbQuery).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("botRules matcher", () => {
   it("matches exact keyword case-insensitively", () => {

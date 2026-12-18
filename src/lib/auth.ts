@@ -78,11 +78,28 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       // tidak menunggu JWT kadaluarsa (default 30 hari).
       if (token.tenantId) {
         try {
-          const tenant = await queryOne<{ suspendedAt: string | null }>(
-            'SELECT "suspendedAt" FROM "Tenant" WHERE id = $1',
-            [token.tenantId],
-          );
-          if (tenant?.suspendedAt) {
+          let suspendedAt: string | null | undefined;
+          let found = false;
+          try {
+            const d1Tenant = await queryD1One<{ suspendedAt: string | null }>(
+              "SELECT suspendedAt FROM Tenant WHERE id = ?",
+              [token.tenantId],
+            );
+            if (d1Tenant) {
+              suspendedAt = d1Tenant.suspendedAt;
+              found = true;
+            }
+          } catch {
+            found = false;
+          }
+          if (!found) {
+            const tenant = await queryOne<{ suspendedAt: string | null }>(
+              'SELECT "suspendedAt" FROM "Tenant" WHERE id = $1',
+              [token.tenantId],
+            );
+            suspendedAt = tenant?.suspendedAt;
+          }
+          if (suspendedAt) {
             token.suspended = true;
             token.tenantId = null;
             token.role = null;

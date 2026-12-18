@@ -80,7 +80,7 @@ export async function POST(req: Request) {
     const catalog = await getPublicCatalog();
     const { tenantId, id: userId } = guard.principal;
 
-    const activation = await getTenantActivation(tenantId);
+    const activation = await getTenantActivation(tenantId, { includePlanId: true });
     if (activation.suspendedAt) {
       return Response.json(
         { error: "Tenant dinonaktifkan (suspended). Hubungi admin platform.", code: "TENANT_SUSPENDED" },

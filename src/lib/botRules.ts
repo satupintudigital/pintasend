@@ -54,7 +54,7 @@ export async function getBotRulesCached(tenantId: string): Promise<BotRule[]> {
 
   try {
     const kv = await getBinding<KvLike>("PINTSEND_CACHE");
-    if (kv && rules.length > 0) {
+    if (kv) {
       await kv.put(cacheKey(tenantId), JSON.stringify(rules), { expirationTtl: KV_TTL_S });
     }
   } catch (err) {

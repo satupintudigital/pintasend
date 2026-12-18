@@ -48,15 +48,14 @@ describe("storage quota & cleanup", () => {
   });
 
   it("getStorageQuota menambahkan paket + addon Extra Storage dan menghitung pemakaian", async () => {
-    vi.mocked(queryOne)
-      .mockResolvedValueOnce({ planMb: 1024 })
-      .mockResolvedValueOnce({ used: String(512 * MB) });
-    vi.mocked(query).mockResolvedValueOnce([
-      { key: "extra_storage_5gb" },
-      { key: "random_delay" },
-    ]);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      planMb: 1024,
+      used: String(512 * MB),
+      addons: ["extra_storage_5gb", "random_delay"],
+    });
 
     const quota = await getStorageQuota("t1");
+    expect(queryOne).toHaveBeenCalledTimes(1);
     expect(quota.planMb).toBe(1024);
     expect(quota.addonMb).toBe(5120);
     expect(quota.limitMb).toBe(6144);
@@ -66,20 +65,19 @@ describe("storage quota & cleanup", () => {
   });
 
   it("getStorageQuota fallback 1024 MB bila tenant tanpa plan", async () => {
-    vi.mocked(queryOne)
-      .mockResolvedValueOnce({ planMb: null })
-      .mockResolvedValueOnce({ used: 0 });
-    vi.mocked(query).mockResolvedValueOnce([]);
+    vi.mocked(queryOne).mockResolvedValueOnce({ planMb: null, used: 0, addons: [] });
     const quota = await getStorageQuota("t1");
+    expect(queryOne).toHaveBeenCalledTimes(1);
     expect(quota.limitMb).toBe(1024);
     expect(quota.usedBytes).toBe(0);
   });
 
   it("checkStorageQuota menolak 413 jika upload melewati kuota", async () => {
-    vi.mocked(queryOne)
-      .mockResolvedValueOnce({ planMb: 100 })
-      .mockResolvedValueOnce({ used: String(100 * MB - 1000) });
-    vi.mocked(query).mockResolvedValueOnce([]);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      planMb: 100,
+      used: String(100 * MB - 1000),
+      addons: [],
+    });
     const result = await checkStorageQuota("t1", 2048);
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -90,10 +88,11 @@ describe("storage quota & cleanup", () => {
   });
 
   it("checkStorageQuota lolos jika masih muat", async () => {
-    vi.mocked(queryOne)
-      .mockResolvedValueOnce({ planMb: 100 })
-      .mockResolvedValueOnce({ used: String(10 * MB) });
-    vi.mocked(query).mockResolvedValueOnce([]);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      planMb: 100,
+      used: String(10 * MB),
+      addons: [],
+    });
     const result = await checkStorageQuota("t1", 1024);
     expect(result.ok).toBe(true);
   });

@@ -1,5 +1,12 @@
 import { queryD1, queryD1One } from "@/lib/d1";
 import { queryOne } from "@/lib/db";
+import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
+
+const WIDGET_KV_TTL_S = 300;
+
+function widgetCacheKey(widgetKey: string): string {
+  return `tenant:cfg:widget:${widgetKey}`;
+}
 
 export interface LivechatWidgetConfig {
   tenantId: string;
@@ -58,11 +65,23 @@ function mapWidgetRow(row: RawWidgetRow): LivechatWidgetConfig {
 
 /**
  * Mengambil konfigurasi widget livechat berdasarkan `widgetKey`.
- * Membaca replika D1 (`LivechatWidgetCache`) lebih dulu untuk latensi rendah,
- * lalu fallback ke Neon (`LivechatWidget`) jika D1 belum terisi atau tidak tersedia.
+ * Membaca KV (`tenant:cfg:widget:*`) lebih dulu, lalu replika D1
+ * (`LivechatWidgetCache`), lalu fallback ke Neon (`LivechatWidget`) jika belum terisi.
  */
 export async function getLivechatWidgetByKey(widgetKey: string): Promise<LivechatWidgetConfig | null> {
   if (!widgetKey) return null;
+
+  const raw = await kvGetRaw(widgetCacheKey(widgetKey));
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { v?: LivechatWidgetConfig; ts?: number };
+      if (parsed?.v && typeof parsed.ts === "number" && Date.now() - parsed.ts < WIDGET_KV_TTL_S * 1000) {
+        return parsed.v;
+      }
+    } catch {
+      // Cache korup — lanjut ke D1/Neon.
+    }
+  }
 
   try {
     const d1Row = await queryD1One<RawWidgetRow>(
@@ -70,7 +89,11 @@ export async function getLivechatWidgetByKey(widgetKey: string): Promise<Livecha
         'FROM "LivechatWidgetCache" WHERE "widgetKey" = ? LIMIT 1',
       [widgetKey],
     );
-    if (d1Row) return mapWidgetRow(d1Row);
+    if (d1Row) {
+      const config = mapWidgetRow(d1Row);
+      await kvPutRaw(widgetCacheKey(widgetKey), JSON.stringify({ v: config, ts: Date.now() }), WIDGET_KV_TTL_S);
+      return config;
+    }
   } catch {
     // Fallback ke Neon bila binding D1 belum siap (mis. environment test/dev).
   }
@@ -80,7 +103,11 @@ export async function getLivechatWidgetByKey(widgetKey: string): Promise<Livecha
       'FROM "LivechatWidget" WHERE "widgetKey" = $1 LIMIT 1',
     [widgetKey],
   );
-  return neonRow ? mapWidgetRow(neonRow) : null;
+  if (!neonRow) return null;
+  const config = mapWidgetRow(neonRow);
+  await kvPutRaw(widgetCacheKey(widgetKey), JSON.stringify({ v: config, ts: Date.now() }), WIDGET_KV_TTL_S);
+  await syncLivechatWidgetToD1(config);
+  return config;
 }
 
 /** Memvalidasi apakah `origin` diizinkan oleh daftar `allowedDomains`. */
@@ -121,6 +148,15 @@ export function buildLivechatCorsHeaders(origin: string | null): Record<string, 
  * agar endpoint publik widget membaca data terbaru tanpa menunggu resync.
  */
 export async function syncLivechatWidgetToD1(config: LivechatWidgetConfig): Promise<void> {
+  try {
+    await kvPutRaw(
+      widgetCacheKey(config.widgetKey),
+      JSON.stringify({ v: config, ts: Date.now() }),
+      WIDGET_KV_TTL_S,
+    ).catch(() => {});
+  } catch {
+    // Best-effort — jangan gagalkan penyimpanan D1/Neon.
+  }
   try {
     await queryD1(
       'INSERT INTO "LivechatWidgetCache" ("widgetKey", "tenantId", "channelAccountId", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive", "updatedAt") ' +

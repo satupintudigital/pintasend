@@ -4,6 +4,35 @@ import { insertMessageLog } from "./messageStore";
 import { publishRealtimeEvent } from "./realtime/publisher";
 import { uuidv7 } from "./uuidv7";
 import { markWorkSignal } from "./workSignal";
+import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
+
+const POLL_DISPATCH_CACHE_TTL_S = 3600;
+
+interface PollDispatchMapping {
+  id: string;
+  pollTemplateId: string;
+}
+
+function pollDispatchCacheKey(tenantId: string, pollMessageId: string): string {
+  return `poll:dispatch:${tenantId}:${pollMessageId}`;
+}
+
+async function cachePollDispatchMapping(
+  tenantId: string,
+  pollMessageId: string | null | undefined,
+  dispatch: PollDispatchMapping,
+): Promise<void> {
+  if (!pollMessageId) return;
+  try {
+    await kvPutRaw(
+      pollDispatchCacheKey(tenantId, pollMessageId),
+      JSON.stringify({ v: dispatch, ts: Date.now() }),
+      POLL_DISPATCH_CACHE_TTL_S,
+    );
+  } catch {
+    // Best-effort — cache miss berikutnya akan mengisi ulang dari Neon.
+  }
+}
 
 export interface PollTemplateRecord {
   id: string;
@@ -316,6 +345,12 @@ export async function recordPollDispatch(input: {
       input.status === "sent" ? new Date().toISOString() : null,
     ],
   );
+  if (input.pollMessageId) {
+    await cachePollDispatchMapping(input.tenantId, input.pollMessageId, {
+      id,
+      pollTemplateId: input.pollTemplateId,
+    });
+  }
   return id;
 }
 
@@ -328,11 +363,34 @@ export async function upsertPollVoteByMessageId(input: {
   votedAt?: Date;
 }): Promise<boolean> {
   if (!input.pollMessageId) return false;
-  const dispatch = await queryOne<{ id: string; pollTemplateId: string }>(
-    'SELECT id, "pollTemplateId" FROM "PollDispatch" WHERE "tenantId" = $1 AND "pollMessageId" = $2 LIMIT 1',
-    [input.tenantId, input.pollMessageId],
-  );
-  if (!dispatch) return false;
+
+  let dispatch: PollDispatchMapping | null = null;
+  const raw = await kvGetRaw(pollDispatchCacheKey(input.tenantId, input.pollMessageId));
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { v?: PollDispatchMapping; ts?: number };
+      if (
+        parsed?.v &&
+        typeof parsed.v.id === "string" &&
+        typeof parsed.v.pollTemplateId === "string" &&
+        typeof parsed.ts === "number" &&
+        Date.now() - parsed.ts < POLL_DISPATCH_CACHE_TTL_S * 1000
+      ) {
+        dispatch = parsed.v;
+      }
+    } catch {
+      // Cache korup — fallback ke Neon.
+    }
+  }
+  if (!dispatch) {
+    dispatch =
+      (await queryOne<PollDispatchMapping>(
+        'SELECT id, "pollTemplateId" FROM "PollDispatch" WHERE "tenantId" = $1 AND "pollMessageId" = $2 LIMIT 1',
+        [input.tenantId, input.pollMessageId],
+      )) ?? null;
+    if (!dispatch) return false;
+    await cachePollDispatchMapping(input.tenantId, input.pollMessageId, dispatch);
+  }
 
   const votedIso = (input.votedAt ?? new Date()).toISOString();
   await query(
@@ -504,6 +562,9 @@ export async function processDuePollDispatches(limit = 20): Promise<{ processed:
         'UPDATE "PollDispatch" SET status = \'sent\', "pollMessageId" = $1, "sentAt" = NOW() WHERE id = $2',
         [extId, d.id],
       );
+      if (extId) {
+        await cachePollDispatchMapping(d.tenantId, extId, { id: d.id, pollTemplateId: d.pollTemplateId });
+      }
 
       const logBody = `📊 Poll: ${d.question}\n${opts.map((o, i) => `${i + 1}. ${o}`).join("\n")}`;
       if (d.conversationId) {

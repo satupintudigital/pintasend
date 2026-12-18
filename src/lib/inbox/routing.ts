@@ -7,6 +7,7 @@ import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { kvDelete, kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { uuidv7 } from "@/lib/uuidv7";
 import { getBusinessHoursCached, isWithinBusinessHours } from "./businessHours";
+import { invalidateMemberInboxAccess } from "./memberAccess";
 
 export type RoutingStrategy = "manual" | "round_robin" | "least_busy";
 export const ROUTING_STRATEGIES: RoutingStrategy[] = ["manual", "round_robin", "least_busy"];
@@ -176,6 +177,7 @@ export async function createTeam(
   if (input.memberIds) await setTeamMembers(tenantId, id, input.memberIds);
   if (input.channelAccountIds) await setTeamChannels(tenantId, id, input.channelAccountIds);
   await invalidateRoutingCache(tenantId);
+  await invalidateMemberInboxAccess(tenantId);
   const cfg = await getRoutingConfigRaw(tenantId);
   const team = cfg.teams.find((t) => t.id === id);
   if (!team) throw new Error("Gagal membuat tim");
@@ -217,6 +219,7 @@ export async function updateTeam(
   if (patch.memberIds) await setTeamMembers(tenantId, teamId, patch.memberIds);
   if (patch.channelAccountIds) await setTeamChannels(tenantId, teamId, patch.channelAccountIds);
   await invalidateRoutingCache(tenantId);
+  await invalidateMemberInboxAccess(tenantId);
   const cfg = await getRoutingConfigRaw(tenantId);
   return cfg.teams.find((t) => t.id === teamId) ?? null;
 }
@@ -230,6 +233,7 @@ export async function deleteTeam(tenantId: string, teamId: string): Promise<bool
   await query('DELETE FROM "Team" WHERE id = $1 AND "tenantId" = $2', [teamId, tenantId]);
   await query('UPDATE "Conversation" SET "teamId" = NULL WHERE "teamId" = $1 AND "tenantId" = $2', [teamId, tenantId]).catch(() => {});
   await invalidateRoutingCache(tenantId);
+  await invalidateMemberInboxAccess(tenantId);
   return true;
 }
 
@@ -244,6 +248,7 @@ export async function setTeamMembers(tenantId: string, teamId: string, userIds: 
       [uuidv7(), teamId, userId, tenantId],
     );
   }
+  await invalidateMemberInboxAccess(tenantId);
 }
 
 export async function setTeamChannels(tenantId: string, teamId: string, channelAccountIds: string[]): Promise<void> {
@@ -339,7 +344,27 @@ export async function autoRouteNewConversation(input: {
       'UPDATE "Team" SET "lastAssignedUserId" = $1 WHERE id = $2 AND "tenantId" = $3 RETURNING id',
       [assignedAgentId, team.id, input.tenantId],
     ).catch(() => undefined);
-    await invalidateRoutingCache(input.tenantId);
+    // Patch cache in place agar rotasi round-robin berikutnya akurat tanpa
+    // memaksa 3 query Neon ulang pada percakapan baru berikutnya.
+    const rawCfg = await kvGetRaw(cacheKeyTeams(input.tenantId));
+    if (rawCfg) {
+      try {
+        const parsed = JSON.parse(rawCfg) as { v?: RoutingConfig; ts?: number };
+        if (parsed?.v && Array.isArray(parsed.v.teams)) {
+          const cachedTeam = parsed.v.teams.find((t) => t.id === team.id);
+          if (cachedTeam) {
+            cachedTeam.lastAssignedUserId = assignedAgentId;
+            await kvPutRaw(
+              cacheKeyTeams(input.tenantId),
+              JSON.stringify({ v: parsed.v, ts: parsed.ts ?? Date.now() }),
+              CACHE_TTL_S,
+            );
+          }
+        }
+      } catch {
+        /* ignore — cache tetap seperti semula */
+      }
+    }
     return { teamId: team.id, assignedAgentId };
   } catch (err) {
     console.error("autoRouteNewConversation:", err);

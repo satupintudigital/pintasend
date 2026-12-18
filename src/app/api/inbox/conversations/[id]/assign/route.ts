@@ -5,6 +5,7 @@ import { query, queryOne } from "@/lib/db";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
 import { uuidv7 } from "@/lib/uuidv7";
 import { loadMemberInboxAccess, requireInboxPrincipal } from "../../../_access";
+import { getRoutingConfigCached } from "@/lib/inbox/routing";
 
 const ALLOWED_STATUSES = new Set(["open", "pending", "resolved", "snoozed"]);
 const ALLOWED_PRIORITIES = new Set(["low", "normal", "high", "urgent"]);
@@ -117,12 +118,16 @@ export async function PATCH(
     }
 
     if (typeof body.teamId === "string" && body.teamId) {
-      const team = await queryOne<{ id: string }>(
-        'SELECT id FROM "Team" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
-        [body.teamId, principal.tenantId],
-      );
-      if (!team) {
-        return Response.json({ error: "Tim tidak ditemukan pada tenant ini" }, { status: 400 });
+      const cfg = await getRoutingConfigCached(principal.tenantId);
+      const inCache = cfg.teams.some((t) => t.id === body.teamId);
+      if (!inCache) {
+        const team = await queryOne<{ id: string }>(
+          'SELECT id FROM "Team" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
+          [body.teamId, principal.tenantId],
+        );
+        if (!team) {
+          return Response.json({ error: "Tim tidak ditemukan pada tenant ini" }, { status: 400 });
+        }
       }
     }
 

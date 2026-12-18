@@ -1,11 +1,8 @@
-// Riwayat pesan (MessageLog) — NEON ONLY (source of truth).
+// Riwayat pesan (MessageLog) — D1-first hot path dengan fallback Neon.
 //
-// Keputusan desain: tidak ada replika D1. Berbeda dari User/ApiKey/Device/
-// Webhook yang punya jalur baca panas (auth per request, polling device,
-// ingest), halaman riwayat pesan hanya diakses user saat membuka dashboard —
-// bukan hot-path. Replika D1 malah membuat d1-resync worker memindai tabel
-// yang terus tumbuh tiap 15 menit. Writes (1 insert per pesan masuk/keluar)
-// dan reads (pagination dashboard) langsung ke Neon.
+// Jalur baca panas (dashboard/percakapan) dilayani replika D1 via
+// `@/lib/d1Chat` agar tidak membebani Neon; bila binding D1 belum siap atau
+// miss, fallback ke Neon sebagai source of truth. Writes tetap ke Neon.
 //
 // Catatan retensi: MVP tanpa job pembersihan — tabel akan terus tumbuh sesuai
 // volume pesan. Hapus data lama di luar fitur bila diperlukan.

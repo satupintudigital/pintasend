@@ -6,8 +6,15 @@ vi.mock("./gateway", () => ({ gateway: { sendPoll: vi.fn() } }));
 vi.mock("./messageStore", () => ({ insertMessageLog: vi.fn(async () => "") }));
 vi.mock("./realtime/publisher", () => ({ publishRealtimeEvent: vi.fn(async () => ({})) }));
 vi.mock("./workSignal", () => ({ markWorkSignal: vi.fn(async () => {}) }));
+const { kvGetRaw, kvPutRaw } = vi.hoisted(() => ({ kvGetRaw: vi.fn(), kvPutRaw: vi.fn() }));
+vi.mock("@/lib/cache/kv", () => ({ kvGetRaw, kvPutRaw }));
 
-import { computePollTally, parsePollOptions, scheduleGroupPollDispatches } from "./polls";
+import {
+  computePollTally,
+  parsePollOptions,
+  scheduleGroupPollDispatches,
+  upsertPollVoteByMessageId,
+} from "./polls";
 
 describe("polls tally engine", () => {
   it("parses valid options and caps 2..12", () => {
@@ -41,6 +48,33 @@ describe("polls tally engine", () => {
     const tally = computePollTally(["A", "B"], 0, []);
     expect(tally.responseRate).toBe(0);
     expect(tally.options.every((o) => o.percent === 0)).toBe(true);
+  });
+});
+
+describe("upsertPollVoteByMessageId", () => {
+  it("uses cached dispatch mapping without querying Neon PollDispatch", async () => {
+    query.mockReset();
+    queryOne.mockReset();
+    query.mockResolvedValueOnce([]);
+    kvGetRaw.mockResolvedValueOnce(
+      JSON.stringify({
+        v: { id: "pd1", pollTemplateId: "pt1" },
+        ts: Date.now(),
+      }),
+    );
+
+    const ok = await upsertPollVoteByMessageId({
+      tenantId: "t1",
+      pollMessageId: "msg1",
+      voterId: "v1",
+      chatId: "628@c.us",
+      selectedOptions: ["A"],
+    });
+
+    expect(ok).toBe(true);
+    expect(kvGetRaw).toHaveBeenCalledWith("poll:dispatch:t1:msg1");
+    expect(queryOne).not.toHaveBeenCalled();
+    expect(query).toHaveBeenCalledTimes(1);
   });
 });
 

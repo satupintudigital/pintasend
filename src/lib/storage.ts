@@ -55,30 +55,29 @@ function toAsset(row: MediaAssetRow): MediaAssetRow {
 }
 
 export async function getStorageQuota(tenantId: string): Promise<StorageQuota> {
-  const [planRow, addonRows, usageRow] = await Promise.all([
-    queryOne<{ planMb: number | null }>(
-      'SELECT p."maxStorageMb" AS "planMb" FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId" WHERE t.id = $1 LIMIT 1',
-      [tenantId],
-    ),
-    query<{ key: string }>(
-      'SELECT key FROM "TenantAddon" WHERE "tenantId" = $1 AND active = true AND ("activeUntil" IS NULL OR "activeUntil" > NOW())',
-      [tenantId],
-    ),
-    queryOne<{ used: string | number | null }>(
-      'SELECT COALESCE(SUM("sizeBytes"), 0) AS used FROM "MediaAsset" WHERE "tenantId" = $1',
-      [tenantId],
-    ),
-  ]);
+  const row = await queryOne<{
+    planMb: number | null;
+    used: string | number | null;
+    addons: string[] | null;
+  }>(
+    'SELECT p."maxStorageMb" AS "planMb", ' +
+      '(SELECT COALESCE(SUM("sizeBytes"), 0) FROM "MediaAsset" WHERE "tenantId" = t.id) AS used, ' +
+      'COALESCE((SELECT array_agg(key) FROM "TenantAddon" WHERE "tenantId" = t.id AND active = true AND ("activeUntil" IS NULL OR "activeUntil" > NOW())), \'{}\') AS addons ' +
+      'FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId" WHERE t.id = $1 LIMIT 1',
+    [tenantId],
+  );
 
   const planMb =
-    planRow && planRow.planMb !== null && planRow.planMb !== undefined && Number(planRow.planMb) > 0
-      ? Math.trunc(Number(planRow.planMb))
+    row && row.planMb !== null && row.planMb !== undefined && Number(row.planMb) > 0
+      ? Math.trunc(Number(row.planMb))
       : DEFAULT_STORAGE_MB;
+  const addonRows = Array.isArray(row?.addons) ? row.addons : [];
   let addonMb = 0;
-  for (const a of addonRows) {
-    addonMb += ADDON_STORAGE_MB[a.key] ?? 0;
+  for (const key of addonRows) {
+    addonMb += ADDON_STORAGE_MB[key] ?? 0;
   }
   const limitMb = planMb + addonMb;
+  const usageRow = { used: row?.used ?? 0 };
   const usedBytes = Math.max(0, Number(usageRow?.used ?? 0) || 0);
   const limitBytes = limitMb * 1024 * 1024;
   return {
