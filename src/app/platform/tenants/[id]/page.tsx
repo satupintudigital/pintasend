@@ -23,7 +23,7 @@ export default async function PlatformTenantDetail({
     <div>
       <Link
         href="/platform/tenants"
-        className="inline-flex items-center gap-1.5 text-sm text-fg-muted transition-colors hover:text-fg"
+        className="inline-flex items-center gap-1.5 text-[15px] leading-relaxed text-fg/80 transition-colors hover:text-fg"
       >
         <ArrowLeft size={15} />
         Kembali ke daftar tenant

@@ -25,7 +25,7 @@ export const PLATFORM_SETTING_DEFAULTS: Record<string, string | boolean | number
   allow_public_registration: false,
   message_retention_default_days: 30,
   activation_fee_rp: 350000,
-  credit_price_per_message: 400,
+  credit_price_per_message: 600,
   credit_min_topup_rp: 20000,
   order_expiry_minutes: 1440,
 };

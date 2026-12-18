@@ -429,7 +429,7 @@ export const docsSearchEntries: SearchEntry[] = [
     href: "/docs/kuota#prabayar",
     page: "Kuota",
     title: "Espresso: saldo prabayar",
-    hint: "Rp 400/pesan · top-up · mutasi saldo",
+    hint: "Rp 600/pesan · top-up · mutasi saldo",
     keywords: ["prabayar", "saldo", "topup", "top-up", "espresso", "pulsa", "kredit"],
   },
   {

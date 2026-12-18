@@ -5,6 +5,8 @@ import {
   checkDeviceQuota,
   checkUserQuota,
   checkMessageQuota,
+  checkFaqQuota,
+  checkAiReplyQuota,
 } from "./quota";
 
 const neonQuery = vi.fn(
@@ -75,5 +77,40 @@ describe("quota", () => {
     const r = await checkUserQuota("t-noplan");
     expect(r.ok).toBe(true);
     expect(r.max).toBeNull();
+  });
+
+  it("checkFaqQuota: lolos di bawah batas, blokir saat sama; null = unlimited", async () => {
+    neonQuery.mockResolvedValueOnce([{ maxFaq: 10 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 9 }]);
+    expect(await checkFaqQuota("t1")).toEqual({ ok: true, used: 9, max: 10 });
+
+    neonQuery.mockResolvedValueOnce([{ maxFaq: 10 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 10 }]);
+    expect(await checkFaqQuota("t1")).toEqual({ ok: false, used: 10, max: 10 });
+
+    neonQuery.mockResolvedValueOnce([{ maxFaq: null }]);
+    expect(await checkFaqQuota("t1")).toEqual({ ok: true, used: 0, max: null });
+  });
+
+  it("checkFaqQuota: add-on Extra FAQ menambah kuota 50", async () => {
+    neonQuery.mockResolvedValueOnce([{ maxFaq: 10 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 55 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 1 }]);
+    expect(await checkFaqQuota("t1")).toEqual({ ok: true, used: 55, max: 60 });
+  });
+
+  it("checkAiReplyQuota: pakai Plan + bonus add-on Extra AI", async () => {
+    neonQuery.mockResolvedValueOnce([{ maxAiRepliesPerMonth: 300 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 299 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 0 }]);
+    expect(await checkAiReplyQuota("t1")).toEqual({ ok: true, used: 299, max: 300 });
+
+    neonQuery.mockResolvedValueOnce([{ maxAiRepliesPerMonth: 300 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 800 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 1 }]);
+    expect(await checkAiReplyQuota("t1")).toEqual({ ok: false, used: 800, max: 800 });
+
+    neonQuery.mockResolvedValueOnce([{ maxAiRepliesPerMonth: null }]);
+    expect(await checkAiReplyQuota("t1")).toEqual({ ok: true, used: 0, max: null });
   });
 });

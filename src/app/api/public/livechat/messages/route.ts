@@ -2,6 +2,7 @@ import { verifyVisitorToken } from "@/lib/channels/livechat";
 import { recordLivechatInboundMessage } from "@/lib/channels/livechat";
 import { queryD1 } from "@/lib/d1";
 import { detectLivechatButtonsForBotMessage } from "@/lib/ai/buttonFallback";
+import { LIVECHAT_MEDIA_BLOCKED_ERROR } from "@/lib/ai/inputGuard";
 import { getAiBotConfig } from "@/lib/ai/knowledgeStore";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
@@ -187,6 +188,28 @@ export async function POST(req: Request) {
 
   if (!text && !mediaUrl) {
     return Response.json({ error: "Pesan tidak boleh kosong" }, { status: 400, headers: corsHeaders });
+  }
+
+  // Selama percakapan belum di-claim operator (masih ditangani AI / Auto-Response),
+  // tolak media non-teks untuk mencegah payload/script berbahaya.
+  if (mediaUrl !== null || msgType !== "text") {
+    const d1Check = await getChatD1();
+    const convCheck = d1Check
+      ? await queryChatD1One<{ assignedAgentId: string | null }>(
+          'SELECT "assignedAgentId" FROM "Conversation" WHERE "tenantId" = ?1 AND "channelAccountId" = ?2 AND "externalThreadId" = ?3 ORDER BY "updatedAt" DESC LIMIT 1',
+          [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
+          d1Check,
+        )
+      : await queryOne<{ assignedAgentId: string | null }>(
+          'SELECT "assignedAgentId" FROM "Conversation" WHERE "tenantId" = $1 AND "channelAccountId" = $2 AND "externalThreadId" = $3 ORDER BY "updatedAt" DESC LIMIT 1',
+          [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
+        );
+    if (!convCheck?.assignedAgentId) {
+      return Response.json(
+        { error: LIVECHAT_MEDIA_BLOCKED_ERROR },
+        { status: 403, headers: corsHeaders },
+      );
+    }
   }
 
   const saved = await recordLivechatInboundMessage({

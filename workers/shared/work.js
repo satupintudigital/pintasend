@@ -34,6 +34,7 @@ export const WORK_KEYS = {
   pollDispatch: "work:poll-dispatch",
   creditSync: "work:credit-sync",
   deviceSync: "work:device-sync",
+  aiSpendSync: "work:ai-spend-sync",
 };
 
 /** Batas minimum expirationTtl KV Cloudflare. */

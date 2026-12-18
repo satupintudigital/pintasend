@@ -9,6 +9,8 @@ export const ADDON_KEYS = [
   "remove_watermark",
   "extra_storage_5gb",
   "extra_storage_10gb",
+  "extra_ai_500",
+  "extra_faq_50",
 ] as const;
 export type AddonKey = (typeof ADDON_KEYS)[number];
 
@@ -19,6 +21,8 @@ export const KNOWN_ADDON_KEYS = [
   "campaign",
   "extra_storage_5gb",
   "extra_storage_10gb",
+  "extra_ai_500",
+  "extra_faq_50",
 ] as const;
 
 export const RANDOM_DELAY_ADDON_KEY = "random_delay" as const;
@@ -26,6 +30,12 @@ export const REMOVE_WATERMARK_ADDON_KEY = "remove_watermark" as const;
 export const CAMPAIGN_ADDON_KEY = "campaign" as const;
 export const EXTRA_STORAGE_5GB_ADDON_KEY = "extra_storage_5gb" as const;
 export const EXTRA_STORAGE_10GB_ADDON_KEY = "extra_storage_10gb" as const;
+export const EXTRA_AI_500_ADDON_KEY = "extra_ai_500" as const;
+export const EXTRA_FAQ_50_ADDON_KEY = "extra_faq_50" as const;
+
+/** Tambahan kuota dari add-on AI & FAQ. */
+export const ADDON_AI_REPLIES = 500;
+export const ADDON_FAQ_ENTRIES = 50;
 
 /** Tambahan kuota storage (MB) per addon Extra Storage. */
 export const ADDON_STORAGE_MB: Record<string, number> = {
@@ -53,6 +63,14 @@ export const ADDON_KEY_LABELS: Record<string, { label: string; desc: string }> =
   extra_storage_10gb: {
     label: "Extra Storage 10 GB",
     desc: "Tambah kuota penyimpanan media 10 GB.",
+  },
+  extra_ai_500: {
+    label: "Extra AI 500 balasan",
+    desc: "Tambah kuota 500 balasan AI otomatis per bulan.",
+  },
+  extra_faq_50: {
+    label: "Extra FAQ 50 entri",
+    desc: "Tambah kuota 50 entri FAQ / Knowledge Base.",
   },
 };
 

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, CheckCircle, Warning } from "@phosphor-icons/react";
 
 const fieldClass =
-  "min-h-12 w-full rounded-xl border border-line bg-ink-2 px-4 py-3 text-base text-fg placeholder:text-fg-faint transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30";
+  "min-h-12 w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-4 py-3 text-base text-fg placeholder:text-fg-muted transition-colors focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20";
 
 // Provisioning tenant — khusus platform_admin (POST /api/platform/tenants).
 export function TenantForm() {
@@ -52,7 +52,7 @@ export function TenantForm() {
       className="rounded-2xl border border-line bg-surface p-6 shadow-[0_40px_100px_-60px_rgba(16,185,129,0.4)] md:p-8"
     >
       <div className="flex items-center gap-3">
-        <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-accent/20 bg-accent/10 text-accent-bright">
+        <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-accent/20 bg-accent/10 text-emerald-700">
           <CheckCircle size={19} weight="bold" />
         </span>
         <div>
@@ -111,7 +111,7 @@ export function TenantForm() {
         </div>
         <div>
           <label htmlFor="tenantName" className="mb-1.5 block text-sm font-medium text-fg">
-            Nama tenant <span className="text-fg-faint">(opsional — default: nama)</span>
+            Nama tenant <span className="text-fg-muted">(opsional — default: nama)</span>
           </label>
           <input
             id="tenantName"

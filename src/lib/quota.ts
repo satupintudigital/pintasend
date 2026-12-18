@@ -1,5 +1,11 @@
 import { query, queryOne } from "@/lib/db";
 import { monthStartWib } from "./quotaCounter";
+import {
+  ADDON_AI_REPLIES,
+  ADDON_FAQ_ENTRIES,
+  EXTRA_AI_500_ADDON_KEY,
+  EXTRA_FAQ_50_ADDON_KEY,
+} from "./addonKeys";
 
 // Sumber tunggal definisi awal bulan WIB — dipakai counter KV & query Neon.
 export { monthStartWib };
@@ -75,6 +81,62 @@ export async function checkUserQuota(tenantId: string): Promise<QuotaCheck> {
   if (!quota) return { ok: true, used: 0, max: null };
   const used = await countUsers(tenantId);
   return { ok: used < quota.maxUsers, used, max: quota.maxUsers };
+}
+
+export async function countFaqEntries(tenantId: string): Promise<number> {
+  const rows = await query<{ count: number }>(
+    'SELECT COUNT(*)::int AS count FROM "KnowledgeEntry" WHERE "tenantId" = $1',
+    [tenantId],
+  );
+  return rows[0]?.count ?? 0;
+}
+
+async function countActiveAddon(tenantId: string, key: string): Promise<number> {
+  const rows = await query<{ count: number }>(
+    'SELECT COUNT(*)::int AS count FROM "TenantAddon" ' +
+      'WHERE "tenantId" = $1 AND key = $2 AND active = true ' +
+      'AND ("activeUntil" IS NULL OR "activeUntil" > NOW())',
+    [tenantId, key],
+  );
+  return rows[0]?.count ?? 0;
+}
+
+// Kuota FAQ/Knowledge Base = Plan.maxFaq + bonus add-on Extra FAQ.
+// null / tanpa plan = unlimited.
+export async function checkFaqQuota(tenantId: string): Promise<QuotaCheck> {
+  const row = await queryOne<{ maxFaq: number | null }>(
+    'SELECT p."maxFaq" FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId" WHERE t.id = $1',
+    [tenantId],
+  );
+  if (!row || row.maxFaq === null) return { ok: true, used: 0, max: null };
+  const used = await countFaqEntries(tenantId);
+  const bonus = (await countActiveAddon(tenantId, EXTRA_FAQ_50_ADDON_KEY)) * ADDON_FAQ_ENTRIES;
+  const max = row.maxFaq + bonus;
+  return { ok: used < max, used, max };
+}
+
+export async function countAiRepliesThisMonth(tenantId: string): Promise<number> {
+  const rows = await query<{ count: number }>(
+    'SELECT COUNT(*)::int AS count FROM "AiUsageLog" ' +
+      "WHERE \"tenantId\" = $1 AND feature = 'auto_reply' AND status = 'success' " +
+      'AND "createdAt" >= $2',
+    [tenantId, monthStartWib()],
+  );
+  return rows[0]?.count ?? 0;
+}
+
+// Kuota balasan AI otomatis = Plan.maxAiRepliesPerMonth + bonus add-on Extra AI.
+// null / tanpa plan = unlimited.
+export async function checkAiReplyQuota(tenantId: string): Promise<QuotaCheck> {
+  const row = await queryOne<{ maxAiRepliesPerMonth: number | null }>(
+    'SELECT p."maxAiRepliesPerMonth" FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId" WHERE t.id = $1',
+    [tenantId],
+  );
+  if (!row || row.maxAiRepliesPerMonth === null) return { ok: true, used: 0, max: null };
+  const used = await countAiRepliesThisMonth(tenantId);
+  const bonus = (await countActiveAddon(tenantId, EXTRA_AI_500_ADDON_KEY)) * ADDON_AI_REPLIES;
+  const max = row.maxAiRepliesPerMonth + bonus;
+  return { ok: used < max, used, max };
 }
 
 export async function checkMessageQuota(tenantId: string): Promise<QuotaCheck> {

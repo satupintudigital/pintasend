@@ -75,7 +75,7 @@ export default function DocsDevices() {
             </ul>
             <div className="mt-4">
               <Callout type="info" title="Satu tenant boleh punya banyak device">
-                Batasnya mengikuti paket: Espresso 1, Latte 3, Mocha 10 device. Device
+                Batasnya mengikuti paket: Espresso 1, Latte 1, Mocha 2 device. Device
                 berguna untuk memisahkan kanal per cabang, merek, atau jenis komunikasi.
               </Callout>
             </div>

@@ -46,6 +46,8 @@ import {
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 import { getBotRulesCached, matchBotRule } from "@/lib/botRules";
 import { maybeRunAiAutoReply } from "@/lib/ai/autoResponder";
+import { MEDIA_BLOCKED_AI_MESSAGE } from "@/lib/ai/inputGuard";
+import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { maybeSendAutoGreeting } from "@/lib/inbox/businessHours";
 import { maybeCaptureWhatsappCsat } from "@/lib/inbox/csat";
 import {
@@ -353,7 +355,38 @@ export async function POST(req: Request) {
       try {
         const replyChatId =
           typeof d.chatId === "string" ? d.chatId : typeof d.from === "string" ? d.from : "";
-        if (conv && replyChatId && !conv.botPaused) {
+
+        // Jika percakapan masih ditangani sistem otomatis (belum di-claim operator)
+        // dan user mengirim media non-teks, blokir pemrosesan AI/BotRule dan beri
+        // pemberitahuan sopan (cooldown 5 menit per percakapan).
+        if (isMedia && conv && conv.assignedAgentId === null) {
+          if (replyChatId) {
+            const mediaGuardKey = `media-guard:${device.tenantId}:${conv.id}`;
+            const inCooldown = await kvGetRaw(mediaGuardKey).catch(() => null);
+            if (!inCooldown) {
+              const blockRes = await gateway.sendText(sessionId, replyChatId, MEDIA_BLOCKED_AI_MESSAGE).catch(() => null);
+              const blockMsgId = blockRes?.messageId ?? blockRes?.id ?? null;
+              await insertMessageLog({
+                tenantId: device.tenantId,
+                deviceId: device.id,
+                deviceLabel: device.label ?? null,
+                direction: "outgoing",
+                chatId: replyChatId,
+                body: MEDIA_BLOCKED_AI_MESSAGE,
+                type: "text",
+                status: "sent",
+                messageId: blockMsgId,
+                sentAt: new Date(),
+                conversationId: conv.id,
+                channelAccountId,
+                senderType: "bot",
+                externalMessageId: blockMsgId,
+              }).catch(() => {});
+              await kvPutRaw(mediaGuardKey, "1", 300).catch(() => {});
+            }
+          }
+        } else {
+          if (conv && replyChatId && !conv.botPaused) {
           await maybeSendAutoGreeting({
             tenantId: device.tenantId,
             conversationId: conv.id,
@@ -486,6 +519,7 @@ export async function POST(req: Request) {
               }),
             ),
           );
+          }
         }
       } catch (botErr) {
         logEvent("error", "bot_rule_execution_failed", requestId, {

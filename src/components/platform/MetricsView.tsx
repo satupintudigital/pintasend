@@ -31,7 +31,7 @@ export function MetricsView({ initial }: MetricsViewProps) {
           <div key={f.label} className="group relative overflow-hidden rounded-2xl border border-accent/40 bg-accent/5 p-5 shadow-sm shadow-ink/5 transition-all hover:border-accent/60 hover:shadow-lg hover:shadow-accent/10">
             <div className="absolute inset-0 bg-gradient-to-br from-accent/10 via-transparent to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
             <div className="relative">
-              <p className="text-xs font-medium uppercase tracking-widest text-accent-bright">{f.label}</p>
+              <p className="text-xs font-medium uppercase tracking-widest text-emerald-700">{f.label}</p>
               <p className="bk-tabular mt-2 font-display text-2xl sm:text-3xl font-bold tracking-tight text-fg">
                 {f.value}
               </p>
@@ -46,7 +46,7 @@ export function MetricsView({ initial }: MetricsViewProps) {
           Pesan per hari (30 hari)
         </h2>
         {initial.messagesPerDay.length === 0 ? (
-          <p className="mt-6 text-sm text-fg-faint">Belum ada pemakaian pesan.</p>
+          <p className="mt-6 text-sm text-fg-muted">Belum ada pemakaian pesan.</p>
         ) : (
           <div className="mt-5 flex h-40 items-end gap-[3px]">
             {initial.messagesPerDay.map((d) => (
@@ -83,7 +83,7 @@ export function MetricsView({ initial }: MetricsViewProps) {
               </li>
             ))}
             {initial.deviceStatus.length === 0 && (
-              <li className="text-sm text-fg-faint">Belum ada device.</li>
+              <li className="text-sm text-fg-muted">Belum ada device.</li>
             )}
           </ul>
         </div>
@@ -95,13 +95,13 @@ export function MetricsView({ initial }: MetricsViewProps) {
           <ol className="mt-4 space-y-3">
             {initial.topTenants.map((t, i) => (
               <li key={t.id} className="flex items-center gap-3 text-sm">
-                <span className="bk-tabular w-5 font-mono text-fg-faint">{i + 1}</span>
+                <span className="bk-tabular w-5 font-mono text-fg-muted">{i + 1}</span>
                 <span className="min-w-0 flex-1 truncate text-fg">{t.name}</span>
                 <span className="bk-tabular text-fg-muted">{t.messages}</span>
               </li>
             ))}
             {initial.topTenants.length === 0 && (
-              <li className="text-sm text-fg-faint">Belum ada pemakaian pesan.</li>
+              <li className="text-sm text-fg-muted">Belum ada pemakaian pesan.</li>
             )}
           </ol>
         </div>

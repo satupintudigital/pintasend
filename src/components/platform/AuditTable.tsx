@@ -105,40 +105,40 @@ export function AuditTable() {
         }}
         className="grid gap-2 rounded-2xl border border-line bg-surface p-4 md:grid-cols-[1fr_200px_180px_160px_160px_auto]"
       >
-        <div className="flex items-center gap-2 rounded-xl border border-line bg-ink-2 px-3 py-2">
-          <MagnifyingGlass size={15} className="text-fg-faint" />
+        <div className="flex items-center gap-2 rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
+          <MagnifyingGlass size={15} className="text-fg-muted" />
           <input
             name="q"
             defaultValue={q}
             placeholder="Cari action / target / isi meta…"
-            className="w-full bg-transparent text-sm text-fg placeholder:text-fg-faint focus:outline-none"
+            className="w-full bg-transparent text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
           />
         </div>
         <input
           name="action"
           defaultValue={action}
           placeholder="Action (cth: tenant.suspend)"
-          className="rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:outline-none"
+          className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
         />
         <input
           name="tenantId"
           defaultValue={tenantId}
           placeholder="Tenant ID"
-          className="rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:outline-none"
+          className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
         />
         <input
           name="from"
           defaultValue={from}
           type="date"
           aria-label="Dari tanggal"
-          className="rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg focus:outline-none"
+          className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
         />
         <input
           name="to"
           defaultValue={to}
           type="date"
           aria-label="Sampai tanggal"
-          className="rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg focus:outline-none"
+          className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
         />
         <button
           type="submit"
@@ -149,7 +149,7 @@ export function AuditTable() {
       </form>
 
       <div className="flex items-center justify-between">
-        <p className="text-xs text-fg-faint">
+        <p className="text-sm text-fg-muted">
           {data ? `${data.total.toLocaleString("id-ID")} entri` : "Memuat…"}
         </p>
         <a
@@ -162,13 +162,14 @@ export function AuditTable() {
       </div>
 
       {error && <p className="text-sm text-red-600">{error}</p>}
-      {!data && !error && <p className="text-sm text-fg-faint">Memuat…</p>}
+      {!data && !error && <p className="text-sm text-fg-muted">Memuat…</p>}
 
       {data && (
         <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-          <table className="w-full text-left text-sm">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-left text-sm">
             <thead>
-              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-faint">
+              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
                 <th className="px-4 py-3">Waktu</th>
                 <th className="px-4 py-3">Aktor</th>
                 <th className="px-4 py-3">Action</th>
@@ -180,7 +181,7 @@ export function AuditTable() {
             <tbody>
               {data.logs.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-fg-faint">
+                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-fg-muted">
                     Belum ada entri audit yang cocok.
                   </td>
                 </tr>
@@ -205,6 +206,7 @@ export function AuditTable() {
               })}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -217,7 +219,7 @@ export function AuditTable() {
               return (
                 <span key={n} className="flex items-center gap-1">
                   {prev !== undefined && n - prev > 1 && (
-                    <span className="px-1 text-fg-faint">…</span>
+                    <span className="px-1 text-fg-muted">…</span>
                   )}
                   <button
                     onClick={() => pushFilters({ page: String(n) })}
@@ -257,38 +259,38 @@ function AuditRowGroup({
         </td>
         <td className="px-4 py-3">
           <p className="text-fg">{row.actorEmail}</p>
-          <p className="text-xs text-fg-faint">
+          <p className="text-sm text-fg-muted">
             {ROLE_LABEL[row.actorRole] ?? row.actorRole}
             {row.ip ? ` · ${row.ip}` : ""}
           </p>
         </td>
         <td className="px-4 py-3">
-          <span className="rounded-md bg-ink-2 px-2 py-0.5 font-mono text-xs text-accent-bright">
+          <span className="rounded-md bg-ink-2 px-2 py-0.5 font-mono text-xs text-emerald-700">
             {row.action}
           </span>
         </td>
         <td className="px-4 py-3 text-xs text-fg-muted">
           {row.targetType ? (
             <>
-              <span className="text-fg-faint">{row.targetType}</span>{" "}
+              <span className="text-fg-muted">{row.targetType}</span>{" "}
               <span className="font-mono">{row.targetId}</span>
             </>
           ) : (
-            <span className="text-fg-faint">—</span>
+            <span className="text-fg-muted">—</span>
           )}
         </td>
         <td className="px-4 py-3">
           {row.tenantId ? (
             <span className="font-mono text-xs text-fg-muted">{row.tenantId}</span>
           ) : (
-            <span className="text-xs text-fg-faint">Platform</span>
+            <span className="text-xs text-fg-muted">Platform</span>
           )}
         </td>
         <td className="px-4 py-3 text-right">
           <button
             onClick={onToggle}
             aria-expanded={isOpen}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-fg-faint transition-colors hover:bg-surface-2 hover:text-fg"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
           >
             <CaretDown size={15} className={`transition-transform ${isOpen ? "rotate-180" : ""}`} />
           </button>

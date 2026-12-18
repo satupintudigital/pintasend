@@ -132,7 +132,7 @@ export function BroadcastTable() {
         className="rounded-2xl border border-line bg-surface p-5"
       >
         <h2 className="flex items-center gap-2 text-sm font-semibold text-fg">
-          <Megaphone size={17} className="text-accent-bright" />
+          <Megaphone size={17} className="text-emerald-700" />
           Buat broadcast baru
         </h2>
         <div className="mt-4 grid gap-3 md:grid-cols-[240px_1fr_auto]">
@@ -141,7 +141,7 @@ export function BroadcastTable() {
             onChange={(e) => setName(e.target.value)}
             placeholder="Nama (internal)"
             maxLength={120}
-            className="rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:outline-none"
+            className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
           />
           <textarea
             value={messageBody}
@@ -149,7 +149,7 @@ export function BroadcastTable() {
             placeholder="Isi pesan pengumuman…"
             maxLength={4096}
             rows={2}
-            className="resize-y rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:outline-none"
+            className="resize-y rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
           />
           <button
             type="submit"
@@ -159,26 +159,27 @@ export function BroadcastTable() {
             {creating ? "Membuat…" : "Buat draft"}
           </button>
         </div>
-        <p className="mt-2 text-xs text-fg-faint">
+        <p className="mt-2 text-sm leading-relaxed text-fg-muted">
           Dikirim ke nomor pemilik tiap perangkat yang siap (status ready) —
           watermark iklan tenant tetap dihormati.
         </p>
       </form>
 
       {statusMsg && (
-        <p className={`text-sm ${statusMsg.ok ? "text-emerald-600" : "text-red-600"}`}>
+        <p className={`text-sm ${statusMsg.ok ? "text-emerald-700" : "text-red-600"}`}>
           {statusMsg.msg}
         </p>
       )}
       {error && <p className="text-sm text-red-600">{error}</p>}
 
-      {!data && !error && <p className="text-sm text-fg-faint">Memuat…</p>}
+      {!data && !error && <p className="text-sm text-fg-muted">Memuat…</p>}
 
       {data && (
         <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-          <table className="w-full text-left text-sm">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-left text-sm">
             <thead>
-              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-faint">
+              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
                 <th className="px-4 py-3">Broadcast</th>
                 <th className="px-4 py-3">Dibuat</th>
                 <th className="px-4 py-3">Status</th>
@@ -189,7 +190,7 @@ export function BroadcastTable() {
             <tbody>
               {data.broadcasts.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center text-sm text-fg-faint">
+                  <td colSpan={5} className="px-4 py-10 text-center text-sm text-fg-muted">
                     Belum ada broadcast.
                   </td>
                 </tr>
@@ -234,13 +235,14 @@ export function BroadcastTable() {
                       </button>
                     )}
                     {(b.status === "completed" || b.status === "failed" || b.status === "cancelled") && (
-                      <span className="text-xs text-fg-faint">Selesai</span>
+                      <span className="text-xs text-fg-muted">Selesai</span>
                     )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>

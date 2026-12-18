@@ -1,4 +1,5 @@
 import { callGeminiJson, recordAiUsage } from "@/lib/ai/gemini";
+import { checkTenantSpendCap } from "@/lib/ai/spendCap";
 import { forbidden, hasPermission } from "@/lib/abac";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { requireInboxPrincipal } from "../../_access";
@@ -25,6 +26,14 @@ export async function POST(req: Request) {
     60_000,
   );
   if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);
+
+  const spendCap = await checkTenantSpendCap(principal.tenantId).catch(() => ({ allowed: true }));
+  if (!spendCap.allowed) {
+    return Response.json(
+      { error: "Batas pemakaian AI bulanan (Spend Cap) telah tercapai. Hubungi admin billing." },
+      { status: 429 },
+    );
+  }
 
   const raw = (await req.json().catch(() => null)) as {
     prompt?: unknown;

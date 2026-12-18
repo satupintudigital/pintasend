@@ -6,6 +6,7 @@ import { ArrowUpRight, CheckCircle, Timer } from "@phosphor-icons/react";
 import { Reveal } from "@/components/Reveal";
 import { AmbientParallax } from "@/components/AmbientParallax";
 import type { PublicCatalog } from "@/lib/catalog";
+import { PricingComparison } from "@/components/landing/PricingComparison";
 
 // ─── Landing harga — dinamis dari /api/public/catalog (Plan + Addon + setting) ─
 // Toggle Bulanan/Tahunan dihapus (harga tahunan belum ada di DB). CTA tiap plan
@@ -36,6 +37,7 @@ export function Pricing() {
   const [catalog, setCatalog] = useState<PublicCatalog | null>(null);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [compareOpen, setCompareOpen] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -153,6 +155,27 @@ export function Pricing() {
               })}
         </div>
 
+        {plans.length > 0 && (
+          <Reveal delay={120}>
+            <div className="mt-8 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setCompareOpen(true)}
+                className="inline-flex items-center justify-center gap-2 rounded-full border border-line bg-surface px-5 py-3 text-sm font-semibold text-fg transition-all hover:border-accent/50 hover:text-accent-bright active:scale-[0.98]"
+              >
+                Bandingkan fitur lengkap
+                <ArrowUpRight size={14} weight="bold" />
+              </button>
+            </div>
+          </Reveal>
+        )}
+
+        <PricingComparison
+          open={compareOpen}
+          onClose={() => setCompareOpen(false)}
+          plans={plans}
+        />
+
         {/* Add-on berbayar dari katalog (priceMonthly != null) */}
         {purchasableAddons.length > 0 && (
           <div className="mt-4 grid gap-4 md:grid-cols-2">
@@ -196,7 +219,9 @@ export function Pricing() {
 
         <Reveal delay={300}>
           <p className="mt-10 text-center text-xs text-fg-faint">
-            Semua paket termasuk dukungan via WhatsApp dan riwayat pesan 30 hari.
+            Semua paket termasuk dukungan via WhatsApp dan riwayat pesan 30 hari. Rincian
+            batas FAQ, MAU, kontak, balasan AI, kampanye, dan penerima broadcast ada di
+            perbandingan fitur.
           </p>
         </Reveal>
       </div>

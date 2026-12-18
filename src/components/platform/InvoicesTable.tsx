@@ -157,7 +157,7 @@ export function InvoicesTable() {
           <select
             name="status"
             defaultValue={status}
-            className="rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg focus:outline-none"
+            className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
           >
             <option value="">Semua status</option>
             <option value="issued">Issued</option>
@@ -168,7 +168,7 @@ export function InvoicesTable() {
             name="tenantId"
             defaultValue={tenantId}
             placeholder="Tenant ID"
-            className="rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:outline-none"
+            className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
           />
           <input
             name="year"
@@ -177,12 +177,12 @@ export function InvoicesTable() {
             min={2020}
             max={2100}
             placeholder="Tahun"
-            className="w-24 rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:outline-none"
+            className="w-24 rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
           />
           <select
             name="month"
             defaultValue={month}
-            className="rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg focus:outline-none"
+            className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
           >
             <option value="">Bulan</option>
             {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
@@ -219,18 +219,19 @@ export function InvoicesTable() {
       </div>
 
       {statusMsg && (
-        <p className={`text-sm ${statusMsg.ok ? "text-emerald-600" : "text-red-600"}`}>
+        <p className={`text-sm ${statusMsg.ok ? "text-emerald-700" : "text-red-600"}`}>
           {statusMsg.msg}
         </p>
       )}
       {error && <p className="text-sm text-red-600">{error}</p>}
-      {!data && !error && <p className="text-sm text-fg-faint">Memuat…</p>}
+      {!data && !error && <p className="text-sm text-fg-muted">Memuat…</p>}
 
       {data && (
         <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-          <table className="w-full text-left text-sm">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[860px] text-left text-sm">
             <thead>
-              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-faint">
+              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
                 <th className="px-4 py-3">Periode</th>
                 <th className="px-4 py-3">Tenant</th>
                 <th className="px-4 py-3">Plan</th>
@@ -242,7 +243,7 @@ export function InvoicesTable() {
             <tbody>
               {data.invoices.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-fg-faint">
+                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-fg-muted">
                     Belum ada invoice. Klik “Generate bulan ini” untuk membuat
                     tagihan tenant ber-plan.
                   </td>
@@ -255,7 +256,7 @@ export function InvoicesTable() {
                   </td>
                   <td className="px-4 py-3">
                     <p className="text-fg">{inv.tenantName || "—"}</p>
-                    <p className="font-mono text-xs text-fg-faint">{inv.tenantId}</p>
+                    <p className="font-mono text-xs text-fg-muted">{inv.tenantId}</p>
                   </td>
                   <td className="px-4 py-3 text-fg-muted">{inv.planName}</td>
                   <td className="px-4 py-3 text-right font-medium text-fg">
@@ -290,7 +291,7 @@ export function InvoicesTable() {
                       </div>
                     )}
                     {inv.status === "paid" && inv.paidAt && (
-                      <span className="text-xs text-fg-faint">
+                      <span className="text-xs text-fg-muted">
                         Lunas {new Date(inv.paidAt).toLocaleDateString("id-ID")}
                       </span>
                     )}
@@ -299,6 +300,7 @@ export function InvoicesTable() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -311,7 +313,7 @@ export function InvoicesTable() {
               return (
                 <span key={n} className="flex items-center gap-1">
                   {prev !== undefined && n - prev > 1 && (
-                    <span className="px-1 text-fg-faint">…</span>
+                    <span className="px-1 text-fg-muted">…</span>
                   )}
                   <button
                     onClick={() => push({ page: String(n) })}

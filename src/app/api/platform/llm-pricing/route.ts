@@ -34,6 +34,7 @@ export async function PUT(req: Request) {
     markupPercent?: unknown;
     overrideInputPer1MUsd?: unknown;
     overrideOutputPer1MUsd?: unknown;
+    monthlySpendCapIdr?: unknown;
     notes?: unknown;
   } | null;
 
@@ -61,6 +62,14 @@ export async function PUT(req: Request) {
         : Number.isFinite(Number(body.overrideOutputPer1MUsd)) && body.overrideOutputPer1MUsd !== undefined
           ? Number(body.overrideOutputPer1MUsd)
           : null;
+  const monthlySpendCapIdr =
+    body.monthlySpendCapIdr === null || body.monthlySpendCapIdr === ""
+      ? null
+      : typeof body.monthlySpendCapIdr === "number"
+        ? body.monthlySpendCapIdr
+        : Number.isFinite(Number(body.monthlySpendCapIdr)) && body.monthlySpendCapIdr !== undefined
+          ? Number(body.monthlySpendCapIdr)
+          : null;
 
   try {
     const saved = await upsertAiPricingRule({
@@ -69,6 +78,7 @@ export async function PUT(req: Request) {
       markupPercent,
       overrideInputPer1MUsd,
       overrideOutputPer1MUsd,
+      monthlySpendCapIdr,
       notes: typeof body.notes === "string" ? body.notes : null,
     });
     if (!saved) {

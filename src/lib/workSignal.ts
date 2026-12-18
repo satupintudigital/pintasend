@@ -18,6 +18,7 @@ export const WORK_KEYS = {
   pollDispatch: "work:poll-dispatch",
   creditSync: "work:credit-sync",
   deviceSync: "work:device-sync",
+  aiSpendSync: "work:ai-spend-sync",
 } as const;
 
 export type WorkSignalName =
@@ -25,7 +26,8 @@ export type WorkSignalName =
   | "webhook-delivery"
   | "poll-dispatch"
   | "credit-sync"
-  | "device-sync";
+  | "device-sync"
+  | "ai-spend-sync";
 
 const MIN_TTL_SECONDS = 60;
 const MAX_TTL_SECONDS = 365 * 24 * 3600;

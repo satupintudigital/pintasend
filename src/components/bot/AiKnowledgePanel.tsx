@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   BookOpen,
-  ChartBar,
   Check,
   DownloadSimple,
   Image as ImageIcon,
@@ -51,46 +51,6 @@ interface KnowledgeEntry {
   isActive: boolean;
 }
 
-interface AiUsageLogItem {
-  id: string;
-  feature: string;
-  model: string;
-  promptTokens: number;
-  candidatesTokens: number;
-  totalTokens: number;
-  estimatedCostUsd: number;
-  estimatedCostIdr: number;
-  latencyMs: number;
-  status: string;
-  errorMessage: string | null;
-  inputPreview: string | null;
-  outputPreview: string | null;
-  conversationId: string | null;
-  contactName: string | null;
-  userName: string | null;
-  createdAt: string;
-}
-
-interface AiUsageSummary {
-  totalCalls: number;
-  totalPromptTokens: number;
-  totalCandidatesTokens: number;
-  totalTokens: number;
-  estimatedCostUsd: number;
-  estimatedCostIdr: number;
-  byFeature: Array<{
-    feature: string;
-    model: string;
-    calls: number;
-    promptTokens: number;
-    candidatesTokens: number;
-    totalTokens: number;
-    estimatedCostUsd: number;
-    estimatedCostIdr: number;
-  }>;
-  recentLogs?: AiUsageLogItem[];
-}
-
 interface MarketingLeadItem {
   id: string;
   channelType: string;
@@ -105,7 +65,7 @@ interface MarketingLeadItem {
 }
 
 export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) {
-  const [tab, setTab] = useState<"ai" | "kb" | "leads" | "usage" | "rules">("ai");
+  const [tab, setTab] = useState<"ai" | "kb" | "leads" | "rules">("ai");
   const [leads, setLeads] = useState<MarketingLeadItem[]>([]);
   const [canManage, setCanManage] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -137,8 +97,6 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
   const [newContent, setNewContent] = useState("");
   const [addingEntry, setAddingEntry] = useState(false);
 
-  const [usage, setUsage] = useState<AiUsageSummary | null>(null);
-
   // Playground
   const [testQuestion, setTestQuestion] = useState("");
   const [testing, setTesting] = useState(false);
@@ -152,10 +110,9 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
     Promise.all([
       fetch("/api/bot/ai-config").then((r) => r.json()),
       fetch("/api/bot/knowledge").then((r) => r.json()),
-      fetch("/api/bot/ai-usage").then((r) => r.json()),
       fetch("/api/inbox/leads").then((r) => r.json()),
     ])
-      .then(([cfgRes, kbRes, usageRes, leadsRes]) => {
+      .then(([cfgRes, kbRes, leadsRes]) => {
         if (cfgRes?.ok && cfgRes.data) {
           setConfig(cfgRes.data);
           setKeywordsText((cfgRes.data.escalationKeywords ?? []).join(", "));
@@ -163,9 +120,6 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         }
         if (kbRes?.ok && Array.isArray(kbRes.data)) {
           setEntries(kbRes.data);
-        }
-        if (usageRes?.ok && usageRes.data) {
-          setUsage(usageRes.data);
         }
         if (leadsRes?.ok && Array.isArray(leadsRes.data)) {
           setLeads(leadsRes.data);
@@ -299,10 +253,6 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
       const json = await res.json();
       if (!res.ok || !json.ok) throw new Error(json.error ?? "Gagal menjalankan simulasi AI");
       setTestResult(json.data);
-      fetch("/api/bot/ai-usage")
-        .then((r) => r.json())
-        .then((u) => u?.ok && setUsage(u.data))
-        .catch(() => {});
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : "Gagal menjalankan simulasi AI");
     } finally {
@@ -322,38 +272,37 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
 
   return (
     <div className="space-y-6">
-      {/* AI Token Usage Summary */}
-      {usage && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-          <div className="rounded-2xl border border-line bg-surface p-4">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-fg-faint">Total Panggilan AI</p>
-            <p className="bk-tabular mt-1 font-display text-2xl font-semibold text-fg">
-              {usage.totalCalls.toLocaleString("id-ID")}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-line bg-surface p-4">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-fg-faint">Total Token</p>
-            <p className="bk-tabular mt-1 font-display text-2xl font-semibold text-accent-bright">
-              {usage.totalTokens.toLocaleString("id-ID")}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-line bg-surface p-4">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-fg-faint">Token In / Out</p>
-            <p className="bk-tabular mt-1 font-mono text-sm font-semibold text-fg">
-              {usage.totalPromptTokens.toLocaleString("id-ID")} / {usage.totalCandidatesTokens.toLocaleString("id-ID")}
-            </p>
-            <p className="bk-tabular mt-0.5 font-mono text-[11px] text-fg-muted">
-              Est. Rp {usage.estimatedCostIdr.toLocaleString("id-ID")} (${usage.estimatedCostUsd.toFixed(4)})
-            </p>
-          </div>
-          <div className="rounded-2xl border border-line bg-surface p-4">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-fg-faint">Knowledge Base Aktif</p>
-            <p className="bk-tabular mt-1 font-display text-2xl font-semibold text-fg">
-              {entries.filter((e) => e.isActive).length}
-            </p>
-          </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+        <div className="rounded-2xl border border-line bg-surface p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-fg-faint">Knowledge Base Aktif</p>
+          <p className="bk-tabular mt-1 font-display text-2xl font-semibold text-fg">
+            {entries.filter((e) => e.isActive).length}
+          </p>
         </div>
-      )}
+        <div className="rounded-2xl border border-line bg-surface p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-fg-faint">Leads Marketing</p>
+          <p className="bk-tabular mt-1 font-display text-2xl font-semibold text-fg">
+            {leads.length}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-line bg-surface p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-fg-faint">Rule Keyword</p>
+          <p className="bk-tabular mt-1 font-display text-2xl font-semibold text-fg">
+            {initialRules.length}
+          </p>
+        </div>
+        <Link
+          href="/ai-usage"
+          className="flex flex-col justify-between rounded-2xl border border-accent/30 bg-accent/5 p-4 transition hover:border-accent"
+        >
+          <p className="font-mono text-[10px] uppercase tracking-wider text-accent-bright">
+            Monitoring Token AI
+          </p>
+          <p className="mt-1 text-xs font-semibold text-fg">
+            Lihat Histori & Token AI →
+          </p>
+        </Link>
+      </div>
 
       {/* Tabs */}
       <div className="inline-flex flex-wrap gap-1 rounded-2xl border border-line bg-surface p-1.5">
@@ -386,16 +335,6 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         >
           <UsersFour size={15} weight="fill" />
           Leads Marketing ({leads.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("usage")}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
-            tab === "usage" ? "bg-accent text-accent-ink" : "text-fg-muted hover:text-fg"
-          }`}
-        >
-          <ChartBar size={15} weight="fill" />
-          Histori & Token AI ({usage?.recentLogs?.length ?? 0})
         </button>
         <button
           type="button"
@@ -1043,129 +982,6 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
               </table>
             </div>
           )}
-        </div>
-      )}
-
-      {tab === "usage" && (
-        <div className="space-y-6">
-          <div className="rounded-2xl border border-line bg-surface p-6">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="font-display text-base font-semibold text-fg">Ringkasan Token & Estimasi Billing AI</h2>
-                <p className="text-xs text-fg-muted">
-                  Akumulasi token input/output dan estimasi biaya untuk keperluan billing.
-                </p>
-              </div>
-              <span className="rounded-full bg-accent/10 px-3 py-1 font-mono text-xs font-semibold text-accent-bright">
-                Total Est. Rp {(usage?.estimatedCostIdr ?? 0).toLocaleString("id-ID")} (${(usage?.estimatedCostUsd ?? 0).toFixed(4)})
-              </span>
-            </div>
-
-            {!usage || usage.byFeature.length === 0 ? (
-              <p className="text-xs text-fg-muted">Belum ada pemakaian AI yang tercatat.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-line bg-ink-2 font-mono text-[10px] uppercase tracking-wider text-fg-faint">
-                    <tr>
-                      <th className="px-3 py-2.5">Fitur</th>
-                      <th className="px-3 py-2.5">Model</th>
-                      <th className="px-3 py-2.5 text-right">Calls</th>
-                      <th className="px-3 py-2.5 text-right">Token In</th>
-                      <th className="px-3 py-2.5 text-right">Token Out</th>
-                      <th className="px-3 py-2.5 text-right">Total Token</th>
-                      <th className="px-3 py-2.5 text-right">Est. Biaya</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line-soft">
-                    {usage.byFeature.map((row) => (
-                      <tr key={`${row.feature}-${row.model}`} className="hover:bg-surface-2/50">
-                        <td className="px-3 py-2.5 font-mono text-[11px] font-semibold text-fg">{row.feature}</td>
-                        <td className="px-3 py-2.5 font-mono text-[11px] text-fg-muted">{row.model}</td>
-                        <td className="bk-tabular px-3 py-2.5 text-right font-mono">{row.calls.toLocaleString("id-ID")}</td>
-                        <td className="bk-tabular px-3 py-2.5 text-right font-mono">{row.promptTokens.toLocaleString("id-ID")}</td>
-                        <td className="bk-tabular px-3 py-2.5 text-right font-mono">{row.candidatesTokens.toLocaleString("id-ID")}</td>
-                        <td className="bk-tabular px-3 py-2.5 text-right font-mono font-semibold text-fg">{row.totalTokens.toLocaleString("id-ID")}</td>
-                        <td className="bk-tabular px-3 py-2.5 text-right font-mono text-fg-muted">
-                          Rp {row.estimatedCostIdr.toLocaleString("id-ID")}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          <div className="rounded-2xl border border-line bg-surface p-6">
-            <h2 className="mb-1 font-display text-base font-semibold text-fg">Histori Pesan & Pemanggilan AI Terbaru</h2>
-            <p className="mb-4 text-xs text-fg-muted">
-              50 pemanggilan LLM terakhir beserta cuplikan pesan masuk, balasan AI, dan rincian token in/out.
-            </p>
-            {!usage?.recentLogs || usage.recentLogs.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-line p-8 text-center text-xs text-fg-muted">
-                Belum ada histori pesan AI / LLM yang tercatat.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-line bg-ink-2 font-mono text-[10px] uppercase tracking-wider text-fg-faint">
-                    <tr>
-                      <th className="px-3 py-2.5">Waktu</th>
-                      <th className="px-3 py-2.5">Fitur / Subjek</th>
-                      <th className="px-3 py-2.5">Pesan Masuk & Balasan AI</th>
-                      <th className="px-3 py-2.5 text-right">Token In</th>
-                      <th className="px-3 py-2.5 text-right">Token Out</th>
-                      <th className="px-3 py-2.5 text-right">Est. Biaya</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line-soft">
-                    {usage.recentLogs.map((log) => (
-                      <tr key={log.id} className="align-top hover:bg-surface-2/50">
-                        <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-fg-faint">
-                          <div>{new Date(log.createdAt).toLocaleString("id-ID")}</div>
-                          <div className={log.status === "error" ? "text-rose-600" : "text-emerald-700"}>
-                            {log.status} · {log.latencyMs}ms
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <div className="font-mono text-[11px] font-semibold text-fg">{log.feature}</div>
-                          <div className="text-[11px] text-fg-muted">
-                            {log.contactName || log.userName || "—"}
-                          </div>
-                        </td>
-                        <td className="max-w-md px-3 py-2.5">
-                          {log.inputPreview && (
-                            <p className="line-clamp-2 text-[11px] text-fg">
-                              <span className="font-semibold text-fg-muted">In:</span> {log.inputPreview}
-                            </p>
-                          )}
-                          {log.outputPreview && (
-                            <p className="mt-1 line-clamp-2 text-[11px] text-fg-muted">
-                              <span className="font-semibold text-accent-bright">Out:</span> {log.outputPreview}
-                            </p>
-                          )}
-                          {!log.inputPreview && !log.outputPreview && (
-                            <span className="text-[11px] text-fg-faint">{log.errorMessage || "—"}</span>
-                          )}
-                        </td>
-                        <td className="bk-tabular whitespace-nowrap px-3 py-2.5 text-right font-mono">
-                          {log.promptTokens.toLocaleString("id-ID")}
-                        </td>
-                        <td className="bk-tabular whitespace-nowrap px-3 py-2.5 text-right font-mono">
-                          {log.candidatesTokens.toLocaleString("id-ID")}
-                        </td>
-                        <td className="bk-tabular whitespace-nowrap px-3 py-2.5 text-right font-mono text-fg-muted">
-                          <div>Rp {log.estimatedCostIdr.toLocaleString("id-ID")}</div>
-                          <div className="text-[10px] text-fg-faint">${log.estimatedCostUsd.toFixed(5)}</div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
         </div>
       )}
 

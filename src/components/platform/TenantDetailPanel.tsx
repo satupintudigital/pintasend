@@ -69,7 +69,7 @@ interface TenantDetailPanelProps {
 }
 
 const fieldClass =
-  "min-h-11 w-full rounded-xl border border-line bg-ink-2 px-4 py-2.5 text-base text-fg placeholder:text-fg-faint transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30";
+  "min-h-11 w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-4 py-2.5 text-base text-fg placeholder:text-fg-muted transition-colors focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20";
 
 function formatDate(iso: string): string {
   return new Intl.DateTimeFormat("id-ID", {
@@ -356,7 +356,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
       {/* Header + status */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">
+          <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">
             Tenant
           </p>
           <h1 className="mt-2 font-display text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
@@ -366,11 +366,11 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
         </div>
         <div className="flex items-center gap-2">
           {suspended ? (
-            <span className="rounded-full border border-red-500/25 bg-red-500/10 px-3 py-1 text-xs text-red-400">
+            <span className="rounded-full border border-red-500/25 bg-red-500/10 px-3 py-1 text-xs text-red-700">
               Suspended
             </span>
           ) : (
-            <span className="rounded-full border border-accent/25 bg-accent/10 px-3 py-1 text-xs text-accent-bright">
+            <span className="rounded-full border border-accent/25 bg-accent/10 px-3 py-1 text-xs text-emerald-700">
               Aktif
             </span>
           )}
@@ -388,7 +388,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
                 setActionError(e instanceof Error ? e.message : "Terjadi kesalahan");
               }
             }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-300 transition-all hover:bg-amber-500/20 active:scale-[0.97]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-700 transition-all hover:bg-amber-500/20 active:scale-[0.97]"
           >
             <UserSwitch size={16} weight="bold" />
             Impersonate
@@ -419,7 +419,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
                 alert(e instanceof Error ? e.message : "Terjadi kesalahan");
               }
             }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-4 py-2 text-sm font-semibold text-accent-bright transition-all hover:bg-accent/20 active:scale-[0.97]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-4 py-2 text-sm font-semibold text-emerald-700 transition-all hover:bg-accent/20 active:scale-[0.97]"
           >
             <Coins size={16} weight="bold" />
             Tambah Saldo
@@ -459,7 +459,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
             disabled={statusLoading}
             className={`rounded-full px-4 py-2 text-sm font-semibold transition-all active:scale-[0.97] disabled:opacity-50 ${
               suspended
-                ? "border border-accent/40 bg-accent/10 text-accent-bright hover:bg-accent/20"
+                ? "border border-accent/40 bg-accent/10 text-emerald-700 hover:bg-accent/20"
                 : "bg-red-500/90 text-white hover:bg-red-500"
             }`}
           >
@@ -469,7 +469,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
       </div>
 
       {actionError && (
-        <p className="bk-shake flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-400">
+        <p className="bk-shake flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-700">
           <Warning size={16} className="mt-0.5 shrink-0" weight="fill" />
           {actionError}
         </p>
@@ -495,11 +495,11 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
       <div className="rounded-2xl border border-line bg-surface p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Plan</p>
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">Plan</p>
             <p className="mt-1 text-sm text-fg">
               {tenant.planName ?? "Tanpa plan (tanpa kuota)"}
               {quota && (
-                <span className="ml-2 font-mono text-xs text-fg-faint">
+                <span className="ml-2 font-mono text-xs text-fg-muted">
                   {quota.maxDevices} device · {quota.maxUsers} user ·{" "}
                   {quota.maxMessagesPerMonth === null ? "pesan unlimited" : `${quota.maxMessagesPerMonth} pesan/bulan`}
                 </span>
@@ -510,7 +510,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
             value={tenant.planId ?? ""}
             disabled={planLoading}
             onChange={(e) => assignPlan(e.target.value)}
-            className="rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg transition-colors focus:border-accent focus:outline-none disabled:opacity-50"
+            className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg transition-colors focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50"
           >
             <option value="">Tanpa plan</option>
             {initial.plans.map((p) => (
@@ -526,7 +526,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
       <div className="rounded-2xl border border-line bg-surface p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">
               Random Delay (Anti-Spam)
             </p>
             <p className="mt-1 max-w-[52ch] text-sm leading-relaxed text-fg-muted">
@@ -537,8 +537,8 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
           <span
             className={`rounded-full border px-3 py-1 text-xs font-medium ${
               delayEntitled
-                ? "border-accent/25 bg-accent/10 text-accent-bright"
-                : "border-line-soft bg-surface-2 text-fg-faint"
+                ? "border-accent/25 bg-accent/10 text-emerald-700"
+                : "border-line-soft bg-surface-2 text-fg-muted"
             }`}
           >
             {delayIncludedByPlan
@@ -571,7 +571,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
             {tenant.delayEnabled ? "Delay aktif (3–10 dtk acak)" : "Delay nonaktif"}
           </span>
           {!delayEntitled && (
-            <span className="text-xs text-fg-faint">
+            <span className="text-xs text-fg-muted">
               Tenant belum berhak — berikan addon di bawah.
             </span>
           )}
@@ -581,8 +581,8 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
             onClick={() => toggleAddon("random_delay", "delayAddonActive", !tenant.delayAddonActive)}
             className={`ml-auto rounded-full border px-4 py-2 text-sm font-semibold transition-all active:scale-[0.97] disabled:opacity-50 ${
               tenant.delayAddonActive
-                ? "border-red-500/40 bg-red-500/10 text-red-400 hover:bg-red-500/20"
-                : "border-accent/40 bg-accent/10 text-accent-bright hover:bg-accent/20"
+                ? "border-red-500/40 bg-red-500/10 text-red-700 hover:bg-red-500/20"
+                : "border-accent/40 bg-accent/10 text-emerald-700 hover:bg-accent/20"
             }`}
           >
             {delayLoading
@@ -598,7 +598,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
       <div className="rounded-2xl border border-line bg-surface p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">
               Hapus Watermark
             </p>
             <p className="mt-1 max-w-[52ch] text-sm leading-relaxed text-fg-muted">
@@ -610,8 +610,8 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
           <span
             className={`rounded-full border px-3 py-1 text-xs font-medium ${
               tenant.watermarkAddonActive
-                ? "border-accent/25 bg-accent/10 text-accent-bright"
-                : "border-line-soft bg-surface-2 text-fg-faint"
+                ? "border-accent/25 bg-accent/10 text-emerald-700"
+                : "border-line-soft bg-surface-2 text-fg-muted"
             }`}
           >
             {tenant.watermarkAddonActive
@@ -627,8 +627,8 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
             onClick={() => toggleAddon("remove_watermark", "watermarkAddonActive", !tenant.watermarkAddonActive)}
             className={`rounded-full border px-4 py-2 text-sm font-semibold transition-all active:scale-[0.97] disabled:opacity-50 ${
               tenant.watermarkAddonActive
-                ? "border-red-500/40 bg-red-500/10 text-red-400 hover:bg-red-500/20"
-                : "border-accent/40 bg-accent/10 text-accent-bright hover:bg-accent/20"
+                ? "border-red-500/40 bg-red-500/10 text-red-700 hover:bg-red-500/20"
+                : "border-accent/40 bg-accent/10 text-emerald-700 hover:bg-accent/20"
             }`}
           >
             {watermarkLoading
@@ -644,7 +644,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
       <div className="rounded-2xl border border-line bg-surface p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">
               Retensi Pesan
             </p>
             <p className="mt-1 max-w-[52ch] text-sm leading-relaxed text-fg-muted">
@@ -663,9 +663,9 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
           </button>
         </div>
 
-        {retentionError && <p className="mt-3 text-sm text-red-400">{retentionError}</p>}
+        {retentionError && <p className="mt-3 text-sm text-red-700">{retentionError}</p>}
         {retentionSuccess && (
-          <p className="mt-3 flex items-start gap-2 text-sm text-accent-bright">
+          <p className="mt-3 flex items-start gap-2 text-sm text-emerald-700">
             <CheckCircle size={15} className="mt-0.5 shrink-0" weight="fill" />
             {retentionSuccess}
           </p>
@@ -758,10 +758,10 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
             </form>
 
             {/* Daftar permintaan */}
-            <div className="mt-5 overflow-hidden rounded-xl border border-line-soft">
-              <table className="w-full text-left text-sm">
+            <div className="mt-5 overflow-x-auto rounded-xl border border-line-soft">
+              <table className="w-full min-w-[640px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-faint">
+                  <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
                     <th className="px-4 py-2.5">Pemohon</th>
                     <th className="px-4 py-2.5">Alasan</th>
                     <th className="px-4 py-2.5">Hari</th>
@@ -774,7 +774,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
                     <tr key={r.id} className="border-b border-line-soft/60 last:border-0">
                       <td className="px-4 py-2.5">
                         <p className="font-medium text-fg">{r.requestedBy}</p>
-                        <p className="font-mono text-xs text-fg-faint">{r.createdAt.slice(0, 10)}</p>
+                        <p className="font-mono text-xs text-fg-muted">{r.createdAt.slice(0, 10)}</p>
                       </td>
                       <td className="max-w-[26ch] px-4 py-2.5 text-fg-muted">{r.reason}</td>
                       <td className="bk-tabular px-4 py-2.5 text-fg">{r.retentionDays}</td>
@@ -782,9 +782,9 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
                         <span
                           className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
                             r.status === "approved"
-                              ? "border-accent/25 bg-accent/10 text-accent-bright"
+                              ? "border-accent/25 bg-accent/10 text-emerald-700"
                               : r.status === "rejected"
-                                ? "border-red-500/25 bg-red-500/10 text-red-400"
+                                ? "border-red-500/25 bg-red-500/10 text-red-700"
                                 : "border-line bg-surface-2 text-fg-muted"
                           }`}
                         >
@@ -799,7 +799,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
                               type="button"
                               disabled={rProcessId === r.id}
                               onClick={() => processRetentionRequest(r.id, "approve")}
-                              className="rounded-full border border-accent/40 bg-accent/10 px-3 py-1 text-xs font-semibold text-accent-bright transition-colors hover:bg-accent/20 disabled:opacity-50"
+                              className="rounded-full border border-accent/40 bg-accent/10 px-3 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-accent/20 disabled:opacity-50"
                             >
                               {rProcessId === r.id ? "Memproses…" : "Setujui"}
                             </button>
@@ -807,7 +807,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
                               type="button"
                               disabled={rProcessId === r.id}
                               onClick={() => processRetentionRequest(r.id, "reject")}
-                              className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs font-semibold text-red-400 transition-colors hover:bg-red-500/20 disabled:opacity-50"
+                              className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs font-semibold text-red-700 transition-colors hover:bg-red-500/20 disabled:opacity-50"
                             >
                               {rProcessId === r.id ? "Memproses…" : "Tolak"}
                             </button>
@@ -818,7 +818,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
                   ))}
                   {retention.requests.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="px-4 py-6 text-center text-sm text-fg-faint">
+                      <td colSpan={5} className="px-4 py-6 text-center text-sm text-fg-muted">
                         Belum ada permintaan perpanjangan retensi.
                       </td>
                     </tr>
@@ -832,11 +832,11 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
 
       {/* Users */}
       <div className="rounded-2xl border border-line bg-surface p-6">
-        <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Pengguna</p>
-        <div className="mt-4 overflow-hidden rounded-xl border border-line-soft">
-          <table className="w-full text-left text-sm">
+        <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">Pengguna</p>
+        <div className="mt-4 overflow-x-auto rounded-xl border border-line-soft">
+          <table className="w-full min-w-[520px] text-left text-sm">
             <thead>
-              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-faint">
+              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
                 <th className="px-4 py-2.5">Nama</th>
                 <th className="px-4 py-2.5">Email</th>
                 <th className="px-4 py-2.5">Role</th>
@@ -864,12 +864,12 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
             </tbody>
           </table>
           {users.length === 0 && (
-            <p className="px-4 py-6 text-center text-sm text-fg-faint">Belum ada pengguna.</p>
+            <p className="px-4 py-6 text-center text-sm text-fg-muted">Belum ada pengguna.</p>
           )}
         </div>
-        {pwError && <p className="mt-2 text-sm text-red-400">{pwError}</p>}
+        {pwError && <p className="mt-2 text-sm text-red-700">{pwError}</p>}
         {initial.userTotal > 100 && (
-          <p className="mt-2 text-xs text-fg-faint">Menampilkan 100 user pertama.</p>
+          <p className="mt-2 text-xs text-fg-muted">Menampilkan 100 user pertama.</p>
         )}
 
         {/* Form tambah user */}
@@ -920,7 +920,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
             <select
               value={uRole}
               onChange={(e) => setURole(e.target.value as "member" | "owner")}
-              className="min-h-11 rounded-xl border border-line bg-ink-2 px-3 text-sm text-fg focus:border-accent focus:outline-none"
+              className="min-h-11 rounded-xl border border-fg-faint/30 bg-ink-2 px-3 text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
               aria-label="Role"
             >
               <option value="member">member</option>
@@ -941,13 +941,13 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
           </div>
         </form>
         {uError && (
-          <p className="bk-shake mt-3 flex items-start gap-2 text-sm text-red-400">
+          <p className="bk-shake mt-3 flex items-start gap-2 text-sm text-red-700">
             <Warning size={15} className="mt-0.5 shrink-0" weight="fill" />
             {uError}
           </p>
         )}
         {uSuccess && (
-          <p className="mt-3 flex items-start gap-2 text-sm text-accent-bright">
+          <p className="mt-3 flex items-start gap-2 text-sm text-emerald-700">
             <CheckCircle size={15} className="mt-0.5 shrink-0" weight="fill" />
             {uSuccess}
           </p>

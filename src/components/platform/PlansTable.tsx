@@ -13,6 +13,12 @@ interface PlanRow {
   maxUsers: number;
   maxMessagesPerMonth: number | null;
   maxStorageMb: number;
+  maxFaq: number | null;
+  maxMonthlyActiveUsers: number | null;
+  maxContacts: number | null;
+  maxAiRepliesPerMonth: number | null;
+  maxCampaignsPerMonth: number | null;
+  maxBroadcastRecipients: number | null;
   includesDelay: boolean;
   isActive: boolean;
   kind: string;
@@ -41,6 +47,12 @@ export function PlansTable({ initial }: PlansTableProps) {
     maxUsers: "1",
     maxMessagesPerMonth: "",
     maxStorageMb: "1024",
+    maxFaq: "",
+    maxMonthlyActiveUsers: "",
+    maxContacts: "",
+    maxAiRepliesPerMonth: "",
+    maxCampaignsPerMonth: "",
+    maxBroadcastRecipients: "",
     sortOrder: "0",
     includesDelay: false,
   };
@@ -66,6 +78,12 @@ export function PlansTable({ initial }: PlansTableProps) {
           maxUsers: p.maxUsers,
           maxMessagesPerMonth: p.maxMessagesPerMonth,
           maxStorageMb: p.maxStorageMb,
+          maxFaq: p.maxFaq,
+          maxMonthlyActiveUsers: p.maxMonthlyActiveUsers,
+          maxContacts: p.maxContacts,
+          maxAiRepliesPerMonth: p.maxAiRepliesPerMonth,
+          maxCampaignsPerMonth: p.maxCampaignsPerMonth,
+          maxBroadcastRecipients: p.maxBroadcastRecipients,
           includesDelay: p.includesDelay,
           isActive: p.isActive,
           isPublic: p.isPublic,
@@ -104,6 +122,16 @@ export function PlansTable({ initial }: PlansTableProps) {
           maxMessagesPerMonth:
             draft.maxMessagesPerMonth === "" ? null : (num(draft.maxMessagesPerMonth) ?? null),
           maxStorageMb: num(draft.maxStorageMb) ?? 1024,
+          maxFaq: draft.maxFaq === "" ? null : (num(draft.maxFaq) ?? null),
+          maxMonthlyActiveUsers:
+            draft.maxMonthlyActiveUsers === "" ? null : (num(draft.maxMonthlyActiveUsers) ?? null),
+          maxContacts: draft.maxContacts === "" ? null : (num(draft.maxContacts) ?? null),
+          maxAiRepliesPerMonth:
+            draft.maxAiRepliesPerMonth === "" ? null : (num(draft.maxAiRepliesPerMonth) ?? null),
+          maxCampaignsPerMonth:
+            draft.maxCampaignsPerMonth === "" ? null : (num(draft.maxCampaignsPerMonth) ?? null),
+          maxBroadcastRecipients:
+            draft.maxBroadcastRecipients === "" ? null : (num(draft.maxBroadcastRecipients) ?? null),
           sortOrder: num(draft.sortOrder) ?? 0,
           includesDelay: draft.includesDelay,
         }),
@@ -127,7 +155,7 @@ export function PlansTable({ initial }: PlansTableProps) {
   }
 
   const inputCls =
-    "rounded-lg border border-line bg-ink-2 px-2 py-1.5 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none";
+    "rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20";
 
   return (
     <div className="overflow-hidden rounded-2xl border border-line bg-surface">
@@ -146,7 +174,7 @@ export function PlansTable({ initial }: PlansTableProps) {
       {feedback?.id === "create" && (
         <p
           className={`flex items-center gap-2 border-b border-line-soft px-4 py-2.5 text-xs ${
-            feedback.ok ? "text-accent-bright" : "text-red-600"
+            feedback.ok ? "text-emerald-700" : "text-red-600"
           }`}
         >
           {feedback.ok ? <CheckCircle size={14} weight="fill" /> : <Warning size={14} weight="fill" />}
@@ -225,6 +253,54 @@ export function PlansTable({ initial }: PlansTableProps) {
           <input
             type="number"
             min={0}
+            value={draft.maxFaq}
+            onChange={(e) => setDraft((d) => ({ ...d, maxFaq: e.target.value }))}
+            placeholder="Max FAQ (kosong=∞)"
+            className={inputCls}
+          />
+          <input
+            type="number"
+            min={0}
+            value={draft.maxMonthlyActiveUsers}
+            onChange={(e) => setDraft((d) => ({ ...d, maxMonthlyActiveUsers: e.target.value }))}
+            placeholder="Max MAU (kosong=∞)"
+            className={inputCls}
+          />
+          <input
+            type="number"
+            min={0}
+            value={draft.maxContacts}
+            onChange={(e) => setDraft((d) => ({ ...d, maxContacts: e.target.value }))}
+            placeholder="Max kontak (kosong=∞)"
+            className={inputCls}
+          />
+          <input
+            type="number"
+            min={0}
+            value={draft.maxAiRepliesPerMonth}
+            onChange={(e) => setDraft((d) => ({ ...d, maxAiRepliesPerMonth: e.target.value }))}
+            placeholder="Balasan AI/bln (kosong=∞)"
+            className={inputCls}
+          />
+          <input
+            type="number"
+            min={0}
+            value={draft.maxCampaignsPerMonth}
+            onChange={(e) => setDraft((d) => ({ ...d, maxCampaignsPerMonth: e.target.value }))}
+            placeholder="Kampanye/bln (kosong=∞)"
+            className={inputCls}
+          />
+          <input
+            type="number"
+            min={0}
+            value={draft.maxBroadcastRecipients}
+            onChange={(e) => setDraft((d) => ({ ...d, maxBroadcastRecipients: e.target.value }))}
+            placeholder="Penerima broadcast (kosong=∞)"
+            className={inputCls}
+          />
+          <input
+            type="number"
+            min={0}
             value={draft.sortOrder}
             onChange={(e) => setDraft((d) => ({ ...d, sortOrder: e.target.value }))}
             placeholder="Urutan"
@@ -249,14 +325,21 @@ export function PlansTable({ initial }: PlansTableProps) {
         </div>
       )}
 
+      <div className="overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead>
-          <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-faint">
+          <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
             <th className="px-4 py-3">Plan</th>
             <th className="px-4 py-3 text-right">Device</th>
             <th className="px-4 py-3 text-right">User</th>
             <th className="px-4 py-3 text-right">Pesan/bulan</th>
             <th className="px-4 py-3 text-right">Storage (MB)</th>
+            <th className="px-4 py-3 text-right" title="Batas entri FAQ / Knowledge Base">FAQ</th>
+            <th className="px-4 py-3 text-right" title="Batas Monthly Active Users">MAU</th>
+            <th className="px-4 py-3 text-right">Kontak</th>
+            <th className="px-4 py-3 text-right" title="Balasan AI otomatis per bulan">AI/bln</th>
+            <th className="px-4 py-3 text-right" title="Kampanye broadcast per bulan">Kampanye/bln</th>
+            <th className="px-4 py-3 text-right" title="Penerima per broadcast">Penerima</th>
             <th className="px-4 py-3 text-right">Rp/bulan</th>
             <th className="px-4 py-3 text-center">Katalog</th>
             <th className="px-4 py-3 text-right">Urutan</th>
@@ -277,11 +360,11 @@ export function PlansTable({ initial }: PlansTableProps) {
                         ps.map((x) => (x.id === p.id ? { ...x, name: e.target.value } : x)),
                       )
                     }
-                    className="w-24 rounded-lg border border-transparent bg-transparent px-1 py-0.5 font-medium text-fg hover:border-line focus:border-accent focus:bg-ink-2 focus:outline-none"
+                    className="w-24 rounded-lg border border-transparent bg-transparent px-1 py-0.5 font-medium text-fg hover:border-fg-faint/40 focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
                   />
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                      p.kind === "prepaid" ? "bg-amber-300/10 text-amber-200" : "bg-accent/10 text-accent-bright"
+                      p.kind === "prepaid" ? "bg-amber-500/10 text-amber-800" : "bg-accent/10 text-emerald-700"
                     }`}
                   >
                     {p.kind === "prepaid" ? "per pesan" : "bulanan"}
@@ -294,7 +377,7 @@ export function PlansTable({ initial }: PlansTableProps) {
                       ps.map((x) => (x.id === p.id ? { ...x, priceDisplay: e.target.value } : x)),
                     )
                   }
-                  className="w-40 rounded-lg border border-transparent bg-transparent px-1 py-0.5 text-xs text-fg-faint hover:border-line focus:border-accent focus:bg-ink-2 focus:text-fg focus:outline-none"
+                  className="w-40 rounded-lg border border-transparent bg-transparent px-1 py-0.5 text-xs text-fg-muted hover:border-line focus:border-accent focus:bg-surface focus:text-fg focus:outline-none focus:ring-2 focus:ring-accent/20"
                 />
               </td>
               <td className="px-4 py-3 text-right">
@@ -309,7 +392,7 @@ export function PlansTable({ initial }: PlansTableProps) {
                       ),
                     )
                   }
-                  className="bk-tabular w-20 rounded-lg border border-line bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:outline-none"
+                  className="bk-tabular w-20 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
                 />
               </td>
               <td className="px-4 py-3 text-right">
@@ -324,7 +407,7 @@ export function PlansTable({ initial }: PlansTableProps) {
                       ),
                     )
                   }
-                  className="bk-tabular w-20 rounded-lg border border-line bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:outline-none"
+                  className="bk-tabular w-20 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
                 />
               </td>
               <td className="px-4 py-3 text-right">
@@ -346,7 +429,7 @@ export function PlansTable({ initial }: PlansTableProps) {
                       ),
                     )
                   }
-                  className="bk-tabular w-24 rounded-lg border border-line bg-ink-2 px-2 py-1.5 text-right text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+                  className="bk-tabular w-24 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
                 />
               </td>
               <td className="px-4 py-3 text-right">
@@ -361,9 +444,43 @@ export function PlansTable({ initial }: PlansTableProps) {
                       ),
                     )
                   }
-                  className="bk-tabular w-20 rounded-lg border border-line bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:outline-none"
+                  className="bk-tabular w-20 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
                 />
               </td>
+              {(
+                [
+                  "maxFaq",
+                  "maxMonthlyActiveUsers",
+                  "maxContacts",
+                  "maxAiRepliesPerMonth",
+                  "maxCampaignsPerMonth",
+                  "maxBroadcastRecipients",
+                ] as const
+              ).map((field) => (
+                <td key={field} className="px-4 py-3 text-right">
+                  <input
+                    type="number"
+                    min={0}
+                    value={p[field] ?? ""}
+                    placeholder="∞"
+                    title={p[field] == null ? "Unlimited" : undefined}
+                    onChange={(e) =>
+                      setPlans((ps) =>
+                        ps.map((x) =>
+                          x.id === p.id
+                            ? {
+                                ...x,
+                                [field]:
+                                  e.target.value === "" ? null : (num(e.target.value) ?? null),
+                              }
+                            : x,
+                        ),
+                      )
+                    }
+                    className="bk-tabular w-20 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
+                  />
+                </td>
+              ))}
               <td className="px-4 py-3 text-right">
                 <input
                   type="number"
@@ -384,7 +501,7 @@ export function PlansTable({ initial }: PlansTableProps) {
                       ),
                     )
                   }
-                  className="bk-tabular w-24 rounded-lg border border-line bg-ink-2 px-2 py-1.5 text-right text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+                  className="bk-tabular w-24 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
                 />
               </td>
               <td className="px-4 py-3 text-center">
@@ -421,7 +538,7 @@ export function PlansTable({ initial }: PlansTableProps) {
                       ),
                     )
                   }
-                  className="bk-tabular w-16 rounded-lg border border-line bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:outline-none"
+                  className="bk-tabular w-16 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
                 />
               </td>
               <td className="px-4 py-3 text-center">
@@ -473,7 +590,7 @@ export function PlansTable({ initial }: PlansTableProps) {
                 <div className="flex items-center justify-end gap-2">
                   {feedback?.id === p.id &&
                     (feedback.ok ? (
-                      <span className="flex items-center gap-1 text-xs text-accent-bright">
+                      <span className="flex items-center gap-1 text-xs text-emerald-700">
                         <CheckCircle size={13} weight="fill" />
                         {feedback.msg}
                       </span>
@@ -497,9 +614,11 @@ export function PlansTable({ initial }: PlansTableProps) {
           ))}
         </tbody>
       </table>
-      <p className="border-t border-line-soft px-4 py-3 text-xs text-fg-faint">
+      </div>
+      <p className="border-t border-line-soft px-4 py-3 text-sm leading-relaxed text-fg-muted">
         Kuota pesan kosong = unlimited (Espresso per-pesan & Mocha). Tenant tanpa plan
         tidak dikuota. Kolom Delay = plan menyertakan random delay kirim (3–10 dtk) gratis.
+        Kolom FAQ/MAU/Kontak/AI/Kampanye/Penerima kosong (∞) = unlimited.
       </p>
     </div>
   );

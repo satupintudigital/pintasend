@@ -25,7 +25,7 @@ export default async function PlatformHome() {
 
   return (
     <div>
-      <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Platform</p>
+      <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">Platform</p>
       <h1 className="mt-3 font-display text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
         Ringkasan Platform
       </h1>
@@ -35,7 +35,7 @@ export default async function PlatformHome() {
           <div key={s.label} className="group relative overflow-hidden rounded-2xl border border-line/60 bg-surface p-5 shadow-sm shadow-ink/5 transition-all hover:border-accent/30 hover:shadow-lg hover:shadow-accent/10">
             <div className="absolute inset-0 bg-gradient-to-br from-accent/5 via-transparent to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
             <div className="relative">
-              <p className="text-xs font-medium uppercase tracking-widest text-fg-faint">{s.label}</p>
+              <p className="text-xs font-medium uppercase tracking-widest text-fg-muted">{s.label}</p>
               <p className="bk-tabular mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-fg">
                 {s.value}
               </p>
@@ -51,7 +51,7 @@ export default async function PlatformHome() {
           <div key={f.label} className="group relative overflow-hidden rounded-2xl border border-accent/40 bg-accent/5 p-5 shadow-sm shadow-ink/5 transition-all hover:border-accent/60 hover:shadow-lg hover:shadow-accent/10">
             <div className="absolute inset-0 bg-gradient-to-br from-accent/10 via-transparent to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
             <div className="relative">
-              <p className="text-xs font-medium uppercase tracking-widest text-accent-bright">{f.label}</p>
+              <p className="text-xs font-medium uppercase tracking-widest text-emerald-700">{f.label}</p>
               <p className="bk-tabular mt-2 font-display text-2xl sm:text-3xl font-bold tracking-tight text-fg">
                 {f.value}
               </p>
@@ -72,16 +72,16 @@ export default async function PlatformHome() {
             className="bk-lift rounded-2xl border border-line bg-surface p-6 shadow-sm shadow-ink/5 hover:border-accent/30 hover:shadow-xl hover:shadow-accent/10"
           >
             <Link href={l.href} className="group flex h-full flex-col">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-accent/15 bg-accent/10 text-accent-bright transition-transform group-hover:scale-105">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-accent/15 bg-accent/10 text-emerald-700 transition-transform group-hover:scale-105">
                 <l.icon size={22} weight="duotone" />
               </div>
               <div className="flex-1">
                 <p className="mt-4 text-sm font-semibold text-fg">{l.label}</p>
-                <p className="mt-1 text-xs text-fg-faint">Kelola dari dashboard</p>
+                <p className="mt-1 text-xs text-fg-muted">Kelola dari dashboard</p>
               </div>
               <ArrowRight
                 size={16}
-                className="mt-auto -mb-2 text-fg-faint transition-all group-hover:translate-x-0.5 group-hover:text-accent-bright"
+                className="mt-auto -mb-2 text-fg-muted transition-all group-hover:translate-x-0.5 group-hover:text-emerald-700"
               />
             </Link>
           </Spotlight>

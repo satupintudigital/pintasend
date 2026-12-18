@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowClockwise, DownloadSimple, SpinnerGap } from "@phosphor-icons/react";
 import { formatSlaRemaining } from "@/lib/inbox/slaMath";
+import { ChatAuditPanel } from "./ChatAuditPanel";
 
 interface AnalyticsData {
   rangeDays: number;
@@ -98,8 +99,8 @@ function slaBadge(state: string | undefined): string {
   return "bg-surface-2 text-fg-muted border-line";
 }
 
-export function AnalyticsPanel() {
-  const [tab, setTab] = useState<"overview" | "monitor">("overview");
+export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolean }) {
+  const [tab, setTab] = useState<"overview" | "monitor" | "audit">("overview");
   const [days, setDays] = useState(30);
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -148,17 +149,21 @@ export function AnalyticsPanel() {
   }, []);
 
   useEffect(() => {
-    void load(days);
+    const t = setTimeout(() => void load(days), 0);
+    return () => clearTimeout(t);
   }, [days, load]);
 
   useEffect(() => {
     if (tab !== "monitor") return;
-    void loadMonitor(false);
+    const t = setTimeout(() => void loadMonitor(false), 0);
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void loadMonitor(true);
     }, 10_000);
-    return () => clearInterval(timer);
+    return () => {
+      clearTimeout(t);
+      clearInterval(timer);
+    };
   }, [tab, loadMonitor]);
 
   const kpis = data
@@ -191,6 +196,7 @@ export function AnalyticsPanel() {
             [
               ["overview", "Ringkasan"],
               ["monitor", "Live Monitor"],
+              ...(canAuditChat ? ([["audit", "Audit Chat AI"]] as const) : []),
             ] as const
           ).map(([id, label]) => (
             <button
@@ -345,6 +351,8 @@ export function AnalyticsPanel() {
           )}
         </>
       )}
+
+      {tab === "audit" && canAuditChat && <ChatAuditPanel />}
 
       {tab === "monitor" && (
         <>

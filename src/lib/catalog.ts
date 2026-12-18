@@ -14,6 +14,16 @@ export interface PublicPlan {
   priceMonthly: number | null;
   pricePerMessage: number | null; // hanya untuk kind=prepaid
   maxMessagesPerMonth: number | null;
+  maxDevices: number;
+  maxUsers: number;
+  maxStorageMb: number;
+  maxFaq: number | null;
+  maxMonthlyActiveUsers: number | null;
+  maxContacts: number | null;
+  maxAiRepliesPerMonth: number | null;
+  maxCampaignsPerMonth: number | null;
+  maxBroadcastRecipients: number | null;
+  includesDelay: boolean;
   features: string[];
 }
 
@@ -37,35 +47,42 @@ export interface PublicCatalog {
   settings: PublicCatalogSettings;
 }
 
-/** Fitur statis per kartu plan (teks landing; dikelompokkan per nama plan). */
-export function getPlanFeatures(planName: string): string[] {
-  const name = planName.trim().toLowerCase();
-  if (name === "espresso") {
-    return [
-      "Bayar sesuai pemakaian",
-      "1 perangkat WhatsApp",
-      "3 user",
-      "Tanpa biaya bulanan",
-    ];
+function limitLabel(n: number | null | undefined): string {
+  return n == null ? "Unlimited" : n.toLocaleString("id-ID");
+}
+
+interface FeatureSource {
+  kind: string;
+  maxDevices?: number | null;
+  maxUsers?: number | null;
+  maxMessagesPerMonth?: number | null;
+  maxFaq?: number | null;
+  maxMonthlyActiveUsers?: number | null;
+  includesDelay?: boolean;
+}
+
+/** Fitur ringkas kartu harga landing — dihitung dari limit Plan aktif. */
+export function buildPlanFeatures(p: FeatureSource): string[] {
+  const features: string[] = [];
+  if (p.kind === "prepaid") {
+    features.push("Bayar sesuai pemakaian");
+  } else if (p.maxMessagesPerMonth != null) {
+    features.push(`${p.maxMessagesPerMonth.toLocaleString("id-ID")} pesan/bulan`);
+  } else {
+    features.push("Unlimited pesan");
   }
-  if (name === "latte") {
-    return [
-      "500 pesan/bulan",
-      "3 perangkat WhatsApp",
-      "5 user",
-      "Biaya aktivasi sekali",
-    ];
+  if (p.maxDevices != null) {
+    features.push(`${p.maxDevices.toLocaleString("id-ID")} perangkat WhatsApp`);
   }
-  if (name === "mocha") {
-    return [
-      "Unlimited pesan",
-      "10 perangkat WhatsApp",
-      "20 user",
-      "Random delay gratis",
-      "Biaya aktivasi sekali",
-    ];
+  if (p.maxUsers != null) {
+    features.push(`${p.maxUsers.toLocaleString("id-ID")} user`);
   }
-  return [];
+  if (p.maxFaq != null || p.maxMonthlyActiveUsers != null) {
+    features.push(`${limitLabel(p.maxFaq)} FAQ · ${limitLabel(p.maxMonthlyActiveUsers)} MAU`);
+  }
+  if (p.includesDelay) features.push("Random delay gratis");
+  features.push(p.kind === "prepaid" ? "Tanpa biaya bulanan" : "Biaya aktivasi sekali");
+  return features;
 }
 
 export async function getPublicCatalog(): Promise<PublicCatalog> {
@@ -76,8 +93,20 @@ export async function getPublicCatalog(): Promise<PublicCatalog> {
     kind: string;
     priceMonthly: number | null;
     maxMessagesPerMonth: number | null;
+    maxDevices: number;
+    maxUsers: number;
+    maxStorageMb: number;
+    maxFaq: number | null;
+    maxMonthlyActiveUsers: number | null;
+    maxContacts: number | null;
+    maxAiRepliesPerMonth: number | null;
+    maxCampaignsPerMonth: number | null;
+    maxBroadcastRecipients: number | null;
+    includesDelay: boolean;
   }>(
-    'SELECT id, name, tagline, kind, "priceMonthly", "maxMessagesPerMonth" FROM "Plan" ' +
+    'SELECT id, name, tagline, kind, "priceMonthly", "maxMessagesPerMonth", "maxDevices", "maxUsers", ' +
+      '"maxStorageMb", "maxFaq", "maxMonthlyActiveUsers", "maxContacts", "maxAiRepliesPerMonth", ' +
+      '"maxCampaignsPerMonth", "maxBroadcastRecipients", "includesDelay" FROM "Plan" ' +
       'WHERE "isActive" = true AND "isPublic" = true ORDER BY "sortOrder" ASC, name ASC',
   );
   const addonRows = await query<{
@@ -94,7 +123,7 @@ export async function getPublicCatalog(): Promise<PublicCatalog> {
   };
   const settings: PublicCatalogSettings = {
     activationFeeRp: await num("activation_fee_rp", 350000),
-    creditPerMessageRp: await num("credit_price_per_message", 400),
+    creditPerMessageRp: await num("credit_price_per_message", 600),
     creditMinTopupRp: await num("credit_min_topup_rp", 20000),
     orderExpiryMinutes: await num("order_expiry_minutes", 1440),
   };
@@ -102,7 +131,7 @@ export async function getPublicCatalog(): Promise<PublicCatalog> {
     plans: planRows.map((p) => ({
       ...p,
       pricePerMessage: p.kind === "prepaid" ? settings.creditPerMessageRp : null,
-      features: getPlanFeatures(p.name),
+      features: buildPlanFeatures(p),
     })),
     addons: addonRows,
     settings,

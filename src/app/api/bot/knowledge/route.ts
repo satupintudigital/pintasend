@@ -5,6 +5,7 @@ import {
   deleteKnowledgeEntry,
   listKnowledgeEntries,
 } from "@/lib/ai/knowledgeStore";
+import { checkFaqQuota } from "@/lib/quota";
 
 export async function GET() {
   const principal = parsePrincipal(await auth());
@@ -50,6 +51,15 @@ export async function POST(req: Request) {
   }
 
   try {
+    const quota = await checkFaqQuota(principal.tenantId);
+    if (!quota.ok) {
+      return Response.json(
+        {
+          error: `Batas FAQ paket tercapai (${quota.used}/${quota.max}). Upgrade paket atau hapus FAQ yang tidak dipakai.`,
+        },
+        { status: 403 },
+      );
+    }
     const created = await createKnowledgeEntry({
       tenantId: principal.tenantId,
       title,

@@ -95,6 +95,12 @@ export interface PlanRow {
   maxUsers: number;
   maxMessagesPerMonth: number | null;
   maxStorageMb: number;
+  maxFaq: number | null;
+  maxMonthlyActiveUsers: number | null;
+  maxContacts: number | null;
+  maxAiRepliesPerMonth: number | null;
+  maxCampaignsPerMonth: number | null;
+  maxBroadcastRecipients: number | null;
   includesDelay: boolean;
   isActive: boolean;
   /** Jenis plan: "subscription" (bulanan) | "prepaid" (per pesan). */
@@ -107,7 +113,7 @@ export interface PlanRow {
 
 export async function listPlans(): Promise<PlanRow[]> {
   return query<PlanRow>(
-    'SELECT id, name, tagline, "priceDisplay", "priceMonthly", "maxDevices", "maxUsers", "maxMessagesPerMonth", "maxStorageMb", "includesDelay", "isActive", kind, "isPublic", "sortOrder" FROM "Plan" ORDER BY "sortOrder" ASC, name ASC',
+    'SELECT id, name, tagline, "priceDisplay", "priceMonthly", "maxDevices", "maxUsers", "maxMessagesPerMonth", "maxStorageMb", "maxFaq", "maxMonthlyActiveUsers", "maxContacts", "maxAiRepliesPerMonth", "maxCampaignsPerMonth", "maxBroadcastRecipients", "includesDelay", "isActive", kind, "isPublic", "sortOrder" FROM "Plan" ORDER BY "sortOrder" ASC, name ASC',
   );
 }
 
@@ -245,6 +251,12 @@ export interface PlanPatch {
   maxUsers?: number;
   maxMessagesPerMonth?: number | null;
   maxStorageMb?: number;
+  maxFaq?: number | null;
+  maxMonthlyActiveUsers?: number | null;
+  maxContacts?: number | null;
+  maxAiRepliesPerMonth?: number | null;
+  maxCampaignsPerMonth?: number | null;
+  maxBroadcastRecipients?: number | null;
   includesDelay?: boolean;
   isActive?: boolean;
   isPublic?: boolean;
@@ -290,6 +302,46 @@ export async function updatePlan(id: string, patch: PlanPatch): Promise<boolean>
   if (patch.maxStorageMb !== undefined) {
     args.push(Math.max(0, Math.floor(patch.maxStorageMb)));
     sets.push(`"maxStorageMb" = $${args.length}`);
+  }
+  if (patch.maxFaq !== undefined) {
+    args.push(patch.maxFaq === null ? null : Math.max(0, Math.floor(patch.maxFaq)));
+    sets.push(`"maxFaq" = $${args.length}`);
+  }
+  if (patch.maxMonthlyActiveUsers !== undefined) {
+    args.push(
+      patch.maxMonthlyActiveUsers === null
+        ? null
+        : Math.max(0, Math.floor(patch.maxMonthlyActiveUsers)),
+    );
+    sets.push(`"maxMonthlyActiveUsers" = $${args.length}`);
+  }
+  if (patch.maxContacts !== undefined) {
+    args.push(patch.maxContacts === null ? null : Math.max(0, Math.floor(patch.maxContacts)));
+    sets.push(`"maxContacts" = $${args.length}`);
+  }
+  if (patch.maxAiRepliesPerMonth !== undefined) {
+    args.push(
+      patch.maxAiRepliesPerMonth === null
+        ? null
+        : Math.max(0, Math.floor(patch.maxAiRepliesPerMonth)),
+    );
+    sets.push(`"maxAiRepliesPerMonth" = $${args.length}`);
+  }
+  if (patch.maxCampaignsPerMonth !== undefined) {
+    args.push(
+      patch.maxCampaignsPerMonth === null
+        ? null
+        : Math.max(0, Math.floor(patch.maxCampaignsPerMonth)),
+    );
+    sets.push(`"maxCampaignsPerMonth" = $${args.length}`);
+  }
+  if (patch.maxBroadcastRecipients !== undefined) {
+    args.push(
+      patch.maxBroadcastRecipients === null
+        ? null
+        : Math.max(0, Math.floor(patch.maxBroadcastRecipients)),
+    );
+    sets.push(`"maxBroadcastRecipients" = $${args.length}`);
   }
   if (patch.includesDelay !== undefined) {
     args.push(patch.includesDelay);
@@ -342,6 +394,11 @@ export function parsePlanCreateBody(
     if (v === undefined) return d;
     throw new Error(`${label} harus angka ≥ 0`);
   };
+  const optInt = (v: unknown, label: string): number | null => {
+    if (v === undefined || v === null) return null;
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0) return Math.floor(v);
+    throw new Error(`${label} harus angka ≥ 0 atau null`);
+  };
   try {
     const plan: PlanCreateInput = {
       name,
@@ -359,6 +416,12 @@ export function parsePlanCreateBody(
           ? null
           : int(b.maxMessagesPerMonth, 0, "maxMessagesPerMonth"),
       maxStorageMb: int(b.maxStorageMb, 1024, "maxStorageMb"),
+      maxFaq: optInt(b.maxFaq, "maxFaq"),
+      maxMonthlyActiveUsers: optInt(b.maxMonthlyActiveUsers, "maxMonthlyActiveUsers"),
+      maxContacts: optInt(b.maxContacts, "maxContacts"),
+      maxAiRepliesPerMonth: optInt(b.maxAiRepliesPerMonth, "maxAiRepliesPerMonth"),
+      maxCampaignsPerMonth: optInt(b.maxCampaignsPerMonth, "maxCampaignsPerMonth"),
+      maxBroadcastRecipients: optInt(b.maxBroadcastRecipients, "maxBroadcastRecipients"),
       includesDelay: b.includesDelay === true,
       isActive: b.isActive !== false,
       isPublic: b.isPublic !== false,
@@ -380,6 +443,12 @@ export interface PlanCreateInput {
   maxUsers: number;
   maxMessagesPerMonth: number | null;
   maxStorageMb: number;
+  maxFaq: number | null;
+  maxMonthlyActiveUsers: number | null;
+  maxContacts: number | null;
+  maxAiRepliesPerMonth: number | null;
+  maxCampaignsPerMonth: number | null;
+  maxBroadcastRecipients: number | null;
   includesDelay: boolean;
   isActive: boolean;
   isPublic: boolean;
@@ -389,13 +458,16 @@ export interface PlanCreateInput {
 /** Buat plan baru (platform admin). Mengembalikan baris lengkap bila sukses. */
 export async function createPlan(input: PlanCreateInput): Promise<PlanRow | null> {
   const rows = await query<PlanRow>(
-    `INSERT INTO "Plan" (id, name, tagline, "priceDisplay", "priceMonthly", kind,
+         `INSERT INTO "Plan" (id, name, tagline, "priceDisplay", "priceMonthly", kind,
        "isPublic", "sortOrder", "maxDevices", "maxUsers", "maxMessagesPerMonth",
-       "maxStorageMb", "includesDelay", "isActive", "createdAt", "updatedAt")
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now(), now())
+       "maxStorageMb", "maxFaq", "maxMonthlyActiveUsers", "maxContacts",
+       "maxAiRepliesPerMonth", "maxCampaignsPerMonth", "maxBroadcastRecipients",
+       "includesDelay", "isActive", "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, now(), now())
      RETURNING id, name, tagline, "priceDisplay", "priceMonthly", "maxDevices",
-       "maxUsers", "maxMessagesPerMonth", "maxStorageMb", "includesDelay", "isActive", kind,
-       "isPublic", "sortOrder"`,
+       "maxUsers", "maxMessagesPerMonth", "maxStorageMb", "maxFaq", "maxMonthlyActiveUsers",
+       "maxContacts", "maxAiRepliesPerMonth", "maxCampaignsPerMonth", "maxBroadcastRecipients",
+       "includesDelay", "isActive", kind, "isPublic", "sortOrder"`,
     [
       uuidv7(),
       input.name,
@@ -409,6 +481,12 @@ export async function createPlan(input: PlanCreateInput): Promise<PlanRow | null
       input.maxUsers,
       input.maxMessagesPerMonth,
       input.maxStorageMb,
+      input.maxFaq,
+      input.maxMonthlyActiveUsers,
+      input.maxContacts,
+      input.maxAiRepliesPerMonth,
+      input.maxCampaignsPerMonth,
+      input.maxBroadcastRecipients,
       input.includesDelay,
       input.isActive,
     ],

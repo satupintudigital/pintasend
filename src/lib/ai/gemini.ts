@@ -2,10 +2,18 @@ import { getOptionalBinding } from "@/lib/cf";
 import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { query } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
+import {
+  listLlmModelMappings,
+  resolveEffectiveAiPricing,
+  resolveMaskedModel,
+} from "./modelAliases";
+import { estimateAiTokenCost } from "./knowledgeStore";
+import { bumpMonthlyAiSpendCache } from "./spendCap";
+import { markWorkSignal } from "@/lib/workSignal";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
-export type AiFeature = "auto_reply" | "template_generate" | "playground";
+export type AiFeature = "auto_reply" | "template_generate" | "playground" | "chat_audit";
 
 export interface GeminiUsage {
   promptTokens: number;
@@ -242,6 +250,35 @@ export async function recordAiUsage(input: {
 }): Promise<void> {
   try {
     const id = uuidv7();
+    let costUsd: number | null = null;
+    let costIdr: number | null = null;
+    let pricingSnapshotJson: string | null = null;
+    try {
+      const [mappings, pricing] = await Promise.all([
+        listLlmModelMappings(),
+        resolveEffectiveAiPricing(input.tenantId),
+      ]);
+      const masked = resolveMaskedModel(input.model, mappings);
+      const cost = estimateAiTokenCost(
+        input.model,
+        input.usage.promptTokens,
+        input.usage.candidatesTokens,
+        { ...masked, ...pricing },
+      );
+      costUsd = cost.estimatedCostUsd;
+      costIdr = cost.estimatedCostIdr;
+      pricingSnapshotJson = JSON.stringify({
+        source: pricing.source,
+        modelDisplay: masked.displayName,
+        inputPer1MUsd: pricing.overrideInputPer1MUsd ?? masked.inputCostPer1MUsd ?? 0.075,
+        outputPer1MUsd: pricing.overrideOutputPer1MUsd ?? masked.outputCostPer1MUsd ?? 0.3,
+        usdToIdrRate: pricing.usdToIdrRate,
+        markupPercent: pricing.markupPercent,
+      });
+    } catch {
+      // best-effort snapshot
+    }
+
     const params = [
       id,
       input.tenantId,
@@ -257,23 +294,34 @@ export async function recordAiUsage(input: {
       input.errorMessage ? input.errorMessage.slice(0, 400) : null,
       input.inputPreview ? input.inputPreview.trim().slice(0, 500) : null,
       input.outputPreview ? input.outputPreview.trim().slice(0, 500) : null,
+      costUsd,
+      costIdr,
+      pricingSnapshotJson,
     ];
     const d1 = await getChatD1();
     if (d1) {
       await queryChatD1(
-        'INSERT INTO "AiUsageLog" (id, "tenantId", "userId", "conversationId", feature, model, "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", status, "errorMessage", "inputPreview", "outputPreview", "createdAt") ' +
-          "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        'INSERT INTO "AiUsageLog" (id, "tenantId", "userId", "conversationId", feature, model, "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", status, "errorMessage", "inputPreview", "outputPreview", "costUsd", "costIdr", "pricingSnapshotJson", "createdAt") ' +
+          "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         [...params, new Date().toISOString()],
         d1,
       );
+      if (costIdr && costIdr > 0) {
+        await bumpMonthlyAiSpendCache(input.tenantId, costIdr).catch(() => {});
+      }
+      await markWorkSignal("ai-spend-sync").catch(() => {});
       return;
     }
 
     await query(
-      'INSERT INTO "AiUsageLog" (id, "tenantId", "userId", "conversationId", feature, model, "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", status, "errorMessage", "inputPreview", "outputPreview") ' +
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+      'INSERT INTO "AiUsageLog" (id, "tenantId", "userId", "conversationId", feature, model, "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", status, "errorMessage", "inputPreview", "outputPreview", "costUsd", "costIdr", "pricingSnapshotJson") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
       params,
     );
+    if (costIdr && costIdr > 0) {
+      await bumpMonthlyAiSpendCache(input.tenantId, costIdr).catch(() => {});
+    }
+    await markWorkSignal("ai-spend-sync").catch(() => {});
   } catch (err) {
     console.error("[aiUsage] failed to record usage:", err);
   }

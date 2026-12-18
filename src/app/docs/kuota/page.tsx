@@ -21,28 +21,28 @@ const plans = [
   {
     name: "Espresso",
     kind: "Prabayar",
-    price: "Rp 400 / pesan",
+    price: "Rp 600 / pesan",
     devices: "1",
-    users: "3",
-    quota: "Tanpa batas bulanan — saldo pulsa",
+    users: "1",
+    quota: "Tanpa batas bulanan — saldo pulsa · FAQ 5 · AI 25 balasan / bulan",
     delay: "Addon",
   },
   {
     name: "Latte",
     kind: "Langganan",
-    price: "Rp 150.000 / bulan",
-    devices: "3",
-    users: "5",
-    quota: "500 pesan / bulan",
+    price: "Rp 599.000 / bulan",
+    devices: "1",
+    users: "3",
+    quota: "2.000 pesan / bulan · FAQ 10 · AI 500 balasan / bulan",
     delay: "Addon",
   },
   {
     name: "Mocha",
     kind: "Langganan",
-    price: "Rp 300.000 / bulan",
-    devices: "10",
-    users: "20",
-    quota: "Tak terbatas",
+    price: "Rp 899.000 / bulan",
+    devices: "2",
+    users: "5",
+    quota: "25.000 pesan / bulan · FAQ 30 · AI 2.000 balasan / bulan",
     delay: "Termasuk",
   },
 ];
@@ -237,8 +237,18 @@ export default function DocsBilling() {
             <div className="mt-4 grid gap-4 md:grid-cols-3">
               {[
                 {
+                  name: "Extra AI 500 balasan",
+                  price: "Rp 99.000 / bulan",
+                  desc: "Menambah kuota 500 balasan AI otomatis per bulan di luar limit paket.",
+                },
+                {
+                  name: "Extra FAQ 50 entri",
+                  price: "Rp 49.000 / bulan",
+                  desc: "Menambah kuota 50 entri FAQ / Knowledge Base di luar limit paket.",
+                },
+                {
                   name: "Random Delay",
-                  price: "Rp 25.000 / bulan",
+                  price: "Rp 49.000 / bulan",
                   desc: "Jeda acak 3–10 detik sebelum pesan benar-benar dikirim, mengurangi pola kirim yang terlihat seperti bot. Sudah termasuk di Mocha.",
                 },
                 {

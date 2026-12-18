@@ -15,9 +15,9 @@ import {
 export const dynamic = "force-dynamic";
 
 const STATE_STYLE: Record<WorkerStatus["state"], { label: string; className: string }> = {
-  ok: { label: "Siap", className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" },
-  warn: { label: "Perlu perhatian", className: "border-amber-500/30 bg-amber-500/10 text-amber-300" },
-  error: { label: "Gangguan", className: "border-red-500/30 bg-red-500/10 text-red-300" },
+  ok: { label: "Siap", className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700" },
+  warn: { label: "Perlu perhatian", className: "border-amber-500/30 bg-amber-500/10 text-amber-700" },
+  error: { label: "Gangguan", className: "border-red-500/30 bg-red-500/10 text-red-700" },
 };
 
 function Badge({ children, className }: { children: React.ReactNode; className?: string }) {
@@ -80,9 +80,9 @@ export default async function PlatformWorkersPage() {
     <div className="space-y-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Platform</p>
+          <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">Platform</p>
           <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight">Status Worker</h1>
-          <p className="mt-2 max-w-2xl text-sm text-fg-muted">
+          <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-fg/80">
             Audit kesiapan worker Cloudflare: ter-deploy, endpoint merespons, secret wajib, binding,
             dan jadwal cron. Probe endpoint dijalankan saat halaman dibuka.
           </p>
@@ -98,7 +98,7 @@ export default async function PlatformWorkersPage() {
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {summaryCards.map((card) => (
           <div key={card.label} className="rounded-2xl border border-line/60 bg-surface p-5">
-            <p className="text-xs font-medium uppercase tracking-widest text-fg-faint">{card.label}</p>
+            <p className="text-xs font-medium uppercase tracking-widest text-fg-muted">{card.label}</p>
             <p className="bk-tabular mt-2 font-display text-3xl font-bold tracking-tight text-fg">
               {card.value}
             </p>
@@ -107,9 +107,9 @@ export default async function PlatformWorkersPage() {
       </div>
 
       {!report.cloudflareConfigured && (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-5 text-sm text-amber-200">
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-5 text-sm text-amber-900">
           <p className="font-semibold">Verifikasi secret &amp; cron belum aktif</p>
-          <p className="mt-1 text-amber-200/80">
+          <p className="mt-1 text-amber-800">
             Probe endpoint tetap berjalan, tetapi nama secret dan cron hanya bisa dibaca lewat
             Cloudflare API. Set secret worker <code className="font-mono text-xs">CLOUDFLARE_API_TOKEN</code>{" "}
             (izin <em>Workers Scripts:Read</em>) dan opsional{" "}
@@ -120,10 +120,10 @@ export default async function PlatformWorkersPage() {
       )}
 
       {report.cloudflareError && (
-        <div className="rounded-2xl border border-red-500/30 bg-red-500/5 p-5 text-sm text-red-200">
+        <div className="rounded-2xl border border-red-500/30 bg-red-500/5 p-5 text-sm text-red-800">
           <p className="font-semibold">Cloudflare API gagal dipanggil</p>
-          <p className="mt-1 font-mono text-xs text-red-200/80">{report.cloudflareError}</p>
-          <p className="mt-1 text-red-200/80">
+          <p className="mt-1 font-mono text-xs text-red-700">{report.cloudflareError}</p>
+          <p className="mt-1 text-red-700">
             Periksa masa berlaku token dan izin <em>Workers Scripts:Read</em> untuk akun {accountId}.
           </p>
         </div>
@@ -140,35 +140,35 @@ export default async function PlatformWorkersPage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h2 className="font-mono text-sm font-semibold text-fg">{worker.spec.name}</h2>
-                  <p className="mt-1 text-sm text-fg-muted">{worker.spec.purpose}</p>
+                  <p className="mt-1 text-[15px] leading-relaxed text-fg/80">{worker.spec.purpose}</p>
                 </div>
                 <Badge className={style.className}>{style.label}</Badge>
               </div>
 
               <dl className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-ink-2/60 px-3 py-2">
-                  <dt className="text-fg-faint">Ter-deploy</dt>
-                  <dd className={worker.deployed ? "text-emerald-300" : "text-red-300"}>
+                  <dt className="text-fg-muted">Ter-deploy</dt>
+                  <dd className={worker.deployed ? "text-emerald-700" : "text-red-700"}>
                     {worker.deployed ? "Ya" : "Tidak"}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-ink-2/60 px-3 py-2">
-                  <dt className="text-fg-faint">Endpoint</dt>
-                  <dd className={worker.reachable ? "text-fg" : "text-red-300"}>
+                  <dt className="text-fg-muted">Endpoint</dt>
+                  <dd className={worker.reachable ? "text-fg" : "text-red-700"}>
                     {worker.httpStatus === null ? "tidak merespons" : `HTTP ${worker.httpStatus}`}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-ink-2/60 px-3 py-2">
-                  <dt className="text-fg-faint">Cron</dt>
+                  <dt className="text-fg-muted">Cron</dt>
                   <dd className="text-right font-mono text-[11px] text-fg">
                     {worker.spec.cron ?? "—"}
                     <span
                       className={
                         worker.cronOk === null
-                          ? "ml-2 text-fg-faint"
+                          ? "ml-2 text-fg-muted"
                           : worker.cronOk
-                            ? "ml-2 text-emerald-300"
-                            : "ml-2 text-amber-300"
+                            ? "ml-2 text-emerald-700"
+                            : "ml-2 text-amber-700"
                       }
                     >
                       {worker.cronOk === null ? "?" : worker.cronOk ? "aktif" : "tidak cocok"}
@@ -176,7 +176,7 @@ export default async function PlatformWorkersPage() {
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-ink-2/60 px-3 py-2">
-                  <dt className="text-fg-faint">Binding</dt>
+                  <dt className="text-fg-muted">Binding</dt>
                   <dd className="text-right font-mono text-[11px] text-fg">
                     {worker.spec.bindings.length ? worker.spec.bindings.join(", ") : "—"}
                   </dd>
@@ -184,7 +184,7 @@ export default async function PlatformWorkersPage() {
               </dl>
 
               <div>
-                <p className="text-xs font-medium uppercase tracking-widest text-fg-faint">Secret wajib</p>
+                <p className="text-xs font-medium uppercase tracking-widest text-fg-muted">Secret wajib</p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {worker.spec.requiredSecrets.map((secret) => {
                     const missing = worker.missingSecrets.includes(secret);
@@ -195,8 +195,8 @@ export default async function PlatformWorkersPage() {
                           worker.secretNames === null
                             ? "border-line bg-surface-2 text-fg-muted"
                             : missing
-                              ? "border-red-500/30 bg-red-500/10 text-red-300"
-                              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                              ? "border-red-500/30 bg-red-500/10 text-red-700"
+                              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700"
                         }`}
                       >
                         {secret}
@@ -209,7 +209,7 @@ export default async function PlatformWorkersPage() {
 
               {(worker.spec.optionalSecrets?.length ?? 0) > 0 && (
                 <div>
-                  <p className="text-xs font-medium uppercase tracking-widest text-fg-faint">
+                  <p className="text-xs font-medium uppercase tracking-widest text-fg-muted">
                     Manual / testing
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
@@ -229,7 +229,7 @@ export default async function PlatformWorkersPage() {
                 <ul className="space-y-1 rounded-lg border border-line/60 bg-ink-2/40 p-3 text-xs text-fg-muted">
                   {worker.issues.map((issue) => (
                     <li key={issue} className="flex gap-2">
-                      <span className="text-amber-300">•</span>
+                      <span className="text-amber-700">•</span>
                       <span>{issue}</span>
                     </li>
                   ))}
@@ -240,7 +240,7 @@ export default async function PlatformWorkersPage() {
                 href={worker.spec.endpoint}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-auto truncate font-mono text-[11px] text-fg-faint underline-offset-4 hover:text-accent-bright hover:underline"
+                className="mt-auto truncate font-mono text-[11px] text-fg-muted underline-offset-4 hover:text-emerald-700 hover:underline"
               >
                 {worker.spec.endpoint}
               </a>

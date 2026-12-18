@@ -43,8 +43,10 @@ export default async function DashboardLayout({
     <div className="min-h-[100dvh] bg-ink">
       <div className="md:flex min-h-[100dvh]">
         {/* Sidebar — desktop */}
-        <aside className="sticky top-0 hidden h-[100dvh] w-64 shrink-0 flex-col border-r border-line bg-surface p-5 md:flex">
-          <Brand />
+        <aside className="sticky top-0 hidden h-[100dvh] w-64 shrink-0 flex-col overflow-hidden border-r border-line bg-surface p-5 md:flex">
+          <div className="shrink-0">
+            <Brand />
+          </div>
           <SidebarNav
             canManageUsers={
               session.user.role === "owner" || session.user.role === "tenant_admin"
@@ -59,7 +61,7 @@ export default async function DashboardLayout({
             canManageLabels={principal ? hasPermission(principal, "labels:manage") : false}
             canManageInbox={principal ? hasPermission(principal, "inbox:manage") : false}
           />
-          <div className="mt-auto space-y-4 border-t border-line-soft pt-5">
+          <div className="mt-4 shrink-0 space-y-4 border-t border-line-soft pt-5">
             <div className="flex items-center gap-3">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-accent/20 bg-accent/5 font-display text-sm font-semibold text-accent-bright">
                 {initial}

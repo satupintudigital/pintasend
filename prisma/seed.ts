@@ -46,24 +46,26 @@ async function main() {
 
   // Plan (id statis agar seed idempoten). Espresso = prepaid (per pesan).
   const plans = [
-    { id: "00000000-0000-7000-8000-000000000101", name: "Espresso", tagline: "Bayar sesuai pakai", priceDisplay: "Rp 400/pesan", kind: "prepaid", isPublic: true, sortOrder: 0, maxDevices: 1, maxUsers: 3, maxMessagesPerMonth: null, maxStorageMb: 100, includesDelay: false },
-    { id: "00000000-0000-7000-8000-000000000102", name: "Latte", tagline: "Paling laris", priceDisplay: "Rp 150.000/bulan", kind: "subscription", isPublic: true, sortOrder: 1, maxDevices: 3, maxUsers: 5, maxMessagesPerMonth: 500, maxStorageMb: 1024, includesDelay: false },
-    { id: "00000000-0000-7000-8000-000000000103", name: "Mocha", tagline: "Unlimited", priceDisplay: "Rp 300.000/bulan", kind: "subscription", isPublic: true, sortOrder: 2, maxDevices: 10, maxUsers: 20, maxMessagesPerMonth: null, maxStorageMb: 5120, includesDelay: true },
+    { id: "00000000-0000-7000-8000-000000000101", name: "Espresso", tagline: "Bayar sesuai pakai", priceDisplay: "Rp 600/pesan", kind: "prepaid", isPublic: true, sortOrder: 0, maxDevices: 1, maxUsers: 1, maxMessagesPerMonth: null, maxStorageMb: 500, maxFaq: 5, maxMonthlyActiveUsers: 100, maxContacts: 200, maxAiRepliesPerMonth: 25, maxCampaignsPerMonth: 1, maxBroadcastRecipients: 50, includesDelay: false },
+    { id: "00000000-0000-7000-8000-000000000102", name: "Latte", tagline: "Paling laris", priceDisplay: "Rp 599.000/bulan", kind: "subscription", isPublic: true, sortOrder: 1, maxDevices: 1, maxUsers: 3, maxMessagesPerMonth: 2000, maxStorageMb: 1024, maxFaq: 10, maxMonthlyActiveUsers: 1000, maxContacts: 500, maxAiRepliesPerMonth: 500, maxCampaignsPerMonth: 20, maxBroadcastRecipients: 1000, includesDelay: false },
+    { id: "00000000-0000-7000-8000-000000000103", name: "Mocha", tagline: "Unlimited", priceDisplay: "Rp 899.000/bulan", kind: "subscription", isPublic: true, sortOrder: 2, maxDevices: 2, maxUsers: 5, maxMessagesPerMonth: 25000, maxStorageMb: 2048, maxFaq: 30, maxMonthlyActiveUsers: 3000, maxContacts: 2000, maxAiRepliesPerMonth: 2000, maxCampaignsPerMonth: null, maxBroadcastRecipients: 10000, includesDelay: true },
   ];
   for (const p of plans) {
     await client.query(
-      'INSERT INTO "Plan" (id, name, tagline, "priceDisplay", kind, "isPublic", "sortOrder", "maxDevices", "maxUsers", "maxMessagesPerMonth", "maxStorageMb", "includesDelay") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (id) DO NOTHING',
-      [p.id, p.name, p.tagline, p.priceDisplay, p.kind, p.isPublic, p.sortOrder, p.maxDevices, p.maxUsers, p.maxMessagesPerMonth, p.maxStorageMb, p.includesDelay],
+      'INSERT INTO "Plan" (id, name, tagline, "priceDisplay", kind, "isPublic", "sortOrder", "maxDevices", "maxUsers", "maxMessagesPerMonth", "maxStorageMb", "maxFaq", "maxMonthlyActiveUsers", "maxContacts", "maxAiRepliesPerMonth", "maxCampaignsPerMonth", "maxBroadcastRecipients", "includesDelay") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT (id) DO NOTHING',
+      [p.id, p.name, p.tagline, p.priceDisplay, p.kind, p.isPublic, p.sortOrder, p.maxDevices, p.maxUsers, p.maxMessagesPerMonth, p.maxStorageMb, p.maxFaq, p.maxMonthlyActiveUsers, p.maxContacts, p.maxAiRepliesPerMonth, p.maxCampaignsPerMonth, p.maxBroadcastRecipients, p.includesDelay],
     );
   }
 
   // Katalog addon berbayar / grant manual (id statis, ON CONFLICT id DO NOTHING).
   const addons = [
-    { id: "10000000-0000-7000-8000-000000000001", key: "random_delay", name: "Random delay", tagline: "Jeda acak 3–10 dtk antar kirim (anti-spam).", priceMonthly: 25000 },
+    { id: "10000000-0000-7000-8000-000000000001", key: "random_delay", name: "Random delay", tagline: "Jeda acak 3–10 dtk antar kirim (anti-spam).", priceMonthly: 49000 },
     { id: "10000000-0000-7000-8000-000000000002", key: "remove_watermark", name: "Remove watermark", tagline: "Hapus footnote iklan dari pesan keluar tenant.", priceMonthly: null },
     { id: "10000000-0000-7000-8000-000000000003", key: "campaign", name: "Campaign", tagline: "Modul blast massal WA Campaign.", priceMonthly: null },
-    { id: "10000000-0000-7000-8000-000000000004", key: "extra_storage_5gb", name: "Extra Storage 5 GB", tagline: "Tambah kuota penyimpanan media 5 GB.", priceMonthly: 50000 },
-    { id: "10000000-0000-7000-8000-000000000005", key: "extra_storage_10gb", name: "Extra Storage 10 GB", tagline: "Tambah kuota penyimpanan media 10 GB.", priceMonthly: 90000 },
+    { id: "10000000-0000-7000-8000-000000000004", key: "extra_storage_5gb", name: "Extra Storage 5 GB", tagline: "Tambah kuota penyimpanan media 5 GB.", priceMonthly: 75000 },
+    { id: "10000000-0000-7000-8000-000000000005", key: "extra_storage_10gb", name: "Extra Storage 10 GB", tagline: "Tambah kuota penyimpanan media 10 GB.", priceMonthly: 125000 },
+    { id: "10000000-0000-7000-8000-000000000006", key: "extra_ai_500", name: "Extra AI 500 balasan", tagline: "Tambah kuota 500 balasan AI otomatis per bulan.", priceMonthly: 99000 },
+    { id: "10000000-0000-7000-8000-000000000007", key: "extra_faq_50", name: "Extra FAQ 50 entri", tagline: "Tambah kuota 50 entri FAQ / Knowledge Base.", priceMonthly: 49000 },
   ];
   for (const a of addons) {
     await client.query(

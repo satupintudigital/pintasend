@@ -80,7 +80,7 @@ const EMPTY: Record<string, string | boolean | number> = {
   allow_public_registration: false,
   message_retention_default_days: "30",
   activation_fee_rp: 350000,
-  credit_price_per_message: 400,
+  credit_price_per_message: 600,
   credit_min_topup_rp: 20000,
   order_expiry_minutes: 1440,
 };
@@ -151,7 +151,7 @@ export function SettingsForm() {
 
   return (
     <div className="max-w-2xl space-y-4">
-      {!loaded && <p className="text-sm text-fg-faint">Memuat…</p>}
+      {!loaded && <p className="text-sm text-fg-muted">Memuat…</p>}
       {error && <p className="text-sm text-red-600">{error}</p>}
 
       {loaded && (
@@ -166,7 +166,7 @@ export function SettingsForm() {
                   <label htmlFor={`set-${f.key}`} className="text-sm font-semibold text-fg">
                     {f.label}
                   </label>
-                  <p className="mt-1 text-xs text-fg-muted">{f.desc}</p>
+                  <p className="mt-1 text-sm leading-relaxed text-fg-muted">{f.desc}</p>
                 </div>
                 <button
                   onClick={() => save(f.key, values[f.key])}
@@ -206,7 +206,7 @@ export function SettingsForm() {
                   value={String(values[f.key])}
                   onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
                   placeholder={f.placeholder}
-                  className="mt-4 w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:outline-none"
+                  className="mt-4 w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
                 />
               ) : (
                 <textarea
@@ -215,7 +215,7 @@ export function SettingsForm() {
                   onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
                   rows={f.type === "textarea" ? 3 : 1}
                   placeholder={f.placeholder}
-                  className="mt-4 w-full resize-y rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:outline-none"
+                  className="mt-4 w-full resize-y rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
                 />
               )}
             </div>
@@ -224,7 +224,7 @@ export function SettingsForm() {
           {status && (
             <p
               className={`flex items-center gap-2 text-sm ${
-                status.ok ? "text-emerald-600" : "text-red-600"
+                status.ok ? "text-emerald-700" : "text-red-600"
               }`}
             >
               {status.ok ? <CheckCircle size={16} /> : <WarningCircle size={16} />}

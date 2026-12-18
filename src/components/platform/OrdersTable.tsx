@@ -22,13 +22,13 @@ type StatusFilter = (typeof STATUS_FILTERS)[number];
 function statusBadge(status: string): string {
   switch (status) {
     case "paid":
-      return "bg-accent/10 text-accent-bright border-accent/20";
+      return "bg-accent/10 text-emerald-700 border-accent/20";
     case "pending":
-      return "bg-amber-300/10 text-amber-200 border-amber-300/20";
+      return "bg-amber-500/10 text-amber-800 border-amber-500/20";
     case "expired":
-      return "bg-red-300/10 text-red-300 border-red-300/20";
+      return "bg-red-500/10 text-red-700 border-red-500/20";
     default:
-      return "bg-ink-2 text-fg-faint border-line";
+      return "bg-ink-2 text-fg-muted border-line";
   }
 }
 
@@ -111,7 +111,7 @@ export function OrdersTable({ initial }: Props) {
         <div className="flex items-center gap-2">
           <a
             href="/api/platform/orders/export"
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-raised px-3 py-1.5 text-xs font-semibold text-fg transition-all hover:border-accent hover:text-accent-bright active:scale-[0.97]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-raised px-3 py-1.5 text-xs font-semibold text-fg transition-all hover:border-accent hover:text-emerald-700 active:scale-[0.97]"
           >
             <DownloadSimple size={14} weight="bold" />
             Export CSV
@@ -129,15 +129,16 @@ export function OrdersTable({ initial }: Props) {
       </div>
 
       {feedback && (
-        <p className={`flex items-center gap-2 border-b border-line-soft px-4 py-2.5 text-xs ${feedback.ok ? "text-accent-bright" : "text-red-600"}`}>
+        <p className={`flex items-center gap-2 border-b border-line-soft px-4 py-2.5 text-xs ${feedback.ok ? "text-emerald-700" : "text-red-600"}`}>
           {feedback.ok ? <CheckCircle size={14} weight="fill" /> : <Warning size={14} weight="fill" />}
           {feedback.msg}
         </p>
       )}
 
-      <table className="w-full text-left text-sm">
+      <div className="overflow-x-auto">
+      <table className="w-full min-w-[860px] text-left text-sm">
         <thead>
-          <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-faint">
+          <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
             <th className="px-4 py-3">Tenant</th>
             <th className="px-4 py-3">Jenis</th>
             <th className="px-4 py-3">Status</th>
@@ -151,7 +152,7 @@ export function OrdersTable({ initial }: Props) {
         <tbody>
           {visible.length === 0 ? (
             <tr>
-              <td colSpan={8} className="px-4 py-10 text-center text-sm text-fg-faint">
+              <td colSpan={8} className="px-4 py-10 text-center text-sm text-fg-muted">
                 Tidak ada order{filter !== "semua" ? ` berstatus ${filter}` : ""}.
               </td>
             </tr>
@@ -160,7 +161,7 @@ export function OrdersTable({ initial }: Props) {
               <tr key={o.id} className="border-b border-line-soft/60 last:border-0">
                 <td className="px-4 py-3">
                   <p className="font-medium text-fg">{o.tenantName}</p>
-                  <p className="font-mono text-[10px] text-fg-faint">{o.id.slice(0, 8)}…</p>
+                  <p className="font-mono text-[10px] text-fg-muted">{o.id.slice(0, 8)}…</p>
                 </td>
                 <td className="px-4 py-3 text-fg-muted">{KIND_LABEL[o.kind] ?? o.kind}</td>
                 <td className="px-4 py-3">
@@ -172,10 +173,10 @@ export function OrdersTable({ initial }: Props) {
                   Rp {o.amount.toLocaleString("id-ID")}
                 </td>
                 <td className="px-4 py-3 text-xs text-fg-muted">{o.payMethod ?? "—"}</td>
-                <td className="px-4 py-3 text-xs text-fg-faint">
+                <td className="px-4 py-3 text-xs text-fg-muted">
                   {new Date(o.createdAt).toLocaleString("id-ID", { dateStyle: "short", timeStyle: "short" })}
                 </td>
-                <td className="px-4 py-3 text-xs text-fg-faint">
+                <td className="px-4 py-3 text-xs text-fg-muted">
                   {o.paidAt ? new Date(o.paidAt).toLocaleString("id-ID", { dateStyle: "short", timeStyle: "short" }) : "—"}
                 </td>
                 <td className="px-4 py-3 text-right">
@@ -184,7 +185,7 @@ export function OrdersTable({ initial }: Props) {
                       type="button"
                       onClick={() => markPaid(o)}
                       title="Rekonsiliasi manual: tandai lunas tanpa gateway (transfer manual / Tripay down)"
-                      className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/5 px-3 py-1 text-xs font-semibold text-accent-bright transition-all hover:bg-accent hover:text-accent-ink active:scale-[0.97]"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/5 px-3 py-1 text-xs font-semibold text-emerald-700 transition-all hover:bg-accent hover:text-accent-ink active:scale-[0.97]"
                     >
                       <CheckCircle size={13} weight="bold" />
                       Tandai Lunas
@@ -198,7 +199,8 @@ export function OrdersTable({ initial }: Props) {
           )}
         </tbody>
       </table>
-      <p className="border-t border-line-soft px-4 py-3 text-xs text-fg-faint">
+      </div>
+      <p className="border-t border-line-soft px-4 py-3 text-sm leading-relaxed text-fg-muted">
         Menampilkan 200 order terbaru. Status diperbarui via callback Tripay & tombol Resync.
       </p>
     </div>

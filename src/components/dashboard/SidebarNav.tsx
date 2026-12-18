@@ -23,6 +23,8 @@ import {
   SlidersHorizontal,
   HardDrive,
   ListChecks,
+  Receipt,
+  Cpu,
 } from "@phosphor-icons/react";
 
 type MenuItem = {
@@ -51,6 +53,7 @@ const areaItems: (MenuItem & { area: string })[] = [
   { href: "/pesan", label: "Riwayat Pesan", icon: ChatCircleText, area: "messages", group: "operasional" },
   { href: "/labels", label: "Labels", icon: Tag, area: "labels", group: "operasional" },
   { href: "/bot", label: "Auto-Reply Bot", icon: Robot, area: "bot", group: "operasional" },
+  { href: "/ai-usage", label: "Penggunaan AI", icon: Cpu, area: "bot", group: "operasional" },
   { href: "/polls", label: "Polling", icon: ListChecks, area: "core", group: "operasional" },
   { href: "/analytics", label: "Analitik Inbox", icon: ChartBar, area: "inbox_admin", group: "pengaturan" },
   { href: "/inbox/settings", label: "Pengaturan Inbox", icon: SlidersHorizontal, area: "inbox_admin", group: "pengaturan" },
@@ -61,6 +64,7 @@ const areaItems: (MenuItem & { area: string })[] = [
 // tenant pending agar aktivasi bisa diselesaikan.
 const billingItem: MenuItem[] = [
   { href: "/langganan", label: "Langganan", icon: CreditCard, group: "akun" },
+  { href: "/billing", label: "Billing & Invoice", icon: Receipt, group: "akun" },
 ];
 
 // Storage media tenant — dapat diakses semua user tenant (termasuk operator).
@@ -169,7 +173,9 @@ export function SidebarNav({
   return (
     <nav
       className={
-        horizontal ? "flex items-center gap-1 overflow-x-auto" : "mt-8 space-y-5"
+        horizontal
+          ? "flex items-center gap-1 overflow-x-auto"
+          : "mt-6 min-h-0 flex-1 space-y-5 overflow-y-auto pr-1"
       }
     >
       {horizontal

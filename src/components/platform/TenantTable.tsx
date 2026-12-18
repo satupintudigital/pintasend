@@ -52,25 +52,26 @@ export function TenantTable() {
           router.push(`/platform/tenants?q=${encodeURIComponent(input.trim())}`);
         }}
       >
-        <div className="flex items-center gap-2 rounded-xl border border-line bg-ink-2 px-3 py-2">
-          <MagnifyingGlass size={16} className="text-fg-faint" />
+        <div className="flex items-center gap-2 rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
+          <MagnifyingGlass size={16} className="text-fg-muted" />
           <input
             name="q"
             defaultValue={q}
             placeholder="Cari nama tenant…"
-            className="w-full bg-transparent text-sm text-fg placeholder:text-fg-faint focus:outline-none"
+            className="w-full bg-transparent text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
           />
         </div>
       </form>
 
       {error && <p className="text-sm text-red-600">{error}</p>}
-      {!data && !error && <p className="text-sm text-fg-faint">Memuat…</p>}
+      {!data && !error && <p className="text-sm text-fg-muted">Memuat…</p>}
 
       {data && (
         <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-          <table className="w-full text-left text-sm">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[680px] text-left text-sm">
             <thead>
-              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-faint">
+              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
                 <th className="px-4 py-3">Tenant</th>
                 <th className="px-4 py-3">Plan</th>
                 <th className="px-4 py-3 text-right">Device</th>
@@ -88,7 +89,7 @@ export function TenantTable() {
                   <td className="px-4 py-3">
                     <Link
                       href={`/platform/tenants/${t.id}`}
-                      className="font-medium text-fg hover:text-accent-bright"
+                      className="font-medium text-fg hover:text-emerald-700"
                     >
                       {t.name}
                     </Link>
@@ -103,7 +104,7 @@ export function TenantTable() {
                         Suspended
                       </span>
                     ) : (
-                      <span className="rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent-bright">
+                      <span className="rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5 text-xs font-medium text-emerald-700">
                         Aktif
                       </span>
                     )}
@@ -120,8 +121,9 @@ export function TenantTable() {
               ))}
             </tbody>
           </table>
+          </div>
           {data.tenants.length === 0 && (
-            <p className="px-4 py-8 text-center text-sm text-fg-faint">Tidak ada tenant.</p>
+            <p className="px-4 py-8 text-center text-sm text-fg-muted">Tidak ada tenant.</p>
           )}
         </div>
       )}
@@ -136,7 +138,7 @@ export function TenantTable() {
           >
             Sebelumnya
           </button>
-          <span className="font-mono text-xs text-fg-faint">
+          <span className="font-mono text-xs text-fg-muted">
             Hal {page} / {totalPages}
           </span>
           <button

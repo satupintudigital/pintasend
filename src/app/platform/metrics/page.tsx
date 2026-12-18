@@ -6,11 +6,11 @@ export default async function PlatformMetrics() {
   const metrics = await getPlatformMetrics();
   return (
     <div>
-      <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Platform</p>
+      <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">Platform</p>
       <h1 className="mt-3 font-display text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
         Metrik Lintas Tenant
       </h1>
-      <p className="mt-2 text-sm text-fg-muted">
+      <p className="mt-2 text-[15px] leading-relaxed text-fg/80">
         Pemakaian agregat seluruh tenant PintaSend.
       </p>
 
@@ -25,7 +25,7 @@ export default async function PlatformMetrics() {
           <div key={f.label} className="group relative overflow-hidden rounded-2xl border border-accent/40 bg-accent/5 p-5 shadow-sm shadow-ink/5 transition-all hover:border-accent/60 hover:shadow-lg hover:shadow-accent/10">
             <div className="absolute inset-0 bg-gradient-to-br from-accent/10 via-transparent to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
             <div className="relative">
-              <p className="text-xs font-medium uppercase tracking-widest text-accent-bright">{f.label}</p>
+              <p className="text-xs font-medium uppercase tracking-widest text-emerald-700">{f.label}</p>
               <p className="bk-tabular mt-2 font-display text-2xl sm:text-3xl font-bold tracking-tight text-fg">
                 {f.value}
               </p>

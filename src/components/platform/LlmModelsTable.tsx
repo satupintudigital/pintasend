@@ -35,6 +35,9 @@ export function LlmModelsTable({
       ? String(initialGlobalPricing.overrideOutputPer1MUsd)
       : "",
   );
+  const [globalSpendCap, setGlobalSpendCap] = useState(
+    String(initialGlobalPricing.monthlySpendCapIdr ?? 500000),
+  );
   const [savingGlobal, setSavingGlobal] = useState(false);
 
   // Pricing Custom Per Tenant
@@ -44,6 +47,7 @@ export function LlmModelsTable({
   const [tenantMarkup, setTenantMarkup] = useState(String(initialGlobalPricing.markupPercent));
   const [tenantOvIn, setTenantOvIn] = useState("");
   const [tenantOvOut, setTenantOvOut] = useState("");
+  const [tenantSpendCap, setTenantSpendCap] = useState("");
   const [tenantNotes, setTenantNotes] = useState("");
   const [savingTenantPricing, setSavingTenantPricing] = useState(false);
 
@@ -154,6 +158,7 @@ export function LlmModelsTable({
           markupPercent: Number(globalMarkup) || 0,
           overrideInputPer1MUsd: globalOvIn.trim() ? Number(globalOvIn) : null,
           overrideOutputPer1MUsd: globalOvOut.trim() ? Number(globalOvOut) : null,
+          monthlySpendCapIdr: globalSpendCap.trim() ? Number(globalSpendCap) : 500000,
         }),
       });
       const data = (await res.json()) as {
@@ -190,6 +195,7 @@ export function LlmModelsTable({
           markupPercent: Number(tenantMarkup) || 0,
           overrideInputPer1MUsd: tenantOvIn.trim() ? Number(tenantOvIn) : null,
           overrideOutputPer1MUsd: tenantOvOut.trim() ? Number(tenantOvOut) : null,
+          monthlySpendCapIdr: tenantSpendCap.trim() ? Number(tenantSpendCap) : null,
           notes: tenantNotes,
         }),
       });
@@ -258,7 +264,7 @@ export function LlmModelsTable({
             <select
               value={provider}
               onChange={(e) => setProvider(e.target.value)}
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-xs text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
             >
               {PROVIDER_OPTIONS.map((p) => (
                 <option key={p} value={p}>
@@ -277,7 +283,7 @@ export function LlmModelsTable({
               value={realModel}
               onChange={(e) => setRealModel(e.target.value)}
               placeholder="cth: gemini-3.5-flash-lite"
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:outline-none"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
             />
           </div>
           <div>
@@ -290,7 +296,7 @@ export function LlmModelsTable({
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="cth: Basic LLM"
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-xs text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
             />
           </div>
           <div>
@@ -301,7 +307,7 @@ export function LlmModelsTable({
               min="0"
               value={inputCost}
               onChange={(e) => setInputCost(e.target.value)}
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:outline-none"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
             />
           </div>
           <div>
@@ -312,7 +318,7 @@ export function LlmModelsTable({
               min="0"
               value={outputCost}
               onChange={(e) => setOutputCost(e.target.value)}
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:outline-none"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
             />
           </div>
         </div>
@@ -332,7 +338,7 @@ export function LlmModelsTable({
       <div className="overflow-hidden rounded-2xl border border-line bg-surface">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-line bg-ink-2 font-mono text-[10px] uppercase tracking-wider text-fg-faint">
+            <thead className="border-b border-fg-faint/30 bg-ink-2 font-mono text-[10px] uppercase tracking-wider text-fg-muted">
               <tr>
                 <th className="px-4 py-3">Provider</th>
                 <th className="px-4 py-3">Model Asli (Rahasia)</th>
@@ -355,7 +361,7 @@ export function LlmModelsTable({
                           prev.map((x) => (x.id === m.id ? { ...x, provider: e.target.value } : x)),
                         )
                       }
-                      className="rounded-lg border border-line bg-ink-2 px-2 py-1 text-xs text-fg"
+                      className="rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1 text-xs text-fg"
                     >
                       {PROVIDER_OPTIONS.map((p) => (
                         <option key={p} value={p}>
@@ -374,7 +380,7 @@ export function LlmModelsTable({
                           prev.map((x) => (x.id === m.id ? { ...x, realModel: e.target.value } : x)),
                         )
                       }
-                      className="w-full min-w-[160px] rounded-lg border border-line bg-ink-2 px-2 py-1 font-mono text-xs text-fg"
+                      className="w-full min-w-[160px] rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1 font-mono text-xs text-fg"
                     />
                   </td>
                   <td className="px-4 py-2.5">
@@ -389,7 +395,7 @@ export function LlmModelsTable({
                           ),
                         )
                       }
-                      className="w-full min-w-[140px] rounded-lg border border-line bg-ink-2 px-2 py-1 text-xs font-semibold text-fg"
+                      className="w-full min-w-[140px] rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1 text-xs font-semibold text-fg"
                     />
                   </td>
                   <td className="px-4 py-2.5">
@@ -408,7 +414,7 @@ export function LlmModelsTable({
                           ),
                         )
                       }
-                      className="w-20 rounded-lg border border-line bg-ink-2 px-2 py-1 font-mono text-xs text-fg"
+                      className="w-20 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1 font-mono text-xs text-fg"
                     />
                   </td>
                   <td className="px-4 py-2.5">
@@ -427,7 +433,7 @@ export function LlmModelsTable({
                           ),
                         )
                       }
-                      className="w-20 rounded-lg border border-line bg-ink-2 px-2 py-1 font-mono text-xs text-fg"
+                      className="w-20 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1 font-mono text-xs text-fg"
                     />
                   </td>
                   <td className="px-4 py-2.5">
@@ -477,7 +483,7 @@ export function LlmModelsTable({
         <h2 className="font-display text-base font-semibold text-fg">
           Pengaturan Harga LLM Global / Default
         </h2>
-        <p className="mt-1 mb-4 text-xs text-fg-muted">
+        <p className="mt-1 mb-4 text-sm leading-relaxed text-fg-muted">
           Berlaku untuk semua tenant yang tidak memiliki aturan harga khusus. Tarif per 1M token
           menggunakan tarif masing-masing model di atas kecuali di-override di sini.
         </p>
@@ -489,7 +495,7 @@ export function LlmModelsTable({
               min="1000"
               value={globalUsdRate}
               onChange={(e) => setGlobalUsdRate(e.target.value)}
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
             />
           </div>
           <div>
@@ -500,7 +506,7 @@ export function LlmModelsTable({
               min="0"
               value={globalMarkup}
               onChange={(e) => setGlobalMarkup(e.target.value)}
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
             />
           </div>
           <div>
@@ -514,7 +520,7 @@ export function LlmModelsTable({
               value={globalOvIn}
               onChange={(e) => setGlobalOvIn(e.target.value)}
               placeholder="Ikuti tarif model"
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
             />
           </div>
           <div>
@@ -528,7 +534,20 @@ export function LlmModelsTable({
               value={globalOvOut}
               onChange={(e) => setGlobalOvOut(e.target.value)}
               placeholder="Ikuti tarif model"
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-fg-muted">
+              Spend Cap / Bln (Rp, 0 = tanpa batas)
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="10000"
+              value={globalSpendCap}
+              onChange={(e) => setGlobalSpendCap(e.target.value)}
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
             />
           </div>
         </div>
@@ -550,7 +569,7 @@ export function LlmModelsTable({
           <h2 className="font-display text-base font-semibold text-fg">
             Kustomisasi Harga LLM Per Tenant
           </h2>
-          <p className="mt-1 text-xs text-fg-muted">
+          <p className="mt-1 text-sm leading-relaxed text-fg-muted">
             Tetapkan kurs, persentase markup, atau tarif override khusus untuk tenant tertentu.
           </p>
         </div>
@@ -561,7 +580,7 @@ export function LlmModelsTable({
             <select
               value={selectedTenantId}
               onChange={(e) => setSelectedTenantId(e.target.value)}
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-xs text-fg"
             >
               {tenants.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -577,7 +596,7 @@ export function LlmModelsTable({
               min="1000"
               value={tenantUsdRate}
               onChange={(e) => setTenantUsdRate(e.target.value)}
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
             />
           </div>
           <div>
@@ -588,7 +607,7 @@ export function LlmModelsTable({
               min="0"
               value={tenantMarkup}
               onChange={(e) => setTenantMarkup(e.target.value)}
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
             />
           </div>
           <div>
@@ -600,7 +619,7 @@ export function LlmModelsTable({
               value={tenantOvIn}
               onChange={(e) => setTenantOvIn(e.target.value)}
               placeholder="Opsional"
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
             />
           </div>
           <div>
@@ -612,16 +631,28 @@ export function LlmModelsTable({
               value={tenantOvOut}
               onChange={(e) => setTenantOvOut(e.target.value)}
               placeholder="Opsional"
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
             />
           </div>
-          <div className="md:col-span-4">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-fg-muted">Spend Cap (Rp)</label>
+            <input
+              type="number"
+              min="0"
+              step="10000"
+              value={tenantSpendCap}
+              onChange={(e) => setTenantSpendCap(e.target.value)}
+              placeholder="Kosong = Global, 0 = Unlimited"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
+            />
+          </div>
+          <div className="md:col-span-3">
             <input
               type="text"
               value={tenantNotes}
               onChange={(e) => setTenantNotes(e.target.value)}
               placeholder="Catatan (opsional, mis. Kontrak Enterprise 2026)"
-              className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-xs text-fg"
             />
           </div>
           <div className="md:col-span-2 flex justify-end">
@@ -639,12 +670,13 @@ export function LlmModelsTable({
         {tenantRules.length > 0 && (
           <div className="overflow-x-auto rounded-xl border border-line">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-line bg-ink-2 font-mono text-[10px] uppercase tracking-wider text-fg-faint">
+              <thead className="border-b border-fg-faint/30 bg-ink-2 font-mono text-[10px] uppercase tracking-wider text-fg-muted">
                 <tr>
                   <th className="px-3 py-2.5">Tenant</th>
                   <th className="px-3 py-2.5">Kurs</th>
                   <th className="px-3 py-2.5">Markup</th>
                   <th className="px-3 py-2.5">Override In / Out ($/1M)</th>
+                  <th className="px-3 py-2.5">Spend Cap / Bln</th>
                   <th className="px-3 py-2.5">Catatan</th>
                   <th className="px-3 py-2.5 text-right">Aksi</th>
                 </tr>
@@ -657,6 +689,13 @@ export function LlmModelsTable({
                     <td className="px-3 py-2 font-mono">{tr.markupPercent}%</td>
                     <td className="px-3 py-2 font-mono text-fg-muted">
                       {tr.overrideInputPer1MUsd ?? "Model"} / {tr.overrideOutputPer1MUsd ?? "Model"}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-fg-muted">
+                      {tr.monthlySpendCapIdr === 0
+                        ? "Tanpa batas"
+                        : tr.monthlySpendCapIdr != null
+                          ? `Rp ${tr.monthlySpendCapIdr.toLocaleString("id-ID")}`
+                          : "Ikut Global"}
                     </td>
                     <td className="px-3 py-2 text-fg-muted">{tr.notes || "—"}</td>
                     <td className="px-3 py-2 text-right">

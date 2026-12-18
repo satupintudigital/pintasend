@@ -114,13 +114,49 @@ export async function updateLlmModelMapping(
   if (sets.length === 0) return null;
   sets.push('"updatedAt" = NOW()');
 
+  const existing = await queryOne<LlmModelMapping>(
+    'SELECT id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", "isActive", "createdAt", "updatedAt" ' +
+      'FROM "LlmModelMapping" WHERE id = $1 LIMIT 1',
+    [id],
+  ).catch(() => null);
+
   const updated =
     (await queryOne<LlmModelMapping>(
       `UPDATE "LlmModelMapping" SET ${sets.join(", ")} WHERE id = $1 ` +
         'RETURNING id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", "isActive", "createdAt", "updatedAt"',
       params,
     )) ?? null;
-  if (updated) await kvDelete(MODEL_MAPPINGS_CACHE_KEY);
+  if (updated) {
+    await kvDelete(MODEL_MAPPINGS_CACHE_KEY);
+    if (
+      updated.isActive &&
+      existing &&
+      (existing.inputCostPer1MUsd !== updated.inputCostPer1MUsd ||
+        existing.outputCostPer1MUsd !== updated.outputCostPer1MUsd)
+    ) {
+      const parts: string[] = [];
+      if (existing.inputCostPer1MUsd !== updated.inputCostPer1MUsd) {
+        parts.push(`Input: $${existing.inputCostPer1MUsd}/1M -> $${updated.inputCostPer1MUsd}/1M`);
+      }
+      if (existing.outputCostPer1MUsd !== updated.outputCostPer1MUsd) {
+        parts.push(`Output: $${existing.outputCostPer1MUsd}/1M -> $${updated.outputCostPer1MUsd}/1M`);
+      }
+      await insertPricingChangeLog({
+        scope: "model",
+        tenantId: null,
+        modelDisplay: updated.displayName,
+        summaryText: `Tarif ${updated.displayName} diperbarui (${parts.join("; ")})`,
+        previousJson: JSON.stringify({
+          inputCostPer1MUsd: existing.inputCostPer1MUsd,
+          outputCostPer1MUsd: existing.outputCostPer1MUsd,
+        }),
+        nextJson: JSON.stringify({
+          inputCostPer1MUsd: updated.inputCostPer1MUsd,
+          outputCostPer1MUsd: updated.outputCostPer1MUsd,
+        }),
+      });
+    }
+  }
   return updated;
 }
 
@@ -168,6 +204,8 @@ export function sanitizeAiErrorForTenant(errorMessage: string | null): string | 
 
 // ─── PENGATURAN HARGA LLM (GLOBAL DEFAULT & CUSTOM PER TENANT) ────────────────
 
+export const DEFAULT_MONTHLY_SPEND_CAP_IDR = 500_000;
+
 export interface AiPricingRule {
   id: string;
   tenantId: string | null;
@@ -176,6 +214,7 @@ export interface AiPricingRule {
   markupPercent: number;
   overrideInputPer1MUsd: number | null;
   overrideOutputPer1MUsd: number | null;
+  monthlySpendCapIdr?: number | null;
   notes: string | null;
   createdAt: string;
   updatedAt: string;
@@ -187,6 +226,8 @@ export interface EffectiveAiPricing {
   markupPercent: number;
   overrideInputPer1MUsd: number | null;
   overrideOutputPer1MUsd: number | null;
+  /** null = tanpa batas (explicitly set 0), >0 = batas bulanan dalam Rupiah */
+  monthlySpendCapIdr?: number | null;
 }
 
 const GLOBAL_PRICING_ID = "00000000-0000-7000-8000-000000000950";
@@ -204,7 +245,7 @@ export async function listAiPricingRules(): Promise<{
   try {
     const rows = await query<AiPricingRule>(
       'SELECT r.id, r."tenantId", t.name AS "tenantName", r."usdToIdrRate", r."markupPercent", ' +
-        'r."overrideInputPer1MUsd", r."overrideOutputPer1MUsd", r.notes, r."createdAt", r."updatedAt" ' +
+        'r."overrideInputPer1MUsd", r."overrideOutputPer1MUsd", r."monthlySpendCapIdr", r.notes, r."createdAt", r."updatedAt" ' +
         'FROM "AiPricingRule" r ' +
         'LEFT JOIN "Tenant" t ON t.id = r."tenantId" ' +
         'ORDER BY r."tenantId" IS NOT NULL ASC, t.name ASC',
@@ -217,6 +258,7 @@ export async function listAiPricingRules(): Promise<{
       markupPercent: 0,
       overrideInputPer1MUsd: null,
       overrideOutputPer1MUsd: null,
+      monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
       notes: "Global default LLM pricing",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -236,6 +278,7 @@ export async function listAiPricingRules(): Promise<{
         markupPercent: 0,
         overrideInputPer1MUsd: null,
         overrideOutputPer1MUsd: null,
+        monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
         notes: null,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -251,6 +294,7 @@ export async function upsertAiPricingRule(input: {
   markupPercent: number;
   overrideInputPer1MUsd?: number | null;
   overrideOutputPer1MUsd?: number | null;
+  monthlySpendCapIdr?: number | null;
   notes?: string | null;
 }): Promise<AiPricingRule | null> {
   const usdToIdrRate = Math.max(1000, Math.round(Number(input.usdToIdrRate) || 16000));
@@ -263,34 +307,76 @@ export async function upsertAiPricingRule(input: {
     typeof input.overrideOutputPer1MUsd === "number" && Number.isFinite(input.overrideOutputPer1MUsd)
       ? Math.max(0, input.overrideOutputPer1MUsd)
       : null;
+  const spendCap =
+    typeof input.monthlySpendCapIdr === "number" && Number.isFinite(input.monthlySpendCapIdr)
+      ? Math.max(0, Math.round(input.monthlySpendCapIdr))
+      : input.tenantId === null
+        ? DEFAULT_MONTHLY_SPEND_CAP_IDR
+        : null;
   const notes = input.notes?.trim() || null;
 
   if (input.tenantId === null) {
+    const prevGlobal = await queryOne<AiPricingRule>(
+      'SELECT id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt" ' +
+        'FROM "AiPricingRule" WHERE "tenantId" IS NULL LIMIT 1',
+      [],
+    ).catch(() => null);
     const saved =
       (await queryOne<AiPricingRule>(
-        'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt") ' +
-          "VALUES ($1, NULL, $2, $3, $4, $5, $6, NOW(), NOW()) " +
+        'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt") ' +
+          "VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, NOW(), NOW()) " +
           'ON CONFLICT (id) DO UPDATE SET "usdToIdrRate" = EXCLUDED."usdToIdrRate", "markupPercent" = EXCLUDED."markupPercent", ' +
           '"overrideInputPer1MUsd" = EXCLUDED."overrideInputPer1MUsd", "overrideOutputPer1MUsd" = EXCLUDED."overrideOutputPer1MUsd", ' +
-          'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
-          'RETURNING id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt"',
-        [GLOBAL_PRICING_ID, usdToIdrRate, markupPercent, ovIn, ovOut, notes],
+          '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
+          'RETURNING id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt"',
+        [GLOBAL_PRICING_ID, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, notes],
       )) ?? null;
-    if (saved) await kvDelete(PRICING_RULES_CACHE_KEY);
+    if (saved) {
+      await kvDelete(PRICING_RULES_CACHE_KEY);
+      const diffSummary = buildRuleDiffSummary(prevGlobal ?? null, saved);
+      if (diffSummary) {
+        await insertPricingChangeLog({
+          scope: "global",
+          tenantId: null,
+          modelDisplay: null,
+          summaryText: diffSummary,
+          previousJson: prevGlobal ? JSON.stringify(prevGlobal) : null,
+          nextJson: JSON.stringify(saved),
+        });
+      }
+    }
     return saved;
   }
 
+  const prevTenant = await queryOne<AiPricingRule>(
+    'SELECT id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt" ' +
+      'FROM "AiPricingRule" WHERE "tenantId" = $1 LIMIT 1',
+    [input.tenantId],
+  ).catch(() => null);
   const savedTenant =
     (await queryOne<AiPricingRule>(
-      'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt") ' +
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW()) " +
+      'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW()) " +
         'ON CONFLICT ("tenantId") DO UPDATE SET "usdToIdrRate" = EXCLUDED."usdToIdrRate", "markupPercent" = EXCLUDED."markupPercent", ' +
         '"overrideInputPer1MUsd" = EXCLUDED."overrideInputPer1MUsd", "overrideOutputPer1MUsd" = EXCLUDED."overrideOutputPer1MUsd", ' +
-        'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
-        'RETURNING id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt"',
-      [uuidv7(), input.tenantId, usdToIdrRate, markupPercent, ovIn, ovOut, notes],
+        '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
+        'RETURNING id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt"',
+      [uuidv7(), input.tenantId, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, notes],
     )) ?? null;
-  if (savedTenant) await kvDelete(PRICING_RULES_CACHE_KEY);
+  if (savedTenant) {
+    await kvDelete(PRICING_RULES_CACHE_KEY);
+    const diffSummary = buildRuleDiffSummary(prevTenant ?? null, savedTenant);
+    if (diffSummary) {
+      await insertPricingChangeLog({
+        scope: "tenant",
+        tenantId: input.tenantId,
+        modelDisplay: null,
+        summaryText: diffSummary,
+        previousJson: prevTenant ? JSON.stringify(prevTenant) : null,
+        nextJson: JSON.stringify(savedTenant),
+      });
+    }
+  }
   return savedTenant;
 }
 
@@ -299,26 +385,47 @@ export async function deleteTenantAiPricingRule(tenantId: string): Promise<boole
     'DELETE FROM "AiPricingRule" WHERE "tenantId" = $1 RETURNING id',
     [tenantId],
   );
-  if (row) await kvDelete(PRICING_RULES_CACHE_KEY);
+  if (row) {
+    await kvDelete(PRICING_RULES_CACHE_KEY);
+    await insertPricingChangeLog({
+      scope: "tenant",
+      tenantId,
+      modelDisplay: null,
+      summaryText: "Aturan tarif khusus dihapus; tarif kembali mengikuti aturan global.",
+      previousJson: null,
+      nextJson: null,
+    });
+  }
   return Boolean(row);
 }
 
 export async function resolveEffectiveAiPricing(tenantId: string): Promise<EffectiveAiPricing> {
   try {
     const rows = await query<AiPricingRule>(
-      'SELECT id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", notes, "createdAt", "updatedAt" ' +
+      'SELECT id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt" ' +
         'FROM "AiPricingRule" WHERE "tenantId" IS NULL OR "tenantId" = $1',
       [tenantId],
     );
     const tenantRule = rows.find((r) => r.tenantId === tenantId);
     const globalRule = rows.find((r) => r.tenantId === null);
+    const globalCap =
+      globalRule?.monthlySpendCapIdr === 0
+        ? null
+        : (globalRule?.monthlySpendCapIdr ?? DEFAULT_MONTHLY_SPEND_CAP_IDR);
     if (tenantRule) {
+      const cap =
+        tenantRule.monthlySpendCapIdr === 0
+          ? null
+          : tenantRule.monthlySpendCapIdr != null
+            ? tenantRule.monthlySpendCapIdr
+            : globalCap;
       return {
         source: "tenant",
         usdToIdrRate: tenantRule.usdToIdrRate,
         markupPercent: tenantRule.markupPercent,
         overrideInputPer1MUsd: tenantRule.overrideInputPer1MUsd,
         overrideOutputPer1MUsd: tenantRule.overrideOutputPer1MUsd,
+        monthlySpendCapIdr: cap,
       };
     }
     if (globalRule) {
@@ -328,6 +435,7 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
         markupPercent: globalRule.markupPercent,
         overrideInputPer1MUsd: globalRule.overrideInputPer1MUsd,
         overrideOutputPer1MUsd: globalRule.overrideOutputPer1MUsd,
+        monthlySpendCapIdr: globalCap,
       };
     }
   } catch {
@@ -339,5 +447,145 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
     markupPercent: 0,
     overrideInputPer1MUsd: null,
     overrideOutputPer1MUsd: null,
+    monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
   };
+}
+
+export interface AiPricingNotice {
+  changeId: string;
+  scope: "global" | "tenant" | "model";
+  summaryText: string;
+  createdAt: string;
+}
+
+function formatIdrPlain(value: number): string {
+  return `Rp ${Math.round(value).toLocaleString("id-ID")}`;
+}
+
+function buildRuleDiffSummary(prev: AiPricingRule | null, next: AiPricingRule): string | null {
+  if (!prev) {
+    return `Tarif AI ditetapkan (Kurs USD/IDR: ${formatIdrPlain(next.usdToIdrRate)}; Markup: ${next.markupPercent}%)`;
+  }
+  const parts: string[] = [];
+  if (prev.usdToIdrRate !== next.usdToIdrRate) {
+    parts.push(`Kurs USD/IDR: ${formatIdrPlain(prev.usdToIdrRate)} -> ${formatIdrPlain(next.usdToIdrRate)}`);
+  }
+  if (prev.markupPercent !== next.markupPercent) {
+    parts.push(`Markup: ${prev.markupPercent}% -> ${next.markupPercent}%`);
+  }
+  if (prev.overrideInputPer1MUsd !== next.overrideInputPer1MUsd) {
+    parts.push(
+      `Override Input/1M: ${prev.overrideInputPer1MUsd ?? "auto"} -> ${next.overrideInputPer1MUsd ?? "auto"}`,
+    );
+  }
+  if (prev.overrideOutputPer1MUsd !== next.overrideOutputPer1MUsd) {
+    parts.push(
+      `Override Output/1M: ${prev.overrideOutputPer1MUsd ?? "auto"} -> ${next.overrideOutputPer1MUsd ?? "auto"}`,
+    );
+  }
+  if ((prev.monthlySpendCapIdr ?? null) !== (next.monthlySpendCapIdr ?? null)) {
+    const fmtCap = (v: number | null | undefined) =>
+      v === 0 ? "Tanpa batas" : v == null ? "Ikut global" : formatIdrPlain(v);
+    parts.push(`Spend Cap Bulanan: ${fmtCap(prev.monthlySpendCapIdr)} -> ${fmtCap(next.monthlySpendCapIdr)}`);
+  }
+  return parts.length > 0 ? parts.join("; ") : null;
+}
+
+async function insertPricingChangeLog(input: {
+  scope: "global" | "tenant" | "model";
+  tenantId: string | null;
+  modelDisplay: string | null;
+  summaryText: string;
+  previousJson: string | null;
+  nextJson: string | null;
+}): Promise<void> {
+  try {
+    await query(
+      'INSERT INTO "AiPricingChangeLog" (id, scope, "tenantId", "modelDisplay", "summaryText", "previousJson", "nextJson", "createdAt") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())",
+      [
+        uuidv7(),
+        input.scope,
+        input.tenantId,
+        input.modelDisplay,
+        input.summaryText,
+        input.previousJson,
+        input.nextJson,
+      ],
+    );
+  } catch (err) {
+    console.error("[aiPricing] failed to log pricing change:", err);
+  }
+}
+
+export async function getLatestPricingNoticeForTenant(
+  tenantId: string,
+): Promise<AiPricingNotice | null> {
+  try {
+    const [tenantRule, globalRule] = await Promise.all([
+      queryOne<AiPricingRule>(
+        'SELECT id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd" ' +
+          'FROM "AiPricingRule" WHERE "tenantId" = $1 LIMIT 1',
+        [tenantId],
+      ),
+      queryOne<AiPricingRule>(
+        'SELECT id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd" ' +
+          'FROM "AiPricingRule" WHERE "tenantId" IS NULL LIMIT 1',
+        [],
+      ),
+    ]);
+
+    const hasCustomRule = Boolean(tenantRule);
+    const hasOverride = hasCustomRule
+      ? tenantRule?.overrideInputPer1MUsd != null && tenantRule?.overrideOutputPer1MUsd != null
+      : globalRule?.overrideInputPer1MUsd != null && globalRule?.overrideOutputPer1MUsd != null;
+
+    const scopes: string[] = [hasCustomRule ? "tenant" : "global"];
+    if (!hasOverride) scopes.push("model");
+
+    const latest = await queryOne<{
+      id: string;
+      scope: "global" | "tenant" | "model";
+      summaryText: string;
+      createdAt: string | Date;
+    }>(
+      'SELECT id, scope, "summaryText", "createdAt" FROM "AiPricingChangeLog" ' +
+        'WHERE (scope = ANY($1) AND ("tenantId" IS NULL OR "tenantId" = $2)) ' +
+        'ORDER BY "createdAt" DESC LIMIT 1',
+      [scopes, tenantId],
+    );
+    if (!latest) return null;
+
+    const ack = await queryOne<{ lastAckChangeId: string }>(
+      'SELECT "lastAckChangeId" FROM "AiPricingNoticeAck" WHERE "tenantId" = $1 LIMIT 1',
+      [tenantId],
+    );
+    if (ack?.lastAckChangeId === latest.id) return null;
+
+    return {
+      changeId: latest.id,
+      scope: latest.scope,
+      summaryText: latest.summaryText,
+      createdAt:
+        latest.createdAt instanceof Date
+          ? latest.createdAt.toISOString()
+          : String(latest.createdAt),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function acknowledgePricingNotice(
+  tenantId: string,
+  changeId: string,
+  userId?: string | null,
+): Promise<void> {
+  await query(
+    'INSERT INTO "AiPricingNoticeAck" ("tenantId", "lastAckChangeId", "ackByUserId", "ackAt") ' +
+      "VALUES ($1, $2, $3, NOW()) " +
+      'ON CONFLICT ("tenantId") DO UPDATE SET "lastAckChangeId" = EXCLUDED."lastAckChangeId", ' +
+      '"ackByUserId" = EXCLUDED."ackByUserId", "ackAt" = NOW()',
+    [tenantId, changeId, userId ?? null],
+  );
 }

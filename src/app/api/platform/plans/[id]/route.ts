@@ -20,6 +20,12 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     maxUsers?: unknown;
     maxMessagesPerMonth?: unknown;
     maxStorageMb?: unknown;
+    maxFaq?: unknown;
+    maxMonthlyActiveUsers?: unknown;
+    maxContacts?: unknown;
+    maxAiRepliesPerMonth?: unknown;
+    maxCampaignsPerMonth?: unknown;
+    maxBroadcastRecipients?: unknown;
     includesDelay?: unknown;
     isActive?: unknown;
     isPublic?: unknown;
@@ -54,6 +60,22 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   }
   if (typeof body?.maxStorageMb === "number" && body.maxStorageMb >= 0) {
     patch.maxStorageMb = Math.floor(body.maxStorageMb);
+  }
+  const limitField = (v: unknown): number | null | undefined => {
+    if (v === null) return null;
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0) return Math.floor(v);
+    return undefined;
+  };
+  for (const key of [
+    "maxFaq",
+    "maxMonthlyActiveUsers",
+    "maxContacts",
+    "maxAiRepliesPerMonth",
+    "maxCampaignsPerMonth",
+    "maxBroadcastRecipients",
+  ] as const) {
+    const parsed = limitField(body?.[key]);
+    if (parsed !== undefined) patch[key] = parsed;
   }
   if (typeof body?.includesDelay === "boolean") patch.includesDelay = body.includesDelay;
   if (typeof body?.isActive === "boolean") patch.isActive = body.isActive;

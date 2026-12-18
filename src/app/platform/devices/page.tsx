@@ -36,7 +36,7 @@ export default async function PlatformDevicesPage({
     <div className="space-y-6">
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-bold tracking-tight text-fg">Manajemen Device Lintas Tenant</h1>
-        <p className="text-sm text-fg-muted">
+        <p className="text-[15px] leading-relaxed text-fg/80">
           Pantau status seluruh device WhatsApp dari semua tenant, lakukan force logout atau restart session.
         </p>
       </div>

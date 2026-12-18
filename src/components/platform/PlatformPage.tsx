@@ -17,7 +17,7 @@ export function PlatformPage({ title, description, action, children }: Props) {
       <div className="mb-6">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Platform</p>
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">Platform</p>
             <h1 className="mt-1.5 font-display text-2xl sm:text-3xl font-bold tracking-tight text-fg">{title}</h1>
             {description && (
               <p className="mt-1.5 text-sm text-fg-muted">{description}</p>

@@ -15,11 +15,11 @@ export default async function PlatformLlmModelsPage() {
 
   return (
     <div>
-      <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Platform</p>
+      <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">Platform</p>
       <h1 className="mt-3 font-display text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
         Mapping Model &amp; Harga LLM
       </h1>
-      <p className="mt-2 max-w-[65ch] text-sm text-fg-muted">
+      <p className="mt-2 max-w-[65ch] text-[15px] leading-relaxed text-fg/80">
         Kelola pemetaan provider &amp; nama model LLM asli ke alias yang tampil di tenant, serta
         atur harga global/default dan override harga khusus per tenant untuk billing AI.
       </p>

@@ -20,6 +20,12 @@ model Plan {
   maxUsers            Int
   maxMessagesPerMonth Int?
   maxStorageMb        Int      @default(1024)
+  maxFaq              Int? // batas entri FAQ/Knowledge Base; null = unlimited
+  maxMonthlyActiveUsers Int? // MAU — kontak unik aktif per bulan; null = unlimited
+  maxContacts         Int? // batas kontak tersimpan; null = unlimited
+  maxAiRepliesPerMonth Int? // batas balasan AI otomatis per bulan; null = unlimited
+  maxCampaignsPerMonth Int? // batas kampanye broadcast per bulan; null = unlimited
+  maxBroadcastRecipients Int? // batas penerima per broadcast; null = unlimited
   includesDelay       Boolean  @default(false)
   isActive            Boolean  @default(true)
   createdAt           DateTime @default(now())
@@ -62,6 +68,7 @@ model Tenant {
   suspendedAt          DateTime?
   delayEnabled         Boolean  @default(false)
   messageRetentionDays Int      @default(30) // retensi pesan efektif (hari); >30 hanya via RetentionRequest approved
+  aiSpendCapIdr        Int?     // batas spend cap bulanan yang diatur tenant sendiri (Rp)
   createdAt            DateTime @default(now())
   users                User[]
   devices              Device[]
@@ -97,6 +104,7 @@ model Tenant {
   pollTemplates               PollTemplate[]
   pollDispatches              PollDispatch[]
   pollVotes                   PollVote[]
+  chatAuditResults            ChatAuditResult[]
 }
 
 // ─── STORAGE MANAGEMENT (P0.1) ──────────────────────────────────────────────
@@ -873,10 +881,34 @@ model AiUsageLog {
   errorMessage     String?
   inputPreview     String?
   outputPreview    String?
+  costUsd          Float?
+  costIdr          Int?
+  pricingSnapshotJson String?
   createdAt        DateTime @default(now())
 
   @@index([tenantId, createdAt(sort: Desc)])
   @@index([tenantId, feature, createdAt(sort: Desc)])
+}
+
+model AiPricingChangeLog {
+  id           String   @id @default(uuid(7))
+  scope        String
+  tenantId     String?
+  modelDisplay String?
+  summaryText  String
+  previousJson String?
+  nextJson     String?
+  createdAt    DateTime @default(now())
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([scope, createdAt(sort: Desc)])
+}
+
+model AiPricingNoticeAck {
+  tenantId        String   @id
+  lastAckChangeId String
+  ackByUserId     String?
+  ackAt           DateTime @default(now())
 }
 
 model LlmModelMapping {
@@ -899,6 +931,7 @@ model AiPricingRule {
   markupPercent          Float    @default(0)
   overrideInputPer1MUsd  Float?
   overrideOutputPer1MUsd Float?
+  monthlySpendCapIdr     Int?     @default(500000)
   notes                  String?
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt @default(now())
@@ -1014,4 +1047,28 @@ model PollVote {
   @@unique([pollTemplateId, voterId])
   @@index([tenantId, pollTemplateId])
   @@index([pollMessageId])
+}
+
+// ─── AI CHAT AUDIT & LEAD NEGLECT DETECTION (ADMIN-ONLY) ────────────────────
+model ChatAuditResult {
+  id                   String   @id @default(uuid(7))
+  tenantId             String
+  tenant               Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversationId       String   @unique
+  agentUserId          String?
+  agentName            String?
+  contactName          String?
+  channelType          String   @default("whatsapp_baileys")
+  score                Int      @default(0)
+  grade                String   @default("good") // good | needs_improvement | neglected_lead
+  isLeadProspect       Boolean  @default(false)
+  neglectedReason      String?
+  recommendation       String?
+  lastAuditedMessageId String?
+  auditedMessageCount  Int      @default(0)
+  auditedAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt @default(now())
+
+  @@index([tenantId, grade, auditedAt(sort: Desc)])
+  @@index([tenantId, agentUserId])
 }

@@ -21,6 +21,8 @@ describe("addonKeys — single source", () => {
       "remove_watermark",
       "extra_storage_5gb",
       "extra_storage_10gb",
+      "extra_ai_500",
+      "extra_faq_50",
     ]);
     expect(new Set(ADDON_KEYS).size).toBe(ADDON_KEYS.length);
     for (const k of ADDON_KEYS) {
@@ -34,6 +36,8 @@ describe("addonKeys — single source", () => {
     expect(isGrantableAddonKey("remove_watermark")).toBe(true);
     expect(isGrantableAddonKey("extra_storage_5gb")).toBe(true);
     expect(isGrantableAddonKey("extra_storage_10gb")).toBe(true);
+    expect(isGrantableAddonKey("extra_ai_500")).toBe(true);
+    expect(isGrantableAddonKey("extra_faq_50")).toBe(true);
     expect(isGrantableAddonKey("campaign")).toBe(false);
     expect(isGrantableAddonKey("hack_key")).toBe(false);
     expect(isGrantableAddonKey("")).toBe(false);

@@ -358,15 +358,138 @@ export function estimateAiTokenCost(
   };
 }
 
+export type AiUsagePeriod = "daily" | "monthly" | "custom" | "all";
+
+export interface AiUsageFilterOptions {
+  period?: AiUsagePeriod;
+  date?: string;
+  month?: string;
+  startDate?: string;
+  endDate?: string;
+  feature?: string;
+  status?: "all" | "success" | "error";
+  search?: string;
+  page?: number;
+  pageSize?: number;
+  limit?: number;
+}
+
+function wibDateToUtcStartIso(dateStr: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const d = new Date(`${dateStr}T00:00:00+07:00`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+function addDaysToYmd(dateStr: string, days: number): string {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export function resolveAiUsageDateRange(options: {
+  period?: AiUsagePeriod;
+  date?: string;
+  month?: string;
+  startDate?: string;
+  endDate?: string;
+}): { startIso: string; endIso: string } | null {
+  const period = options.period ?? "all";
+  if (period === "all") return null;
+
+  const todayWib = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+
+  if (period === "daily") {
+    const day = options.date && /^\d{4}-\d{2}-\d{2}$/.test(options.date) ? options.date : todayWib;
+    const startIso = wibDateToUtcStartIso(day);
+    const endIso = wibDateToUtcStartIso(addDaysToYmd(day, 1));
+    return startIso && endIso ? { startIso, endIso } : null;
+  }
+
+  if (period === "monthly") {
+    const ym =
+      options.month && /^\d{4}-\d{2}$/.test(options.month)
+        ? options.month
+        : todayWib.slice(0, 7);
+    const [yStr, mStr] = ym.split("-");
+    const y = Number(yStr);
+    const m = Number(mStr);
+    const nextY = m === 12 ? y + 1 : y;
+    const nextM = m === 12 ? 1 : m + 1;
+    const startIso = wibDateToUtcStartIso(`${ym}-01`);
+    const endIso = wibDateToUtcStartIso(`${nextY}-${String(nextM).padStart(2, "0")}-01`);
+    return startIso && endIso ? { startIso, endIso } : null;
+  }
+
+  if (period === "custom") {
+    const s = options.startDate && /^\d{4}-\d{2}-\d{2}$/.test(options.startDate) ? options.startDate : todayWib;
+    const e = options.endDate && /^\d{4}-\d{2}-\d{2}$/.test(options.endDate) ? options.endDate : s;
+    const [startYmd, endYmd] = s <= e ? [s, e] : [e, s];
+    const startIso = wibDateToUtcStartIso(startYmd);
+    const endIso = wibDateToUtcStartIso(addDaysToYmd(endYmd, 1));
+    return startIso && endIso ? { startIso, endIso } : null;
+  }
+
+  return null;
+}
+
 export async function getAiUsageSummary(
   tenantId: string,
-  options?: { limit?: number; feature?: string },
+  options?: AiUsageFilterOptions,
 ) {
-  const limit = Math.min(Math.max(Number(options?.limit ?? 50) || 50, 1), 200);
-  const featureFilter = options?.feature?.trim() || "";
+  const pageSize = Math.min(
+    Math.max(Number(options?.pageSize ?? options?.limit ?? 50) || 50, 1),
+    200,
+  );
+  const page = Math.max(1, Math.floor(Number(options?.page ?? 1) || 1));
+  const offset = (page - 1) * pageSize;
+
+  const period = options?.period ?? "all";
+  const range = resolveAiUsageDateRange({
+    period,
+    date: options?.date,
+    month: options?.month,
+    startDate: options?.startDate,
+    endDate: options?.endDate,
+  });
+  const featureFilter =
+    options?.feature && options.feature !== "all" ? options.feature.trim() : "";
+  const statusFilter =
+    options?.status === "success" || options?.status === "error" ? options.status : "";
+  const searchFilter = options?.search?.trim() || "";
+  const includeDailyBreakdown = period === "monthly" || period === "custom";
+
   const d1 = await getChatD1();
 
   if (d1) {
+    const d1Params: unknown[] = [tenantId];
+    const d1Conds: string[] = ['l."tenantId" = ?1'];
+    if (range) {
+      d1Params.push(range.startIso);
+      d1Conds.push(`l."createdAt" >= ?${d1Params.length}`);
+      d1Params.push(range.endIso);
+      d1Conds.push(`l."createdAt" < ?${d1Params.length}`);
+    }
+    if (featureFilter) {
+      d1Params.push(featureFilter);
+      d1Conds.push(`l.feature = ?${d1Params.length}`);
+    }
+    if (statusFilter) {
+      d1Params.push(statusFilter);
+      d1Conds.push(`l.status = ?${d1Params.length}`);
+    }
+    let d1SearchJoin = "";
+    if (searchFilter) {
+      d1SearchJoin =
+        'LEFT JOIN "Conversation" c ON c.id = l."conversationId" ' +
+        'LEFT JOIN "Contact" ct ON ct.id = c."contactId" ';
+      d1Params.push(`%${searchFilter.toLowerCase()}%`);
+      const pIdx = d1Params.length;
+      d1Conds.push(
+        `LOWER(COALESCE(l."inputPreview", '') || ' ' || COALESCE(l."outputPreview", '') || ' ' || COALESCE(ct.name, '')) LIKE ?${pIdx}`,
+      );
+    }
+    const d1Where = d1Conds.join(" AND ");
+
     const [totals, byFeatureRows, mappings, pricing] = await Promise.all([
       queryChatD1One<{
         totalCalls: number;
@@ -375,11 +498,11 @@ export async function getAiUsageSummary(
         totalTokens: number;
       }>(
         'SELECT COUNT(*) AS "totalCalls", ' +
-          'COALESCE(SUM("promptTokens"), 0) AS "totalPromptTokens", ' +
-          'COALESCE(SUM("candidatesTokens"), 0) AS "totalCandidatesTokens", ' +
-          'COALESCE(SUM("totalTokens"), 0) AS "totalTokens" ' +
-          'FROM "AiUsageLog" WHERE "tenantId" = ?1',
-        [tenantId],
+          'COALESCE(SUM(l."promptTokens"), 0) AS "totalPromptTokens", ' +
+          'COALESCE(SUM(l."candidatesTokens"), 0) AS "totalCandidatesTokens", ' +
+          'COALESCE(SUM(l."totalTokens"), 0) AS "totalTokens" ' +
+          `FROM "AiUsageLog" l ${d1SearchJoin}WHERE ${d1Where}`,
+        d1Params,
         d1,
       ),
       queryChatD1<{
@@ -389,28 +512,77 @@ export async function getAiUsageSummary(
         promptTokens: number;
         candidatesTokens: number;
         totalTokens: number;
+        snapshottedCostUsd?: number;
+        snapshottedCostIdr?: number;
+        legacyPromptTokens?: number;
+        legacyCandidatesTokens?: number;
       }>(
-        'SELECT feature, model, COUNT(*) AS calls, ' +
-          'COALESCE(SUM("promptTokens"), 0) AS "promptTokens", ' +
-          'COALESCE(SUM("candidatesTokens"), 0) AS "candidatesTokens", ' +
-          'COALESCE(SUM("totalTokens"), 0) AS "totalTokens" ' +
-          'FROM "AiUsageLog" WHERE "tenantId" = ?1 ' +
-          'GROUP BY feature, model ORDER BY "totalTokens" DESC',
-        [tenantId],
+        'SELECT l.feature, l.model, COUNT(*) AS calls, ' +
+          'COALESCE(SUM(l."promptTokens"), 0) AS "promptTokens", ' +
+          'COALESCE(SUM(l."candidatesTokens"), 0) AS "candidatesTokens", ' +
+          'COALESCE(SUM(l."totalTokens"), 0) AS "totalTokens", ' +
+          'COALESCE(SUM(CASE WHEN l."costUsd" IS NOT NULL THEN l."costUsd" ELSE 0 END), 0) AS "snapshottedCostUsd", ' +
+          'COALESCE(SUM(CASE WHEN l."costIdr" IS NOT NULL THEN l."costIdr" ELSE 0 END), 0) AS "snapshottedCostIdr", ' +
+          'COALESCE(SUM(CASE WHEN l."costUsd" IS NULL THEN l."promptTokens" ELSE 0 END), 0) AS "legacyPromptTokens", ' +
+          'COALESCE(SUM(CASE WHEN l."costUsd" IS NULL THEN l."candidatesTokens" ELSE 0 END), 0) AS "legacyCandidatesTokens" ' +
+          `FROM "AiUsageLog" l ${d1SearchJoin}WHERE ${d1Where} ` +
+          'GROUP BY l.feature, l.model ORDER BY "totalTokens" DESC',
+        d1Params,
         d1,
       ),
       listLlmModelMappings(),
       resolveEffectiveAiPricing(tenantId),
     ]);
 
+    const dailyRaw = includeDailyBreakdown
+      ? await queryChatD1<{
+          date: string;
+          model: string;
+          calls: number;
+          promptTokens: number;
+          candidatesTokens: number;
+          totalTokens: number;
+          snapshottedCostUsd?: number;
+          snapshottedCostIdr?: number;
+          legacyPromptTokens?: number;
+          legacyCandidatesTokens?: number;
+        }>(
+          'SELECT substr(datetime(l."createdAt", \'+7 hours\'), 1, 10) AS date, l.model, COUNT(*) AS calls, ' +
+            'COALESCE(SUM(l."promptTokens"), 0) AS "promptTokens", ' +
+            'COALESCE(SUM(l."candidatesTokens"), 0) AS "candidatesTokens", ' +
+            'COALESCE(SUM(l."totalTokens"), 0) AS "totalTokens", ' +
+            'COALESCE(SUM(CASE WHEN l."costUsd" IS NOT NULL THEN l."costUsd" ELSE 0 END), 0) AS "snapshottedCostUsd", ' +
+            'COALESCE(SUM(CASE WHEN l."costIdr" IS NOT NULL THEN l."costIdr" ELSE 0 END), 0) AS "snapshottedCostIdr", ' +
+            'COALESCE(SUM(CASE WHEN l."costUsd" IS NULL THEN l."promptTokens" ELSE 0 END), 0) AS "legacyPromptTokens", ' +
+            'COALESCE(SUM(CASE WHEN l."costUsd" IS NULL THEN l."candidatesTokens" ELSE 0 END), 0) AS "legacyCandidatesTokens" ' +
+            `FROM "AiUsageLog" l ${d1SearchJoin}WHERE ${d1Where} ` +
+            'GROUP BY date, l.model ORDER BY date DESC',
+          d1Params,
+          d1,
+        )
+      : [];
+
     const byFeature = byFeatureRows.map((r) => {
       const promptTokens = Number(r.promptTokens);
       const candidatesTokens = Number(r.candidatesTokens);
       const masked = resolveMaskedModel(r.model, mappings);
-      const cost = estimateAiTokenCost(r.model, promptTokens, candidatesTokens, {
-        ...masked,
-        ...pricing,
-      });
+      const hasSnapshotCols =
+        r.snapshottedCostUsd !== undefined || r.legacyPromptTokens !== undefined;
+      const legacyCost = estimateAiTokenCost(
+        r.model,
+        hasSnapshotCols ? Number(r.legacyPromptTokens ?? 0) : promptTokens,
+        hasSnapshotCols ? Number(r.legacyCandidatesTokens ?? 0) : candidatesTokens,
+        {
+          ...masked,
+          ...pricing,
+        },
+      );
+      const estimatedCostUsd = Number(
+        (Number(r.snapshottedCostUsd ?? 0) + legacyCost.estimatedCostUsd).toFixed(6),
+      );
+      const estimatedCostIdr = Math.round(
+        Number(r.snapshottedCostIdr ?? 0) + legacyCost.estimatedCostIdr,
+      );
       return {
         feature: r.feature,
         model: masked.displayName,
@@ -418,21 +590,64 @@ export async function getAiUsageSummary(
         promptTokens,
         candidatesTokens,
         totalTokens: Number(r.totalTokens),
-        ...cost,
+        estimatedCostUsd,
+        estimatedCostIdr,
       };
     });
+
+    const dailyMap = new Map<
+      string,
+      {
+        date: string;
+        calls: number;
+        promptTokens: number;
+        candidatesTokens: number;
+        totalTokens: number;
+        estimatedCostUsd: number;
+        estimatedCostIdr: number;
+      }
+    >();
+    for (const r of dailyRaw) {
+      const promptTokens = Number(r.promptTokens);
+      const candidatesTokens = Number(r.candidatesTokens);
+      const masked = resolveMaskedModel(r.model, mappings);
+      const hasSnapshotCols =
+        r.snapshottedCostUsd !== undefined || r.legacyPromptTokens !== undefined;
+      const legacyCost = estimateAiTokenCost(
+        r.model,
+        hasSnapshotCols ? Number(r.legacyPromptTokens ?? 0) : promptTokens,
+        hasSnapshotCols ? Number(r.legacyCandidatesTokens ?? 0) : candidatesTokens,
+        { ...masked, ...pricing },
+      );
+      const usd = Number(r.snapshottedCostUsd ?? 0) + legacyCost.estimatedCostUsd;
+      const idr = Number(r.snapshottedCostIdr ?? 0) + legacyCost.estimatedCostIdr;
+      const prev = dailyMap.get(r.date) ?? {
+        date: r.date,
+        calls: 0,
+        promptTokens: 0,
+        candidatesTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+        estimatedCostIdr: 0,
+      };
+      prev.calls += Number(r.calls);
+      prev.promptTokens += promptTokens;
+      prev.candidatesTokens += candidatesTokens;
+      prev.totalTokens += Number(r.totalTokens);
+      prev.estimatedCostUsd = Number((prev.estimatedCostUsd + usd).toFixed(6));
+      prev.estimatedCostIdr = Math.round(prev.estimatedCostIdr + idr);
+      dailyMap.set(r.date, prev);
+    }
+    const dailyBreakdown = Array.from(dailyMap.values());
+
     const estimatedCostUsd = Number(
       byFeature.reduce((acc, item) => acc + item.estimatedCostUsd, 0).toFixed(6),
     );
     const estimatedCostIdr = byFeature.reduce((acc, item) => acc + item.estimatedCostIdr, 0);
 
-    const logParams: unknown[] = [tenantId];
-    let featureSql = "";
-    if (featureFilter) {
-      logParams.push(featureFilter);
-      featureSql = ` AND l.feature = ?${logParams.length}`;
-    }
-    logParams.push(limit);
+    const logParams: unknown[] = [...d1Params, pageSize, offset];
+    const limitIdx = d1Params.length + 1;
+    const offsetIdx = d1Params.length + 2;
 
     const [recentRows, users] = await Promise.all([
       queryChatD1<{
@@ -450,17 +665,19 @@ export async function getAiUsageSummary(
         conversationId: string | null;
         contactName: string | null;
         userId: string | null;
+        costUsd?: number | null;
+        costIdr?: number | null;
         createdAt: string;
       }>(
         'SELECT l.id, l.feature, l.model, l."promptTokens", l."candidatesTokens", l."totalTokens", ' +
           'l."latencyMs", l.status, l."errorMessage", l."inputPreview", l."outputPreview", ' +
-          'l."conversationId", ct.name AS "contactName", l."userId", l."createdAt" ' +
+          'l."conversationId", ct.name AS "contactName", l."userId", l."costUsd", l."costIdr", l."createdAt" ' +
           'FROM "AiUsageLog" l ' +
           'LEFT JOIN "Conversation" c ON c.id = l."conversationId" ' +
           'LEFT JOIN "Contact" ct ON ct.id = c."contactId" ' +
-          `WHERE l."tenantId" = ?1${featureSql} ` +
+          `WHERE ${d1Where} ` +
           'ORDER BY l."createdAt" DESC ' +
-          `LIMIT ?${logParams.length}`,
+          `LIMIT ?${limitIdx} OFFSET ?${offsetIdx}`,
         logParams,
         d1,
       ),
@@ -473,6 +690,13 @@ export async function getAiUsageSummary(
     const userMap = new Map(users.map((u) => [u.id, u.name]));
     const recentLogs = recentRows.map((row) => {
       const masked = resolveMaskedModel(row.model, mappings);
+      const hasSnapshot = row.costUsd != null && row.costIdr != null;
+      const cost = hasSnapshot
+        ? { estimatedCostUsd: Number(row.costUsd), estimatedCostIdr: Number(row.costIdr) }
+        : estimateAiTokenCost(row.model, Number(row.promptTokens), Number(row.candidatesTokens), {
+            ...masked,
+            ...pricing,
+          });
       return {
         id: row.id,
         feature: row.feature,
@@ -484,20 +708,21 @@ export async function getAiUsageSummary(
         status: row.status,
         errorMessage: sanitizeAiErrorForTenant(row.errorMessage),
         inputPreview: row.inputPreview,
-        outputPreview: row.outputPreview,
+        outputPreview:
+          row.status === "error"
+            ? sanitizeAiErrorForTenant(row.outputPreview)
+            : row.outputPreview,
         conversationId: row.conversationId,
         contactName: row.contactName,
         userName: row.userId ? (userMap.get(row.userId) ?? null) : null,
         createdAt: row.createdAt,
-        ...estimateAiTokenCost(row.model, Number(row.promptTokens), Number(row.candidatesTokens), {
-          ...masked,
-          ...pricing,
-        }),
+        ...cost,
       };
     });
 
+    const total = Number(totals?.totalCalls ?? 0);
     return {
-      totalCalls: Number(totals?.totalCalls ?? 0),
+      totalCalls: total,
       totalPromptTokens: Number(totals?.totalPromptTokens ?? 0),
       totalCandidatesTokens: Number(totals?.totalCandidatesTokens ?? 0),
       totalTokens: Number(totals?.totalTokens ?? 0),
@@ -505,54 +730,137 @@ export async function getAiUsageSummary(
       estimatedCostIdr,
       pricing,
       byFeature,
+      dailyBreakdown,
       recentLogs,
+      pagination: {
+        page,
+        pageSize,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      },
     };
   }
 
-  const totals = await queryOne<{
-    totalCalls: string;
-    totalPromptTokens: string;
-    totalCandidatesTokens: string;
-    totalTokens: string;
-  }>(
-    'SELECT COUNT(*)::text AS "totalCalls", ' +
-      'COALESCE(SUM("promptTokens"), 0)::text AS "totalPromptTokens", ' +
-      'COALESCE(SUM("candidatesTokens"), 0)::text AS "totalCandidatesTokens", ' +
-      'COALESCE(SUM("totalTokens"), 0)::text AS "totalTokens" ' +
-      'FROM "AiUsageLog" WHERE "tenantId" = $1',
-    [tenantId],
-  );
+  const pgParams: unknown[] = [tenantId];
+  const pgConds: string[] = ['l."tenantId" = $1'];
+  if (range) {
+    pgParams.push(range.startIso);
+    pgConds.push(`l."createdAt" >= $${pgParams.length}`);
+    pgParams.push(range.endIso);
+    pgConds.push(`l."createdAt" < $${pgParams.length}`);
+  }
+  if (featureFilter) {
+    pgParams.push(featureFilter);
+    pgConds.push(`l.feature = $${pgParams.length}`);
+  }
+  if (statusFilter) {
+    pgParams.push(statusFilter);
+    pgConds.push(`l.status = $${pgParams.length}`);
+  }
+  let pgSearchJoin = "";
+  if (searchFilter) {
+    pgSearchJoin =
+      'LEFT JOIN "Conversation" c ON c.id = l."conversationId" ' +
+      'LEFT JOIN "Contact" ct ON ct.id = c."contactId" ' +
+      'LEFT JOIN "User" u ON u.id = l."userId" ';
+    pgParams.push(`%${searchFilter}%`);
+    const pIdx = pgParams.length;
+    pgConds.push(
+      `(COALESCE(l."inputPreview", '') || ' ' || COALESCE(l."outputPreview", '') || ' ' || COALESCE(ct.name, '') || ' ' || COALESCE(u.name, '')) ILIKE $${pIdx}`,
+    );
+  }
+  const pgWhere = pgConds.join(" AND ");
 
-  const byFeatureRows = await query<{
-    feature: string;
-    model: string;
-    calls: string;
-    promptTokens: string;
-    candidatesTokens: string;
-    totalTokens: string;
-  }>(
-    'SELECT feature, model, COUNT(*)::text AS calls, ' +
-      'COALESCE(SUM("promptTokens"), 0)::text AS "promptTokens", ' +
-      'COALESCE(SUM("candidatesTokens"), 0)::text AS "candidatesTokens", ' +
-      'COALESCE(SUM("totalTokens"), 0)::text AS "totalTokens" ' +
-      'FROM "AiUsageLog" WHERE "tenantId" = $1 ' +
-      'GROUP BY feature, model ORDER BY "totalTokens" DESC',
-    [tenantId],
-  );
-
-  const [mappings, pricing] = await Promise.all([
+  const [totals, byFeatureRows, mappings, pricing] = await Promise.all([
+    queryOne<{
+      totalCalls: string;
+      totalPromptTokens: string;
+      totalCandidatesTokens: string;
+      totalTokens: string;
+    }>(
+      'SELECT COUNT(*)::text AS "totalCalls", ' +
+        'COALESCE(SUM(l."promptTokens"), 0)::text AS "totalPromptTokens", ' +
+        'COALESCE(SUM(l."candidatesTokens"), 0)::text AS "totalCandidatesTokens", ' +
+        'COALESCE(SUM(l."totalTokens"), 0)::text AS "totalTokens" ' +
+        `FROM "AiUsageLog" l ${pgSearchJoin}WHERE ${pgWhere}`,
+      pgParams,
+    ),
+    query<{
+      feature: string;
+      model: string;
+      calls: string;
+      promptTokens: string;
+      candidatesTokens: string;
+      totalTokens: string;
+      snapshottedCostUsd?: string;
+      snapshottedCostIdr?: string;
+      legacyPromptTokens?: string;
+      legacyCandidatesTokens?: string;
+    }>(
+      'SELECT l.feature, l.model, COUNT(*)::text AS calls, ' +
+        'COALESCE(SUM(l."promptTokens"), 0)::text AS "promptTokens", ' +
+        'COALESCE(SUM(l."candidatesTokens"), 0)::text AS "candidatesTokens", ' +
+        'COALESCE(SUM(l."totalTokens"), 0)::text AS "totalTokens", ' +
+        'COALESCE(SUM(CASE WHEN l."costUsd" IS NOT NULL THEN l."costUsd" ELSE 0 END), 0)::text AS "snapshottedCostUsd", ' +
+        'COALESCE(SUM(CASE WHEN l."costIdr" IS NOT NULL THEN l."costIdr" ELSE 0 END), 0)::text AS "snapshottedCostIdr", ' +
+        'COALESCE(SUM(CASE WHEN l."costUsd" IS NULL THEN l."promptTokens" ELSE 0 END), 0)::text AS "legacyPromptTokens", ' +
+        'COALESCE(SUM(CASE WHEN l."costUsd" IS NULL THEN l."candidatesTokens" ELSE 0 END), 0)::text AS "legacyCandidatesTokens" ' +
+        `FROM "AiUsageLog" l ${pgSearchJoin}WHERE ${pgWhere} ` +
+        'GROUP BY l.feature, l.model ORDER BY "totalTokens" DESC',
+      pgParams,
+    ),
     listLlmModelMappings(),
     resolveEffectiveAiPricing(tenantId),
   ]);
+
+  const dailyRaw = includeDailyBreakdown
+    ? await query<{
+        date: string;
+        model: string;
+        calls: string;
+        promptTokens: string;
+        candidatesTokens: string;
+        totalTokens: string;
+        snapshottedCostUsd?: string;
+        snapshottedCostIdr?: string;
+        legacyPromptTokens?: string;
+        legacyCandidatesTokens?: string;
+      }>(
+        'SELECT to_char(l."createdAt" AT TIME ZONE \'Asia/Jakarta\', \'YYYY-MM-DD\') AS date, l.model, COUNT(*)::text AS calls, ' +
+          'COALESCE(SUM(l."promptTokens"), 0)::text AS "promptTokens", ' +
+          'COALESCE(SUM(l."candidatesTokens"), 0)::text AS "candidatesTokens", ' +
+          'COALESCE(SUM(l."totalTokens"), 0)::text AS "totalTokens", ' +
+          'COALESCE(SUM(CASE WHEN l."costUsd" IS NOT NULL THEN l."costUsd" ELSE 0 END), 0)::text AS "snapshottedCostUsd", ' +
+          'COALESCE(SUM(CASE WHEN l."costIdr" IS NOT NULL THEN l."costIdr" ELSE 0 END), 0)::text AS "snapshottedCostIdr", ' +
+          'COALESCE(SUM(CASE WHEN l."costUsd" IS NULL THEN l."promptTokens" ELSE 0 END), 0)::text AS "legacyPromptTokens", ' +
+          'COALESCE(SUM(CASE WHEN l."costUsd" IS NULL THEN l."candidatesTokens" ELSE 0 END), 0)::text AS "legacyCandidatesTokens" ' +
+          `FROM "AiUsageLog" l ${pgSearchJoin}WHERE ${pgWhere} ` +
+          'GROUP BY date, l.model ORDER BY date DESC',
+        pgParams,
+      )
+    : [];
 
   const byFeature = byFeatureRows.map((r) => {
     const promptTokens = Number(r.promptTokens);
     const candidatesTokens = Number(r.candidatesTokens);
     const masked = resolveMaskedModel(r.model, mappings);
-    const cost = estimateAiTokenCost(r.model, promptTokens, candidatesTokens, {
-      ...masked,
-      ...pricing,
-    });
+    const hasSnapshotCols =
+      r.snapshottedCostUsd !== undefined || r.legacyPromptTokens !== undefined;
+    const legacyCost = estimateAiTokenCost(
+      r.model,
+      hasSnapshotCols ? Number(r.legacyPromptTokens ?? 0) : promptTokens,
+      hasSnapshotCols ? Number(r.legacyCandidatesTokens ?? 0) : candidatesTokens,
+      {
+        ...masked,
+        ...pricing,
+      },
+    );
+    const estimatedCostUsd = Number(
+      (Number(r.snapshottedCostUsd ?? 0) + legacyCost.estimatedCostUsd).toFixed(6),
+    );
+    const estimatedCostIdr = Math.round(
+      Number(r.snapshottedCostIdr ?? 0) + legacyCost.estimatedCostIdr,
+    );
     return {
       feature: r.feature,
       model: masked.displayName,
@@ -560,22 +868,64 @@ export async function getAiUsageSummary(
       promptTokens,
       candidatesTokens,
       totalTokens: Number(r.totalTokens),
-      ...cost,
+      estimatedCostUsd,
+      estimatedCostIdr,
     };
   });
+
+  const dailyMap = new Map<
+    string,
+    {
+      date: string;
+      calls: number;
+      promptTokens: number;
+      candidatesTokens: number;
+      totalTokens: number;
+      estimatedCostUsd: number;
+      estimatedCostIdr: number;
+    }
+  >();
+  for (const r of dailyRaw) {
+    const promptTokens = Number(r.promptTokens);
+    const candidatesTokens = Number(r.candidatesTokens);
+    const masked = resolveMaskedModel(r.model, mappings);
+    const hasSnapshotCols =
+      r.snapshottedCostUsd !== undefined || r.legacyPromptTokens !== undefined;
+    const legacyCost = estimateAiTokenCost(
+      r.model,
+      hasSnapshotCols ? Number(r.legacyPromptTokens ?? 0) : promptTokens,
+      hasSnapshotCols ? Number(r.legacyCandidatesTokens ?? 0) : candidatesTokens,
+      { ...masked, ...pricing },
+    );
+    const usd = Number(r.snapshottedCostUsd ?? 0) + legacyCost.estimatedCostUsd;
+    const idr = Number(r.snapshottedCostIdr ?? 0) + legacyCost.estimatedCostIdr;
+    const prev = dailyMap.get(r.date) ?? {
+      date: r.date,
+      calls: 0,
+      promptTokens: 0,
+      candidatesTokens: 0,
+      totalTokens: 0,
+      estimatedCostUsd: 0,
+      estimatedCostIdr: 0,
+    };
+    prev.calls += Number(r.calls);
+    prev.promptTokens += promptTokens;
+    prev.candidatesTokens += candidatesTokens;
+    prev.totalTokens += Number(r.totalTokens);
+    prev.estimatedCostUsd = Number((prev.estimatedCostUsd + usd).toFixed(6));
+    prev.estimatedCostIdr = Math.round(prev.estimatedCostIdr + idr);
+    dailyMap.set(r.date, prev);
+  }
+  const dailyBreakdown = Array.from(dailyMap.values());
 
   const estimatedCostUsd = Number(
     byFeature.reduce((acc, item) => acc + item.estimatedCostUsd, 0).toFixed(6),
   );
   const estimatedCostIdr = byFeature.reduce((acc, item) => acc + item.estimatedCostIdr, 0);
 
-  const logParams: unknown[] = [tenantId];
-  let featureSql = "";
-  if (featureFilter) {
-    logParams.push(featureFilter);
-    featureSql = ` AND l.feature = $${logParams.length}`;
-  }
-  logParams.push(limit);
+  const logParams: unknown[] = [...pgParams, pageSize, offset];
+  const pgLimitIdx = pgParams.length + 1;
+  const pgOffsetIdx = pgParams.length + 2;
 
   const recentRows = await query<{
     id: string;
@@ -592,13 +942,15 @@ export async function getAiUsageSummary(
     conversationId: string | null;
     contactName: string | null;
     userName: string | null;
+    costUsd?: number | null;
+    costIdr?: number | null;
     createdAt: string;
   }>(
     'SELECT l.id, l.feature, l.model, l."promptTokens", l."candidatesTokens", l."totalTokens", ' +
       'l."latencyMs", l.status, l."errorMessage", ' +
       'COALESCE(l."inputPreview", msg_in.body) AS "inputPreview", ' +
       'COALESCE(l."outputPreview", msg_out.body) AS "outputPreview", ' +
-      'l."conversationId", ct.name AS "contactName", u.name AS "userName", l."createdAt" ' +
+      'l."conversationId", ct.name AS "contactName", u.name AS "userName", l."costUsd", l."costIdr", l."createdAt" ' +
       'FROM "AiUsageLog" l ' +
       'LEFT JOIN "Conversation" c ON c.id = l."conversationId" ' +
       'LEFT JOIN "Contact" ct ON ct.id = c."contactId" ' +
@@ -618,27 +970,36 @@ export async function getAiUsageSummary(
         'AND m."createdAt" <= l."createdAt" + interval \'15 seconds\' ' +
         'ORDER BY m."createdAt" ASC LIMIT 1' +
       ') msg_out ON l."outputPreview" IS NULL AND l."conversationId" IS NOT NULL AND l.status = \'success\' ' +
-      `WHERE l."tenantId" = $1${featureSql} ` +
+      `WHERE ${pgWhere} ` +
       'ORDER BY l."createdAt" DESC ' +
-      `LIMIT $${logParams.length}`,
+      `LIMIT $${pgLimitIdx} OFFSET $${pgOffsetIdx}`,
     logParams,
   );
 
   const recentLogs = recentRows.map((row) => {
     const masked = resolveMaskedModel(row.model, mappings);
+    const hasSnapshot = row.costUsd != null && row.costIdr != null;
+    const cost = hasSnapshot
+      ? { estimatedCostUsd: Number(row.costUsd), estimatedCostIdr: Number(row.costIdr) }
+      : estimateAiTokenCost(row.model, row.promptTokens, row.candidatesTokens, {
+          ...masked,
+          ...pricing,
+        });
     return {
       ...row,
       model: masked.displayName,
       errorMessage: sanitizeAiErrorForTenant(row.errorMessage),
-      ...estimateAiTokenCost(row.model, row.promptTokens, row.candidatesTokens, {
-        ...masked,
-        ...pricing,
-      }),
+      outputPreview:
+        row.status === "error"
+          ? sanitizeAiErrorForTenant(row.outputPreview)
+          : row.outputPreview,
+      ...cost,
     };
   });
 
+  const total = Number(totals?.totalCalls ?? 0);
   return {
-    totalCalls: Number(totals?.totalCalls ?? 0),
+    totalCalls: total,
     totalPromptTokens: Number(totals?.totalPromptTokens ?? 0),
     totalCandidatesTokens: Number(totals?.totalCandidatesTokens ?? 0),
     totalTokens: Number(totals?.totalTokens ?? 0),
@@ -646,6 +1007,13 @@ export async function getAiUsageSummary(
     estimatedCostIdr,
     pricing,
     byFeature,
+    dailyBreakdown,
     recentLogs,
+    pagination: {
+      page,
+      pageSize,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    },
   };
 }

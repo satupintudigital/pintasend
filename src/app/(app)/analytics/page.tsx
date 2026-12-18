@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { hasPermission, parsePrincipal } from "@/lib/abac";
+import { canViewChatAudit } from "@/lib/ai/chatAudit";
 import { AnalyticsPanel } from "@/components/dashboard/AnalyticsPanel";
 
 export const metadata = {
@@ -28,7 +29,7 @@ export default async function AnalyticsPage() {
           pelanggan (CSAT) lintas kanal.
         </p>
       </div>
-      <AnalyticsPanel />
+      <AnalyticsPanel canAuditChat={canViewChatAudit(principal)} />
     </div>
   );
 }

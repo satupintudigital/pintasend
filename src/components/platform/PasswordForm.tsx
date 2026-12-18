@@ -25,7 +25,7 @@ export function PasswordForm({ initialEmail, userName }: Props) {
           </div>
           <div className="min-w-0">
             <p className="font-semibold text-fg">{userName}</p>
-            <p className="font-mono text-xs text-fg-faint">{initialEmail}</p>
+            <p className="font-mono text-xs text-fg-muted">{initialEmail}</p>
           </div>
         </div>
       </div>
@@ -40,14 +40,14 @@ export function PasswordForm({ initialEmail, userName }: Props) {
 
         {state.ok && state.message ? (
           <div className="flex items-start gap-3 rounded-lg border border-green-200 bg-green-50/80 px-4 py-3 text-sm text-green-700">
-            <svg className="mt-0.5 shrink-0 h-5 w-5 text-green-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 256 256" stroke="currentColor" strokeWidth={2}>
+            <svg className="mt-0.5 shrink-0 h-5 w-5 text-green-700" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 256 256" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
             </svg>
             <span>{state.message}</span>
           </div>
         ) : !state.ok && state.error ? (
           <div className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50/80 px-4 py-3 text-sm text-red-600">
-            <svg className="mt-0.5 shrink-0 h-5 w-5 text-red-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 256 256" stroke="currentColor" strokeWidth={2}>
+            <svg className="mt-0.5 shrink-0 h-5 w-5 text-red-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 256 256" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M13.6,14.67a1,1,0,0,0,-.22-.34l-4.33-2.6a1,1,0,0,0-.42,0L1.36,16.67a1,1,0,0,0,0,.42l4.33,2.6A1,1,0,0,0,5.17,18H9.83a1,1,0,0,0,.42-0l2-2a1,1,0,0,0,0-.42l-2-2a1,1,0,0,0-.42,0L6.59,14a1,1,0,0,0,.22.33A18.05,18.05,0,0,0,16,26a18,18,0,0,0,6.36,2.43,18.05,18.05,0,0,0,6.36-2.43,1,1,0,0,0,0-.42l-2,2a1,1,0,0,0,.42,0l2.59-2.59A1,1,0,0,0,13.6,14.67Z" />
             </svg>
             <span>{state.error}</span>
@@ -77,7 +77,7 @@ export function PasswordForm({ initialEmail, userName }: Props) {
         </Button>
       </div>
 
-      <p className="text-xs text-fg-faint text-center leading-relaxed">
+      <p className="text-sm text-fg-muted text-center leading-relaxed">
         Password harus minimal <strong>8 karakter</strong> dan mengandung kombinasi huruf besar, huruf kecil, atau angka.
       </p>
     </form>

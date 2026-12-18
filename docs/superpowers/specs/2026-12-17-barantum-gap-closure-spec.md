@@ -26,8 +26,9 @@
 - [x] **P0.3 Business Hours & Off-Hours Auto-Reply:** Jadwal operasional per hari (`TenantBusinessHours` + cache KV) dan balasan otomatis di luar jam kerja.
 - [x] **P0.4 SLA Policy, Breach Alert & Bulk Inbox Actions:** Target FRT/Resolution Time, indikator SLA (`on_track`, `warning`, `breached`), filter **SLA Risk**, serta **Bulk Actions** (resolve, assign, label).
 - [x] **P0.5 Inbox Analytics, Supervisor Monitor, CSAT & Export CSV:** Dashboard `/analytics`, CSAT 1–5 Livechat (standalone webchat + embedded widget `v1.js`), dan Export CSV.
-- [x] **AI Agent, Knowledge Base & Keunggulan Unik PintaSend:** Auto-reply KB, ekstraksi `MarketingLead`, Waiting List berbasis persetujuan user, auto-retry LLM (3x), **LLM Model Masking & Per-Tenant Pricing**, **Contact Trust Level (1–5) + Auto-Lock AI 72 Jam**, serta **Histori & Token AI**.
-- [x] **Campaign, Billing & Cloudflare Edge:** Broadcast massal, D1 hot-path (`pintasend-chat`), KV cache, cron sync 2 jam ke Neon (`chat-sync-pintasend`), self-serve Tripay, dan Platform Admin Console.
+- [x] **AI Agent, Knowledge Base & Keunggulan Unik PintaSend:** Auto-reply KB, ekstraksi `MarketingLead`, Waiting List berbasis persetujuan user, auto-retry LLM (3x), **LLM Model Masking & Per-Tenant Pricing Snapshot**, **Notifikasi Penyesuaian Tarif AI ke Tenant**, **Contact Trust Level (1–5) + Auto-Lock AI 72 Jam**, **Inbound Media Restriction & Prompt-Injection Guard** (`inputGuard.ts` + `<USER_UNTRUSTED_TEXT>`), **AI Chat Quality & Lead Neglect Audit** (`/analytics`), **Monthly AI Spend Cap** (default global Rp 500.000 + self-serve tenant + cron KV snapshot), serta **Dedicated `/ai-usage`** (role-scoped cost, filter Harian/Bulanan/Rentang, rekap harian, pagination).
+- [x] **Tenant Billing & Invoice Center (`/billing`):** Daftar terpadu `Order` & `Invoice` (Lunas / Belum Dibayar / Kedaluwarsa), filter status/jenis/search, pagination, aksi **Bayar**, modal **Detail & Cetak PDF**, serta tab **Penggunaan & Biaya AI** khusus `owner` & `tenant_admin`.
+- [x] **Campaign, Billing & Cloudflare Edge:** Broadcast massal, D1 hot-path (`pintasend-chat`), KV cache, cron sync 2 jam ke Neon (`chat-sync-pintasend`), maintenance cron (`maintenance-pintasend`), self-serve Tripay, dan Platform Admin Console.
 
 ---
 
@@ -64,6 +65,10 @@
 | 25 | **Cloud Call Center & WhatsApp Call AI Summary** | ✓ | ✓ | ✓ | — | `[ ] Gap` (belum menangkap `call.received` / VoIP / ringkasan call) | **P3** |
 | 26 | **Sales GPS Field Tracking / Check-in Kunjungan** | ✓ | ✓ | — | — | `[ ] Gap` (khusus tim sales lapangan; opsional Fase P3) | **P3** |
 | 27 | **Tenant Audit Log, MAC Meter & PWA Push Notification** | ✓ | ✓ | ✓ | ✓ | `[ ] Gap` (AuditLog baru untuk Platform Admin; belum ada MAC meter/PWA) | **P3** |
+| 28 | **AI Chat Quality & Lead Neglect Audit (Admin-Only)** | — | — | — | — | `[x] Go Live` (Audit otomatis adaptif 1–10m khusus Owner/Admin di `/analytics`) | — |
+| 29 | **Inbound Media Gate & Prompt-Injection Guard** | — | — | — | — | `[x] Go Live` (Tolak media saat AI aktif + sanitizer `<USER_UNTRUSTED_TEXT>`) | — |
+| 30 | **LLM Pricing Snapshot, Notice & Monthly Spend Cap** | — | — | — | — | `[x] Go Live` (Snapshot per-log + notif tarif + Spend Cap Rp 500rb + cron KV) | — |
+| 31 | **Tenant Billing Center & Role-Scoped AI Usage** | Parsial | Parsial | — | Parsial | `[x] Go Live` (`/billing` terpadu + `/ai-usage` filter harian/bulanan & pagination) | — |
 
 ---
 
@@ -186,6 +191,15 @@ DDL: `prisma/d1-migrations/2026-12-18-credit-d1.sql` (sudah diterapkan ke D1 rem
 - `TenantBalance` + `CreditLedger` (kolom `neonSynced`): `getBalance` KV 30 dtk → D1 (hidrasi dari Neon saat baris hilang); `spendCredit` potong atomik di D1 (`UPDATE ... WHERE balance >= ? RETURNING balance`) + ledger D1 `neonSynced=0`, tanpa query Neon saat kirim; `addCredit` (topup, cold path) tetap tulis Neon + mirror D1.
 - `src/lib/creditSync.ts` + `api/internal/credit/flush`: batch sinkron ledger D1 → Neon dan upsert saldo absolut D1 ke Neon `TenantBalance`, tandai `neonSynced=1`.
 - Sinyal `work:credit-sync` dibaca maintenance cron tiap menit (`workers/maintenance/worker.js`), idle bila tidak ada antrean.
+
+---
+
+## 5. Penambahan Fitur Keamanan AI, Billing & Spend Cap (2026-12-18)
+- **Inbound Media Restriction & Prompt-Injection Guard:** `src/lib/ai/inputGuard.ts` (`detectMaliciousInput`, `sanitizeTextForAi`) memblokir payload skrip/prompt-injection sebelum LLM dipanggil (0 token + penalti Trust Level), membungkus input user dengan `<USER_UNTRUSTED_TEXT>`, serta memblokir media non-teks di Livechat (`403`) dan WhatsApp (cooldown KV 5 menit) selama `assignedAgentId === null`.
+- **LLM Pricing Snapshot & Tenant Notice:** `AiUsageLog` menyimpan `costUsd`, `costIdr`, dan `pricingSnapshotJson` per request (D1 & Neon) agar pembaruan harga tidak mengubah histori/billing lama. Perubahan harga di Platform Admin dicatat ke `AiPricingChangeLog` (memakai alias `displayName`) dan memunculkan banner dismissible di UI tenant (`AiPricingNoticeAck`).
+- **Tenant Billing & Role-Scoped AI Usage:** Halaman terpisah `/billing` (`GET /api/billing/invoices`) menyatukan `Order` dan `Invoice` (dengan tab kedua **Penggunaan & Biaya AI**), sedangkan `/ai-usage` (`GET /api/bot/ai-usage`) menyediakan filter `daily`/`monthly`/`custom`/`all`, rekap harian, dan pagination dengan redaksi data biaya otomatis untuk role non-billing (`!owner && !tenant_admin`).
+- **Monthly AI Spend Cap (Cron KV Snapshot):** Default global Rp 500.000/bulan (`AiPricingRule.monthlySpendCapIdr`), dapat dikustomisasi oleh Platform Admin dan diperketat mandiri oleh tenant (`Tenant.aiSpendCapIdr` via `PUT /api/bot/ai-usage/spend-cap`). Pembacaan spend memakai snapshot KV non-blocking (`ai:spend_snapshot:{tenantId}:{YYYY-MM}`) yang disinkronkan worker `maintenance-pintasend` via sinyal `work:ai-spend-sync` → `POST /api/internal/ai-spend/sync`.
+
 
 ### 4.6 Operasional & verifikasi
 - D1 migration remote yang sudah diterapkan: `2026-12-18-chat-sync-tables.sql` (chat), `2026-12-18-webhook-delivery.sql` & `2026-12-18-credit-d1.sql` (auth).

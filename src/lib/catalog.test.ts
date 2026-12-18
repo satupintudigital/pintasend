@@ -68,7 +68,7 @@ describe("getPublicCatalog", () => {
     gps.mockResolvedValue(null);
     const catalog = await getPublicCatalog();
     expect(catalog.settings.activationFeeRp).toBe(350000);
-    expect(catalog.settings.creditPerMessageRp).toBe(400);
+    expect(catalog.settings.creditPerMessageRp).toBe(600);
     expect(catalog.settings.creditMinTopupRp).toBe(20000);
     expect(catalog.settings.orderExpiryMinutes).toBe(1440);
     expect(catalog.plans).toHaveLength(0);

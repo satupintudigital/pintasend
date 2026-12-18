@@ -206,16 +206,16 @@ export default function DocsGettingStarted() {
             </p>
             <ul className="mt-3 list-disc space-y-1.5 pl-5 text-sm text-fg-muted">
               <li>
-                <strong>Espresso</strong> — prabayar, saldo pulsa Rp 400/pesan. Cocok untuk
+                <strong>Espresso</strong> — prabayar, saldo pulsa Rp 600/pesan. Cocok untuk
                 uji coba atau volume kecil tak beraturan.
               </li>
               <li>
-                <strong>Latte</strong> — langganan bulanan dengan kuota pesan terbatas dan
-                3 device.
+                <strong>Latte</strong> — langganan bulanan Rp 599.000 dengan 2.000 pesan,
+                AI 500 balasan/bulan, FAQ 10, dan 1 device.
               </li>
               <li>
-                <strong>Mocha</strong> — langganan bulanan, kuota pesan tak terbatas, 10
-                device, dan random delay sudah termasuk.
+                <strong>Mocha</strong> — langganan bulanan Rp 899.000 dengan 25.000 pesan,
+                AI 2.000 balasan/bulan, FAQ 30, 2 device, dan random delay sudah termasuk.
               </li>
             </ul>
             <p className="mt-3 max-w-[65ch] text-sm leading-relaxed text-fg-muted">
@@ -510,7 +510,7 @@ curl -X POST https://pintasend.satupintudigital.co.id/v1/messages \\
             <div className="mt-4">
               <Callout type="info" title="Jumlah peran dibatasi paket">
                 <p>
-                  Batas user per paket: Espresso 3, Latte 5, Mocha 20. Bila undangan gagal
+                  Batas user per paket: Espresso 1, Latte 3, Mocha 5. Bila undangan gagal
                   dengan pesan batas user, lihat{" "}
                   <Link href="/docs/kuota" className={linkClass}>
                     Paket, Kuota &amp; Billing
