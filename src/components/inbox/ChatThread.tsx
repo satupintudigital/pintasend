@@ -31,6 +31,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { FormattedChatText } from "@/components/chat/FormattedChatText";
 import { MediaLightbox, type LightboxImageItem } from "./MediaLightbox";
 import { QuickReplyModal } from "./QuickReplyModal";
+import { RichMessageModal } from "./RichMessageModal";
 import {
   downloadMediaToUserStorage,
   type StructuredMediaMeta,
@@ -130,9 +131,22 @@ function MessageMedia({
   onDownloadMedia: (id: string, meta: StructuredMediaMeta) => void;
 }) {
   const type = (msg.type ?? "text").toLowerCase();
-  if (type === "text" || type === "chat") return null;
-  const url = resolveMessageMediaUrl(msg, conversationId);
   const mime = (msg.mimetype ?? "").toLowerCase();
+  const isRenderableMediaType =
+    type === "image" ||
+    type === "sticker" ||
+    type === "video" ||
+    type === "audio" ||
+    type === "ptt" ||
+    type === "voice" ||
+    type === "document" ||
+    Boolean(msg.mediaUrl) ||
+    mime.startsWith("image/") ||
+    mime.startsWith("video/") ||
+    mime.startsWith("audio/") ||
+    mime.startsWith("application/");
+  if (!isRenderableMediaType) return null;
+  const url = resolveMessageMediaUrl(msg, conversationId);
   const isImage = isImageMedia(msg);
   const isVideo = type === "video" || mime.startsWith("video/");
   const isAudio = type === "audio" || type === "ptt" || mime.startsWith("audio/");
@@ -312,6 +326,7 @@ export function ChatThread({
   const [cannedLoaded, setCannedLoaded] = useState(false);
   const [quickReplyOpen, setQuickReplyOpen] = useState(false);
   const [quickReplyInitial, setQuickReplyInitial] = useState<CannedResponseItem | null>(null);
+  const [richModalOpen, setRichModalOpen] = useState(false);
 
   // Realtime WebSocket & collision presence
   const [wsConnected, setWsConnected] = useState(false);
@@ -1568,6 +1583,16 @@ export function ChatThread({
               <Lightning size={13} weight="fill" className="text-accent-bright" />
               Pesan Cepat
             </button>
+            {conversation.channelType === "whatsapp_baileys" && canReply && !showNoteMode && (
+              <button
+                type="button"
+                onClick={() => setRichModalOpen(true)}
+                title="Kirim Poll, Lokasi, atau Kontak vCard"
+                className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink-2 px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:border-accent hover:text-accent-bright"
+              >
+                + Rich WA
+              </button>
+            )}
             <span className="hidden font-mono text-[10px] text-fg-faint sm:inline">
               Enter kirim · Shift+Enter baris baru · <code className="rounded bg-surface-2 px-1">/shortcut</code>
             </span>
@@ -1731,6 +1756,20 @@ export function ChatThread({
         directoryHandle={storageDirHandle}
         onDirectoryHandleChange={setStorageDirHandle}
       />
+
+      <AnimatePresence>
+        {richModalOpen && (
+          <RichMessageModal
+            open={richModalOpen}
+            conversationId={conversation.id}
+            onClose={() => setRichModalOpen(false)}
+            onSent={() => {
+              onRefreshList();
+              void loadMessages(conversation.id, true);
+            }}
+          />
+        )}
+      </AnimatePresence>
     </section>
   );
 }

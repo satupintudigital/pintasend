@@ -1,6 +1,8 @@
 import { verifyVisitorToken } from "@/lib/channels/livechat";
 import { recordLivechatInboundMessage } from "@/lib/channels/livechat";
 import { queryD1 } from "@/lib/d1";
+import { detectLivechatButtonsForBotMessage } from "@/lib/ai/buttonFallback";
+import { getAiBotConfig } from "@/lib/ai/knowledgeStore";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { buildLivechatCorsHeaders, getLivechatWidgetByKey, isOriginAllowed } from "@/lib/inbox/livechatStore";
@@ -82,9 +84,20 @@ export async function GET(req: Request) {
       ).catch(() => undefined),
     ]);
     const userMap = new Map(users.map((u) => [u.id, (u.name?.trim() || u.email) ?? null]));
+    const botConfig = await getAiBotConfig(claims.tenantId).catch(() => null);
+    const fallbackButtons =
+      botConfig && botConfig.fallbackMenuEnabled ? botConfig.fallbackButtons : [];
     const rows = rawRows.map((m) => {
       const uid = typeof m.senderUserId === "string" ? m.senderUserId : null;
-      return { ...m, senderName: uid ? (userMap.get(uid) ?? null) : null };
+      const buttons =
+        m.senderType === "bot" && typeof m.body === "string"
+          ? detectLivechatButtonsForBotMessage(m.body, fallbackButtons)
+          : [];
+      return {
+        ...m,
+        senderName: uid ? (userMap.get(uid) ?? null) : null,
+        ...(buttons.length > 0 ? { buttons } : {}),
+      };
     });
     return Response.json(
       {
@@ -99,7 +112,7 @@ export async function GET(req: Request) {
     );
   }
 
-  const rows = await query<Record<string, unknown>>(
+  const rawRows = await query<Record<string, unknown>>(
     'SELECT m.id, m.direction, m.body, m.type, m."mediaUrl", m."senderType", m."messageId", m."createdAt", ' +
       'COALESCE(NULLIF(TRIM(u.name), \'\'), u.email) AS "senderName" ' +
       'FROM "MessageLog" m ' +
@@ -110,6 +123,16 @@ export async function GET(req: Request) {
       'ORDER BY m."createdAt" ASC LIMIT 200',
     [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
   );
+  const botConfig = await getAiBotConfig(claims.tenantId).catch(() => null);
+  const fallbackButtons =
+    botConfig && botConfig.fallbackMenuEnabled ? botConfig.fallbackButtons : [];
+  const rows = rawRows.map((m) => {
+    const buttons =
+      m.senderType === "bot" && typeof m.body === "string"
+        ? detectLivechatButtonsForBotMessage(m.body, fallbackButtons)
+        : [];
+    return buttons.length > 0 ? { ...m, buttons } : m;
+  });
   const convRow = await queryOne<{ status: string; resolvedAt: string | null }>(
     'SELECT status, "resolvedAt" FROM "Conversation" WHERE "tenantId" = $1 AND "channelAccountId" = $2 AND "externalThreadId" = $3 ORDER BY "updatedAt" DESC LIMIT 1',
     [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],

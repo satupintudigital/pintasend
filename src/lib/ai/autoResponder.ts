@@ -4,6 +4,14 @@ import { query } from "@/lib/db";
 import { insertMessageLog } from "@/lib/messageStore";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
 import { uuidv7 } from "@/lib/uuidv7";
+import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
+import { gateway } from "@/lib/gateway";
+import {
+  buildButtonActionReplyText,
+  formatWhatsappNumberedMenu,
+  matchFallbackButton,
+  type FallbackMediaType,
+} from "./buttonFallback";
 import { callGeminiJson, recordAiUsage } from "./gemini";
 import {
   getAiBotConfig,
@@ -126,23 +134,57 @@ function matchesEscalationKeyword(text: string, keywords: string[]): boolean {
 async function sendAndRecordBotMessage(
   input: AutoReplyInput,
   replyText: string,
+  options?: {
+    mediaUrl?: string | null;
+    mediaType?: FallbackMediaType | null;
+    pollTitle?: string;
+    pollOptions?: string[];
+  },
 ): Promise<boolean> {
-  const adapter = getChannelAdapter(input.channelType);
-  if (!adapter) return false;
+  let externalMessageId: string | null = null;
+  let msgType: "text" | "image" | "video" | "document" = "text";
+  let mediaUrl: string | null = null;
 
-  const sendRes = await adapter.sendMessage(
-    {
-      id: input.channelAccountId,
-      tenantId: input.tenantId,
-      type: input.channelType,
-      externalId: input.channelExternalId,
-      configJson: input.channelConfigJson,
-    },
-    { id: input.conversationId, externalThreadId: input.externalThreadId },
-    { body: replyText, type: "text", senderName: "Asisten AI" },
-  );
-
-  if (sendRes.status === "failed") return false;
+  if (
+    input.channelType === "whatsapp_baileys" &&
+    options?.pollOptions &&
+    options.pollOptions.length >= 2
+  ) {
+    try {
+      const pollRes = await gateway.sendPoll(input.channelExternalId, input.externalThreadId, {
+        name: (options.pollTitle || replyText).slice(0, 255),
+        options: options.pollOptions.slice(0, 12),
+      });
+      externalMessageId = pollRes?.messageId ?? pollRes?.id ?? null;
+    } catch {
+      return false;
+    }
+  } else {
+    const adapter = getChannelAdapter(input.channelType);
+    if (!adapter) return false;
+    if (options?.mediaUrl && options.mediaType) {
+      msgType = options.mediaType;
+      mediaUrl = options.mediaUrl;
+    }
+    const sendRes = await adapter.sendMessage(
+      {
+        id: input.channelAccountId,
+        tenantId: input.tenantId,
+        type: input.channelType,
+        externalId: input.channelExternalId,
+        configJson: input.channelConfigJson,
+      },
+      { id: input.conversationId, externalThreadId: input.externalThreadId },
+      {
+        body: replyText,
+        type: msgType,
+        ...(mediaUrl ? { mediaUrl } : {}),
+        senderName: "Auto-Reply Bot",
+      },
+    );
+    if (sendRes.status === "failed") return false;
+    externalMessageId = sendRes.externalMessageId ?? null;
+  }
 
   const now = new Date();
   await insertMessageLog({
@@ -150,14 +192,15 @@ async function sendAndRecordBotMessage(
     direction: "outgoing",
     chatId: input.externalThreadId,
     body: replyText,
-    type: "text",
+    type: msgType,
+    mediaUrl,
     status: "sent",
-    messageId: sendRes.externalMessageId ?? null,
+    messageId: externalMessageId,
     sentAt: now,
     conversationId: input.conversationId,
     channelAccountId: input.channelAccountId,
     senderType: "bot",
-    externalMessageId: sendRes.externalMessageId ?? null,
+    externalMessageId,
     quotaCount: input.channelType === "whatsapp_baileys" ? 1 : 0,
   });
 
@@ -166,9 +209,10 @@ async function sendAndRecordBotMessage(
     type: "message.created",
     payload: {
       conversationId: input.conversationId,
-      messageId: sendRes.externalMessageId ?? null,
+      messageId: externalMessageId,
       body: replyText,
-      type: "text",
+      type: msgType,
+      mediaUrl,
       direction: "outgoing",
       senderType: "bot",
       createdAt: now.toISOString(),
@@ -339,15 +383,67 @@ export async function generateKnowledgeReplyPreview(input: {
 }
 
 export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ handled: boolean; escalated?: boolean }> {
-  if (input.assignedAgentId !== null || input.botPaused) {
+  if (input.assignedAgentId !== null) {
     return { handled: false };
   }
   const text = input.incomingText.trim();
   if (!text) return { handled: false };
 
   const config = await getAiBotConfig(input.tenantId);
-  if (!config.isActive || !config.channels.includes(input.channelType)) {
-    return { handled: false };
+  const aiAllowed =
+    !input.botPaused && config.isActive && config.channels.includes(input.channelType);
+  if (!aiAllowed) {
+    if (!config.fallbackMenuEnabled || config.fallbackButtons.length === 0) {
+      return { handled: false };
+    }
+    const matchedBtn = matchFallbackButton(config.fallbackButtons, text);
+    if (matchedBtn) {
+      const replyText = buildButtonActionReplyText(matchedBtn);
+      if (matchedBtn.action === "escalate_operator") {
+        await enqueueWaitingList(input, replyText, "button_fallback");
+        return { handled: true, escalated: true };
+      }
+      const sent = await sendAndRecordBotMessage(input, replyText, {
+        mediaUrl: matchedBtn.mediaUrl ?? null,
+        mediaType: matchedBtn.mediaType ?? null,
+      });
+      return { handled: sent };
+    }
+
+    const cooldownKey = `btn-fb:${input.tenantId}:${input.conversationId}`;
+    const inCooldown = await kvGetRaw(cooldownKey).catch(() => null);
+    if (inCooldown) {
+      return { handled: false };
+    }
+
+    const usePoll =
+      input.channelType === "whatsapp_baileys" &&
+      config.fallbackWhatsappMode === "poll" &&
+      config.fallbackButtons.length >= 2;
+    const menuText = formatWhatsappNumberedMenu(config.fallbackMenuGreeting, config.fallbackButtons);
+
+    let sent = false;
+    if (usePoll) {
+      if (config.fallbackMenuMediaUrl && config.fallbackMenuMediaType) {
+        await sendAndRecordBotMessage(input, config.fallbackMenuGreeting || "Halo!", {
+          mediaUrl: config.fallbackMenuMediaUrl,
+          mediaType: config.fallbackMenuMediaType,
+        });
+      }
+      sent = await sendAndRecordBotMessage(input, menuText, {
+        pollTitle: config.fallbackMenuGreeting || "Pilih layanan:",
+        pollOptions: config.fallbackButtons.map((b) => b.label),
+      });
+    } else {
+      sent = await sendAndRecordBotMessage(input, menuText, {
+        mediaUrl: config.fallbackMenuMediaUrl,
+        mediaType: config.fallbackMenuMediaType,
+      });
+    }
+    if (sent) {
+      await kvPutRaw(cooldownKey, "1", 600).catch(() => {});
+    }
+    return { handled: sent };
   }
 
   const trustState = await getContactTrustState(input.tenantId, input.conversationId).catch(() => null);

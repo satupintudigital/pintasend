@@ -14,6 +14,15 @@ import {
   sanitizeAiErrorForTenant,
 } from "./modelAliases";
 
+import {
+  normalizeFallbackMediaType,
+  parseFallbackButtons,
+  sanitizeFallbackButtons,
+  type FallbackButtonItem,
+  type FallbackMediaType,
+  type FallbackWhatsappMode,
+} from "./buttonFallback";
+
 export interface AiBotConfigRecord {
   tenantId: string;
   isActive: boolean;
@@ -22,6 +31,12 @@ export interface AiBotConfigRecord {
   escalationMessage: string;
   escalationKeywords: string[];
   channels: string[];
+  fallbackMenuEnabled: boolean;
+  fallbackMenuGreeting: string;
+  fallbackMenuMediaUrl: string | null;
+  fallbackMenuMediaType: FallbackMediaType | null;
+  fallbackButtons: FallbackButtonItem[];
+  fallbackWhatsappMode: FallbackWhatsappMode;
 }
 
 export interface KnowledgeEntryRecord {
@@ -46,6 +61,12 @@ const DEFAULT_CONFIG: Omit<AiBotConfigRecord, "tenantId"> = {
     "Mohon tunggu sebentar, saya hubungkan percakapan ini ke tim kami agar dapat dibantu lebih lanjut.",
   escalationKeywords: ["cs", "admin", "operator", "manusia", "komplain"],
   channels: ["whatsapp_baileys", "livechat"],
+  fallbackMenuEnabled: false,
+  fallbackMenuGreeting: "Halo! Saat ini asisten AI sedang nonaktif. Silakan pilih menu di bawah ini:",
+  fallbackMenuMediaUrl: null,
+  fallbackMenuMediaType: null,
+  fallbackButtons: [],
+  fallbackWhatsappMode: "text_menu",
 };
 
 function parseJsonStringArray(raw: string | null | undefined, fallback: string[]): string[] {
@@ -63,7 +84,14 @@ export async function getAiBotConfig(tenantId: string): Promise<AiBotConfigRecor
   const cached = await kvGetRaw(aiBotCacheKey(tenantId));
   if (cached) {
     try {
-      return JSON.parse(cached) as AiBotConfigRecord;
+      const parsed = JSON.parse(cached) as Partial<AiBotConfigRecord>;
+      return {
+        ...DEFAULT_CONFIG,
+        ...parsed,
+        tenantId: parsed.tenantId ?? tenantId,
+        fallbackButtons: Array.isArray(parsed.fallbackButtons) ? parsed.fallbackButtons : [],
+        fallbackWhatsappMode: parsed.fallbackWhatsappMode === "poll" ? "poll" : "text_menu",
+      };
     } catch {}
   }
 
@@ -75,8 +103,15 @@ export async function getAiBotConfig(tenantId: string): Promise<AiBotConfigRecor
     escalationMessage: string;
     escalationKeywordsJson: string;
     channelsJson: string;
+    fallbackMenuEnabled: boolean;
+    fallbackMenuGreeting: string;
+    fallbackMenuMediaUrl: string | null;
+    fallbackMenuMediaType: string | null;
+    fallbackButtonsJson: string;
+    fallbackWhatsappMode: string;
   }>(
-    'SELECT "tenantId", "isActive", "personaName", "systemPrompt", "escalationMessage", "escalationKeywordsJson", "channelsJson" ' +
+    'SELECT "tenantId", "isActive", "personaName", "systemPrompt", "escalationMessage", "escalationKeywordsJson", "channelsJson", ' +
+      '"fallbackMenuEnabled", "fallbackMenuGreeting", "fallbackMenuMediaUrl", "fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode" ' +
       'FROM "AiBotConfig" WHERE "tenantId" = $1 LIMIT 1',
     [tenantId],
   );
@@ -90,6 +125,14 @@ export async function getAiBotConfig(tenantId: string): Promise<AiBotConfigRecor
         escalationMessage: row.escalationMessage || DEFAULT_CONFIG.escalationMessage,
         escalationKeywords: parseJsonStringArray(row.escalationKeywordsJson, DEFAULT_CONFIG.escalationKeywords),
         channels: parseJsonStringArray(row.channelsJson, DEFAULT_CONFIG.channels),
+        fallbackMenuEnabled: Boolean(row.fallbackMenuEnabled),
+        fallbackMenuGreeting: row.fallbackMenuGreeting || DEFAULT_CONFIG.fallbackMenuGreeting,
+        fallbackMenuMediaUrl: row.fallbackMenuMediaUrl || null,
+        fallbackMenuMediaType: row.fallbackMenuMediaUrl
+          ? normalizeFallbackMediaType(row.fallbackMenuMediaType) ?? "image"
+          : null,
+        fallbackButtons: parseFallbackButtons(row.fallbackButtonsJson),
+        fallbackWhatsappMode: row.fallbackWhatsappMode === "poll" ? "poll" : "text_menu",
       };
   await kvPutRaw(aiBotCacheKey(tenantId), JSON.stringify(result), AI_CACHE_TTL_S);
   return result;
@@ -100,6 +143,10 @@ export async function upsertAiBotConfig(
   input: Partial<Omit<AiBotConfigRecord, "tenantId">>,
 ): Promise<AiBotConfigRecord> {
   const current = await getAiBotConfig(tenantId);
+  const nextMediaUrl =
+    input.fallbackMenuMediaUrl !== undefined
+      ? input.fallbackMenuMediaUrl?.trim() || null
+      : current.fallbackMenuMediaUrl;
   const next: AiBotConfigRecord = {
     tenantId,
     isActive: typeof input.isActive === "boolean" ? input.isActive : current.isActive,
@@ -112,15 +159,41 @@ export async function upsertAiBotConfig(
     channels: Array.isArray(input.channels)
       ? input.channels.filter((c) => typeof c === "string" && c.trim().length > 0)
       : current.channels,
+    fallbackMenuEnabled:
+      typeof input.fallbackMenuEnabled === "boolean"
+        ? input.fallbackMenuEnabled
+        : current.fallbackMenuEnabled,
+    fallbackMenuGreeting:
+      typeof input.fallbackMenuGreeting === "string"
+        ? input.fallbackMenuGreeting.trim() || DEFAULT_CONFIG.fallbackMenuGreeting
+        : current.fallbackMenuGreeting,
+    fallbackMenuMediaUrl: nextMediaUrl,
+    fallbackMenuMediaType: nextMediaUrl
+      ? normalizeFallbackMediaType(input.fallbackMenuMediaType) ?? current.fallbackMenuMediaType ?? "image"
+      : null,
+    fallbackButtons:
+      input.fallbackButtons !== undefined
+        ? sanitizeFallbackButtons(input.fallbackButtons)
+        : current.fallbackButtons,
+    fallbackWhatsappMode:
+      input.fallbackWhatsappMode === "poll"
+        ? "poll"
+        : input.fallbackWhatsappMode === "text_menu"
+          ? "text_menu"
+          : current.fallbackWhatsappMode,
   };
 
   await query(
-    'INSERT INTO "AiBotConfig" (id, "tenantId", "isActive", "personaName", "systemPrompt", "escalationMessage", "escalationKeywordsJson", "channelsJson") ' +
-      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8) " +
+    'INSERT INTO "AiBotConfig" (id, "tenantId", "isActive", "personaName", "systemPrompt", "escalationMessage", "escalationKeywordsJson", "channelsJson", ' +
+      '"fallbackMenuEnabled", "fallbackMenuGreeting", "fallbackMenuMediaUrl", "fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode") ' +
+      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) " +
       'ON CONFLICT ("tenantId") DO UPDATE SET ' +
       '"isActive" = EXCLUDED."isActive", "personaName" = EXCLUDED."personaName", "systemPrompt" = EXCLUDED."systemPrompt", ' +
       '"escalationMessage" = EXCLUDED."escalationMessage", "escalationKeywordsJson" = EXCLUDED."escalationKeywordsJson", ' +
-      '"channelsJson" = EXCLUDED."channelsJson", "updatedAt" = NOW()',
+      '"channelsJson" = EXCLUDED."channelsJson", "fallbackMenuEnabled" = EXCLUDED."fallbackMenuEnabled", ' +
+      '"fallbackMenuGreeting" = EXCLUDED."fallbackMenuGreeting", "fallbackMenuMediaUrl" = EXCLUDED."fallbackMenuMediaUrl", ' +
+      '"fallbackMenuMediaType" = EXCLUDED."fallbackMenuMediaType", "fallbackButtonsJson" = EXCLUDED."fallbackButtonsJson", ' +
+      '"fallbackWhatsappMode" = EXCLUDED."fallbackWhatsappMode", "updatedAt" = NOW()',
     [
       uuidv7(),
       tenantId,
@@ -130,6 +203,12 @@ export async function upsertAiBotConfig(
       next.escalationMessage,
       JSON.stringify(next.escalationKeywords),
       JSON.stringify(next.channels),
+      next.fallbackMenuEnabled,
+      next.fallbackMenuGreeting,
+      next.fallbackMenuMediaUrl,
+      next.fallbackMenuMediaType,
+      JSON.stringify(next.fallbackButtons),
+      next.fallbackWhatsappMode,
     ],
   );
   await kvPutRaw(aiBotCacheKey(tenantId), JSON.stringify(next), AI_CACHE_TTL_S);

@@ -6,6 +6,7 @@ import {
   ChartBar,
   Check,
   DownloadSimple,
+  Image as ImageIcon,
   Lightning,
   PaperPlaneTilt,
   Plus,
@@ -13,9 +14,17 @@ import {
   Sparkle,
   SpinnerGap,
   Trash,
+  UploadSimple,
   UsersFour,
+  X,
 } from "@phosphor-icons/react";
 import { BotRulePanel } from "@/components/dashboard/BotRulePanel";
+import type {
+  FallbackButtonAction,
+  FallbackButtonItem,
+  FallbackMediaType,
+  FallbackWhatsappMode,
+} from "@/lib/ai/buttonFallback";
 import type { BotRule } from "@/lib/botRules";
 
 interface AiConfigState {
@@ -25,6 +34,12 @@ interface AiConfigState {
   escalationMessage: string;
   escalationKeywords: string[];
   channels: string[];
+  fallbackMenuEnabled: boolean;
+  fallbackMenuGreeting: string;
+  fallbackMenuMediaUrl: string | null;
+  fallbackMenuMediaType: FallbackMediaType | null;
+  fallbackButtons: FallbackButtonItem[];
+  fallbackWhatsappMode: FallbackWhatsappMode;
 }
 
 interface KnowledgeEntry {
@@ -105,7 +120,14 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
     escalationMessage: "",
     escalationKeywords: ["cs", "admin", "operator", "manusia", "komplain"],
     channels: ["whatsapp_baileys", "livechat"],
+    fallbackMenuEnabled: false,
+    fallbackMenuGreeting: "Halo! Silakan pilih menu layanan di bawah ini:",
+    fallbackMenuMediaUrl: null,
+    fallbackMenuMediaType: null,
+    fallbackButtons: [],
+    fallbackWhatsappMode: "text_menu",
   });
+  const [uploadingMediaTarget, setUploadingMediaTarget] = useState<string | null>(null);
   const [keywordsText, setKeywordsText] = useState("cs, admin, operator, manusia, komplain");
 
   const [entries, setEntries] = useState<KnowledgeEntry[]>([]);
@@ -173,11 +195,55 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
       });
       const json = await res.json();
       if (!res.ok || !json.ok) throw new Error(json.error ?? "Gagal menyimpan pengaturan AI");
-      setMsg("Pengaturan AI Auto-Reply berhasil disimpan.");
+      setMsg("Pengaturan AI & Auto-Reply Tombol berhasil disimpan.");
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : "Gagal menyimpan pengaturan AI");
     } finally {
       setSavingConfig(false);
+    }
+  }
+
+  async function uploadFallbackMedia(file: File, target: "greeting" | number) {
+    if (!canManage) return;
+    const key = String(target);
+    setUploadingMediaTarget(key);
+    setErr("");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/inbox/attachments", { method: "POST", body: fd });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        data?: { url: string; type: string };
+      };
+      if (!res.ok || !json.ok || !json.data) {
+        throw new Error(json.error ?? "Gagal mengunggah media");
+      }
+      const mType: FallbackMediaType =
+        json.data.type === "video"
+          ? "video"
+          : json.data.type === "image"
+            ? "image"
+            : "document";
+      if (target === "greeting") {
+        setConfig((p) => ({
+          ...p,
+          fallbackMenuMediaUrl: json.data!.url,
+          fallbackMenuMediaType: mType,
+        }));
+      } else {
+        setConfig((p) => ({
+          ...p,
+          fallbackButtons: p.fallbackButtons.map((b, i) =>
+            i === target ? { ...b, mediaUrl: json.data!.url, mediaType: mType } : b,
+          ),
+        }));
+      }
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "Gagal mengunggah media");
+    } finally {
+      setUploadingMediaTarget(null);
     }
   }
 
@@ -452,6 +518,300 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                 className="w-full rounded-xl border border-line bg-ink-2 px-3.5 py-2.5 text-sm text-fg focus:border-accent focus:outline-none"
               />
             </div>
+          </div>
+
+          {/* Fallback Multimedia & Button Menu saat AI Nonaktif */}
+          <div className="space-y-4 rounded-2xl border border-line bg-ink-2 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-sm font-semibold text-fg">
+                  Auto-Reply Tombol &amp; Multimedia (Saat AI Nonaktif)
+                </h3>
+                <p className="mt-0.5 text-xs text-fg-muted">
+                  Aktif otomatis dengan 0 token LLM jika AI dimatikan. Mendukung tombol klik di Livechat serta menu angka / Poll di WhatsApp.
+                </p>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-medium text-fg">
+                <input
+                  type="checkbox"
+                  disabled={!canManage}
+                  checked={config.fallbackMenuEnabled}
+                  onChange={(e) =>
+                    setConfig((p) => ({ ...p, fallbackMenuEnabled: e.target.checked }))
+                  }
+                  className="h-4 w-4 accent-emerald-600"
+                />
+                Aktifkan Menu Tombol
+              </label>
+            </div>
+
+            {config.fallbackMenuEnabled && (
+              <div className="space-y-4 border-t border-line pt-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <div className="md:col-span-2">
+                    <label className="mb-1.5 block text-xs font-medium text-fg-muted">
+                      Pesan Pembuka Menu
+                    </label>
+                    <textarea
+                      rows={2}
+                      disabled={!canManage}
+                      value={config.fallbackMenuGreeting}
+                      onChange={(e) =>
+                        setConfig((p) => ({ ...p, fallbackMenuGreeting: e.target.value }))
+                      }
+                      placeholder="Halo! Saat ini asisten AI sedang nonaktif. Silakan pilih menu di bawah:"
+                      className="w-full rounded-xl border border-line bg-surface p-3 text-xs text-fg focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-fg-muted">
+                      Mode Tombol WhatsApp
+                    </label>
+                    <select
+                      disabled={!canManage}
+                      value={config.fallbackWhatsappMode}
+                      onChange={(e) =>
+                        setConfig((p) => ({
+                          ...p,
+                          fallbackWhatsappMode:
+                            e.target.value === "poll" ? "poll" : "text_menu",
+                        }))
+                      }
+                      className="w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-xs text-fg focus:border-accent focus:outline-none"
+                    >
+                      <option value="text_menu">Menu Angka Teks (Universal)</option>
+                      <option value="poll">WhatsApp Poll Interaktif</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Multimedia Pembuka (Gambar / Video / Dokumen) */}
+                <div className="rounded-xl border border-line bg-surface p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-fg">
+                      <ImageIcon size={14} className="text-accent-bright" />
+                      Multimedia Pembuka (Opsional — Gambar / Video / PDF)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-ink-2 px-3 py-1 text-xs font-medium text-fg hover:border-accent">
+                        {uploadingMediaTarget === "greeting" ? (
+                          <SpinnerGap size={13} className="animate-spin" />
+                        ) : (
+                          <UploadSimple size={13} />
+                        )}
+                        Upload Media
+                        <input
+                          type="file"
+                          className="hidden"
+                          disabled={!canManage || uploadingMediaTarget !== null}
+                          accept="image/*,video/*,application/pdf"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void uploadFallbackMedia(f, "greeting");
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      {config.fallbackMenuMediaUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((p) => ({
+                              ...p,
+                              fallbackMenuMediaUrl: null,
+                              fallbackMenuMediaType: null,
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-700"
+                        >
+                          <X size={11} /> Hapus
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {config.fallbackMenuMediaUrl && (
+                    <p className="mt-2 truncate font-mono text-[11px] text-fg-muted">
+                      [{config.fallbackMenuMediaType ?? "image"}] {config.fallbackMenuMediaUrl}
+                    </p>
+                  )}
+                </div>
+
+                {/* Daftar Tombol (Maks 5) */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-fg">
+                      Daftar Tombol ({config.fallbackButtons.length}/5)
+                    </span>
+                    {config.fallbackButtons.length < 5 && canManage && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfig((p) => ({
+                            ...p,
+                            fallbackButtons: [
+                              ...p.fallbackButtons,
+                              {
+                                id: `btn_${Date.now().toString(36)}`,
+                                label: `Pilihan ${p.fallbackButtons.length + 1}`,
+                                action: "reply",
+                                replyText: "",
+                              },
+                            ],
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-3 py-1 text-xs font-semibold text-fg hover:border-accent hover:text-accent-bright"
+                      >
+                        <Plus size={12} weight="bold" /> Tambah Tombol
+                      </button>
+                    )}
+                  </div>
+
+                  {config.fallbackButtons.map((btn, idx) => (
+                    <div
+                      key={btn.id}
+                      className="space-y-2 rounded-xl border border-line bg-surface p-3"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[11px] font-semibold text-fg-faint">
+                          #{idx + 1}
+                        </span>
+                        <input
+                          type="text"
+                          disabled={!canManage}
+                          value={btn.label}
+                          onChange={(e) =>
+                            setConfig((p) => ({
+                              ...p,
+                              fallbackButtons: p.fallbackButtons.map((x, i) =>
+                                i === idx ? { ...x, label: e.target.value } : x,
+                              ),
+                            }))
+                          }
+                          placeholder="Label Tombol (mis. Info Harga)"
+                          className="min-w-[160px] flex-1 rounded-lg border border-line bg-ink-2 px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+                        />
+                        <select
+                          disabled={!canManage}
+                          value={btn.action}
+                          onChange={(e) =>
+                            setConfig((p) => ({
+                              ...p,
+                              fallbackButtons: p.fallbackButtons.map((x, i) =>
+                                i === idx
+                                  ? { ...x, action: e.target.value as FallbackButtonAction }
+                                  : x,
+                              ),
+                            }))
+                          }
+                          className="rounded-lg border border-line bg-ink-2 px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+                        >
+                          <option value="reply">Balas Teks / Media</option>
+                          <option value="escalate_operator">Hubungkan ke Operator</option>
+                          <option value="open_url">Kirim Tautan URL</option>
+                        </select>
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfig((p) => ({
+                                ...p,
+                                fallbackButtons: p.fallbackButtons.filter((_, i) => i !== idx),
+                              }))
+                            }
+                            aria-label="Hapus tombol"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash size={14} />
+                          </button>
+                        )}
+                      </div>
+
+                      {btn.action === "open_url" && (
+                        <input
+                          type="url"
+                          disabled={!canManage}
+                          value={btn.url ?? ""}
+                          onChange={(e) =>
+                            setConfig((p) => ({
+                              ...p,
+                              fallbackButtons: p.fallbackButtons.map((x, i) =>
+                                i === idx ? { ...x, url: e.target.value } : x,
+                              ),
+                            }))
+                          }
+                          placeholder="https://..."
+                          className="w-full rounded-lg border border-line bg-ink-2 px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+                        />
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          disabled={!canManage}
+                          value={btn.replyText ?? ""}
+                          onChange={(e) =>
+                            setConfig((p) => ({
+                              ...p,
+                              fallbackButtons: p.fallbackButtons.map((x, i) =>
+                                i === idx ? { ...x, replyText: e.target.value } : x,
+                              ),
+                            }))
+                          }
+                          placeholder={
+                            btn.action === "escalate_operator"
+                              ? "Pesan konfirmasi antrean operator (opsional)"
+                              : "Isi balasan saat tombol dipilih..."
+                          }
+                          className="min-w-[200px] flex-1 rounded-lg border border-line bg-ink-2 px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+                        />
+                        {btn.action !== "escalate_operator" && (
+                          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-line bg-ink-2 px-2.5 py-1.5 text-[11px] font-medium text-fg hover:border-accent">
+                            {uploadingMediaTarget === String(idx) ? (
+                              <SpinnerGap size={12} className="animate-spin" />
+                            ) : (
+                              <UploadSimple size={12} />
+                            )}
+                            {btn.mediaUrl ? "Ganti Media" : "+ Media"}
+                            <input
+                              type="file"
+                              className="hidden"
+                              disabled={!canManage || uploadingMediaTarget !== null}
+                              accept="image/*,video/*,application/pdf"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) void uploadFallbackMedia(f, idx);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                        )}
+                      </div>
+                      {btn.mediaUrl && (
+                        <div className="flex items-center justify-between gap-2 rounded-lg bg-ink-2 px-2.5 py-1 font-mono text-[10px] text-fg-muted">
+                          <span className="truncate">
+                            [{btn.mediaType ?? "image"}] {btn.mediaUrl}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfig((p) => ({
+                                ...p,
+                                fallbackButtons: p.fallbackButtons.map((x, i) =>
+                                  i === idx ? { ...x, mediaUrl: null, mediaType: null } : x,
+                                ),
+                              }))
+                            }
+                            className="text-rose-600 hover:underline"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end">

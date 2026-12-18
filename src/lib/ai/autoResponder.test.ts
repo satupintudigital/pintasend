@@ -33,6 +33,15 @@ vi.mock("@/lib/realtime/publisher", () => ({
   publishRealtimeEvent: vi.fn().mockResolvedValue({ ok: true, skipped: false }),
 }));
 
+vi.mock("@/lib/cache/kv", () => ({
+  kvGetRaw: vi.fn().mockResolvedValue(null),
+  kvPutRaw: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/lib/gateway", () => ({
+  gateway: { sendPoll: vi.fn().mockResolvedValue({ id: "poll-1" }) },
+}));
+
 vi.mock("@/lib/d1Chat", () => ({
   getChatD1: vi.fn().mockResolvedValue(null),
   queryChatD1: vi.fn(),
@@ -80,12 +89,61 @@ const baseInput = {
 describe("maybeRunAiAutoReply", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("skips when conversation is assigned to an operator or botPaused", async () => {
+  it("skips when conversation is assigned to an operator or botPaused with no button fallback", async () => {
     const r1 = await maybeRunAiAutoReply({ ...baseInput, assignedAgentId: "u1" });
-    const r2 = await maybeRunAiAutoReply({ ...baseInput, botPaused: true });
     expect(r1.handled).toBe(false);
-    expect(r2.handled).toBe(false);
     expect(getAiBotConfig).not.toHaveBeenCalled();
+
+    vi.mocked(getAiBotConfig).mockResolvedValueOnce({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Hubungkan CS",
+      escalationKeywords: [],
+      channels: ["livechat"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu",
+    });
+    const r2 = await maybeRunAiAutoReply({ ...baseInput, botPaused: true });
+    expect(r2.handled).toBe(false);
+    expect(callGeminiJson).not.toHaveBeenCalled();
+  });
+
+  it("runs button fallback even when botPaused is true (only LLM AI is paused)", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValueOnce({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Hubungkan CS",
+      escalationKeywords: [],
+      channels: ["livechat"],
+      fallbackMenuEnabled: true,
+      fallbackMenuGreeting: "AI sedang dijeda. Pilih menu:",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [{ id: "b1", label: "Info Produk", action: "reply", replyText: "Detail produk" }],
+      fallbackWhatsappMode: "text_menu",
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-paused-btn", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "livechat",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+    const res = await maybeRunAiAutoReply({ ...baseInput, botPaused: true, incomingText: "halo" });
+    expect(res).toEqual({ handled: true });
+    expect(callGeminiJson).not.toHaveBeenCalled();
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ body: expect.stringContaining("1. Info Produk") }),
+    );
   });
 
   it("enqueues waiting list without pausing bot when escalation keyword matches", async () => {
@@ -97,6 +155,12 @@ describe("maybeRunAiAutoReply", () => {
       escalationMessage: "Saya hubungkan ke CS ya.",
       escalationKeywords: ["cs", "admin"],
       channels: ["livechat"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu" as const,
     });
     const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m1", status: "sent" });
     vi.mocked(getChannelAdapter).mockReturnValue({
@@ -131,6 +195,12 @@ describe("maybeRunAiAutoReply", () => {
       escalationMessage: "Hubungkan CS",
       escalationKeywords: ["cs", "admin"],
       channels: ["livechat"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu" as const,
     });
     vi.mocked(listKnowledgeEntries).mockResolvedValue([]);
     vi.mocked(callGeminiJson).mockResolvedValue({
@@ -171,6 +241,12 @@ describe("maybeRunAiAutoReply", () => {
       escalationMessage: "Hubungkan CS",
       escalationKeywords: [],
       channels: ["livechat"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu" as const,
     });
     vi.mocked(listKnowledgeEntries).mockResolvedValue([
       {
@@ -227,6 +303,12 @@ describe("maybeRunAiAutoReply", () => {
       escalationMessage: "Hubungkan CS",
       escalationKeywords: [],
       channels: ["whatsapp_baileys"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu" as const,
     });
     vi.mocked(listKnowledgeEntries).mockResolvedValue([]);
     vi.mocked(callGeminiJson).mockResolvedValue({
@@ -274,6 +356,12 @@ describe("maybeRunAiAutoReply", () => {
       escalationMessage: "Hubungkan CS",
       escalationKeywords: [],
       channels: ["livechat"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu" as const,
     });
     vi.mocked(listKnowledgeEntries).mockResolvedValue([]);
     vi.mocked(query).mockResolvedValueOnce([
@@ -310,6 +398,12 @@ describe("maybeRunAiAutoReply", () => {
       escalationMessage: "Hubungkan CS",
       escalationKeywords: [],
       channels: ["livechat"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu" as const,
     });
     vi.mocked(listKnowledgeEntries).mockResolvedValue([]);
     vi.mocked(query).mockResolvedValueOnce([
@@ -348,6 +442,12 @@ describe("maybeRunAiAutoReply", () => {
       escalationMessage: "Hubungkan CS",
       escalationKeywords: [],
       channels: ["livechat"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu" as const,
     });
     vi.mocked(getContactTrustState).mockResolvedValueOnce({
       contactId: "c1",
@@ -370,6 +470,12 @@ describe("maybeRunAiAutoReply", () => {
       escalationMessage: "Hubungkan CS",
       escalationKeywords: [],
       channels: ["livechat"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu" as const,
     });
     const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-warn", status: "sent" });
     vi.mocked(getChannelAdapter).mockReturnValue({
@@ -386,6 +492,70 @@ describe("maybeRunAiAutoReply", () => {
       expect.anything(),
       expect.anything(),
       expect.objectContaining({ body: expect.stringContaining("Level: 4/5") }),
+    );
+  });
+
+  it("sends multimedia + button menu fallback with 0 LLM calls when AI is disabled", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      tenantId: "t1",
+      isActive: false,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Saya hubungkan.",
+      escalationKeywords: [],
+      channels: ["livechat"],
+      fallbackMenuEnabled: true,
+      fallbackMenuGreeting: "Halo! Pilih menu:",
+      fallbackMenuMediaUrl: "https://pintasend.test/api/media/t1/inbox/banner.jpg",
+      fallbackMenuMediaType: "image",
+      fallbackButtons: [
+        {
+          id: "b1",
+          label: "Info Harga",
+          action: "reply",
+          replyText: "Paket mulai Rp 199rb",
+          mediaUrl: "https://pintasend.test/api/media/t1/inbox/pricelist.pdf",
+          mediaType: "document",
+        },
+        {
+          id: "b2",
+          label: "Hubungi CS",
+          action: "escalate_operator",
+        },
+      ],
+      fallbackWhatsappMode: "text_menu",
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-fb", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "livechat",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({ ...baseInput, incomingText: "halo" });
+    expect(res).toEqual({ handled: true });
+    expect(callGeminiJson).not.toHaveBeenCalled();
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        type: "image",
+        mediaUrl: "https://pintasend.test/api/media/t1/inbox/banner.jpg",
+        body: expect.stringContaining("1. Info Harga"),
+      }),
+    );
+
+    sendMock.mockClear();
+    const resBtn = await maybeRunAiAutoReply({ ...baseInput, incomingText: "1" });
+    expect(resBtn).toEqual({ handled: true });
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        type: "document",
+        mediaUrl: "https://pintasend.test/api/media/t1/inbox/pricelist.pdf",
+        body: "Paket mulai Rp 199rb",
+      }),
     );
   });
 });

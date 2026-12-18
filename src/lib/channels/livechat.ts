@@ -177,7 +177,7 @@ export async function recordLivechatInboundMessage(input: LivechatInboundInput):
     console.error("livechat auto-greeting error:", e);
   }
 
-  if (conversation.assignedAgentId === null && !conversation.botPaused && input.body.trim()) {
+  if (conversation.assignedAgentId === null && input.body.trim()) {
     const { maybeRunAiAutoReply } = await import("@/lib/ai/autoResponder");
     await maybeRunAiAutoReply({
       tenantId: input.tenantId,

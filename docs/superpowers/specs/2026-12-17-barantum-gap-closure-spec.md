@@ -1,7 +1,13 @@
-# Spec Penutupan Gap Fitur: PintaSend vs Barantum Omnichannel
+# Spec Penutupan Gap Fitur: PintaSend vs Barantum, Mekari Qontak, Cekat.AI & SleekFlow
 
-**Date:** 2026-12-17 (Refined)  
-**Reference:** `https://www.barantum.com/id/pricing?tab=omnichannel`  
+**Date:** 2026-12-17 (Unified 4-Competitor Benchmark)  
+**References:**
+- **Barantum Omnichannel:** `https://www.barantum.com/id/pricing?tab=omnichannel`
+- **Mekari Qontak:** `https://qontak.com`
+- **Cekat.AI:** `https://cekat.ai/fitur`
+- **SleekFlow:** `https://sleekflow.io/en-id/pricing`
+- **OpenWA Gateway:** `https://github.com/rmyndharis/OpenWA`
+
 **Status:** Living Spec (Ready for Phased Implementation)
 
 ---
@@ -10,27 +16,54 @@
 
 ### [x] Fitur yang Sudah Diimplementasikan (Go Live)
 - [x] **Unified Omnichannel Inbox:** WhatsApp Multi-Device (`whatsapp_baileys`), Livechat Shadow DOM Widget, dan Standalone Webchat Link (`/chat/[widgetKey]`), dengan update real-time via Durable Objects (`REALTIME_HUB`).
-- [x] **Multi-Agent Collaboration:** Claim, Assign, Unassign, Resolve/Reopen, Catatan Internal (*whisper* antar agen), Canned Responses (shared & personal) + AI Template Generator, dan RBAC granular (`owner`, `admin`, `supervisor`, `agent`, `member`).
-- [x] **AI Agent & Knowledge Base:** Auto-reply berbasis Knowledge Base, ekstraksi lead otomatis ke `MarketingLead`, eskalasi berbasis persetujuan user ke **Waiting List** (`AgentWaitingQueue`), auto-retry LLM (3x + timeout 12d), **LLM Model Masking & Pricing Rules**, serta dashboard **Histori & Token AI**.
-- [x] **Proteksi Anti-Spam & Abuse LLM:** **Contact Trust Level (1–5)** dengan filter spam lokal (0 token) + sinyal `isOffTopic` + **Auto-Lock AI 72 Jam** + kontrol reset manual di Inbox.
-- [x] **Campaign & Contact Dasar:** Campaign broadcast massal, kontak & grup, opt-out otomatis, label percakapan, random delay anti-ban, webhook outbox, dan REST API `/v1/*`.
-- [x] **Cloudflare Edge & Efisiensi Biaya:** Hot-path chat di D1 (`pintasend-chat`), caching KV (`PINTSEND_CACHE`), cron sync 2 jam ke Neon (`chat-sync-pintasend`), dan R2 (`PINTSEND_MEDIA`) untuk penyimpanan objek media.
-- [x] **Billing & Platform Admin:** Self-serve billing (Tripay), Plans & Add-ons, Platform Admin Console, dan Tenant Impersonation.
+- [x] **Multi-Agent Collaboration & Send Gate:** Claim, Assign, Unassign, Resolve/Reopen, Catatan Internal (*whisper* antar agen), Canned Responses (shared & personal) + AI Template Generator, RBAC granular (`owner`, `admin`, `supervisor`, `agent`, `member`), serta **Operator Send Gate**.
+- [x] **Media Preview Blackbox & Structured User Storage:** Pratinjau gambar mode **Blackbox Lightbox** (zoom, rotate, pan, filmstrip, tanpa open tab langsung), unduhan media format/folder terstruktur, serta arsip ke **Storage PintaSend** (`/storage`).
+- [x] **Centralized Polling, Schedule & Analytics (`/polls`):** Template polling terpusat (`PollTemplate`), pilih & kirim 1 klik dari Inbox, jadwal kirim ke audiens **Tag Kontak** (`Contact.tags`) via cron worker `maintenance-pintasend`, otomatis pasca-`resolve` (single & bulk), rekap real-time (`poll.vote` upsert 1 voter = 1 suara aktif), Response Rate %, dan Export CSV.
+- [x] **Button & Multimedia Auto-Reply saat AI Nonaktif/Dijeda:** Menu tombol interaktif (maks 5 tombol + gambar/video/PDF) dengan 0 token LLM (Livechat tombol klik, WhatsApp menu angka / Poll).
+- [x] **OpenWA Rich Messaging:** Client & API untuk `send-album`, `catalog/products`, `send-product`, `status-story`, `send-location`, `send-contact`, `send-poll`, `react`, dan `poll.vote` webhook.
+- [x] **P0.1 Storage Management & Kuota Media R2 (`PINTSEND_MEDIA`):** Tracking `MediaAsset` per tenant, penegakan kuota (`Plan.maxStorageMb` + add-on Extra Storage), `/storage` File Manager, dan Auto-Cleanup > 90 hari.
+- [x] **P0.2 Auto-Routing & Manajemen Tim:** CRUD `Team` & `TeamMember`, strategi `manual`, `round_robin`, dan `least_busy`.
+- [x] **P0.3 Business Hours & Off-Hours Auto-Reply:** Jadwal operasional per hari (`TenantBusinessHours` + cache KV) dan balasan otomatis di luar jam kerja.
+- [x] **P0.4 SLA Policy, Breach Alert & Bulk Inbox Actions:** Target FRT/Resolution Time, indikator SLA (`on_track`, `warning`, `breached`), filter **SLA Risk**, serta **Bulk Actions** (resolve, assign, label).
+- [x] **P0.5 Inbox Analytics, Supervisor Monitor, CSAT & Export CSV:** Dashboard `/analytics`, CSAT 1–5 Livechat (standalone webchat + embedded widget `v1.js`), dan Export CSV.
+- [x] **AI Agent, Knowledge Base & Keunggulan Unik PintaSend:** Auto-reply KB, ekstraksi `MarketingLead`, Waiting List berbasis persetujuan user, auto-retry LLM (3x), **LLM Model Masking & Per-Tenant Pricing**, **Contact Trust Level (1–5) + Auto-Lock AI 72 Jam**, serta **Histori & Token AI**.
+- [x] **Campaign, Billing & Cloudflare Edge:** Broadcast massal, D1 hot-path (`pintasend-chat`), KV cache, cron sync 2 jam ke Neon (`chat-sync-pintasend`), self-serve Tripay, dan Platform Admin Console.
 
-### [ ] Gap Fitur Dibanding Barantum Omnichannel
-| No | Area Fitur | Barantum Omnichannel | Status PintaSend | Prioritas |
-| :- | :--- | :--- | :--- | :- |
-| 1 | **Storage Management & Kuota Media (R2)** | Cloud storage terukur (1 GB/user) + add-on storage + dokumen manager | R2 `PINTSEND_MEDIA` ada, tapi belum ada tracking byte/tenant, limit per plan, & UI File Manager | **P0** |
-| 2 | **Auto-Routing & Manajemen Tim** | Round-robin, least-busy, distribusi otomatis per divisi | Tabel `Team`/`TeamMember` ada di DB, belum ada UI & eksekusi auto-assign | **P0** |
-| 3 | **Business Hours & Off-Hours Reply** | Jadwal jam operasional + balasan otomatis di luar jam kerja | Belum ada | **P0** |
-| 4 | **SLA Policy & Breach Alert** | Target FRT/Resolution Time + indikator pelanggaran SLA | Timestamp tercatat (`firstResponseAt`, `resolvedAt`), belum ada target/alert | **P0** |
-| 5 | **Inbox Analytics, Supervisor Monitor & CSAT** | Laporan performa agen (FRT/ART/Resolved), CSAT 1–5, & live monitor | Belum ada dashboard analitik Inbox, Supervisor Monitor, & CSAT | **P0** |
-| 6 | **Bulk Ticket Actions & Export/Import Tenant** | Bulk resolve/assign/label & ekspor laporan/kontak (CSV/Excel) 1 klik | Baru single action di Inbox; ekspor baru ada di Platform Admin | **P0** |
-| 7 | **Channel Adapters Tambahan** | Telegram, Instagram DM, Facebook Messenger, Email, TikTok, Tokopedia, Shopee | Baru `whatsapp_baileys` & `livechat` | **P1** |
-| 8 | **Menu / Flow Chatbot Terstruktur (`BotFlow`)** | Flowchart / menu angka interaktif multi-step | Baru `BotRule` 1-langkah + AI LLM | **P1** |
-| 9 | **Mini CRM, Company Entity & Custom Fields** | Pipeline deal, data perusahaan konsumen, & custom fields kontak | Baru `MarketingLead` & `Contact.notes` | **P2** |
-| 10 | **WhatsApp Official (Cloud API)** | Resmi Meta WABA untuk enterprise/centang biru | Belum ada adapter `whatsapp_cloud` | **P2** |
-| 11 | **Tenant Audit Log & PWA Push Notification** | Jejak aktivitas user tenant & notifikasi mobile iOS/Android | AuditLog baru untuk Platform Admin; belum ada PWA/Web Push | **P3** |
+---
+
+## 2. Matriks Perbandingan Fitur: Barantum vs Mekari Qontak vs Cekat.AI vs SleekFlow vs PintaSend
+
+> Legenda Status PintaSend: **`[x] Go Live`** · **`[~] Parsial`** · **`[ ] Gap`**
+
+| No | Area Fitur | Barantum | Qontak | Cekat.AI | SleekFlow | PintaSend | Prioritas Gap |
+| :- | :--- | :-: | :-: | :-: | :-: | :--- | :-: |
+| 1 | **WhatsApp & Unified Omnichannel Inbox** | ✓ | ✓ | ✓ | ✓ | `[x] Go Live` (WA Baileys + Livechat + Standalone Webchat) | — |
+| 2 | **Multi-Agent Claim, Assign, Note, RBAC & Send Gate** | ✓ | ✓ | ✓ | ✓ | `[x] Go Live` (lebih ketat dgn Send Gate & RBAC granular) | — |
+| 3 | **Team Auto-Routing (`round_robin` / `least_busy`)** | ✓ | ✓ | ✓ | ✓ | `[x] Go Live` (`Team` + `routing.ts`) | — |
+| 4 | **Skill-Based Routing & Ticket Priority Rules** | — | ✓ | — | Parsial | `[ ] Gap` (`priority` ada, tapi belum ada `skillTags` routing) | **P2** |
+| 5 | **Business Hours & Off-Hours Auto-Reply** | ✓ | ✓ | ✓ | ✓ | `[x] Go Live` (`TenantBusinessHours` + KV) | — |
+| 6 | **SLA Policy, Alert & Bulk Inbox Actions** | ✓ | ✓ | ✓ | ✓ | `[x] Go Live` (`SlaPolicy` + Bulk API) | — |
+| 7 | **Inbox Analytics, Supervisor Monitor & CSAT** | ✓ | ✓ | ✓ | ✓ | `[x] Go Live` (`/analytics` + CSAT 1–5 + Export CSV) | — |
+| 8 | **Cloud Storage Management & Kuota Media** | ✓ | — | — | — | `[x] Go Live` (R2 + `MediaAsset` + `/storage` + Auto-Cleanup) | — |
+| 9 | **Blackbox Image Preview & Structured Download** | — | — | — | — | `[x] Go Live` (`MediaLightbox` + arsip terstruktur) | — |
+| 10 | **Button & Multimedia Fallback (0-Token saat AI Off)** | ✓ | ✓ | — | ✓ | `[x] Go Live` (menu angka/Poll + multimedia + Livechat) | — |
+| 11 | **Centralized Polling, Schedule & Tally Analytics** | — | — | — | — | `[x] Go Live` (`/polls` + auto-resolve + `poll.vote` rekapan) | — |
+| 12 | **AI Agent + Knowledge Base + Lead Capture** | ✓ | ✓ | ✓ | ✓ | `[x] Go Live` (`MarketingLead` + Waiting List + Auto-Retry) | — |
+| 13 | **Anti-Spam LLM (Trust Level 1–5) & Model Masking** | — | — | — | — | `[x] Go Live` (Keunggulan unik PintaSend) | — |
+| 14 | **Rich Messaging WA (Poll, Lokasi, Kontak, Album, Catalog, Status)** | Parsial | Parsial | Parsial | Parsial | `[~] Parsial` (Poll/Lokasi/Kontak UI + API Catalog/Status aktif; UI Status/Album menyusul) | **P1** |
+| 15 | **Channel Adapters (IG, FB, Telegram, TikTok, Email, SMS, Marketplace)** | ✓ | ✓ | ✓ | ✓ | `[ ] Gap` (baru `whatsapp_baileys` & `livechat`) | **P1** |
+| 16 | **Visual Flow Builder & Multi-Step Menu (`BotFlow`)** | ✓ | ✓ | ✓ | ✓ | `[ ] Gap` (baru `BotRule` 1-step + Fallback Menu) | **P1** |
+| 17 | **AI Multimodal (Baca Gambar/Vision & Transkrip Voice Note STT)** | — | — | ✓ | — | `[ ] Gap` (LLM baru memproses teks; belum baca foto/audio masuk) | **P1** |
+| 18 | **In-Chat Payment Links (Chat-to-Buy via Tripay/Gateway)** | — | — | — | ✓ | `[ ] Gap` (Tripay baru utk billing SaaS, belum utk link bayar pelanggan di Inbox) | **P2** |
+| 19 | **E-Commerce Order Triggers (Shopify / WooCommerce / Webhook)** | — | — | Parsial | ✓ | `[ ] Gap` (belum ada trigger notif order/resi otomatis) | **P2** |
+| 20 | **AI Tool / External API Calling (Cek Ongkir, Booking, Cek Order)** | — | — | ✓ | ✓ | `[ ] Gap` (belum ada webhook/tool-calling eksternal untuk AI) | **P2** |
+| 21 | **AI Follow-ups & Lost-Leads Re-engagement Otomatis** | — | — | ✓ | ✓ | `[ ] Gap` (Campaign ada, tapi belum ada AI auto-follow-up leads pasif) | **P2** |
+| 22 | **CRM Kanban Pipeline, Company Entity, Goals & Custom Fields** | ✓ | ✓ | ✓ | ✓ | `[~] Parsial` (baru `MarketingLead` & `Contact.notes`, belum Kanban UI/Goals) | **P2** |
+| 23 | **WhatsApp Official Cloud API (`whatsapp_cloud`)** | ✓ | ✓ | ✓ | ✓ | `[ ] Gap` (dibutuhkan Enterprise / native button resmi) | **P2** |
+| 24 | **Click-to-WhatsApp Ads (CTWA) & UTM Attribution** | Parsial | Parsial | Parsial | ✓ | `[ ] Gap` (belum ada tracking sumber iklan CTWA di Conversation/Analytics) | **P3** |
+| 25 | **Cloud Call Center & WhatsApp Call AI Summary** | ✓ | ✓ | ✓ | — | `[ ] Gap` (belum menangkap `call.received` / VoIP / ringkasan call) | **P3** |
+| 26 | **Sales GPS Field Tracking / Check-in Kunjungan** | ✓ | ✓ | — | — | `[ ] Gap` (khusus tim sales lapangan; opsional Fase P3) | **P3** |
+| 27 | **Tenant Audit Log, MAC Meter & PWA Push Notification** | ✓ | ✓ | ✓ | ✓ | `[ ] Gap` (AuditLog baru untuk Platform Admin; belum ada MAC meter/PWA) | **P3** |
 
 ---
 
@@ -77,25 +110,34 @@ Menutup gap pengelolaan penyimpanan (*Cloud Storage*) sekaligus menjaga pemakaia
 
 ---
 
-### Fase P1 — Ekspansi Kanal & Menu Chatbot Terstruktur
+### Fase P1 — Ekspansi Kanal, AI Multimodal & Menu Chatbot Terstruktur
 - **P1.1 Channel Adapters:** `telegram` (Bot API webhook), `instagram` & `facebook` (Meta Graph API), dan `email` (Cloudflare Email Routing + Resend).
 - **P1.2 Multi-Step Menu Bot (`BotFlow`):** Builder menu interaktif (mis. `1. Info Harga`, `2. Cek Order`, `3. Hubungi CS`) dengan state sesi di KV (`PINTSEND_CACHE`, TTL 30 menit) — **0 token LLM** sebelum eskalasi ke AI/CS.
+- **P1.3 AI Multimodal (Vision + Voice Note STT):** Kemampuan AI Agent membaca gambar produk/bukti transfer masuk dan mentranskrip voice note (`audio/ogg`) pelanggan sebelum menjawab (menutup keunggulan Cekat.AI).
+- **P1.4 OpenWA Rich UI Finishing:** UI WhatsApp Status / Story composer & Multi-Image Album (`send-album`) di Inbox & Campaign.
 
 ---
 
-### Fase P2 — Mini CRM Pipeline, Custom Fields & WhatsApp Official Cloud API
+### Fase P2 — Mini CRM Pipeline, AI Tool Calling, Follow-up & Cloud API
 - **P2.1 Mini CRM & Custom Fields Kontak:**
   - Tambah entitas `Company` (perusahaan konsumen) + `customFieldsJson` pada `Contact` & `ContactCustomFieldDef` per tenant.
   - Perluas `MarketingLead` menjadi Kanban Pipeline (`new` → `contacted` → `qualified` → `proposal` → `won` / `lost`) dengan `dealValue` & sinkronisasi ke sidebar kanan Inbox.
-- **P2.2 WhatsApp Official Cloud API (`whatsapp_cloud`):**
+- **P2.2 AI Tool Calling & Auto Follow-up (Cekat.AI Parity):**
+  - Integrasi HTTP Tool/Webhook untuk AI Agent (cek ongkir, cek stok/order, booking jadwal) + jadwal **AI Follow-up** otomatis untuk *lost leads* yang tidak membalas.
+- **P2.3 WhatsApp Official Cloud API (`whatsapp_cloud`):**
   - Adapter resmi Meta Cloud API (`src/lib/channels/whatsappCloud.ts`) dengan estimasi biaya template Meta sebelum broadcast (*Broadcast Cost Estimator*) untuk paket Enterprise.
+- **P2.4 In-Chat Payment Links & E-Commerce Order Triggers (SleekFlow Parity):**
+  - **In-Chat Payment Link:** Agen atau AI dapat membuat link pembayaran instan (via Tripay/payment gateway tenant) dan mengirimkannya langsung ke chat pelanggan, lengkap dengan notifikasi status lunas otomatis ke thread Inbox.
+  - **E-Commerce Triggers:** Endpoint webhook siap pakai untuk Shopify / WooCommerce / toko custom agar otomatis mengirim konfirmasi order & nomor resi via WhatsApp.
 
 ---
 
-### Fase P3 — Marketplace & Mobile Experience
+### Fase P3 — Marketplace, Ads Attribution, Call AI Summary & Mobile Experience
 - **P3.1 Marketplace Connectors:** Shopee & Tokopedia Seller Chat API.
-- **P3.2 Tenant Audit Log & PWA Push Notification:**
-  - Halaman **Audit Log Aktivitas Tim** untuk Owner/Admin tenant.
+- **P3.2 Click-to-WhatsApp Ads (CTWA) & UTM Attribution:** Melacak sumber iklan (`ctwaClid`, campaign UTM) pada `Conversation` dan menampilkannya di `/analytics`.
+- **P3.3 WhatsApp Call Log & AI Summary:** Menangkap event `call.received` / `call.missed` dari Gateway dan membuat ringkasan/tindak lanjut otomatis ke Inbox.
+- **P3.4 Tenant Audit Log, MAC Meter & PWA Push Notification:**
+  - Halaman **Audit Log Aktivitas Tim** untuk Owner/Admin tenant + meter **Monthly Active Contacts (MAC)**.
   - `manifest.webmanifest` + Service Worker + Web Push (VAPID) untuk notifikasi real-time di HP & Desktop.
 
 ---

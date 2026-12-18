@@ -94,6 +94,9 @@ model Tenant {
   teamChannelMappings         TeamChannelMapping[]
   csatResponses               CsatResponse[]
   mediaAssets                 MediaAsset[]
+  pollTemplates               PollTemplate[]
+  pollDispatches              PollDispatch[]
+  pollVotes                   PollVote[]
 }
 
 // ─── STORAGE MANAGEMENT (P0.1) ──────────────────────────────────────────────
@@ -828,6 +831,12 @@ model AiBotConfig {
   escalationMessage      String   @default("Mohon tunggu sebentar, saya hubungkan percakapan ini ke tim kami agar dapat dibantu lebih lanjut.")
   escalationKeywordsJson String   @default("[\"cs\",\"admin\",\"operator\",\"manusia\",\"komplain\"]")
   channelsJson           String   @default("[\"whatsapp_baileys\",\"livechat\"]")
+  fallbackMenuEnabled    Boolean  @default(false)
+  fallbackMenuGreeting   String   @default("")
+  fallbackMenuMediaUrl   String?
+  fallbackMenuMediaType  String?
+  fallbackButtonsJson    String   @default("[]")
+  fallbackWhatsappMode   String   @default("text_menu")
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt @default(now())
 }
@@ -936,4 +945,73 @@ model AgentWaitingQueue {
 
   @@index([tenantId, status, requestedAt])
   @@index([tenantId, conversationId, status])
+}
+
+// ─── CENTRALIZED POLLING & ANALYTICS ────────────────────────────────────────
+model PollTemplate {
+  id                    String         @id @default(uuid(7))
+  tenantId              String
+  tenant                Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  title                 String
+  question              String
+  optionsJson           String
+  allowMultipleAnswers  Boolean        @default(false)
+  isActive              Boolean        @default(true)
+  autoSendOnResolve     Boolean        @default(false)
+  autoSendDelayMin      Int            @default(0)
+  scheduledAt           DateTime?
+  scheduleTargetGroupId String?
+  scheduleDeviceId      String?
+  scheduleStatus        String         @default("idle") // idle | scheduled | processing | completed
+  createdByUserId       String?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt @default(now())
+  dispatches            PollDispatch[]
+  votes                 PollVote[]
+
+  @@index([tenantId, isActive, updatedAt(sort: Desc)])
+  @@index([scheduleStatus, scheduledAt])
+}
+
+model PollDispatch {
+  id             String       @id @default(uuid(7))
+  tenantId       String
+  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  pollTemplateId String
+  pollTemplate   PollTemplate @relation(fields: [pollTemplateId], references: [id], onDelete: Cascade)
+  deviceId       String?
+  conversationId String?
+  chatId         String
+  pollMessageId  String?
+  sentByUserId   String?
+  status         String       @default("pending") // pending | sent | failed
+  scheduledFor   DateTime?
+  sentAt         DateTime?
+  errorMessage   String?
+  createdAt      DateTime     @default(now())
+  votes          PollVote[]
+
+  @@index([tenantId, pollTemplateId])
+  @@index([pollMessageId])
+  @@index([status, scheduledFor])
+}
+
+model PollVote {
+  id                  String        @id @default(uuid(7))
+  tenantId            String
+  tenant              Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  pollTemplateId      String
+  pollTemplate        PollTemplate  @relation(fields: [pollTemplateId], references: [id], onDelete: Cascade)
+  dispatchId          String?
+  dispatch            PollDispatch? @relation(fields: [dispatchId], references: [id], onDelete: SetNull)
+  pollMessageId       String
+  voterId             String
+  chatId              String
+  selectedOptionsJson String
+  votedAt             DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt @default(now())
+
+  @@unique([pollTemplateId, voterId])
+  @@index([tenantId, pollTemplateId])
+  @@index([pollMessageId])
 }

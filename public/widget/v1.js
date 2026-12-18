@@ -441,9 +441,48 @@
       var bubble = document.createElement("div");
       var isContact = m.senderType === "contact" || m.direction === "incoming";
       bubble.className = "ps-msg " + (isContact ? "contact" : "agent");
+      if (m.mediaUrl) {
+        if (m.type === "video") {
+          var vid = document.createElement("video");
+          vid.src = m.mediaUrl;
+          vid.controls = true;
+          vid.style.cssText = "max-width:100%;max-height:180px;border-radius:10px;margin-bottom:6px;display:block;";
+          bubble.appendChild(vid);
+        } else if (m.type === "document") {
+          var docLink = document.createElement("a");
+          docLink.href = m.mediaUrl;
+          docLink.target = "_blank";
+          docLink.rel = "noreferrer";
+          docLink.textContent = "Unduh Lampiran";
+          docLink.style.cssText = "display:inline-block;margin-bottom:6px;font-size:12px;text-decoration:underline;color:inherit;";
+          bubble.appendChild(docLink);
+        } else {
+          var img = document.createElement("img");
+          img.src = m.mediaUrl;
+          img.alt = "Lampiran";
+          img.style.cssText = "max-width:100%;max-height:180px;border-radius:10px;margin-bottom:6px;display:block;object-fit:contain;";
+          bubble.appendChild(img);
+        }
+      }
       var textEl = document.createElement("div");
       renderFormattedBody(textEl, m.body || "");
       bubble.appendChild(textEl);
+      if (!isContact && Array.isArray(m.buttons) && m.buttons.length > 0) {
+        var btnWrap = document.createElement("div");
+        btnWrap.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;";
+        m.buttons.forEach(function (b) {
+          var btnEl = document.createElement("button");
+          btnEl.type = "button";
+          btnEl.textContent = b.label;
+          btnEl.style.cssText =
+            "border:1px solid rgba(16,185,129,0.45);background:#ecfdf5;color:#047857;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;";
+          btnEl.addEventListener("click", function () {
+            sendMessage(b.label);
+          });
+          btnWrap.appendChild(btnEl);
+        });
+        bubble.appendChild(btnWrap);
+      }
       if (!isContact) {
         var senderLabel = m.senderType === "bot" ? "Auto-Reply Bot" : m.senderName;
         if (senderLabel) {

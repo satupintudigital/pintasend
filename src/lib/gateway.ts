@@ -785,6 +785,120 @@ export const gateway = {
       `/api/sessions/${sessionId}/channels`,
       { method: "POST", body },
     ),
+  getChannelMessages: (sessionId: string, channelId: string, limit = 50) =>
+    request<unknown[]>(
+      `/api/sessions/${sessionId}/channels/${encodeURIComponent(channelId)}/messages`,
+      { query: { limit } },
+    ),
+  subscribeChannel: (sessionId: string, inviteCodeOrId: string) =>
+    request<unknown>(`/api/sessions/${sessionId}/channels/subscribe`, {
+      method: "POST",
+      body: { inviteCode: inviteCodeOrId, channelId: inviteCodeOrId },
+    }),
+  muteChannel: (sessionId: string, channelId: string, mute: boolean) =>
+    request<unknown>(`/api/sessions/${sessionId}/channels/${encodeURIComponent(channelId)}/mute`, {
+      method: "POST",
+      body: { mute },
+    }),
+
+  // ── OpenWA Rich Messaging: Album, Receipts, Catalog, Status ──────────────
+  sendAlbum: (
+    sessionId: string,
+    chatId: string,
+    body: {
+      media: Array<{
+        type?: "image" | "video";
+        url?: string;
+        base64?: string;
+        mimetype?: string;
+        caption?: string;
+      }>;
+      caption?: string;
+      replyTo?: string;
+    },
+  ) =>
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/messages/send-album`, {
+      method: "POST",
+      body: {
+        chatId,
+        media: body.media,
+        ...(body.caption ? { caption: body.caption } : {}),
+        ...(body.replyTo ? { quotedMessageId: body.replyTo } : {}),
+      },
+    }),
+
+  getMessageReceipts: (sessionId: string, chatId: string, messageId: string) =>
+    request<unknown>(
+      `/api/sessions/${sessionId}/messages/${encodeURIComponent(chatId)}/${encodeURIComponent(messageId)}/receipts`,
+    ),
+
+  getCatalog: (sessionId: string) =>
+    request<unknown>(`/api/sessions/${sessionId}/catalog`),
+
+  listCatalogProducts: (sessionId: string, limit = 50) =>
+    request<
+      Array<{
+        id: string;
+        name?: string;
+        title?: string;
+        description?: string;
+        price?: number;
+        currency?: string;
+        imageUrl?: string;
+        url?: string;
+      }>
+    >(`/api/sessions/${sessionId}/catalog/products`, { query: { limit } }),
+
+  sendProduct: (
+    sessionId: string,
+    chatId: string,
+    body: { productId: string; businessOwnerJid?: string; caption?: string; replyTo?: string },
+  ) =>
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/messages/send-product`, {
+      method: "POST",
+      body: {
+        chatId,
+        productId: body.productId,
+        ...(body.businessOwnerJid ? { businessOwnerJid: body.businessOwnerJid } : {}),
+        ...(body.caption ? { caption: body.caption } : {}),
+        ...(body.replyTo ? { quotedMessageId: body.replyTo } : {}),
+      },
+    }),
+
+  listStatuses: (sessionId: string) =>
+    request<unknown[]>(`/api/sessions/${sessionId}/status`),
+
+  sendStatusText: (
+    sessionId: string,
+    body: { text: string; backgroundColor?: string; font?: number },
+  ) =>
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/status/send-text`, {
+      method: "POST",
+      body,
+    }),
+
+  sendStatusImage: (sessionId: string, body: { url?: string; base64?: string; caption?: string }) =>
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/status/send-image`, {
+      method: "POST",
+      body,
+    }),
+
+  sendStatusVideo: (sessionId: string, body: { url?: string; base64?: string; caption?: string }) =>
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/status/send-video`, {
+      method: "POST",
+      body,
+    }),
+
+  sendStatusVoice: (sessionId: string, body: { url?: string; base64?: string }) =>
+    request<GatewaySendResult>(`/api/sessions/${sessionId}/status/send-voice`, {
+      method: "POST",
+      body,
+    }),
+
+  deleteStatus: (sessionId: string, statusId: string) =>
+    request<{ success: boolean }>(`/api/sessions/${sessionId}/status/${encodeURIComponent(statusId)}`, {
+      method: "DELETE",
+    }),
 };
 
 export const GATEWAY_WEBHOOK_EVENTS = [
@@ -794,6 +908,7 @@ export const GATEWAY_WEBHOOK_EVENTS = [
   "message.failed",
   "message.edited",
   "message.reaction",
+  "poll.vote",
   "session.restriction",
   "message.sent",
   "message.revoked",

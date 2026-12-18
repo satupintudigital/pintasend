@@ -1,5 +1,6 @@
 import { auth } from "@/lib/auth";
 import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
+import { sanitizeFallbackButtons } from "@/lib/ai/buttonFallback";
 import { getAiBotConfig, upsertAiBotConfig } from "@/lib/ai/knowledgeStore";
 
 export async function GET() {
@@ -36,6 +37,12 @@ export async function PUT(req: Request) {
     escalationMessage?: unknown;
     escalationKeywords?: unknown;
     channels?: unknown;
+    fallbackMenuEnabled?: unknown;
+    fallbackMenuGreeting?: unknown;
+    fallbackMenuMediaUrl?: unknown;
+    fallbackMenuMediaType?: unknown;
+    fallbackButtons?: unknown;
+    fallbackWhatsappMode?: unknown;
   } | null;
 
   if (!raw || typeof raw !== "object") {
@@ -53,6 +60,29 @@ export async function PUT(req: Request) {
         : {}),
       ...(Array.isArray(raw.channels)
         ? { channels: raw.channels.filter((x): x is string => typeof x === "string") }
+        : {}),
+      ...(typeof raw.fallbackMenuEnabled === "boolean"
+        ? { fallbackMenuEnabled: raw.fallbackMenuEnabled }
+        : {}),
+      ...(typeof raw.fallbackMenuGreeting === "string"
+        ? { fallbackMenuGreeting: raw.fallbackMenuGreeting }
+        : {}),
+      ...(raw.fallbackMenuMediaUrl === null || typeof raw.fallbackMenuMediaUrl === "string"
+        ? { fallbackMenuMediaUrl: raw.fallbackMenuMediaUrl }
+        : {}),
+      ...(typeof raw.fallbackMenuMediaType === "string"
+        ? {
+            fallbackMenuMediaType:
+              raw.fallbackMenuMediaType === "video" || raw.fallbackMenuMediaType === "document"
+                ? raw.fallbackMenuMediaType
+                : "image",
+          }
+        : {}),
+      ...(Array.isArray(raw.fallbackButtons)
+        ? { fallbackButtons: sanitizeFallbackButtons(raw.fallbackButtons) }
+        : {}),
+      ...(raw.fallbackWhatsappMode === "poll" || raw.fallbackWhatsappMode === "text_menu"
+        ? { fallbackWhatsappMode: raw.fallbackWhatsappMode }
         : {}),
     });
     return Response.json({ ok: true, data: updated });

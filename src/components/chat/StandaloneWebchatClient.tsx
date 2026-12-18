@@ -30,6 +30,9 @@ interface ChatMessage {
   direction?: string;
   senderType?: string | null;
   senderName?: string | null;
+  type?: string | null;
+  mediaUrl?: string | null;
+  buttons?: Array<{ id: string; label: string }>;
   body: string;
   createdAt?: string;
   _optimistic?: boolean;
@@ -638,7 +641,44 @@ export function StandaloneWebchatClient({
                       }`}
                       style={isContact ? { backgroundColor: primaryColor } : undefined}
                     >
+                      {m.mediaUrl && (
+                        <div className="mb-2 overflow-hidden rounded-xl">
+                          {m.type === "video" ? (
+                            <video src={m.mediaUrl} controls className="max-h-56 w-full rounded-xl" />
+                          ) : m.type === "document" ? (
+                            <a
+                              href={m.mediaUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              download
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-current/20 px-3 py-1.5 text-xs font-medium underline-offset-2 hover:underline"
+                            >
+                              Unduh Lampiran
+                            </a>
+                          ) : (
+                            <img
+                              src={m.mediaUrl}
+                              alt="Lampiran"
+                              className="max-h-56 w-full rounded-xl object-contain"
+                            />
+                          )}
+                        </div>
+                      )}
                       <FormattedChatText text={m.body} />
+                      {!isContact && m.buttons && m.buttons.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {m.buttons.map((btn) => (
+                            <button
+                              key={btn.id}
+                              type="button"
+                              onClick={() => void sendMessage(btn.label)}
+                              className="rounded-full border border-emerald-500/40 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
+                            >
+                              {btn.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       {!isContact && senderLabel && (
                         <div className="mt-1 font-mono text-[10px] text-fg-faint">
                           — {senderLabel}

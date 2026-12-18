@@ -212,6 +212,14 @@ export async function PATCH(
       if (body.status === "resolved") {
         const { sendWhatsappCsatPrompt } = await import("@/lib/inbox/csat");
         await sendWhatsappCsatPrompt(principal.tenantId, conv.id).catch(() => {});
+        const { enqueueAutoResolvePolls, processDuePollDispatches } = await import("@/lib/polls");
+        const queuedPolls = await enqueueAutoResolvePolls({
+          tenantId: principal.tenantId,
+          conversationId: conv.id,
+        }).catch(() => 0);
+        if (queuedPolls > 0) {
+          await processDuePollDispatches(5).catch(() => {});
+        }
       }
 
       await publishRealtimeEvent({
@@ -345,6 +353,14 @@ export async function PATCH(
     if (body.status === "resolved") {
       const { sendWhatsappCsatPrompt } = await import("@/lib/inbox/csat");
       await sendWhatsappCsatPrompt(principal.tenantId, conv.id).catch(() => {});
+      const { enqueueAutoResolvePolls, processDuePollDispatches } = await import("@/lib/polls");
+      const queuedPolls = await enqueueAutoResolvePolls({
+        tenantId: principal.tenantId,
+        conversationId: conv.id,
+      }).catch(() => 0);
+      if (queuedPolls > 0) {
+        await processDuePollDispatches(5).catch(() => {});
+      }
     }
 
     await publishRealtimeEvent({

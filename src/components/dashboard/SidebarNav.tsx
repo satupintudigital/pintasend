@@ -22,6 +22,7 @@ import {
   ChartBar,
   SlidersHorizontal,
   HardDrive,
+  ListChecks,
 } from "@phosphor-icons/react";
 
 type MenuItem = {
@@ -50,6 +51,7 @@ const areaItems: (MenuItem & { area: string })[] = [
   { href: "/pesan", label: "Riwayat Pesan", icon: ChatCircleText, area: "messages", group: "operasional" },
   { href: "/labels", label: "Labels", icon: Tag, area: "labels", group: "operasional" },
   { href: "/bot", label: "Auto-Reply Bot", icon: Robot, area: "bot", group: "operasional" },
+  { href: "/polls", label: "Polling", icon: ListChecks, area: "core", group: "operasional" },
   { href: "/analytics", label: "Analitik Inbox", icon: ChartBar, area: "inbox_admin", group: "pengaturan" },
   { href: "/inbox/settings", label: "Pengaturan Inbox", icon: SlidersHorizontal, area: "inbox_admin", group: "pengaturan" },
   { href: "/profile", label: "Profil", icon: UserCircle, area: "devices", group: "akun" },

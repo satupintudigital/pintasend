@@ -191,8 +191,28 @@ export async function POST(req: Request) {
       ["image", "video", "audio", "voice", "document", "sticker"].includes(d.type.toLowerCase());
     const caption = typeof d.caption === "string" ? d.caption : "";
     const mediaFilename = typeof media.filename === "string" ? media.filename : "";
+    const buttonObj =
+      d.button && typeof d.button === "object" ? (d.button as Record<string, unknown>) : null;
+    const buttonText =
+      (buttonObj && typeof buttonObj.text === "string" && buttonObj.text) ||
+      (buttonObj && typeof buttonObj.id === "string" && buttonObj.id) ||
+      "";
+    const pollVoteObj =
+      d.pollVote && typeof d.pollVote === "object"
+        ? (d.pollVote as Record<string, unknown>)
+        : null;
+    const pollOptionsRaw = Array.isArray(d.selectedOptions)
+      ? d.selectedOptions
+      : Array.isArray(pollVoteObj?.selectedOptions)
+        ? (pollVoteObj.selectedOptions as unknown[])
+        : [];
+    const pollChoice =
+      typeof pollOptionsRaw[0] === "string" ? pollOptionsRaw[0] : "";
     const bodyText =
-      (typeof d.body === "string" && d.body ? d.body : caption) || (isMedia ? mediaFilename : "");
+      (typeof d.body === "string" && d.body ? d.body : caption) ||
+      buttonText ||
+      pollChoice ||
+      (isMedia ? mediaFilename : "");
     const chatId =
       (typeof d.chatId === "string" ? d.chatId : "") ||
       (typeof d.from === "string" ? d.from : "") ||
@@ -328,13 +348,12 @@ export async function POST(req: Request) {
       !Boolean(d.fromMe) &&
       typeof d.chatId === "string" &&
       !d.chatId.includes("@g.us") &&
-      !d.chatId.includes("status") &&
-      !conv?.botPaused
+      !d.chatId.includes("status")
     ) {
       try {
         const replyChatId =
           typeof d.chatId === "string" ? d.chatId : typeof d.from === "string" ? d.from : "";
-        if (conv && replyChatId) {
+        if (conv && replyChatId && !conv.botPaused) {
           await maybeSendAutoGreeting({
             tenantId: device.tenantId,
             conversationId: conv.id,
@@ -385,8 +404,9 @@ export async function POST(req: Request) {
             }),
           );
         }
-        const rules = await getBotRulesCached(device.tenantId);
-        const matched = matchBotRule(rules, bodyText);
+        const matched = !conv?.botPaused
+          ? matchBotRule(await getBotRulesCached(device.tenantId), bodyText)
+          : null;
         if (matched) {
           const replyChatId = typeof d.chatId === "string" ? d.chatId : (typeof d.from === "string" ? d.from : "");
           if (replyChatId) {
@@ -547,6 +567,118 @@ export async function POST(req: Request) {
           detail: String(e),
         }),
       );
+    }
+  }
+
+  // 2d-bis. Pilihan Poll WhatsApp (`poll.vote`): catat pilihan voter ke Inbox
+  //         dan picu auto-reply tombol/AI jika percakapan belum di-assign.
+  if (event === "poll.vote") {
+    const d = (payload.data ?? {}) as Record<string, unknown>;
+    const chatId = typeof d.chatId === "string" ? d.chatId : "";
+    const voterId = typeof d.voterId === "string" ? d.voterId : chatId;
+    const pollMessageId = typeof d.pollMessageId === "string" ? d.pollMessageId : "";
+    const pollName = typeof d.pollName === "string" ? d.pollName : "";
+    const timestampMs = typeof d.timestampMs === "number" ? d.timestampMs : Date.now();
+    const selectedOptions = Array.isArray(d.selectedOptions)
+      ? d.selectedOptions.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      : [];
+
+    if (chatId) {
+      try {
+        const ca = await ensureDeviceChannelAccount({
+          tenantId: device.tenantId,
+          deviceId: device.id,
+          sessionId: device.sessionId,
+          label: device.label ?? device.sessionId,
+        });
+        const contact = await resolveOrCreateContact({
+          tenantId: device.tenantId,
+          channelType: "whatsapp_baileys",
+          externalUserId: voterId || chatId,
+          name: null,
+          chatId,
+        });
+        const conv = await resolveOrCreateConversation({
+          tenantId: device.tenantId,
+          channelAccountId: ca.id,
+          contactId: contact.id,
+          externalThreadId: chatId,
+        });
+
+        const voteText =
+          selectedOptions.length > 0
+            ? `🗳️ Pilihan Poll (${pollName || "Poll"}): ${selectedOptions.join(", ")}`
+            : `🗳️ Pilihan Poll dibatalkan (${pollName || "Poll"})`;
+        const extVoteId = pollMessageId
+          ? `vote_${pollMessageId}_${voterId}_${timestampMs}`
+          : null;
+        const voteNow = new Date();
+        const voteMsgId = await insertMessageLog({
+          tenantId: device.tenantId,
+          deviceId: device.id,
+          deviceLabel: device.label ?? null,
+          direction: "incoming",
+          chatId,
+          body: voteText,
+          type: "poll_vote",
+          status: "received",
+          sentAt: voteNow,
+          conversationId: conv.id,
+          channelAccountId: ca.id,
+          senderType: "contact",
+          externalMessageId: extVoteId,
+        }).catch(() => "");
+
+        if (pollMessageId) {
+          const { upsertPollVoteByMessageId } = await import("@/lib/polls");
+          await upsertPollVoteByMessageId({
+            tenantId: device.tenantId,
+            pollMessageId,
+            voterId: voterId || chatId,
+            chatId,
+            selectedOptions,
+            votedAt: new Date(timestampMs),
+          }).catch(() => false);
+        }
+
+        await publishRealtimeEvent({
+          tenantId: device.tenantId,
+          type: "message.created",
+          payload: {
+            id: voteMsgId || undefined,
+            conversationId: conv.id,
+            body: voteText,
+            type: "poll_vote",
+            direction: "incoming",
+            senderType: "contact",
+            createdAt: voteNow.toISOString(),
+          },
+        }).catch(() => {});
+
+        if (selectedOptions.length > 0 && conv.assignedAgentId === null) {
+          const { maybeRunAiAutoReply } = await import("@/lib/ai/autoResponder");
+          await runAfterResponse(
+            maybeRunAiAutoReply({
+              tenantId: device.tenantId,
+              conversationId: conv.id,
+              assignedAgentId: conv.assignedAgentId,
+              botPaused: conv.botPaused,
+              channelAccountId: ca.id,
+              channelType: "whatsapp_baileys",
+              channelExternalId: device.sessionId,
+              channelConfigJson: "{}",
+              externalThreadId: conv.externalThreadId,
+              incomingText: selectedOptions[0],
+              contactName: null,
+            }).catch(() => {}),
+          );
+        }
+      } catch (voteErr) {
+        logEvent("warn", "webhook_poll_vote_failed", requestId, {
+          tenantId: device.tenantId,
+          detail: String(voteErr),
+        });
+      }
     }
   }
 
