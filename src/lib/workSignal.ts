@@ -15,9 +15,10 @@ import { kvGetRaw, kvPutRaw } from "@/lib/cache";
 export const WORK_KEYS = {
   campaignDispatch: "work:campaign-dispatch",
   webhookDelivery: "work:webhook-delivery",
+  pollDispatch: "work:poll-dispatch",
 } as const;
 
-export type WorkSignalName = "campaign-dispatch" | "webhook-delivery";
+export type WorkSignalName = "campaign-dispatch" | "webhook-delivery" | "poll-dispatch";
 
 const MIN_TTL_SECONDS = 60;
 const MAX_TTL_SECONDS = 365 * 24 * 3600;

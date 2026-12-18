@@ -2,12 +2,22 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { GET } from "./route";
 import { auth } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
+import { queryD1 } from "@/lib/d1";
+import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
+import { getSlaPolicyCached } from "@/lib/inbox/sla";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/db", () => ({ query: vi.fn(), queryOne: vi.fn() }));
+vi.mock("@/lib/d1", () => ({ queryD1: vi.fn() }));
+vi.mock("@/lib/d1Chat", () => ({ getChatD1: vi.fn(), queryChatD1: vi.fn() }));
+vi.mock("@/lib/inbox/sla", () => ({ getSlaPolicyCached: vi.fn() }));
 
 describe("GET /api/inbox/conversations", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getChatD1).mockResolvedValue(null);
+    vi.mocked(queryD1).mockResolvedValue([]);
+  });
 
   it("returns 401 when unauthenticated", async () => {
     vi.mocked(auth).mockResolvedValue(null as never);
@@ -52,5 +62,46 @@ describe("GET /api/inbox/conversations", () => {
     const json = (await res.json()) as { ok: boolean; data: Array<{ id: string }> };
     expect(json.ok).toBe(true);
     expect(json.data.map((c) => c.id)).toEqual(["conv-mine", "conv-unassigned"]);
+  });
+
+  it("applies server-side SLA risk condition for filter=sla on Neon path", async () => {
+    vi.mocked(auth).mockResolvedValue({ user: { id: "u1", tenantId: "t1", role: "owner" } } as never);
+    vi.mocked(getSlaPolicyCached).mockResolvedValue({
+      firstResponseTargetMin: 5,
+      resolutionTargetMin: 60,
+      isActive: true,
+    });
+    vi.mocked(query).mockResolvedValueOnce([]);
+    const res = await GET(new Request("http://localhost/api/inbox/conversations?filter=sla"));
+    expect(res.status).toBe(200);
+    expect(getSlaPolicyCached).toHaveBeenCalledWith("t1");
+    const [sql, params] = vi.mocked(query).mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain("c.status != 'resolved'");
+    expect(sql).toContain('c."resolvedAt" IS NULL');
+    expect(sql).toContain('c."firstResponseAt" IS NULL');
+    expect(sql).toContain('c."operatorHandledAt" IS NOT NULL');
+    expect(sql).toContain('EXTRACT(EPOCH FROM (NOW() - c."createdAt"))');
+    expect(sql).toContain('EXTRACT(EPOCH FROM (NOW() - c."operatorHandledAt"))');
+    expect(params).toEqual(expect.arrayContaining(["t1", 225, 2700]));
+  });
+
+  it("applies server-side SLA risk condition for filter=sla on D1 path", async () => {
+    vi.mocked(auth).mockResolvedValue({ user: { id: "u1", tenantId: "t1", role: "owner" } } as never);
+    vi.mocked(getSlaPolicyCached).mockResolvedValue({
+      firstResponseTargetMin: 5,
+      resolutionTargetMin: 60,
+      isActive: true,
+    });
+    vi.mocked(getChatD1).mockResolvedValue({ prepare: vi.fn() } as never);
+    vi.mocked(queryChatD1).mockResolvedValueOnce([]);
+    const res = await GET(new Request("http://localhost/api/inbox/conversations?filter=sla"));
+    expect(res.status).toBe(200);
+    const [sql, params] = vi.mocked(queryChatD1).mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain("c.status != 'resolved'");
+    expect(sql).toContain('c."resolvedAt" IS NULL');
+    expect(sql).toContain('c."firstResponseAt" IS NULL');
+    expect(sql).toContain('julianday(\'now\') - julianday(c."createdAt")');
+    expect(sql).toContain('julianday(\'now\') - julianday(c."operatorHandledAt")');
+    expect(params).toEqual(expect.arrayContaining(["t1", 225, 2700]));
   });
 });

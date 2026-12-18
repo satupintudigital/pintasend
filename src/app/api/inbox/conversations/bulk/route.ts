@@ -137,6 +137,22 @@ export async function POST(req: Request) {
           'INSERT INTO "LabelContact" (id, "tenantId", "labelId", "chatId", "createdAt") VALUES ($1, $2, $3, $4, now()) ON CONFLICT ("labelId", "chatId") DO NOTHING',
           [id, principal.tenantId, labelId, c.externalThreadId],
         );
+        await query(
+          'INSERT INTO "ConversationEvent" (id, "tenantId", "conversationId", "actorUserId", "eventType", "metaJson") VALUES ($1, $2, $3, $4, $5, $6)',
+          [
+            uuidv7(),
+            principal.tenantId,
+            c.id,
+            principal.id,
+            "conversation.labeled",
+            JSON.stringify({ labelId }),
+          ],
+        ).catch(() => {});
+        await publishRealtimeEvent({
+          tenantId: c.tenantId,
+          type: "conversation.updated",
+          payload: { conversationId: c.id, labelId },
+        }).catch(() => {});
         affectedIds.push(c.id);
       }
       return Response.json({
@@ -180,6 +196,12 @@ export async function POST(req: Request) {
         }
         const { sendWhatsappCsatPrompt } = await import("@/lib/inbox/csat");
         await sendWhatsappCsatPrompt(c.tenantId, c.id).catch(() => {});
+        const { enqueueAutoResolvePolls } = await import("@/lib/polls");
+        await enqueueAutoResolvePolls({
+          tenantId: c.tenantId,
+          conversationId: c.id,
+          chatId: c.externalThreadId,
+        }).catch(() => 0);
         await publishRealtimeEvent({
           tenantId: c.tenantId,
           type: "conversation.updated",
@@ -193,6 +215,8 @@ export async function POST(req: Request) {
         }).catch(() => {});
         affectedIds.push(c.id);
       }
+      const { processDuePollDispatches } = await import("@/lib/polls");
+      await processDuePollDispatches(5).catch(() => {});
     } else if (action === "assign" && assignedAgentId) {
       for (const c of allowed) {
         const nextStatus = c.status === "pending" ? "open" : c.status;

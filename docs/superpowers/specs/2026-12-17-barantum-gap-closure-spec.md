@@ -101,6 +101,6 @@ Menutup gap pengelolaan penyimpanan (*Cloud Storage*) sekaligus menjaga pemakaia
 ---
 
 ## 3. Catatan Arsitektur & Biaya Cloudflare
-- Konfigurasi berfrekuensi baca tinggi (`BusinessHours`, `SlaPolicy`, `BotFlow`, `Team`) di-cache di **KV (`PINTSEND_CACHE`)** agar 0 query Neon saat chat berlangsung.
+- Konfigurasi berfrekuensi baca tinggi (`BusinessHours`, `SlaPolicy`, `Team`, dan `BotFlow` saat P1.2 diimplementasikan) di-cache di **KV (`PINTSEND_CACHE`)** agar 0 query Neon saat chat berlangsung.
 - Transaksi chat kanal baru tetap melalui `conversationStore.ts` & `messageStore.ts` ke **D1 `pintasend-chat`** dan disinkronkan tiap 2 jam ke Neon oleh `chat-sync-pintasend`.
 - Storage media R2 terukur per tenant via `MediaAsset` sehingga aman dalam batas gratis **10 GB R2** dan bisa dimonetisasi lewat Add-On Extra Storage.

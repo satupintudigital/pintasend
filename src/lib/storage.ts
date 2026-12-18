@@ -306,3 +306,22 @@ export async function maybeRunAutoCleanup(tenantId: string): Promise<void> {
     console.error("storage maybeRunAutoCleanup:", err);
   }
 }
+
+/**
+ * Jalankan auto-cleanup untuk semua tenant (dipanggil cron harian).
+ * maybeRunAutoCleanup sudah memeriksa flag auto-cleanup + throttle 24 jam KV
+ * per tenant; error satu tenant tidak menghentikan tenant lain.
+ */
+export async function runStorageAutoCleanupAllTenants(): Promise<{ tenants: number; errors: number }> {
+  const rows = await query<{ id: string }>('SELECT id FROM "Tenant"');
+  let errors = 0;
+  for (const row of rows) {
+    try {
+      await maybeRunAutoCleanup(row.id);
+    } catch (err) {
+      errors++;
+      console.error("storage runStorageAutoCleanupAllTenants:", row.id, err);
+    }
+  }
+  return { tenants: rows.length, errors };
+}

@@ -47,6 +47,13 @@
     wsConnected: false,
     pollTimer: null,
     sending: false,
+    conversationStatus: "",
+    resolvedAt: null,
+    csatVisible: false,
+    csatDone: false,
+    csatRating: 0,
+    csatSubmitting: false,
+    csatError: "",
   };
 
   function loadStorage() {
@@ -59,6 +66,13 @@
         if (typeof parsed.visitorToken === "string") state.visitorToken = parsed.visitorToken;
         if (parsed.contact && typeof parsed.contact === "object") state.contact = parsed.contact;
         if (parsed.preChatDone) state.preChatDone = true;
+        if (
+          typeof parsed.csatDoneFor === "string" &&
+          parsed.csatDoneFor &&
+          parsed.csatDoneFor === state.visitorSessionId
+        ) {
+          state.csatDone = true;
+        }
       }
     } catch {}
   }
@@ -72,6 +86,7 @@
           visitorToken: state.visitorToken,
           contact: state.contact,
           preChatDone: state.preChatDone,
+          csatDoneFor: state.csatDone ? state.visitorSessionId : "",
         })
       );
     } catch {}
@@ -131,6 +146,17 @@
     ".ps-ftr input{flex:1;}",
     ".ps-brand{text-align:center;font-size:10.5px;color:var(--ps-muted);padding:4px 0 6px;background:var(--ps-surface);}",
     ".ps-brand a{color:var(--ps-muted);text-decoration:none;}",
+    ".ps-csat{display:flex;flex-direction:column;gap:8px;}",
+    ".ps-csat-title{font-size:13px;font-weight:600;text-align:center;color:var(--ps-text);}",
+    ".ps-csat-sub{font-size:11.5px;color:var(--ps-muted);text-align:center;}",
+    ".ps-csat-stars{display:flex;justify-content:center;gap:6px;}",
+    ".ps-star{background:none;border:none;cursor:pointer;font-size:24px;line-height:1;color:#fbbf24;opacity:.3;padding:0 2px;}",
+    ".ps-star.on{opacity:1;}",
+    ".ps-csat textarea{width:100%;resize:none;font-family:inherit;}",
+    ".ps-csat-actions{display:flex;justify-content:center;gap:8px;}",
+    ".ps-csat-skip{padding:10px 14px;border-radius:10px;border:1px solid var(--ps-border);background:transparent;color:var(--ps-muted);font-weight:600;font-size:13.5px;cursor:pointer;}",
+    ".ps-csat-err{font-size:11.5px;color:#f87171;text-align:center;}",
+    ".ps-csat-thanks{font-size:13px;text-align:center;color:var(--ps-text);padding:4px 0;}",
   ].join("");
   shadow.appendChild(style);
 
@@ -451,6 +477,144 @@
     renderBody();
   }
 
+  function renderCsatCard() {
+    panelBox.dataset.mode = "csat";
+    panelBox.style.display = "block";
+    panelBox.innerHTML = "";
+    var rated = state.csatRating || 0;
+    var form = document.createElement("form");
+    form.className = "ps-csat";
+    var title = document.createElement("div");
+    title.className = "ps-csat-title";
+    title.textContent = "Bagaimana layanan kami?";
+    form.appendChild(title);
+    var sub = document.createElement("div");
+    sub.className = "ps-csat-sub";
+    sub.textContent = "Beri penilaian 1–5 bintang untuk membantu kami meningkatkan layanan.";
+    form.appendChild(sub);
+    var stars = document.createElement("div");
+    stars.className = "ps-csat-stars";
+    var starBtns = [];
+    for (var n = 1; n <= 5; n++) {
+      (function (val) {
+        var sb = document.createElement("button");
+        sb.type = "button";
+        sb.className = "ps-star";
+        sb.textContent = "★";
+        sb.setAttribute("aria-label", "Nilai " + val + " bintang");
+        sb.setAttribute("title", val + " bintang");
+        if (val <= rated) sb.className = "ps-star on";
+        sb.addEventListener("click", function () {
+          rated = val;
+          state.csatRating = val;
+          starBtns.forEach(function (b, idx) {
+            b.className = idx + 1 <= rated ? "ps-star on" : "ps-star";
+          });
+          submitBtn.disabled = rated < 1 || state.csatSubmitting;
+        });
+        starBtns.push(sb);
+        stars.appendChild(sb);
+      })(n);
+    }
+    form.appendChild(stars);
+    var comment = document.createElement("textarea");
+    comment.className = "ps-input";
+    comment.rows = 2;
+    comment.maxLength = 1000;
+    comment.placeholder = "Komentar opsional...";
+    form.appendChild(comment);
+    var errEl = document.createElement("div");
+    errEl.className = "ps-csat-err";
+    if (state.csatError) errEl.textContent = state.csatError;
+    form.appendChild(errEl);
+    var actions = document.createElement("div");
+    actions.className = "ps-csat-actions";
+    var submitBtn = document.createElement("button");
+    submitBtn.className = "ps-btn";
+    submitBtn.type = "submit";
+    submitBtn.textContent = "Kirim Penilaian";
+    submitBtn.disabled = rated < 1 || state.csatSubmitting;
+    var skipBtn = document.createElement("button");
+    skipBtn.className = "ps-csat-skip";
+    skipBtn.type = "button";
+    skipBtn.textContent = "Lewati";
+    skipBtn.addEventListener("click", function () {
+      state.csatDone = true;
+      state.csatVisible = false;
+      saveStorage();
+      if (panelBox.dataset.mode === "csat") {
+        panelBox.style.display = "none";
+        panelBox.innerHTML = "";
+      }
+    });
+    actions.appendChild(submitBtn);
+    actions.appendChild(skipBtn);
+    form.appendChild(actions);
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      if (rated < 1 || state.csatSubmitting || !state.visitorToken) return;
+      state.csatSubmitting = true;
+      state.csatError = "";
+      submitBtn.disabled = true;
+      var commentVal = comment.value.trim();
+      fetch(apiBase + "/api/public/livechat/csat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + state.visitorToken,
+        },
+        body: JSON.stringify({
+          rating: rated,
+          comment: commentVal || undefined,
+        }),
+      })
+        .then(function (r) {
+          return r.json().catch(function () {
+            return {};
+          });
+        })
+        .then(function (res) {
+          if (!res || !res.ok) throw new Error((res && res.error) || "Gagal mengirim penilaian");
+          state.csatDone = true;
+          state.csatVisible = false;
+          state.csatError = "";
+          saveStorage();
+          panelBox.innerHTML = "";
+          var thanks = document.createElement("div");
+          thanks.className = "ps-csat-thanks";
+          thanks.textContent = "Terima kasih atas penilaian Anda!";
+          panelBox.appendChild(thanks);
+        })
+        .catch(function (err) {
+          state.csatError = err && err.message ? err.message : "Gagal mengirim penilaian";
+          errEl.textContent = state.csatError;
+          submitBtn.disabled = false;
+        })
+        .finally(function () {
+          state.csatSubmitting = false;
+        });
+    });
+    panelBox.appendChild(form);
+  }
+
+  function applyConversationState(conv) {
+    if (!conv || typeof conv !== "object") return;
+    if (typeof conv.status === "string") state.conversationStatus = conv.status;
+    if (conv.resolvedAt !== undefined) state.resolvedAt = conv.resolvedAt || null;
+    if (state.csatDone) return;
+    if (state.conversationStatus === "resolved" || state.resolvedAt) {
+      state.csatVisible = true;
+      var mode = panelBox.dataset.mode;
+      if (mode !== "profile" && mode !== "end") renderCsatCard();
+    } else if (state.conversationStatus === "open") {
+      state.csatVisible = false;
+      if (panelBox.dataset.mode === "csat" && panelBox.style.display === "block") {
+        panelBox.style.display = "none";
+        panelBox.innerHTML = "";
+      }
+    }
+  }
+
   function fetchMessages() {
     if (!state.visitorToken) return Promise.resolve();
     return fetch(apiBase + "/api/public/livechat/messages", {
@@ -466,6 +630,7 @@
         if (res && res.ok && Array.isArray(res.data)) {
           state.messages = res.data;
           if (state.messages.length > 0) state.preChatDone = true;
+          if (res.conversation) applyConversationState(res.conversation);
           renderBody();
         }
       })
@@ -520,6 +685,16 @@
           if (evt && evt.type === "message.created" && evt.payload) {
             addMessageUnique(evt.payload);
           }
+          if (evt && evt.payload) {
+            var wsConv = evt.payload.conversation || evt.payload;
+            if (
+              wsConv &&
+              typeof wsConv === "object" &&
+              (typeof wsConv.status === "string" || wsConv.resolvedAt !== undefined || wsConv.status === "resolved")
+            ) {
+              applyConversationState(wsConv);
+            }
+          }
         } catch {}
       };
       ws.onerror = function () {
@@ -560,9 +735,19 @@
       .then(function (res) {
         if (!res || !res.ok) return;
         state.initialized = true;
+        var prevSessionId = state.visitorSessionId;
         state.visitorSessionId = res.visitorSessionId || state.visitorSessionId;
+        if (state.visitorSessionId && state.visitorSessionId !== prevSessionId) {
+          state.csatDone = false;
+          state.csatVisible = false;
+          state.csatRating = 0;
+          state.csatError = "";
+          state.conversationStatus = "";
+          state.resolvedAt = null;
+        }
         state.visitorToken = res.visitorToken || state.visitorToken;
         state.tenantId = decodeTenantFromJwt(state.visitorToken);
+        if (res.conversation) applyConversationState(res.conversation);
         if (res.theme && typeof res.theme === "object") state.theme = res.theme;
         if (res.preChatForm && typeof res.preChatForm === "object") state.preChatForm = res.preChatForm;
         if (typeof res.offlineMessage === "string") state.offlineMessage = res.offlineMessage;
@@ -632,6 +817,7 @@
     if (panelBox.dataset.mode === mode && panelBox.style.display === "block") {
       panelBox.style.display = "none";
       panelBox.innerHTML = "";
+      if (state.csatVisible && !state.csatDone) renderCsatCard();
       return;
     }
     panelBox.dataset.mode = mode;
@@ -734,6 +920,11 @@
           })
           .then(function (res) {
             ftr.style.display = "none";
+            state.csatVisible = true;
+            if (!state.csatDone) {
+              renderCsatCard();
+              return;
+            }
             panelBox.innerHTML = "";
             var doneMsg = document.createElement("div");
             doneMsg.textContent =

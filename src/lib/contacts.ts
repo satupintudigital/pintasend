@@ -200,6 +200,41 @@ export async function listContacts(
   return { contacts: rows, total: Number(countRows[0]?.count ?? 0) };
 }
 
+export interface ContactTagSummary {
+  id: string;
+  name: string;
+  memberCount: number;
+}
+
+/** Daftar tag unik tenant + jumlah kontak per tag (dari Contact.tags JSON). */
+export async function listContactTags(tenantId: string): Promise<ContactTagSummary[]> {
+  const rows = await query<{ tags: string | null }>(
+    'SELECT tags FROM "Contact" WHERE "tenantId" = $1',
+    [tenantId],
+  );
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(r.tags ?? "[]");
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parsed)) continue;
+    const seen = new Set<string>();
+    for (const t of parsed) {
+      if (typeof t !== "string") continue;
+      const name = t.trim();
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+  return Array.from(counts, ([name, memberCount]) => ({ id: name, name, memberCount })).sort(
+    (a, b) => a.name.localeCompare(b.name),
+  );
+}
+
 export interface UpsertContactInput {
   chatId: string;
   name?: string | null;

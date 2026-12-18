@@ -31,6 +31,7 @@
 export const WORK_KEYS = {
   campaignDispatch: "work:campaign-dispatch",
   webhookDelivery: "work:webhook-delivery",
+  pollDispatch: "work:poll-dispatch",
 };
 
 /** Batas minimum expirationTtl KV Cloudflare. */

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatThread } from "./ChatThread";
 import { ContactSidebar } from "./ContactSidebar";
 import { ConversationList } from "./ConversationList";
-import { computeSlaMetrics, defaultSlaPolicy, type SlaPolicyLike } from "@/lib/inbox/slaMath";
+import { defaultSlaPolicy, type SlaPolicyLike } from "@/lib/inbox/slaMath";
 import type {
   AgentOption,
   ChannelFilter,
@@ -55,7 +55,7 @@ export function InboxWorkspace({
       params.set("status", "resolved");
       params.set("filter", "all");
     } else if (activeTab === "sla") {
-      params.set("filter", "all");
+      params.set("filter", "sla");
     } else {
       params.set("filter", activeTab);
     }
@@ -223,21 +223,8 @@ export function InboxWorkspace({
     void fetchConversations(true);
   }, [fetchConversations]);
 
-  const visibleConversations = useMemo(() => {
-    if (activeTab !== "sla") return conversations;
-    return conversations.filter((c) => {
-      const m = computeSlaMetrics({
-        status: c.status,
-        createdAt: c.createdAt,
-        firstResponseAt: c.firstResponseAt,
-        operatorHandledAt: c.operatorHandledAt,
-        resolvedAt: c.resolvedAt,
-        policy: slaPolicy,
-      });
-      const active = m?.active;
-      return Boolean(active && (active.state === "warning" || active.state === "breached"));
-    });
-  }, [conversations, activeTab, slaPolicy]);
+  // Server sudah memfilter tab SLA (filter=sla); jangan saring ulang di client.
+  const visibleConversations = conversations;
 
   const selectedConversation = useMemo(
     () => conversations.find((c) => c.id === selectedId) ?? null,

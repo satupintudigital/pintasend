@@ -2,6 +2,7 @@ import { canViewConversation } from "@/lib/abac";
 import { queryD1 } from "@/lib/d1";
 import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { query } from "@/lib/db";
+import { getSlaPolicyCached } from "@/lib/inbox/sla";
 import { loadMemberInboxAccess, requireInboxPrincipal } from "../_access";
 
 interface ConversationListRow {
@@ -86,6 +87,12 @@ export async function GET(req: Request) {
     }
   }
 
+  const slaPolicy = filter === "sla" ? await getSlaPolicyCached(principal.tenantId) : null;
+  const firstTargetSec = Math.max(1, slaPolicy?.firstResponseTargetMin || 5) * 60;
+  const resolutionTargetSec = Math.max(1, slaPolicy?.resolutionTargetMin || 60) * 60;
+  const firstWarnSec = Math.round(0.75 * firstTargetSec);
+  const resolutionWarnSec = Math.round(0.75 * resolutionTargetSec);
+
   const conditions: string[] = ['c."tenantId" = $1'];
   const params: unknown[] = [principal.tenantId];
 
@@ -105,6 +112,17 @@ export async function GET(req: Request) {
   } else if (filter === "waiting") {
     conditions.push(
       '(c.status = \'pending\' OR EXISTS (SELECT 1 FROM "AgentWaitingQueue" wqf WHERE wqf."conversationId" = c.id AND wqf."tenantId" = c."tenantId" AND wqf.status = \'waiting\'))',
+    );
+  } else if (filter === "sla") {
+    params.push(firstWarnSec);
+    const firstIdx = params.length;
+    params.push(resolutionWarnSec);
+    const resolutionIdx = params.length;
+    conditions.push(
+      `(c.status != 'resolved' AND c."resolvedAt" IS NULL AND (` +
+        `(c."firstResponseAt" IS NULL AND EXTRACT(EPOCH FROM (NOW() - c."createdAt")) >= $${firstIdx}) OR ` +
+        `(c."firstResponseAt" IS NOT NULL AND c."operatorHandledAt" IS NOT NULL AND EXTRACT(EPOCH FROM (NOW() - c."operatorHandledAt")) >= $${resolutionIdx})` +
+        `))`,
     );
   }
 
@@ -175,6 +193,17 @@ export async function GET(req: Request) {
       } else if (filter === "waiting") {
         d1Conds.push(
           '(c.status = \'pending\' OR EXISTS (SELECT 1 FROM "AgentWaitingQueue" wqf WHERE wqf."conversationId" = c.id AND wqf."tenantId" = c."tenantId" AND wqf.status = \'waiting\'))',
+        );
+      } else if (filter === "sla") {
+        d1Params.push(firstWarnSec);
+        const firstIdx = d1Params.length;
+        d1Params.push(resolutionWarnSec);
+        const resolutionIdx = d1Params.length;
+        d1Conds.push(
+          `(c.status != 'resolved' AND c."resolvedAt" IS NULL AND (` +
+            `(c."firstResponseAt" IS NULL AND (julianday('now') - julianday(c."createdAt")) * 86400 >= ?${firstIdx}) OR ` +
+            `(c."firstResponseAt" IS NOT NULL AND c."operatorHandledAt" IS NOT NULL AND (julianday('now') - julianday(c."operatorHandledAt")) * 86400 >= ?${resolutionIdx})` +
+            `))`,
         );
       }
       if (channelType) {

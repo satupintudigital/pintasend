@@ -1,0 +1,28 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "maintenance-pintasend",
+  "main": "worker.js",
+  "compatibility_date": "2026-08-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  // Cron tiap menit untuk poll dispatch (hanya membaca sinyal KV
+  // work:poll-dispatch dulu; tanpa sinyal tidak ada request ke app/Neon) +
+  // cron harian 03:30 WIB (20:30 UTC) untuk auto-cleanup media > 90 hari.
+  // Secret: CRON_SECRET WAJIB diset di worker ini DAN di app (header
+  // x-cron-secret) — worker memanggil /api/internal/polls/process dan
+  // /api/internal/storage/cleanup dengan header tersebut.
+  "triggers": {
+    "crons": ["* * * * *", "30 20 * * *"]
+  },
+  "kv_namespaces": [
+    {
+      "binding": "PINTSEND_CACHE",
+      "id": "9372e37ad8694881818e213bc9ef9637"
+    }
+  ],
+  "vars": {
+    "APP_BASE_URL": "https://pintasend.satupintudigital.co.id"
+  }
+}

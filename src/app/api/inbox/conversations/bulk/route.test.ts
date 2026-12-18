@@ -4,6 +4,7 @@ import { auth } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
 import { getChatD1 } from "@/lib/d1Chat";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
+import { enqueueAutoResolvePolls, processDuePollDispatches } from "@/lib/polls";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/db", () => ({ query: vi.fn(), queryOne: vi.fn() }));
@@ -14,6 +15,10 @@ vi.mock("@/lib/d1Chat", () => ({
 }));
 vi.mock("@/lib/realtime/publisher", () => ({ publishRealtimeEvent: vi.fn() }));
 vi.mock("@/lib/inbox/csat", () => ({ sendWhatsappCsatPrompt: vi.fn(async () => {}) }));
+vi.mock("@/lib/polls", () => ({
+  enqueueAutoResolvePolls: vi.fn(async () => 1),
+  processDuePollDispatches: vi.fn(async () => ({ processed: 0, sent: 0, failed: 0 })),
+}));
 
 const OWNER = { user: { id: "u1", tenantId: "t1", role: "owner" } } as never;
 const MEMBER = { user: { id: "u2", tenantId: "t1", role: "member" } } as never;
@@ -65,6 +70,12 @@ describe("POST /api/inbox/conversations/bulk", () => {
         type: "conversation.updated",
       }),
     );
+    expect(enqueueAutoResolvePolls).toHaveBeenCalledWith({
+      tenantId: "t1",
+      conversationId: "conv-1",
+      chatId: "62812@c.us",
+    });
+    expect(processDuePollDispatches).toHaveBeenCalledWith(5);
   });
 
   it("assign massal oleh owner memvalidasi agen tenant", async () => {
@@ -113,6 +124,15 @@ describe("POST /api/inbox/conversations/bulk", () => {
       expect.stringContaining('INSERT INTO "LabelContact"'),
       expect.arrayContaining(["t1", "label-1", "62812@c.us"]),
     );
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO "ConversationEvent"'),
+      expect.arrayContaining(["conv-1", "u1", "conversation.labeled", '{"labelId":"label-1"}']),
+    );
+    expect(publishRealtimeEvent).toHaveBeenCalledWith({
+      tenantId: "t1",
+      type: "conversation.updated",
+      payload: { conversationId: "conv-1", labelId: "label-1" },
+    });
   });
 
   it("menolak lebih dari 100 percakapan", async () => {
