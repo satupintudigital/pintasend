@@ -6,7 +6,8 @@
 //   attempt 1 (immediate, di ingest) → +30s → +5min → failed (dead-letter).
 //
 // Alur per tick:
-//   1. Claim batch pending (status='pending' AND nextAttemptAt <= now) LIMIT 10.
+//   1. Claim batch pending (status='pending' AND nextAttemptAt <= now) LIMIT 10
+//      dari D1 `PINTSEND_AUTH_DB` bila binding tersedia, else Neon.
 //   2. Deliver tiap baris (POST, timeout 5 dtk, header x-pintasend-signature).
 //   3. Sukses → status='delivered'. Gagal → attempts+1; jika attempts >= 3 →
 //      status='failed' (dead-letter, baris dipertahankan utk debugging);
@@ -15,12 +16,13 @@
 //
 // Trigger:
 //   - Cron tiap menit: hanya membaca sinyal KV `work:webhook-delivery` dulu;
-//     tanpa sinyal / belum waktunya, worker keluar TANPA connect Neon sehingga
-//     Neon tetap scale-to-zero. Sinyal ditulis app saat retry dijadwalkan dan
-//     oleh campaign worker saat event `campaign.completed` masuk outbox.
+//     tanpa sinyal / belum waktunya, worker keluar TANPA connect D1/Neon.
+//     Sinyal ditulis app saat retry dijadwalkan dan oleh campaign worker saat
+//     event `campaign.completed` masuk outbox.
 //   - HTTP POST manual: ?token=<DELIVERY_TOKEN> (on-demand / testing).
 //
-// Secret: DATABASE_URL (Neon), DELIVERY_TOKEN (proteksi trigger manual).
+// Binding: PINTSEND_AUTH_DB (D1, jalur utama) atau DATABASE_URL (Neon, fallback),
+// DELIVERY_TOKEN (proteksi trigger manual).
 import { Client } from "@neondatabase/serverless";
 import {
   WORK_KEYS,
@@ -157,6 +159,15 @@ async function runDelivery(env) {
   const started = Date.now();
   const stats = { ok: true, durationMs: 0, finishedAt: null, claimed: 0, delivered: 0, failed: 0, deadLettered: 0, errors: [], nextDueAt: undefined, configError: false };
 
+  // Jalur utama: D1 `pintasend-auth` (tanpa connect Neon).
+  if (env.PINTSEND_AUTH_DB) {
+    await runDeliveryD1(env.PINTSEND_AUTH_DB, stats);
+    stats.durationMs = Date.now() - started;
+    stats.finishedAt = new Date().toISOString();
+    return stats;
+  }
+
+  // Fallback: Neon (wajib DATABASE_URL hanya di jalur ini).
   const connectionString = String(env.DATABASE_URL ?? "").trim();
   if (!connectionString) {
     stats.ok = false;
@@ -236,4 +247,82 @@ async function runDelivery(env) {
   stats.durationMs = Date.now() - started;
   stats.finishedAt = new Date().toISOString();
   return stats;
+}
+
+async function runDeliveryD1(db, stats) {
+  try {
+    const nowIso = new Date().toISOString();
+    const { results } = await db
+      .prepare(
+        `SELECT id, "tenantId", event, url, payload, signature, attempts
+         FROM "WebhookDelivery"
+         WHERE status = 'pending' AND ("nextAttemptAt" IS NULL OR "nextAttemptAt" <= ?)
+         ORDER BY "nextAttemptAt" ASC
+         LIMIT ?`,
+      )
+      .bind(nowIso, BATCH_LIMIT)
+      .all();
+    const rows = results ?? [];
+    stats.claimed = rows.length;
+
+    for (const row of rows) {
+      try {
+        const attempt = await deliverOnce(row.url, row.payload, row.signature, row.event);
+        const at = new Date();
+        const atIso = at.toISOString();
+        if (attempt.ok) {
+          await db
+            .prepare(
+              `UPDATE "WebhookDelivery" SET status = 'delivered', attempts = attempts + 1,
+                 "lastAttemptAt" = ?, "lastError" = NULL, "updatedAt" = ? WHERE id = ?`,
+            )
+            .bind(atIso, atIso, row.id)
+            .all();
+          stats.delivered++;
+          continue;
+        }
+
+        const nextAttempts = Number(row.attempts ?? 0) + 1;
+        const delayMs = backoffMs(nextAttempts);
+        if (delayMs === null) {
+          // Dead-letter: attempt terakhir gagal — baris dipertahankan utk debugging.
+          await db
+            .prepare(
+              `UPDATE "WebhookDelivery" SET status = 'failed', attempts = ?,
+                 "lastAttemptAt" = ?, "lastError" = ?, "updatedAt" = ? WHERE id = ?`,
+            )
+            .bind(nextAttempts, atIso, attempt.error, atIso, row.id)
+            .all();
+          stats.deadLettered++;
+          console.error(`webhook-delivery: dead-letter ${row.id} (${row.event}): ${attempt.error}`);
+        } else {
+          const nextAtIso = new Date(at.getTime() + delayMs).toISOString();
+          await db
+            .prepare(
+              `UPDATE "WebhookDelivery" SET status = 'pending', attempts = ?,
+                 "nextAttemptAt" = ?, "lastAttemptAt" = ?, "lastError" = ?, "updatedAt" = ? WHERE id = ?`,
+            )
+            .bind(nextAttempts, nextAtIso, atIso, attempt.error, atIso, row.id)
+            .all();
+          stats.failed++;
+        }
+      } catch (e) {
+        stats.ok = false;
+        stats.errors.push(`deliver ${row.id}: ${e?.message ?? String(e)}`);
+      }
+    }
+  } catch (e) {
+    stats.ok = false;
+    stats.errors.push(`query: ${e?.message ?? String(e)}`);
+  }
+
+  try {
+    const { results } = await db
+      .prepare(`SELECT MIN("nextAttemptAt") AS next FROM "WebhookDelivery" WHERE status = 'pending'`)
+      .all();
+    const value = results?.[0]?.next;
+    stats.nextDueAt = value ? new Date(value).getTime() : null;
+  } catch {
+    stats.nextDueAt = null;
+  }
 }

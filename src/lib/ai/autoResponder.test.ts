@@ -6,6 +6,7 @@ import { getContactTrustState, applyTrustPenalty } from "./trustLevel";
 import { getChannelAdapter } from "@/lib/channels/registry";
 import { insertMessageLog } from "@/lib/messageStore";
 import { query } from "@/lib/db";
+import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 
 vi.mock("./knowledgeStore", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./knowledgeStore")>();
@@ -345,6 +346,71 @@ describe("maybeRunAiAutoReply", () => {
       expect.stringContaining('INSERT INTO "MarketingLead"'),
       expect.arrayContaining(["t1", "conv-1", "whatsapp_baileys", "vs-1", "Andi", "08123456789"]),
     );
+  });
+
+  it("persists MarketingLead and Contact name to D1 when binding is available", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Hubungkan CS",
+      escalationKeywords: [],
+      channels: ["whatsapp_baileys"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu" as const,
+    });
+    vi.mocked(listKnowledgeEntries).mockResolvedValue([]);
+    vi.mocked(callGeminiJson).mockResolvedValue({
+      ok: true,
+      data: {
+        reply: "Terima kasih Pak Andi, data Anda sudah kami simpan.",
+        shouldEscalate: false,
+        leadCapture: {
+          name: "Andi",
+          phone: "08123456789",
+          email: "andi@toko.id",
+          company: "Toko Andi",
+          need: "5 agen",
+        },
+      },
+      model: "gemini-3.5-flash-lite",
+      usage: { promptTokens: 100, candidatesTokens: 40, totalTokens: 140 },
+      latencyMs: 250,
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m3", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+    const d1 = {} as never;
+    vi.mocked(getChatD1).mockResolvedValue(d1);
+    vi.mocked(queryChatD1One).mockResolvedValue(undefined as never);
+    vi.mocked(queryChatD1).mockResolvedValue([]);
+
+    const res = await maybeRunAiAutoReply({
+      ...baseInput,
+      channelType: "whatsapp_baileys",
+      incomingText: "Nama: Andi\nHP: 08123456789\nEmail: andi@toko.id",
+    });
+    expect(res).toEqual({ handled: true, escalated: false });
+    expect(queryChatD1One).toHaveBeenCalledWith(
+      expect.stringContaining('SELECT id FROM "MarketingLead"'),
+      ["t1", "conv-1"],
+      expect.anything(),
+    );
+    const d1Calls = vi.mocked(queryChatD1).mock.calls.map((c) => String(c[0]));
+    expect(d1Calls.some((s) => s.includes('INSERT INTO "MarketingLead"'))).toBe(true);
+    expect(d1Calls.some((s) => s.includes('UPDATE "Contact" SET name'))).toBe(true);
+    expect(
+      vi.mocked(query).mock.calls.some((c) => String(c[0]).includes('"MarketingLead"')),
+    ).toBe(false);
+    vi.mocked(getChatD1).mockResolvedValue(null);
   });
 
   it("excludes the current incoming message from RIWAYAT CHAT TERAKHIR to prevent prompt duplication", async () => {

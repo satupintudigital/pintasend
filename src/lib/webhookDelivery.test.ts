@@ -5,12 +5,23 @@ import {
   markWebhookDelivery,
   claimPendingDeliveries,
   cancelPendingDeliveriesForTenant,
+  nextPendingDeliveryDueAt,
   nextRetryDelayMs,
   DELIVERY_MAX_ATTEMPTS,
 } from "./webhookDelivery";
 
-// Mock DB (Neon) — pola authStore.test.
+// Mock D1 (jalur utama) & Neon (fallback) — pola authStore.test.
+const queryD1Mock = vi.fn();
+const queryD1OneMock = vi.fn();
+const changesD1Mock = vi.fn();
 const queryMock = vi.fn();
+
+vi.mock("@/lib/d1", () => ({
+  queryD1: (...args: unknown[]) => queryD1Mock(...args),
+  queryD1One: (...args: unknown[]) => queryD1OneMock(...args),
+  changesD1: (...args: unknown[]) => changesD1Mock(...args),
+}));
+
 vi.mock("@/lib/db", () => ({
   query: (...args: unknown[]) => queryMock(...args),
   queryOne: vi.fn(async () => undefined),
@@ -28,8 +39,10 @@ const delivery = {
 };
 
 beforeEach(() => {
-  queryMock.mockReset();
-  queryMock.mockResolvedValue([]);
+  queryD1Mock.mockReset().mockResolvedValue([]);
+  queryD1OneMock.mockReset().mockResolvedValue(undefined);
+  changesD1Mock.mockReset().mockResolvedValue(1);
+  queryMock.mockReset().mockResolvedValue([]);
 });
 
 describe("nextRetryDelayMs — backoff (pola akuntansi NalaNiaga)", () => {
@@ -52,20 +65,40 @@ describe("nextRetryDelayMs — backoff (pola akuntansi NalaNiaga)", () => {
 });
 
 describe("enqueueWebhookDelivery — INSERT outbox (pending)", () => {
-  it("insert baris pending dengan payload, signature & snapshot url", async () => {
-    await enqueueWebhookDelivery(delivery);
+  it("insert baris pending ke D1 dengan payload, signature & snapshot url", async () => {
+    const id = await enqueueWebhookDelivery(delivery);
+    expect(typeof id).toBe("string");
+
+    expect(queryD1Mock).toHaveBeenCalledTimes(1);
+    expect(queryMock).not.toHaveBeenCalled();
+    const [sql, args] = queryD1Mock.mock.calls[0] as QueryCall;
+    expect(sql).toContain('INSERT INTO "WebhookDelivery"');
+    expect(sql).toContain("'pending'");
+    expect(sql).toContain("VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)");
+    expect(args).toContain(id);
+    expect(args).toContain("t1");
+    expect(args).toContain("wh1");
+    expect(args).toContain("message.received");
+    expect(args).toContain("https://client.example.com/webhooks/pintasend");
+    expect(args).toContain(delivery.payload);
+    expect(args).toContain("sha256=abc123");
+    // nextAttemptAt, createdAt, updatedAt → ISO sekarang.
+    for (const value of args.slice(7)) {
+      expect(Number.isNaN(Date.parse(String(value)))).toBe(false);
+    }
+  });
+
+  it("fallback ke Neon bila D1 throw (binding tidak tersedia)", async () => {
+    queryD1Mock.mockRejectedValueOnce(new Error("Cloudflare binding tidak tersedia"));
+
+    const id = await enqueueWebhookDelivery(delivery);
 
     expect(queryMock).toHaveBeenCalledTimes(1);
     const [sql, args] = queryMock.mock.calls[0] as QueryCall;
     expect(sql).toContain('INSERT INTO "WebhookDelivery"');
-    expect(sql).toContain("pending");
-    const argObj = args as unknown[];
-    expect(argObj).toContain("t1");
-    expect(argObj).toContain("wh1");
-    expect(argObj).toContain("message.received");
-    expect(argObj).toContain("https://client.example.com/webhooks/pintasend");
-    expect(argObj).toContain(delivery.payload);
-    expect(argObj).toContain("sha256=abc123");
+    expect(args).toContain(id);
+    expect(args).toContain("t1");
+    expect(args).toContain("wh1");
   });
 });
 
@@ -102,7 +135,7 @@ describe("deliverWebhookOnce — fetch sinkron ke client", () => {
 });
 
 describe("markWebhookDelivery — update status outbox", () => {
-  it("update status/attempts/nextAttemptAt/lastError by id", async () => {
+  it("update status/attempts/nextAttemptAt/lastError by id di D1", async () => {
     await markWebhookDelivery("d1", {
       status: "pending",
       attempts: 2,
@@ -110,33 +143,129 @@ describe("markWebhookDelivery — update status outbox", () => {
       lastError: "HTTP 500",
     });
 
+    expect(changesD1Mock).toHaveBeenCalledTimes(1);
+    expect(queryMock).not.toHaveBeenCalled();
+    const [sql, args] = changesD1Mock.mock.calls[0] as QueryCall;
+    expect(sql).toContain('UPDATE "WebhookDelivery"');
+    expect(sql).toContain('"nextAttemptAt" = ?');
+    expect(sql).toContain('"lastAttemptAt" = ?');
+    expect(sql).toContain("WHERE id = ?");
+    expect(args).toContain("d1");
+    expect(args).toContain("pending");
+    expect(args).toContain(2);
+    expect(args).toContain("2026-08-18T12:00:00.000Z");
+    expect(args).toContain("HTTP 500");
+    // lastAttemptAt & updatedAt ISO.
+    expect(Number.isNaN(Date.parse(String(args[4])))).toBe(false);
+    expect(Number.isNaN(Date.parse(String(args[5])))).toBe(false);
+  });
+
+  it("nextAttemptAt null dikirim sebagai null", async () => {
+    await markWebhookDelivery("d1", {
+      status: "delivered",
+      attempts: 1,
+      nextAttemptAt: null,
+      lastError: null,
+    });
+
+    const [, args] = changesD1Mock.mock.calls[0] as QueryCall;
+    expect(args[2]).toBeNull();
+    expect(args[3]).toBeNull();
+  });
+
+  it("fallback ke Neon bila D1 throw", async () => {
+    changesD1Mock.mockRejectedValueOnce(new Error("D1 down"));
+    await markWebhookDelivery("d1", {
+      status: "pending",
+      attempts: 2,
+      nextAttemptAt: new Date("2026-08-18T12:00:00.000Z"),
+      lastError: "HTTP 500",
+    });
+
+    expect(queryMock).toHaveBeenCalledTimes(1);
     const [sql, args] = queryMock.mock.calls[0] as QueryCall;
     expect(sql).toContain('UPDATE "WebhookDelivery"');
     expect(args).toContain("d1");
+    expect(args).toContain("2026-08-18T12:00:00.000Z");
   });
 });
 
 describe("claimPendingDeliveries — batch utk worker on-demand", () => {
-  it("select pending yang sudah waktunya (nextAttemptAt <= now)", async () => {
-    queryMock.mockResolvedValue([{ id: "d1", attempts: 1 }]);
+  it("D1: select pending yang sudah waktunya (nextAttemptAt <= ? ISO now)", async () => {
+    queryD1Mock.mockResolvedValue([{ id: "d1", attempts: 1 }]);
     const rows = await claimPendingDeliveries(10);
 
     expect(rows).toEqual([{ id: "d1", attempts: 1 }]);
-    const [sql] = queryMock.mock.calls[0] as QueryCall;
-    expect(sql).toContain('status = \'pending\'');
+    expect(queryMock).not.toHaveBeenCalled();
+    const [sql, args] = queryD1Mock.mock.calls[0] as QueryCall;
+    expect(sql).toContain("status = 'pending'");
+    expect(sql).toContain('("nextAttemptAt" IS NULL OR "nextAttemptAt" <= ?)');
+    expect(sql).toContain("ORDER BY \"nextAttemptAt\" ASC LIMIT ?");
+    expect(Number.isNaN(Date.parse(String(args[0])))).toBe(false);
+    expect(args[1]).toBe(10);
+  });
+
+  it("fallback ke Neon bila D1 throw", async () => {
+    queryD1Mock.mockRejectedValueOnce(new Error("D1 down"));
+    queryMock.mockResolvedValueOnce([{ id: "d1", attempts: 1 }]);
+
+    const rows = await claimPendingDeliveries(10);
+
+    expect(rows).toEqual([{ id: "d1", attempts: 1 }]);
+    const [sql, args] = queryMock.mock.calls[0] as QueryCall;
+    expect(sql).toContain("status = 'pending'");
     expect(sql).toContain('"nextAttemptAt" <= now()');
     expect(sql).toContain("LIMIT");
+    expect(args).toEqual([10]);
   });
 });
 
 describe("cancelPendingDeliveriesForTenant — webhook dihapus", () => {
-  it("pending tenant di-set failed (tidak dikirim ke URL yg sudah dihapus)", async () => {
-    await cancelPendingDeliveriesForTenant("t1");
+  it("D1: pending tenant di-set failed (RETURNING id)", async () => {
+    queryD1Mock.mockResolvedValue([{ id: "d1" }, { id: "d2" }]);
+    const count = await cancelPendingDeliveriesForTenant("t1");
 
+    expect(count).toBe(2);
+    expect(queryMock).not.toHaveBeenCalled();
+    const [sql, args] = queryD1Mock.mock.calls[0] as QueryCall;
+    expect(sql).toContain('UPDATE "WebhookDelivery"');
+    expect(sql).toContain("status = 'failed'");
+    expect(sql).toContain("WHERE \"tenantId\" = ? AND status = 'pending' RETURNING id");
+    expect(args).toContain("t1");
+    expect(Number.isNaN(Date.parse(String(args[0])))).toBe(false);
+  });
+
+  it("fallback ke Neon bila D1 throw", async () => {
+    queryD1Mock.mockRejectedValueOnce(new Error("D1 down"));
+    queryMock.mockResolvedValueOnce([{ id: "d1" }]);
+
+    const count = await cancelPendingDeliveriesForTenant("t1");
+
+    expect(count).toBe(1);
     const [sql, args] = queryMock.mock.calls[0] as QueryCall;
     expect(sql).toContain('UPDATE "WebhookDelivery"');
     expect(sql).toContain("status = 'failed'");
     expect(args).toContain("t1");
+  });
+});
+
+describe("nextPendingDeliveryDueAt — jadwal cron berikutnya", () => {
+  it("D1: MIN(nextAttemptAt) baris pending", async () => {
+    queryD1OneMock.mockResolvedValue({ next: "2026-08-18T12:00:00.000Z" });
+    await expect(nextPendingDeliveryDueAt()).resolves.toBe("2026-08-18T12:00:00.000Z");
+    const [sql] = queryD1OneMock.mock.calls[0] as QueryCall;
+    expect(sql).toContain('MIN("nextAttemptAt")');
+    expect(sql).toContain("status = 'pending'");
+  });
+
+  it("D1 tanpa baris pending → null", async () => {
+    queryD1OneMock.mockResolvedValue(undefined);
+    await expect(nextPendingDeliveryDueAt()).resolves.toBeNull();
+  });
+
+  it("D1 tidak tersedia → undefined", async () => {
+    queryD1OneMock.mockRejectedValueOnce(new Error("D1 down"));
+    await expect(nextPendingDeliveryDueAt()).resolves.toBeUndefined();
   });
 });
 

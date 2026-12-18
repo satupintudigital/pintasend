@@ -1,6 +1,6 @@
 // CSAT (Customer Satisfaction) — simpan rating 1–5 per percakapan.
 
-import { query, queryOne } from "@/lib/db";
+import { queryOne } from "@/lib/db";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { getChannelAdapter } from "@/lib/channels/registry";
 import { insertMessageLog } from "@/lib/messageStore";
@@ -111,9 +111,9 @@ export async function submitCsat(input: CsatInput): Promise<{ id: string; rating
   if (!rating) return null;
   const comment = typeof input.comment === "string" ? input.comment.trim().slice(0, 1000) || null : null;
 
+  const d1 = await getChatD1();
   let agentId = input.agentId ?? null;
   if (agentId === null) {
-    const d1 = await getChatD1();
     const conv = d1
       ? await queryChatD1One<{ assignedAgentId: string | null; tenantId: string }>(
           'SELECT "assignedAgentId", "tenantId" FROM "Conversation" WHERE id = ?1 AND "tenantId" = ?2 LIMIT 1',
@@ -128,13 +128,22 @@ export async function submitCsat(input: CsatInput): Promise<{ id: string; rating
   }
 
   const id = uuidv7();
-  const row = await queryOne<{ id: string; rating: number }>(
-    'INSERT INTO "CsatResponse" (id, "tenantId", "conversationId", "agentId", rating, comment, "createdAt") ' +
-      "VALUES ($1, $2, $3, $4, $5, $6, NOW()) " +
-      'ON CONFLICT ("conversationId") DO UPDATE SET rating = EXCLUDED.rating, comment = EXCLUDED.comment, "agentId" = EXCLUDED."agentId" ' +
-      'RETURNING id, rating',
-    [id, input.tenantId, input.conversationId, agentId, rating, comment],
-  );
+  const row = d1
+    ? await queryChatD1One<{ id: string; rating: number }>(
+        'INSERT INTO "CsatResponse" (id, "tenantId", "conversationId", "agentId", rating, comment, "createdAt") ' +
+          "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) " +
+          'ON CONFLICT ("conversationId") DO UPDATE SET rating = excluded.rating, comment = excluded.comment, "agentId" = excluded."agentId" ' +
+          "RETURNING id, rating",
+        [id, input.tenantId, input.conversationId, agentId, rating, comment, new Date().toISOString()],
+        d1,
+      )
+    : await queryOne<{ id: string; rating: number }>(
+        'INSERT INTO "CsatResponse" (id, "tenantId", "conversationId", "agentId", rating, comment, "createdAt") ' +
+          "VALUES ($1, $2, $3, $4, $5, $6, NOW()) " +
+          'ON CONFLICT ("conversationId") DO UPDATE SET rating = EXCLUDED.rating, comment = EXCLUDED.comment, "agentId" = EXCLUDED."agentId" ' +
+          "RETURNING id, rating",
+        [id, input.tenantId, input.conversationId, agentId, rating, comment],
+      );
   return row ?? null;
 }
 
@@ -168,6 +177,12 @@ export async function maybeCaptureWhatsappCsat(input: {
         d1,
       ).catch(() => undefined);
       if (existing) return null;
+      const existingCsat = await queryChatD1One<{ id: string }>(
+        'SELECT id FROM "CsatResponse" WHERE "conversationId" = ?1 LIMIT 1',
+        [conv.id],
+        d1,
+      ).catch(() => undefined);
+      if (existingCsat) return null;
       const saved = await submitCsat({
         tenantId: input.tenantId,
         conversationId: conv.id,

@@ -1,6 +1,7 @@
 import { auth } from "@/lib/auth";
 import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
 import { query } from "@/lib/db";
+import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 
 const VALID_LEAD_STATUSES = new Set(["new", "contacted", "qualified", "closed"]);
 
@@ -12,25 +13,47 @@ export async function GET() {
   }
 
   try {
-    const rows = await query<{
-      id: string;
-      conversationId: string | null;
-      channelType: string;
-      externalThreadId: string;
-      name: string | null;
-      phone: string | null;
-      email: string | null;
-      company: string | null;
-      need: string | null;
-      rawReply: string;
-      status: string;
-      createdAt: string;
-      updatedAt: string;
-    }>(
-      'SELECT id, "conversationId", "channelType", "externalThreadId", name, phone, email, company, need, "rawReply", status, "createdAt", "updatedAt" ' +
-        'FROM "MarketingLead" WHERE "tenantId" = $1 ORDER BY "updatedAt" DESC LIMIT 200',
-      [principal.tenantId],
-    );
+    const d1 = await getChatD1();
+    const rows = d1
+      ? await queryChatD1<{
+          id: string;
+          conversationId: string | null;
+          channelType: string;
+          externalThreadId: string;
+          name: string | null;
+          phone: string | null;
+          email: string | null;
+          company: string | null;
+          need: string | null;
+          rawReply: string;
+          status: string;
+          createdAt: string;
+          updatedAt: string;
+        }>(
+          'SELECT id, "conversationId", "channelType", "externalThreadId", name, phone, email, company, need, "rawReply", status, "createdAt", "updatedAt" ' +
+            'FROM "MarketingLead" WHERE "tenantId" = ?1 ORDER BY "updatedAt" DESC LIMIT 200',
+          [principal.tenantId],
+          d1,
+        )
+      : await query<{
+          id: string;
+          conversationId: string | null;
+          channelType: string;
+          externalThreadId: string;
+          name: string | null;
+          phone: string | null;
+          email: string | null;
+          company: string | null;
+          need: string | null;
+          rawReply: string;
+          status: string;
+          createdAt: string;
+          updatedAt: string;
+        }>(
+          'SELECT id, "conversationId", "channelType", "externalThreadId", name, phone, email, company, need, "rawReply", status, "createdAt", "updatedAt" ' +
+            'FROM "MarketingLead" WHERE "tenantId" = $1 ORDER BY "updatedAt" DESC LIMIT 200',
+          [principal.tenantId],
+        );
     return Response.json({ ok: true, data: rows });
   } catch (err) {
     console.error("api/inbox/leads GET:", err);
@@ -54,10 +77,19 @@ export async function PATCH(req: Request) {
   }
 
   try {
-    await query(
-      'UPDATE "MarketingLead" SET status = $1, "updatedAt" = NOW() WHERE id = $2 AND "tenantId" = $3',
-      [status, id, principal.tenantId],
-    );
+    const d1 = await getChatD1();
+    if (d1) {
+      await queryChatD1(
+        'UPDATE "MarketingLead" SET status = ?1, "updatedAt" = ?2 WHERE id = ?3 AND "tenantId" = ?4',
+        [status, new Date().toISOString(), id, principal.tenantId],
+        d1,
+      );
+    } else {
+      await query(
+        'UPDATE "MarketingLead" SET status = $1, "updatedAt" = NOW() WHERE id = $2 AND "tenantId" = $3',
+        [status, id, principal.tenantId],
+      );
+    }
     return Response.json({ ok: true });
   } catch (err) {
     console.error("api/inbox/leads PATCH:", err);

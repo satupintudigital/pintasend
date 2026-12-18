@@ -1,12 +1,13 @@
 // Maintenance worker (standalone, deploy terpisah).
 //
 // Trigger:
-//   - Cron tiap menit: poll dispatch. Hanya membaca sinyal KV
-//     `work:poll-dispatch` dulu; idle / belum jatuh tempo → keluar tanpa
-//     request ke app (Neon tetap scale-to-zero). Saat due, POST ke app
-//     `/api/internal/polls/process` dengan header x-cron-secret. App sendiri
-//     yang memperbarui sinyal setelah sukses; worker hanya menulis retry
-//     +60 dtk bila request gagal.
+//   - Cron tiap menit: poll dispatch, flush antrean Neon Device, flush credit.
+//     Hanya membaca sinyal KV (`work:poll-dispatch`, `work:device-sync`,
+//     `work:credit-sync`) lebih dulu; idle / belum jatuh tempo → keluar tanpa
+//     request ke app (Neon tetap scale-to-zero). Saat due, POST ke endpoint
+//     internal app dengan header x-cron-secret. Job poll dikelola app sendiri;
+//     job device/credit menandai idle saat `hasMore` false dan retry +60 dtk
+//     bila gagal.
 //   - Cron harian `30 20 * * *` (03:30 WIB): auto-cleanup media > 90 hari,
 //     POST ke app `/api/internal/storage/cleanup` dengan header x-cron-secret.
 //   - HTTP POST manual ?token=<CRON_SECRET> untuk operasi/testing.
@@ -15,6 +16,7 @@
 import {
   WORK_KEYS,
   isWorkSignalDue,
+  markWorkIdle,
   markWorkSignal,
   readWorkSignalState,
 } from "../shared/work.js";
@@ -40,30 +42,52 @@ async function postInternal(env, path) {
   return { ok: res.ok, status: res.status, body };
 }
 
-async function runPollDispatch(env) {
+async function runPostJob(env, path, label) {
   try {
-    const result = await postInternal(env, "/api/internal/polls/process");
+    const result = await postInternal(env, path);
     if (!result.ok) {
-      console.error("maintenance: polls/process gagal", result.status, result.body);
+      console.error(`maintenance: ${label} gagal`, result.status, result.body);
     }
     return result;
   } catch (err) {
-    console.error("maintenance: polls/process error", err);
+    console.error(`maintenance: ${label} error`, err);
     return { ok: false, status: 0, body: null, error: String(err?.message ?? err) };
   }
 }
 
+async function runPollDispatch(env) {
+  return runPostJob(env, "/api/internal/polls/process", "polls/process");
+}
+
+async function runDeviceNeonFlush(env) {
+  return runPostJob(env, "/api/internal/device-neon-flush", "device-neon-flush");
+}
+
+async function runCreditFlush(env) {
+  return runPostJob(env, "/api/internal/credit/flush", "credit/flush");
+}
+
 async function runStorageCleanup(env) {
-  try {
-    const result = await postInternal(env, "/api/internal/storage/cleanup");
-    if (!result.ok) {
-      console.error("maintenance: storage/cleanup gagal", result.status, result.body);
-    }
-    return result;
-  } catch (err) {
-    console.error("maintenance: storage/cleanup error", err);
-    return { ok: false, status: 0, body: null, error: String(err?.message ?? err) };
+  return runPostJob(env, "/api/internal/storage/cleanup", "storage/cleanup");
+}
+
+/**
+ * Jalankan satu job ber-signal KV. Sukses dengan `hasMore` false → idle;
+ * gagal → retry +60 dtk. Job yang sukses tanpa field `hasMore` (poll)
+ * mempercayakan pembaruan sinyal ke app.
+ */
+async function runSignaledJob(env, kv, key, run, jobName) {
+  const state = await readWorkSignalState(kv, key);
+  if (state === null) return { job: jobName, skipped: "idle" };
+  if (!isWorkSignalDue(state.at)) return { job: jobName, skipped: "not-due", at: state.at };
+
+  const result = await run(env);
+  if (!result.ok) {
+    await markWorkSignal(kv, key, Date.now() + RETRY_DELAY_MS);
+  } else if (result.body?.hasMore === false) {
+    await markWorkIdle(kv, key);
   }
+  return { job: jobName, ...result };
 }
 
 const worker = {
@@ -80,7 +104,15 @@ const worker = {
       }
       const poll = await runPollDispatch(env);
       const cleanup = await runStorageCleanup(env);
-      return Response.json({ ok: poll.ok && cleanup.ok, poll, cleanup });
+      const deviceSync = await runDeviceNeonFlush(env);
+      const creditSync = await runCreditFlush(env);
+      return Response.json({
+        ok: poll.ok && cleanup.ok && deviceSync.ok && creditSync.ok,
+        poll,
+        cleanup,
+        deviceSync,
+        creditSync,
+      });
     } catch (e) {
       console.error("maintenance: unexpected", e);
       return Response.json({ ok: false, error: e?.message ?? String(e) }, { status: 500 });
@@ -97,15 +129,28 @@ const worker = {
 
     // Cron tiap menit: baca sinyal KV dulu; idle / belum due tidak menyentuh app.
     const kv = env.PINTSEND_CACHE ?? null;
-    const key = WORK_KEYS.pollDispatch;
-    const state = await readWorkSignalState(kv, key);
-    if (state === null) return { skipped: "idle" };
-    if (!isWorkSignalDue(state.at)) return { skipped: "not-due", at: state.at };
-
-    const result = await runPollDispatch(env);
-    // Sukses: app memperbarui sinyal sendiri — jangan ditimpa.
-    if (!result.ok) await markWorkSignal(kv, key, Date.now() + RETRY_DELAY_MS);
-    return { job: "poll-dispatch", ...result };
+    const poll = await runSignaledJob(
+      env,
+      kv,
+      WORK_KEYS.pollDispatch,
+      runPollDispatch,
+      "poll-dispatch",
+    );
+    const device = await runSignaledJob(
+      env,
+      kv,
+      WORK_KEYS.deviceSync,
+      runDeviceNeonFlush,
+      "device-neon-flush",
+    );
+    const credit = await runSignaledJob(
+      env,
+      kv,
+      WORK_KEYS.creditSync,
+      runCreditFlush,
+      "credit-flush",
+    );
+    return { poll, device, credit };
   },
 };
 

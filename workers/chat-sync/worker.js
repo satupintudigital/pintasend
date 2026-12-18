@@ -49,7 +49,7 @@ export async function runChatSync(env) {
     .all();
   const lastSyncedAt = String(metaRes.results?.[0]?.value ?? "1970-01-01T00:00:00.000Z");
 
-  const [caRes, contactRes, ciRes, convRes, awqRes, msgRes, aiRes] = await Promise.all([
+  const [caRes, contactRes, ciRes, convRes, awqRes, msgRes, aiRes, csatRes, leadRes, voteRes] = await Promise.all([
     db.prepare('SELECT * FROM "ChannelAccount" WHERE "updatedAt" > ?1 ORDER BY "updatedAt" ASC LIMIT 500').bind(lastSyncedAt).all(),
     db.prepare('SELECT * FROM "Contact" WHERE "updatedAt" > ?1 ORDER BY "updatedAt" ASC LIMIT 1000').bind(lastSyncedAt).all(),
     db.prepare('SELECT * FROM "ContactIdentity" WHERE "updatedAt" > ?1 ORDER BY "updatedAt" ASC LIMIT 1000').bind(lastSyncedAt).all(),
@@ -57,6 +57,9 @@ export async function runChatSync(env) {
     db.prepare('SELECT * FROM "AgentWaitingQueue" WHERE "updatedAt" > ?1 ORDER BY "updatedAt" ASC LIMIT 1000').bind(lastSyncedAt).all(),
     db.prepare('SELECT * FROM "MessageLog" WHERE "updatedAt" > ?1 OR "createdAt" > ?1 ORDER BY "createdAt" ASC LIMIT 2000').bind(lastSyncedAt).all(),
     db.prepare('SELECT * FROM "AiUsageLog" WHERE "createdAt" > ?1 ORDER BY "createdAt" ASC LIMIT 2000').bind(lastSyncedAt).all(),
+    db.prepare('SELECT * FROM "CsatResponse" WHERE "createdAt" > ?1 ORDER BY "createdAt" ASC LIMIT 1000').bind(lastSyncedAt).all(),
+    db.prepare('SELECT * FROM "MarketingLead" WHERE "updatedAt" > ?1 ORDER BY "updatedAt" ASC LIMIT 1000').bind(lastSyncedAt).all(),
+    db.prepare('SELECT * FROM "PollVote" WHERE "updatedAt" > ?1 ORDER BY "updatedAt" ASC LIMIT 1000').bind(lastSyncedAt).all(),
   ]);
   const caRows = caRes.results ?? [];
   const contactRows = contactRes.results ?? [];
@@ -65,6 +68,9 @@ export async function runChatSync(env) {
   const awqRows = awqRes.results ?? [];
   const msgRows = msgRes.results ?? [];
   const aiRows = aiRes.results ?? [];
+  const csatRows = csatRes.results ?? [];
+  const leadRows = leadRes.results ?? [];
+  const voteRows = voteRes.results ?? [];
 
   const totalChanged =
     caRows.length +
@@ -73,7 +79,10 @@ export async function runChatSync(env) {
     convRows.length +
     awqRows.length +
     msgRows.length +
-    aiRows.length;
+    aiRows.length +
+    csatRows.length +
+    leadRows.length +
+    voteRows.length;
 
   if (totalChanged === 0) {
     return { ok: true, skipped: "no_changes", lastSyncedAt, totalChanged: 0 };
@@ -168,6 +177,41 @@ export async function runChatSync(env) {
         r.id, r.tenantId, r.userId, r.conversationId, r.feature, r.model, Number(r.promptTokens ?? 0),
         Number(r.candidatesTokens ?? 0), Number(r.totalTokens ?? 0), Number(r.latencyMs ?? 0), r.status,
         r.errorMessage, r.inputPreview, r.outputPreview, r.createdAt,
+      ],
+    );
+    synced.csatResponse = await batchUpsert(
+      client,
+      "CsatResponse",
+      ["id", "tenantId", "conversationId", "agentId", "rating", "comment", "createdAt"],
+      ["conversationId"],
+      ["rating", "comment", "agentId"],
+      csatRows,
+      (r) => [r.id, r.tenantId, r.conversationId, r.agentId ?? null, Number(r.rating ?? 0), r.comment ?? null, r.createdAt],
+    );
+    synced.marketingLead = await batchUpsert(
+      client,
+      "MarketingLead",
+      ["id", "tenantId", "conversationId", "contactId", "channelType", "externalThreadId", "name", "phone", "email", "company", "need", "rawReply", "status", "createdAt", "updatedAt"],
+      ["id"],
+      ["conversationId", "contactId", "channelType", "externalThreadId", "name", "phone", "email", "company", "need", "rawReply", "status", "updatedAt"],
+      leadRows,
+      (r) => [
+        r.id, r.tenantId, r.conversationId ?? null, r.contactId ?? null,
+        r.channelType ?? "whatsapp_baileys", r.externalThreadId ?? "",
+        r.name ?? null, r.phone ?? null, r.email ?? null, r.company ?? null, r.need ?? null,
+        r.rawReply ?? "", r.status ?? "new", r.createdAt, r.updatedAt ?? r.createdAt,
+      ],
+    );
+    synced.pollVote = await batchUpsert(
+      client,
+      "PollVote",
+      ["id", "tenantId", "pollTemplateId", "dispatchId", "pollMessageId", "voterId", "chatId", "selectedOptionsJson", "votedAt", "updatedAt"],
+      ["pollTemplateId", "voterId"],
+      ["dispatchId", "pollMessageId", "selectedOptionsJson", "votedAt", "updatedAt"],
+      voteRows,
+      (r) => [
+        r.id, r.tenantId, r.pollTemplateId, r.dispatchId ?? null, r.pollMessageId ?? "",
+        r.voterId, r.chatId ?? "", r.selectedOptionsJson ?? "[]", r.votedAt, r.updatedAt ?? r.votedAt,
       ],
     );
 

@@ -1,6 +1,6 @@
 # Spec Penutupan Gap Fitur: PintaSend vs Barantum, Mekari Qontak, Cekat.AI & SleekFlow
 
-**Date:** 2026-12-17 (Unified 4-Competitor Benchmark)  
+**Date:** 2026-12-17 (Unified 4-Competitor Benchmark) — diperbarui 2026-12-18 (Optimasi Jalur Panas D1/KV)  
 **References:**
 - **Barantum Omnichannel:** `https://www.barantum.com/id/pricing?tab=omnichannel`
 - **Mekari Qontak:** `https://qontak.com`
@@ -143,6 +143,52 @@ Menutup gap pengelolaan penyimpanan (*Cloud Storage*) sekaligus menjaga pemakaia
 ---
 
 ## 3. Catatan Arsitektur & Biaya Cloudflare
-- Konfigurasi berfrekuensi baca tinggi (`BusinessHours`, `SlaPolicy`, `Team`, dan `BotFlow` saat P1.2 diimplementasikan) di-cache di **KV (`PINTSEND_CACHE`)** agar 0 query Neon saat chat berlangsung.
-- Transaksi chat kanal baru tetap melalui `conversationStore.ts` & `messageStore.ts` ke **D1 `pintasend-chat`** dan disinkronkan tiap 2 jam ke Neon oleh `chat-sync-pintasend`.
+- Konfigurasi berfrekuensi baca tinggi (`BusinessHours`, `SlaPolicy`, `Team`, `BotRule`, widget Livechat, AI config/KB, model pricing) di-cache di **KV (`PINTSEND_CACHE`)** agar 0 query Neon saat chat berlangsung.
+- Transaksi chat kanal baru tetap melalui `conversationStore.ts` & `messageStore.ts` ke **D1 `pintasend-chat`** dan disinkronkan tiap 2 jam ke Neon oleh `chat-sync-pintasend` (kini termasuk `CsatResponse`, `MarketingLead`, `PollVote`).
 - Storage media R2 terukur per tenant via `MediaAsset` sehingga aman dalam batas gratis **10 GB R2** dan bisa dimonetisasi lewat Add-On Extra Storage.
+- Semua jalur panas request/pesan sudah **Neon-free** (lihat §4). Neon hanya disentuh pada cold miss/path administratif, batch sync, dan flush antrean terjadwal.
+
+---
+
+## 4. Optimasi Jalur Panas D1/KV (2026-12-18)
+
+Tujuan: mencegah traffic tinggi ke NeonDB. Prinsip: **Neon = SSOT dingin**, **D1 = jalur panas**, **KV = cache/antrean ringan**. Fallback Neon tetap ada bila binding D1/KV tidak tersedia (dev/test).
+
+### 4.1 Request & auth (0 query Neon saat D1 hit)
+- `auth.ts` jwt callback: revalidasi `Tenant.suspendedAt` dari replika D1 `PINTSEND_AUTH_DB` (`Tenant`), fallback Neon bila D1 miss/error.
+- `tenantGate.getTenantActivation`: D1-first (`suspendedAt`, `activatedAt`); `planId` hanya diambil dari Neon via `{ includePlanId: true }` (dipakai `billing/orders`).
+- `_access.loadMemberInboxAccess`: KV cache `inbox:access:v1:{tenantId}:{userId}` (logikal TTL 120 dtk, KV 300 dtk); invalidasi saat CRUD tim / `setTeamMembers`.
+- Routing: auto-assign mem-patch `lastAssignedUserId` di cache KV routing in-place (tidak invalidate); validasi `teamId` di assign route via routing cache KV (fallback Neon).
+- `getBotRulesCached` meng-cache array kosong juga.
+- Livechat widget: KV `tenant:cfg:widget:{widgetKey}` (300 dtk) → D1 `LivechatWidgetCache` → Neon, dengan write-back D1 + KV.
+- `getStorageQuota`: 3 query Neon → 1 query (plan + addon array + SUM dalam satu SELECT).
+
+### 4.2 Tabel chat di D1 (`pintasend-chat`)
+DDL: `prisma/d1-chat-schema.sql`, migrasi `prisma/d1-migrations/2026-12-18-chat-sync-tables.sql` (sudah diterapkan ke D1 remote).
+- `CsatResponse`: submit/cek duplikat/analytics CSAT baca-tulis D1-first, fallback Neon.
+- `MarketingLead`: AI lead capture (`saveMarketingLead`), daftar/PATCH leads, export leads D1-first, fallback Neon.
+- `PollVote`: upsert vote (`poll.vote` webhook) dan rekap hasil/voterCount D1-first, fallback Neon; mapping dispatch tetap KV cache.
+- `workers/chat-sync/worker.js` menyinkronkan ketiganya D1 → Neon pada batch 2 jam.
+
+### 4.3 Outbox webhook di D1 (`pintasend-auth`)
+DDL: `prisma/d1-migrations/2026-12-18-webhook-delivery.sql` (sudah diterapkan ke D1 remote).
+- `src/lib/webhookDelivery.ts` (enqueue, mark, claim, cancel) D1-first, fallback Neon.
+- `workers/webhook-delivery/worker.js` memakai binding `PINTSEND_AUTH_DB` (ditambahkan di `workers/webhook-delivery/wrangler.jsonc`) untuk claim/update outbox; jalur Neon hanya dipakai bila binding tidak ada.
+
+### 4.4 Status/restriction device didefer
+- `src/lib/deviceNeonSync.ts`: antrean KV `neon:pending:device:{deviceId}` (TTL 1 jam, merge patch) + sinyal `work:device-sync`.
+- `api/webhooks/gateway/route.ts`: `session.status` & `session.restriction` update D1 + invalidasi cache secara sinkron, lalu hanya enqueue KV (tanpa await Neon).
+- `api/internal/device-neon-flush` (proteksi `x-cron-secret` / principal inbox) menulis antrean ke Neon `Device` (CASE update), dipanggil maintenance cron tiap menit saat sinyal due.
+- `workers/d1-resync/worker.js`: upsert Device dari Neon dilewati bila baris D1 lebih baru (`updatedAt`), mencegah tulis defer tertimpa.
+
+### 4.5 Saldo prepaid di D1 (`pintasend-auth`)
+DDL: `prisma/d1-migrations/2026-12-18-credit-d1.sql` (sudah diterapkan ke D1 remote).
+- `TenantBalance` + `CreditLedger` (kolom `neonSynced`): `getBalance` KV 30 dtk → D1 (hidrasi dari Neon saat baris hilang); `spendCredit` potong atomik di D1 (`UPDATE ... WHERE balance >= ? RETURNING balance`) + ledger D1 `neonSynced=0`, tanpa query Neon saat kirim; `addCredit` (topup, cold path) tetap tulis Neon + mirror D1.
+- `src/lib/creditSync.ts` + `api/internal/credit/flush`: batch sinkron ledger D1 → Neon dan upsert saldo absolut D1 ke Neon `TenantBalance`, tandai `neonSynced=1`.
+- Sinyal `work:credit-sync` dibaca maintenance cron tiap menit (`workers/maintenance/worker.js`), idle bila tidak ada antrean.
+
+### 4.6 Operasional & verifikasi
+- D1 migration remote yang sudah diterapkan: `2026-12-18-chat-sync-tables.sql` (chat), `2026-12-18-webhook-delivery.sql` & `2026-12-18-credit-d1.sql` (auth).
+- Deploy ulang worker yang berubah: `maintenance-pintasend`, `webhook-delivery-pintasend`, `chat-sync-pintasend`, `d1-resync-pintasend`; pastikan binding D1/KV sesuai `wrangler.jsonc` tiap worker.
+- Data Neon yang tetap dingin: `WebhookDelivery` (hanya worker saat fallback), `CsatResponse`/`MarketingLead`/`PollVote` (hanya sync 2 jam), saldo/ledger (flush per menit), dan `Device` status (flush per menit).
+- Verifikasi: unit test terkait (`csat`, `analytics`, `autoResponder`, `polls`, `credit`, `creditSync`, `deviceNeonSync`, `webhookDelivery`, `workSignal`, worker tests) + `tsc --noEmit` + `eslint` lulus.

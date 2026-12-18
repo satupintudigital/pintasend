@@ -5,6 +5,7 @@ import { publishRealtimeEvent } from "./realtime/publisher";
 import { uuidv7 } from "./uuidv7";
 import { markWorkSignal } from "./workSignal";
 import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
+import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 
 const POLL_DISPATCH_CACHE_TTL_S = 3600;
 
@@ -160,9 +161,22 @@ export async function listPollTemplates(
     [tenantId],
   );
 
+  const d1 = await getChatD1();
+  const d1VoterCounts = d1
+    ? await queryChatD1<{ pollTemplateId: string; c: number | string }>(
+        'SELECT "pollTemplateId", COUNT(*) AS c FROM "PollVote" WHERE "tenantId" = ?1 AND "selectedOptionsJson" <> \'[]\' GROUP BY "pollTemplateId"',
+        [tenantId],
+        d1,
+      )
+        .then((counts) => new Map(counts.map((c) => [c.pollTemplateId, Number(c.c ?? 0) || 0])))
+        .catch(() => null)
+    : null;
+
   return rows.map((r) => {
     const sentCount = Number(r.sentCount ?? 0) || 0;
-    const voterCount = Number(r.voterCount ?? 0) || 0;
+    const voterCount = d1VoterCounts
+      ? (d1VoterCounts.get(r.id) ?? 0)
+      : Number(r.voterCount ?? 0) || 0;
     return {
       id: r.id,
       tenantId: r.tenantId,
@@ -278,22 +292,36 @@ export async function getPollResults(
   const template = await getPollTemplateById(tenantId, pollTemplateId);
   if (!template) return null;
 
+  const d1 = await getChatD1();
   const [countRow, voteRows] = await Promise.all([
     queryOne<{ c: string | number }>(
       'SELECT COUNT(*) AS c FROM "PollDispatch" WHERE "tenantId" = $1 AND "pollTemplateId" = $2 AND status = \'sent\'',
       [tenantId, pollTemplateId],
     ),
-    query<{
-      id: string;
-      voterId: string;
-      chatId: string;
-      selectedOptionsJson: string;
-      votedAt: Date | string;
-    }>(
-      'SELECT id, "voterId", "chatId", "selectedOptionsJson", "votedAt" FROM "PollVote" ' +
-        'WHERE "tenantId" = $1 AND "pollTemplateId" = $2 ORDER BY "votedAt" DESC LIMIT 1000',
-      [tenantId, pollTemplateId],
-    ),
+    d1
+      ? queryChatD1<{
+          id: string;
+          voterId: string;
+          chatId: string;
+          selectedOptionsJson: string;
+          votedAt: Date | string;
+        }>(
+          'SELECT id, "voterId", "chatId", "selectedOptionsJson", "votedAt" FROM "PollVote" ' +
+            'WHERE "tenantId" = ?1 AND "pollTemplateId" = ?2 ORDER BY "votedAt" DESC LIMIT 1000',
+          [tenantId, pollTemplateId],
+          d1,
+        )
+      : query<{
+          id: string;
+          voterId: string;
+          chatId: string;
+          selectedOptionsJson: string;
+          votedAt: Date | string;
+        }>(
+          'SELECT id, "voterId", "chatId", "selectedOptionsJson", "votedAt" FROM "PollVote" ' +
+            'WHERE "tenantId" = $1 AND "pollTemplateId" = $2 ORDER BY "votedAt" DESC LIMIT 1000',
+          [tenantId, pollTemplateId],
+        ),
   ]);
 
   const voters: PollVoterRow[] = voteRows.map((v) => {
@@ -393,6 +421,32 @@ export async function upsertPollVoteByMessageId(input: {
   }
 
   const votedIso = (input.votedAt ?? new Date()).toISOString();
+  const id = uuidv7();
+  const selectedOptionsJson = JSON.stringify(input.selectedOptions);
+  const d1 = await getChatD1();
+  if (d1) {
+    await queryChatD1(
+      'INSERT INTO "PollVote" (id, "tenantId", "pollTemplateId", "dispatchId", "pollMessageId", "voterId", "chatId", "selectedOptionsJson", "votedAt", "updatedAt") ' +
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) " +
+        'ON CONFLICT ("pollTemplateId", "voterId") DO UPDATE SET ' +
+        '"dispatchId" = excluded."dispatchId", "pollMessageId" = excluded."pollMessageId", ' +
+        '"selectedOptionsJson" = excluded."selectedOptionsJson", "votedAt" = excluded."votedAt", "updatedAt" = excluded."updatedAt"',
+      [
+        id,
+        input.tenantId,
+        dispatch.pollTemplateId,
+        dispatch.id,
+        input.pollMessageId,
+        input.voterId,
+        input.chatId,
+        selectedOptionsJson,
+        votedIso,
+        votedIso,
+      ],
+      d1,
+    );
+    return true;
+  }
   await query(
     'INSERT INTO "PollVote" (id, "tenantId", "pollTemplateId", "dispatchId", "pollMessageId", "voterId", "chatId", "selectedOptionsJson", "votedAt") ' +
       "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) " +
@@ -400,14 +454,14 @@ export async function upsertPollVoteByMessageId(input: {
       '"dispatchId" = EXCLUDED."dispatchId", "pollMessageId" = EXCLUDED."pollMessageId", ' +
       '"selectedOptionsJson" = EXCLUDED."selectedOptionsJson", "votedAt" = EXCLUDED."votedAt", "updatedAt" = NOW()',
     [
-      uuidv7(),
+      id,
       input.tenantId,
       dispatch.pollTemplateId,
       dispatch.id,
       input.pollMessageId,
       input.voterId,
       input.chatId,
-      JSON.stringify(input.selectedOptions),
+      selectedOptionsJson,
       votedIso,
     ],
   );

@@ -2,6 +2,7 @@
 // export CSV laporan performa agen). Sumber: Neon (hasil sync cron 2 jam).
 
 import { query } from "@/lib/db";
+import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { getSlaPolicyCached } from "@/lib/inbox/sla";
 
 interface ConvRow {
@@ -67,6 +68,8 @@ export async function computeInboxAnalytics(
   const frtTargetSec = policy.isActive === false ? 0 : policy.firstResponseTargetMin * 60;
   const resTargetSec = policy.isActive === false ? 0 : policy.resolutionTargetMin * 60;
 
+  const d1 = await getChatD1();
+  const cutoff = new Date(Date.now() - days * 86400000).toISOString();
   const [convRows, csatRows] = await Promise.all([
     query<ConvRow>(
       'SELECT c.id, c.status, c."createdAt", c."firstResponseAt", c."operatorHandledAt", c."resolvedAt", c."assignedAgentId", ' +
@@ -78,10 +81,16 @@ export async function computeInboxAnalytics(
         'ORDER BY c."createdAt" ASC',
       [tenantId, days],
     ),
-    query<{ agentId: string | null; rating: number }>(
-      'SELECT "agentId", rating FROM "CsatResponse" WHERE "tenantId" = $1 AND "createdAt" >= NOW() - ($2::int * INTERVAL \'1 day\')',
-      [tenantId, days],
-    ),
+    d1
+      ? queryChatD1<{ agentId: string | null; rating: number }>(
+          'SELECT "agentId", rating FROM "CsatResponse" WHERE "tenantId" = ?1 AND "createdAt" >= ?2',
+          [tenantId, cutoff],
+          d1,
+        )
+      : query<{ agentId: string | null; rating: number }>(
+          'SELECT "agentId", rating FROM "CsatResponse" WHERE "tenantId" = $1 AND "createdAt" >= NOW() - ($2::int * INTERVAL \'1 day\')',
+          [tenantId, days],
+        ),
   ]);
 
   const frts: number[] = [];

@@ -8,10 +8,19 @@
     "enabled": true
   },
   // Cron tiap menit hanya membaca sinyal KV work:webhook-delivery dulu;
-  // tanpa sinyal worker tidak connect Neon.
+  // tanpa sinyal worker tidak menyentuh D1/Neon.
   "triggers": {
     "crons": ["* * * * *"]
   },
+  // Outbox WebhookDelivery pindah ke D1 (pintasend-auth). Neon hanya fallback
+  // bila binding D1 tidak tersedia.
+  "d1_databases": [
+    {
+      "binding": "PINTSEND_AUTH_DB",
+      "database_name": "pintasend-auth",
+      "database_id": "8a111083-8341-4964-9705-0b1e678d1cfa"
+    }
+  ],
   // KV bersama app: sinyal pekerjaan (work:*). Counter kuota kini di D1
   // (tabel MessageQuota) dan tidak dipakai worker ini.
   "kv_namespaces": [

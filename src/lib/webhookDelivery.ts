@@ -4,7 +4,8 @@
 // Masalah yang dipecahkan: ingest webhook Gateway sebelumnya meneruskan event ke
 // URL client SECARA SINKRON, sekali coba, timeout 5 dtk. Client lambat/down →
 // event hilang (hanya log). Dengan outbox:
-//   1. Ingest menulis baris `WebhookDelivery` (status pending) ke Neon — cepat,
+//   1. Ingest menulis baris `WebhookDelivery` (status pending) ke D1
+//      (`pintasend-auth`) — fallback Neon bila binding D1 tidak tersedia — cepat,
 //      tidak bergantung pada ketersediaan endpoint client.
 //   2. Ingest mencoba deliver SEKALI (sinkron, timeout 5 dtk) — latency tetap
 //      rendah untuk kasus normal.
@@ -16,6 +17,7 @@
 // Backoff (konsisten akuntansi): attempt 1 immediate → +30s → +5min → dead-letter.
 
 import { query } from "@/lib/db";
+import { changesD1, queryD1, queryD1One } from "@/lib/d1";
 import { uuidv7 } from "@/lib/uuidv7";
 import { isSafeWebhookUrl } from "@/lib/ssrf";
 
@@ -71,6 +73,16 @@ const DELIVERY_COLUMNS = `id, "tenantId", "webhookId", event, url, payload, sign
 export async function enqueueWebhookDelivery(input: WebhookDeliveryInput): Promise<string> {
   const id = uuidv7();
   const now = new Date().toISOString();
+  try {
+    await queryD1(
+      `INSERT INTO "WebhookDelivery" (id, "tenantId", "webhookId", event, url, payload, signature, status, attempts, "nextAttemptAt", "createdAt", "updatedAt") ` +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)",
+      [id, input.tenantId, input.webhookId, input.event, input.url, input.payload, input.signature, now, now, now],
+    );
+    return id;
+  } catch {
+    // D1 tidak tersedia (dev lokal / binding belum ada) → jalur Neon lama.
+  }
   await query(
     `INSERT INTO "WebhookDelivery" (id, "tenantId", "webhookId", event, url, payload, signature, status, attempts, "nextAttemptAt", "createdAt", "updatedAt") ` +
       "VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', 0, now(), $8, $8)",
@@ -125,14 +137,37 @@ export interface MarkDeliveryInput {
 
 /** Update status baris delivery (dipakai setelah setiap attempt). */
 export async function markWebhookDelivery(id: string, input: MarkDeliveryInput): Promise<void> {
+  const nextAttemptAt = input.nextAttemptAt ? input.nextAttemptAt.toISOString() : null;
+  const lastError = input.lastError ?? null;
+  const now = new Date().toISOString();
+  try {
+    await changesD1(
+      `UPDATE "WebhookDelivery" SET status = ?, attempts = ?, "nextAttemptAt" = ?, "lastError" = ?, "lastAttemptAt" = ?, "updatedAt" = ? WHERE id = ?`,
+      [input.status, input.attempts, nextAttemptAt, lastError, now, now, id],
+    );
+    return;
+  } catch {
+    // D1 tidak tersedia → jalur Neon lama.
+  }
   await query(
     `UPDATE "WebhookDelivery" SET status = $2, attempts = $3, "nextAttemptAt" = $4, "lastError" = $5, "lastAttemptAt" = now(), "updatedAt" = now() WHERE id = $1`,
-    [id, input.status, input.attempts, input.nextAttemptAt ? input.nextAttemptAt.toISOString() : null, input.lastError ?? null],
+    [id, input.status, input.attempts, nextAttemptAt, lastError],
   );
 }
 
 /** Ambil batch pending yang sudah waktunya — dipakai worker HTTP on-demand. */
 export async function claimPendingDeliveries(limit = 10): Promise<WebhookDeliveryRow[]> {
+  const now = new Date().toISOString();
+  try {
+    return await queryD1<WebhookDeliveryRow>(
+      `SELECT ${DELIVERY_COLUMNS} FROM "WebhookDelivery" ` +
+        "WHERE status = 'pending' AND (\"nextAttemptAt\" IS NULL OR \"nextAttemptAt\" <= ?) " +
+        "ORDER BY \"nextAttemptAt\" ASC LIMIT ?",
+      [now, limit],
+    );
+  } catch {
+    // D1 tidak tersedia → jalur Neon lama.
+  }
   return query<WebhookDeliveryRow>(
     `SELECT ${DELIVERY_COLUMNS} FROM "WebhookDelivery" ` +
       "WHERE status = 'pending' AND (\"nextAttemptAt\" IS NULL OR \"nextAttemptAt\" <= now()) " +
@@ -143,10 +178,32 @@ export async function claimPendingDeliveries(limit = 10): Promise<WebhookDeliver
 
 /** Saat webhook tenant dihapus → batalkan delivery pending (jangan kirim ke URL lama). */
 export async function cancelPendingDeliveriesForTenant(tenantId: string): Promise<number> {
+  try {
+    const rows = await queryD1<{ id: string }>(
+      'UPDATE "WebhookDelivery" SET status = \'failed\', "lastError" = \'webhook config dihapus\', "updatedAt" = ? ' +
+        'WHERE "tenantId" = ? AND status = \'pending\' RETURNING id',
+      [new Date().toISOString(), tenantId],
+    );
+    return rows.length;
+  } catch {
+    // D1 tidak tersedia → jalur Neon lama.
+  }
   const rows = await query<{ id: string }>(
     'UPDATE "WebhookDelivery" SET status = \'failed\', "lastError" = \'webhook config dihapus\', "updatedAt" = now() ' +
       'WHERE "tenantId" = $1 AND status = \'pending\' RETURNING id',
     [tenantId],
   );
   return rows.length;
+}
+
+/** Waktu jatuh tempo terdekat baris pending di D1; `undefined` bila D1 tidak tersedia. */
+export async function nextPendingDeliveryDueAt(): Promise<string | null | undefined> {
+  try {
+    const row = await queryD1One<{ next: string | null }>(
+      'SELECT MIN("nextAttemptAt") AS next FROM "WebhookDelivery" WHERE status = \'pending\'',
+    );
+    return row?.next ?? null;
+  } catch {
+    return undefined;
+  }
 }

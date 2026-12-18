@@ -4,6 +4,7 @@
 
 import { forbidden, hasPermission } from "@/lib/abac";
 import { query } from "@/lib/db";
+import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { computeInboxAnalytics } from "@/lib/inbox/analytics";
 import { requireInboxPrincipal } from "../_access";
 
@@ -47,7 +48,8 @@ export async function GET(req: Request) {
   try {
     if (type === "leads") {
       if (!hasPermission(principal, "leads:manage")) return forbidden();
-      const rows = await query<{
+      const d1 = await getChatD1();
+      type LeadExportRow = {
         id: string;
         name: string | null;
         phone: string | null;
@@ -59,11 +61,19 @@ export async function GET(req: Request) {
         rawReply: string;
         createdAt: string | Date;
         updatedAt: string | Date;
-      }>(
-        'SELECT id, name, phone, email, company, need, status, "channelType", "rawReply", "createdAt", "updatedAt" ' +
-          'FROM "MarketingLead" WHERE "tenantId" = $1 ORDER BY "createdAt" DESC LIMIT 5000',
-        [principal.tenantId],
-      );
+      };
+      const rows = d1
+        ? await queryChatD1<LeadExportRow>(
+            'SELECT id, name, phone, email, company, need, status, "channelType", "rawReply", "createdAt", "updatedAt" ' +
+              'FROM "MarketingLead" WHERE "tenantId" = ?1 ORDER BY "createdAt" DESC LIMIT 5000',
+            [principal.tenantId],
+            d1,
+          )
+        : await query<LeadExportRow>(
+            'SELECT id, name, phone, email, company, need, status, "channelType", "rawReply", "createdAt", "updatedAt" ' +
+              'FROM "MarketingLead" WHERE "tenantId" = $1 ORDER BY "createdAt" DESC LIMIT 5000',
+            [principal.tenantId],
+          );
       const csv = toCsv(
         ["ID", "Nama", "Telepon", "Email", "Perusahaan", "Kebutuhan", "Status", "Kanal", "Balasan Mentah", "Dibuat", "Diperbarui"],
         rows.map((r) => [

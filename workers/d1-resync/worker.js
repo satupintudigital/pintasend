@@ -216,9 +216,25 @@ async function syncTable(client, d1, spec, stats) {
   let upserted = 0;
   let removed = 0;
   let failed = 0;
+  let skipped = 0;
 
   for (const row of upsertRows) {
     try {
+      // Device bisa punya update pending yang sudah ditulis ke D1 (webhook
+      // Gateway) tetapi belum masuk Neon. Jangan timpa D1 yang lebih baru.
+      if (spec.stat === "device") {
+        const existing = await d1
+          .prepare(`SELECT updatedAt FROM ${spec.d1Table} WHERE id = ?`)
+          .bind(row.id)
+          .first();
+        const d1Ms = existing?.updatedAt ? Date.parse(String(existing.updatedAt)) : NaN;
+        const neonMs =
+          row.updatedAt instanceof Date ? row.updatedAt.getTime() : Date.parse(String(row.updatedAt));
+        if (Number.isFinite(d1Ms) && Number.isFinite(neonMs) && d1Ms > neonMs) {
+          skipped++;
+          continue;
+        }
+      }
       await d1
         .prepare(
           `INSERT OR REPLACE INTO ${spec.d1Table} ${spec.d1Columns} VALUES ${spec.d1Values}`,
@@ -232,6 +248,7 @@ async function syncTable(client, d1, spec, stats) {
     }
   }
   stats[`${prefix}upserted`] = upserted;
+  stats[`${prefix}skipped`] = skipped;
   stats[`${prefix}failed`] = failed;
 
   // Reconcile terbalik: hapus baris D1 yang sudah tidak ada di Neon.

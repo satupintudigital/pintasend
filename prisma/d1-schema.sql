@@ -86,3 +86,42 @@ CREATE TABLE IF NOT EXISTS "LivechatWidgetCache" (
   "isActive" INTEGER NOT NULL DEFAULT 1,
   "updatedAt" TEXT NOT NULL
 );
+
+-- Outbox delivery webhook (D1-first; fallback Neon bila binding tidak ada).
+CREATE TABLE IF NOT EXISTS "WebhookDelivery" (
+  id              TEXT PRIMARY KEY,
+  "tenantId"      TEXT NOT NULL,
+  "webhookId"     TEXT NOT NULL,
+  event           TEXT NOT NULL,
+  url             TEXT NOT NULL,
+  payload         TEXT NOT NULL,
+  signature       TEXT NOT NULL,
+  status          TEXT NOT NULL DEFAULT 'pending',
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  "nextAttemptAt" TEXT,
+  "lastError"     TEXT,
+  "lastAttemptAt" TEXT,
+  "createdAt"     TEXT NOT NULL,
+  "updatedAt"     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_webhook_delivery_tenant ON "WebhookDelivery" ("tenantId");
+CREATE INDEX IF NOT EXISTS idx_webhook_delivery_due ON "WebhookDelivery" (status, "nextAttemptAt");
+
+-- Saldo prepaid & ledger kredit (D1 = jalur panas; Neon disinkronkan via cron).
+CREATE TABLE IF NOT EXISTS "TenantBalance" (
+  tenantId  TEXT PRIMARY KEY,
+  balance   INTEGER NOT NULL DEFAULT 0,
+  updatedAt TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS "CreditLedger" (
+  id          TEXT PRIMARY KEY,
+  tenantId    TEXT NOT NULL,
+  orderId     TEXT,
+  delta       INTEGER NOT NULL,
+  reason      TEXT NOT NULL,
+  refId       TEXT UNIQUE,
+  createdAt   TEXT NOT NULL,
+  neonSynced  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS "CreditLedger_tenantId_createdAt_idx" ON "CreditLedger" (tenantId, createdAt);
+CREATE INDEX IF NOT EXISTS "CreditLedger_neonSynced_pending_idx" ON "CreditLedger" (neonSynced) WHERE neonSynced = 0;

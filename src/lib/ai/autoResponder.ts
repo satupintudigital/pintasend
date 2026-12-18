@@ -1,4 +1,4 @@
-import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
+import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { getChannelAdapter } from "@/lib/channels/registry";
 import { query } from "@/lib/db";
 import { insertMessageLog } from "@/lib/messageStore";
@@ -85,6 +85,71 @@ async function saveMarketingLead(input: {
   rawReply: string;
 }): Promise<void> {
   try {
+    const d1 = await getChatD1();
+    const rawReply = input.rawReply.slice(0, 1000);
+    if (d1) {
+      const now = new Date().toISOString();
+      const existing = await queryChatD1One<{ id: string }>(
+        'SELECT id FROM "MarketingLead" WHERE "tenantId" = ?1 AND "conversationId" = ?2 LIMIT 1',
+        [input.tenantId, input.conversationId],
+        d1,
+      );
+      if (existing) {
+        await queryChatD1(
+          'UPDATE "MarketingLead" SET ' +
+            'name = COALESCE(NULLIF(?1, \'\'), name), ' +
+            'phone = COALESCE(NULLIF(?2, \'\'), phone), ' +
+            'email = COALESCE(NULLIF(?3, \'\'), email), ' +
+            'company = COALESCE(NULLIF(?4, \'\'), company), ' +
+            'need = COALESCE(NULLIF(?5, \'\'), need), ' +
+            '"rawReply" = ?6, "updatedAt" = ?7 WHERE id = ?8 AND "tenantId" = ?9',
+          [
+            input.lead.name ?? null,
+            input.lead.phone ?? null,
+            input.lead.email ?? null,
+            input.lead.company ?? null,
+            input.lead.need ?? null,
+            rawReply,
+            now,
+            existing.id,
+            input.tenantId,
+          ],
+          d1,
+        );
+      } else {
+        await queryChatD1(
+          'INSERT INTO "MarketingLead" (id, "tenantId", "conversationId", "channelType", "externalThreadId", name, phone, email, company, need, "rawReply", status, "createdAt", "updatedAt") ' +
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'new', ?12, ?13)",
+          [
+            uuidv7(),
+            input.tenantId,
+            input.conversationId,
+            input.channelType,
+            input.externalThreadId,
+            input.lead.name ?? null,
+            input.lead.phone ?? null,
+            input.lead.email ?? null,
+            input.lead.company ?? null,
+            input.lead.need ?? null,
+            rawReply,
+            now,
+            now,
+          ],
+          d1,
+        );
+      }
+      if (input.lead.name) {
+        await queryChatD1(
+          'UPDATE "Contact" SET name = ?1, "updatedAt" = ?2 ' +
+            'WHERE id = (SELECT "contactId" FROM "Conversation" WHERE id = ?3 AND "tenantId" = ?4) ' +
+            'AND (name IS NULL OR name = \'\')',
+          [input.lead.name, now, input.conversationId, input.tenantId],
+          d1,
+        );
+      }
+      return;
+    }
+
     await query(
       'INSERT INTO "MarketingLead" (id, "tenantId", "conversationId", "channelType", "externalThreadId", name, phone, email, company, need, "rawReply") ' +
         "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) " +
@@ -106,7 +171,7 @@ async function saveMarketingLead(input: {
         input.lead.email ?? null,
         input.lead.company ?? null,
         input.lead.need ?? null,
-        input.rawReply.slice(0, 1000),
+        rawReply,
       ],
     );
 

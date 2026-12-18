@@ -26,12 +26,14 @@
 //
 // Sinyal ditulis oleh app (src/lib/workSignal.ts — kunci, bentuk payload, dan
 // TTL HARUS sama) saat campaign dimulai/dijadwalkan dan saat retry webhook
-// dijadwalkan.
+// dijadwalkan, serta saat antrean sinkronisasi Device/credit punya pekerjaan.
 
 export const WORK_KEYS = {
   campaignDispatch: "work:campaign-dispatch",
   webhookDelivery: "work:webhook-delivery",
   pollDispatch: "work:poll-dispatch",
+  creditSync: "work:credit-sync",
+  deviceSync: "work:device-sync",
 };
 
 /** Batas minimum expirationTtl KV Cloudflare. */

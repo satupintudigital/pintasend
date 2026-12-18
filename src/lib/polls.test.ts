@@ -8,9 +8,16 @@ vi.mock("./realtime/publisher", () => ({ publishRealtimeEvent: vi.fn(async () =>
 vi.mock("./workSignal", () => ({ markWorkSignal: vi.fn(async () => {}) }));
 const { kvGetRaw, kvPutRaw } = vi.hoisted(() => ({ kvGetRaw: vi.fn(), kvPutRaw: vi.fn() }));
 vi.mock("@/lib/cache/kv", () => ({ kvGetRaw, kvPutRaw }));
+const { getChatD1, queryChatD1 } = vi.hoisted(() => ({
+  getChatD1: vi.fn().mockResolvedValue(null),
+  queryChatD1: vi.fn(),
+}));
+vi.mock("@/lib/d1Chat", () => ({ getChatD1, queryChatD1 }));
 
 import {
   computePollTally,
+  getPollResults,
+  listPollTemplates,
   parsePollOptions,
   scheduleGroupPollDispatches,
   upsertPollVoteByMessageId,
@@ -55,6 +62,7 @@ describe("upsertPollVoteByMessageId", () => {
   it("uses cached dispatch mapping without querying Neon PollDispatch", async () => {
     query.mockReset();
     queryOne.mockReset();
+    getChatD1.mockReset().mockResolvedValue(null);
     query.mockResolvedValueOnce([]);
     kvGetRaw.mockResolvedValueOnce(
       JSON.stringify({
@@ -75,6 +83,135 @@ describe("upsertPollVoteByMessageId", () => {
     expect(kvGetRaw).toHaveBeenCalledWith("poll:dispatch:t1:msg1");
     expect(queryOne).not.toHaveBeenCalled();
     expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes PollVote to D1 first when binding is available", async () => {
+    query.mockReset();
+    queryOne.mockReset();
+    queryChatD1.mockReset().mockResolvedValue([]);
+    getChatD1.mockReset().mockResolvedValue({} as never);
+    query.mockResolvedValue([]);
+    kvGetRaw.mockResolvedValueOnce(
+      JSON.stringify({
+        v: { id: "pd1", pollTemplateId: "pt1" },
+        ts: Date.now(),
+      }),
+    );
+
+    const ok = await upsertPollVoteByMessageId({
+      tenantId: "t1",
+      pollMessageId: "msg1",
+      voterId: "v1",
+      chatId: "628@c.us",
+      selectedOptions: ["A"],
+      votedAt: new Date("2026-12-18T00:00:00.000Z"),
+    });
+
+    expect(ok).toBe(true);
+    expect(query).not.toHaveBeenCalled();
+    expect(queryChatD1).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO "PollVote"'),
+      [
+        expect.any(String),
+        "t1",
+        "pt1",
+        "pd1",
+        "msg1",
+        "v1",
+        "628@c.us",
+        '["A"]',
+        "2026-12-18T00:00:00.000Z",
+        "2026-12-18T00:00:00.000Z",
+      ],
+      expect.anything(),
+    );
+  });
+});
+
+describe("poll D1 reads", () => {
+  it("overrides listPollTemplates voterCount from D1 vote counts", async () => {
+    query.mockReset();
+    queryChatD1.mockReset();
+    getChatD1.mockReset().mockResolvedValue({} as never);
+    query.mockResolvedValueOnce([
+      {
+        id: "pt1",
+        tenantId: "t1",
+        title: "T",
+        question: "Q",
+        optionsJson: '["A","B"]',
+        allowMultipleAnswers: false,
+        isActive: true,
+        autoSendOnResolve: false,
+        autoSendDelayMin: 0,
+        scheduledAt: null,
+        scheduleTargetGroupId: null,
+        scheduleDeviceId: null,
+        scheduleStatus: "idle",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        sentCount: 10,
+        voterCount: 0,
+      },
+    ]);
+    queryChatD1.mockResolvedValueOnce([{ pollTemplateId: "pt1", c: 4 }]);
+
+    const rows = await listPollTemplates("t1");
+
+    expect(rows[0].voterCount).toBe(4);
+    expect(rows[0].responseRate).toBe(40);
+    expect(queryChatD1).toHaveBeenCalledWith(
+      expect.stringContaining('SELECT "pollTemplateId", COUNT(*) AS c FROM "PollVote"'),
+      ["t1"],
+      expect.anything(),
+    );
+    getChatD1.mockReset().mockResolvedValue(null);
+  });
+
+  it("reads PollVote rows from D1 in getPollResults", async () => {
+    queryOne.mockReset();
+    query.mockReset();
+    queryChatD1.mockReset();
+    getChatD1.mockReset().mockResolvedValue({} as never);
+    queryOne
+      .mockResolvedValueOnce({
+        id: "pt1",
+        tenantId: "t1",
+        title: "T",
+        question: "Q",
+        optionsJson: '["A","B"]',
+        allowMultipleAnswers: false,
+        isActive: true,
+        autoSendOnResolve: false,
+        autoSendDelayMin: 0,
+        scheduledAt: null,
+        scheduleTargetGroupId: null,
+        scheduleDeviceId: null,
+        scheduleStatus: "idle",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      })
+      .mockResolvedValueOnce({ c: 2 });
+    queryChatD1.mockResolvedValueOnce([
+      {
+        id: "v1",
+        voterId: "u1",
+        chatId: "628@c.us",
+        selectedOptionsJson: '["A"]',
+        votedAt: "2026-01-02T00:00:00.000Z",
+      },
+    ]);
+
+    const res = await getPollResults("t1", "pt1");
+
+    expect(res?.tally.voterCount).toBe(1);
+    expect(res?.tally.sentCount).toBe(2);
+    expect(queryChatD1).toHaveBeenCalledWith(
+      expect.stringContaining('FROM "PollVote"'),
+      ["t1", "pt1"],
+      expect.anything(),
+    );
+    getChatD1.mockReset().mockResolvedValue(null);
   });
 });
 

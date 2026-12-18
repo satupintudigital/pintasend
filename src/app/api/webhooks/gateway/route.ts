@@ -28,8 +28,8 @@
 import { gatewayWebhookSecret } from "@/lib/gateway";
 import { hmacSha256Hex, verifySignature } from "@/lib/hmac";
 import { changesD1, queryD1One } from "@/lib/d1";
-import { query } from "@/lib/db";
 import { cloneDeviceToD1, getDeviceBySessionId, gatewayRestrictionToJson } from "@/lib/devices";
+import { enqueueDeviceNeonSync } from "@/lib/deviceNeonSync";
 import { getWebhookForTenant } from "@/lib/webhookStore";
 import { evaluateFilters } from "@/lib/webhookFilters";
 import { isSafeWebhookUrl } from "@/lib/ssrf";
@@ -683,7 +683,7 @@ export async function POST(req: Request) {
   }
 
   // 2e. Pembatasan akun: `session.restriction` menulis kolom Device.restriction
-  //     (Neon + D1) + invalidasi cache. Ditempatkan SEBELUM cek konfigurasi
+  //     (D1 langsung, Neon via antrean KV) + invalidasi cache. Ditempatkan SEBELUM cek konfigurasi
   //     webhook agar status pembatasan tetap tercatat walau tenant belum
   //     subscribe event ini (konsisten dgn pencatatan pesan masuk / ack / reaksi).
   //     Data bisa { kind, code, expiresAt } atau dibungkus { restriction: {...} };
@@ -692,10 +692,6 @@ export async function POST(req: Request) {
     const restrictionJson = gatewayRestrictionToJson(payload.data);
     try {
       const now = new Date().toISOString();
-      await query('UPDATE "Device" SET restriction = $1, "updatedAt" = now() WHERE id = $2', [
-        restrictionJson,
-        device.id,
-      ]);
       await changesD1("UPDATE Device SET restriction = ?, updatedAt = ? WHERE id = ?", [
         restrictionJson,
         now,
@@ -703,6 +699,10 @@ export async function POST(req: Request) {
       ]);
       await deleteCachedDevice(device.tenantId, device.id).catch(() => {});
       await deleteCachedDeviceList(device.tenantId).catch(() => {});
+      await enqueueDeviceNeonSync(device.id, {
+        restriction: restrictionJson,
+        updatedAt: now,
+      }).catch(() => {});
     } catch (e) {
       logEvent("error", "webhook_restriction_update_failed", requestId, {
         tenantId: device.tenantId,
@@ -712,7 +712,7 @@ export async function POST(req: Request) {
     }
   }
 
-  // 2f. Event session.status → segarkan status device di Neon + D1 + invalidasi cache.
+  // 2f. Event session.status → segarkan status device di D1 + antrean Neon + invalidasi cache.
   //     Ditempatkan SEBELUM cek konfigurasi webhook agar status tersimpan di DB
   //     walau tenant belum setup forwarding / webhook belum aktif.
   if (event === "session.status") {
@@ -722,16 +722,17 @@ export async function POST(req: Request) {
       try {
         const now = new Date().toISOString();
         const phone = typeof d?.phone === "string" ? d.phone : null;
-        await query(
-          'UPDATE "Device" SET status = $1, phone = COALESCE($2, phone), "updatedAt" = now() WHERE "sessionId" = $3',
-          [newStatus, phone, sessionId],
-        ).catch(() => {});
         await changesD1(
           "UPDATE Device SET status = ?, phone = COALESCE(?, phone), updatedAt = ? WHERE sessionId = ?",
           [newStatus, phone, now, sessionId],
         ).catch(() => {});
         await deleteCachedDevice(device.tenantId, device.id).catch(() => {});
         await deleteCachedDeviceList(device.tenantId).catch(() => {});
+        await enqueueDeviceNeonSync(device.id, {
+          status: newStatus,
+          ...(phone !== null ? { phone } : {}),
+          updatedAt: now,
+        }).catch(() => {});
       } catch (e) {
         logEvent("error", "webhook_status_update_failed", requestId, {
           tenantId: device.tenantId,

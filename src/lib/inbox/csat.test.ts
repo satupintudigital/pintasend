@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { normalizeCsatRating, submitCsat } from "./csat";
+import { maybeCaptureWhatsappCsat, normalizeCsatRating, submitCsat } from "./csat";
 import { queryOne } from "@/lib/db";
 import { getChatD1, queryChatD1One } from "@/lib/d1Chat";
 
@@ -40,10 +40,11 @@ describe("submitCsat", () => {
     expect(getChatD1).not.toHaveBeenCalled();
   });
 
-  it("resolves agentId via D1 lookup, trims comment, and returns saved row", async () => {
+  it("resolves agentId via D1 lookup, trims comment, and upserts into D1", async () => {
     vi.mocked(getChatD1).mockResolvedValue({} as never);
-    vi.mocked(queryChatD1One).mockResolvedValue({ assignedAgentId: "agent-9", tenantId: "t1" } as never);
-    vi.mocked(queryOne).mockResolvedValue({ id: "csat-id-1", rating: 4 } as never);
+    vi.mocked(queryChatD1One)
+      .mockResolvedValueOnce({ assignedAgentId: "agent-9", tenantId: "t1" } as never)
+      .mockResolvedValueOnce({ id: "csat-id-1", rating: 4 } as never);
     const res = await submitCsat({
       tenantId: "t1",
       conversationId: "c1",
@@ -56,13 +57,16 @@ describe("submitCsat", () => {
       ["c1", "t1"],
       expect.anything(),
     );
-    expect(queryOne).toHaveBeenCalledWith(
+    expect(queryChatD1One).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO "CsatResponse"'),
-      ["csat-id-1", "t1", "c1", "agent-9", 4, "puas"],
+      ["csat-id-1", "t1", "c1", "agent-9", 4, "puas", expect.any(String)],
+      expect.anything(),
     );
+    expect(queryOne).not.toHaveBeenCalled();
   });
 
-  it("turns blank comment into null and uses explicit agentId", async () => {
+  it("falls back to Neon when D1 is unavailable", async () => {
+    vi.mocked(getChatD1).mockResolvedValue(null);
     vi.mocked(queryOne).mockResolvedValue({ id: "csat-id-1", rating: 5 } as never);
     const res = await submitCsat({
       tenantId: "t1",
@@ -72,10 +76,26 @@ describe("submitCsat", () => {
       agentId: "agent-1",
     });
     expect(res).toEqual({ id: "csat-id-1", rating: 5 });
-    expect(getChatD1).not.toHaveBeenCalled();
+    expect(queryChatD1One).not.toHaveBeenCalled();
     expect(queryOne).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO "CsatResponse"'),
       ["csat-id-1", "t1", "c1", "agent-1", 5, null],
+    );
+  });
+
+  it("checks existing CsatResponse in D1 before capturing WhatsApp CSAT", async () => {
+    const d1 = {} as never;
+    vi.mocked(getChatD1).mockResolvedValue(d1);
+    vi.mocked(queryChatD1One)
+      .mockResolvedValueOnce({ id: "c1", assignedAgentId: "agent-9" } as never)
+      .mockResolvedValueOnce(undefined as never)
+      .mockResolvedValueOnce({ id: "csat-existing" } as never);
+    const res = await maybeCaptureWhatsappCsat({ tenantId: "t1", chatId: "628@c.us", body: "5" });
+    expect(res).toBeNull();
+    expect(queryChatD1One).toHaveBeenCalledWith(
+      expect.stringContaining('SELECT id FROM "CsatResponse" WHERE "conversationId" = ?1'),
+      ["c1"],
+      expect.anything(),
     );
   });
 });
