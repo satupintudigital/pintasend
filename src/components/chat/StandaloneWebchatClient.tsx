@@ -7,7 +7,6 @@ import {
   Check,
   CheckCircle,
   Envelope,
-  EnvelopeSimple,
   PaperPlaneTilt,
   Phone,
   SignOut,
@@ -16,6 +15,7 @@ import {
   User,
   UserCircle,
   WarningCircle,
+  WhatsappLogo,
   X,
 } from "@phosphor-icons/react";
 import { FormattedChatText } from "./FormattedChatText";
@@ -216,7 +216,7 @@ export function StandaloneWebchatClient({
   const [profileNotice, setProfileNotice] = useState("");
   const [showEndPanel, setShowEndPanel] = useState(false);
   const [sendTranscript, setSendTranscript] = useState(true);
-  const [transcriptEmail, setTranscriptEmail] = useState("");
+  const [transcriptPhone, setTranscriptPhone] = useState("");
   const [endingChat, setEndingChat] = useState(false);
   const [chatEnded, setChatEnded] = useState(false);
   const [endedNotice, setEndedNotice] = useState("");
@@ -318,7 +318,7 @@ export function StandaloneWebchatClient({
             throw new Error(res?.error ?? "Gagal memulai sesi livechat");
           }
           setContactFields(savedContact);
-          setTranscriptEmail(savedContact.email ?? "");
+          setTranscriptPhone(savedContact.phone ?? "");
           setPreChatDone(savedDone);
           setSessionId(sid);
           setVisitorToken(tok);
@@ -463,8 +463,8 @@ export function StandaloneWebchatClient({
   function handlePreChatSubmit(e: React.FormEvent) {
     e.preventDefault();
     setPreChatDone(true);
-    if (contactFields.email && !transcriptEmail) {
-      setTranscriptEmail(contactFields.email);
+    if (contactFields.phone && !transcriptPhone) {
+      setTranscriptPhone(contactFields.phone);
     }
     persistSession(sessionId, visitorToken, true, contactFields);
   }
@@ -490,7 +490,7 @@ export function StandaloneWebchatClient({
         throw new Error(json.error ?? "Gagal memperbarui identitas");
       }
       persistSession(sessionId, visitorToken, preChatDone, contactFields);
-      if (contactFields.email) setTranscriptEmail(contactFields.email);
+      if (contactFields.phone) setTranscriptPhone(contactFields.phone);
       setProfileNotice("Identitas berhasil diperbarui.");
       setTimeout(() => {
         setProfileNotice("");
@@ -509,13 +509,13 @@ export function StandaloneWebchatClient({
     setEndingChat(true);
     setError("");
     try {
-      const targetEmail = (transcriptEmail || contactFields.email || "").trim();
+      const targetPhone = (transcriptPhone || contactFields.phone || "").trim();
       const r = await fetch("/api/public/livechat/end", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${visitorToken}` },
         body: JSON.stringify({
-          sendTranscript: sendTranscript && Boolean(targetEmail),
-          email: targetEmail || undefined,
+          sendTranscript: sendTranscript && Boolean(targetPhone),
+          whatsapp: targetPhone || undefined,
         }),
       });
       const json = (await r.json().catch(() => ({}))) as {
@@ -531,10 +531,10 @@ export function StandaloneWebchatClient({
       setCsatResolved(true);
       setShowEndPanel(false);
       setShowProfile(false);
-      if (sendTranscript && targetEmail) {
+      if (sendTranscript && targetPhone) {
         setEndedNotice(
           json.transcriptSent
-            ? `Sesi berakhir. Transkrip percakapan telah dikirim ke ${targetEmail}.`
+            ? `Sesi berakhir. Transkrip percakapan telah dikirim ke WhatsApp ${targetPhone}.`
             : `Sesi berakhir. Transkrip belum terkirim${json.transcriptError ? ` (${json.transcriptError})` : ""}.`,
         );
       } else {
@@ -715,8 +715,8 @@ export function StandaloneWebchatClient({
                     setShowEndPanel((p) => !p);
                     setShowProfile(false);
                   }}
-                  title="Akhiri sesi & kirim transkrip ke email"
-                  aria-label="Akhiri sesi dan kirim transkrip ke email"
+                  title="Akhiri sesi & kirim transkrip ke WhatsApp"
+                  aria-label="Akhiri sesi dan kirim transkrip ke WhatsApp"
                   className="lc-hdr-btn inline-flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-full px-0 text-xs font-medium transition-colors sm:px-3"
                 >
                   <SignOut size={18} />
@@ -843,25 +843,25 @@ export function StandaloneWebchatClient({
                 className="h-4 w-4"
                 style={{ accentColor: "var(--lc-primary)" }}
               />
-              <EnvelopeSimple size={15} className="shrink-0 text-fg-faint" aria-hidden="true" />
-              <span>Kirim transkrip percakapan ke email</span>
+              <WhatsappLogo size={15} className="shrink-0 text-fg-faint" aria-hidden="true" />
+              <span>Kirim transkrip percakapan ke WhatsApp</span>
             </label>
             {sendTranscript && (
               <div>
                 <label
-                  htmlFor="lc-end-email"
+                  htmlFor="lc-end-whatsapp"
                   className="mb-1 block text-[11px] font-semibold text-fg-muted"
                 >
-                  Email tujuan transkrip
+                  Nomor WhatsApp tujuan transkrip
                 </label>
                 <input
-                  id="lc-end-email"
-                  type="email"
+                  id="lc-end-whatsapp"
+                  type="tel"
                   required
-                  autoComplete="email"
-                  placeholder="Masukkan alamat email tujuan transkrip"
-                  value={transcriptEmail}
-                  onChange={(e) => setTranscriptEmail(e.target.value)}
+                  autoComplete="tel"
+                  placeholder="Contoh: 6281234567890"
+                  value={transcriptPhone}
+                  onChange={(e) => setTranscriptPhone(e.target.value)}
                   className={LC_PANEL_INPUT}
                 />
               </div>

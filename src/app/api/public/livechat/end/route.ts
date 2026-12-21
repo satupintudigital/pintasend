@@ -1,11 +1,14 @@
 import { verifyVisitorToken } from "@/lib/channels/livechat";
-import { queryD1 } from "@/lib/d1";
+import { normalizeChatId } from "@/lib/chat";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
+import { resolveReadyDeviceForTenant } from "@/lib/devices";
 import { buildLivechatCorsHeaders, getLivechatWidgetByKey, isOriginAllowed } from "@/lib/inbox/livechatStore";
-import { sendLivechatTranscriptEmail, type TranscriptMessageRow } from "@/lib/livechatTranscript";
+import { sendLivechatTranscriptEmail } from "@/lib/livechatTranscript";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
+import { loadConversationTranscriptMessages } from "@/lib/transcriptMessages";
 import { uuidv7 } from "@/lib/uuidv7";
+import { sendWhatsappTranscript } from "@/lib/whatsappTranscript";
 
 function extractBearerToken(req: Request): string {
   const auth = req.headers.get("authorization") ?? "";
@@ -50,10 +53,17 @@ export async function POST(req: Request) {
 
   const body = (await req.json().catch(() => ({}))) as {
     email?: unknown;
+    whatsapp?: unknown;
     sendTranscript?: unknown;
   };
   const email = typeof body?.email === "string" ? body.email.trim() : "";
-  const wantTranscript = Boolean(body?.sendTranscript) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  const whatsappRaw = typeof body?.whatsapp === "string" ? body.whatsapp.trim() : "";
+  const whatsappChatId = whatsappRaw ? normalizeChatId(whatsappRaw) : "";
+  const sendRequested = Boolean(body?.sendTranscript);
+  const wantWhatsapp = sendRequested && Boolean(whatsappChatId);
+  const wantEmail = sendRequested && !wantWhatsapp && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  const wantTranscript = wantWhatsapp || wantEmail;
+  const invalidWhatsapp = sendRequested && Boolean(whatsappRaw) && !whatsappChatId;
 
   try {
     const d1 = await getChatD1();
@@ -119,7 +129,7 @@ export async function POST(req: Request) {
               claims.tenantId,
               conv.id,
               "livechat.ended_by_visitor",
-              JSON.stringify({ email: email || null, wantTranscript }),
+              JSON.stringify({ email: email || null, whatsapp: whatsappRaw || null, wantTranscript }),
             ],
           ),
         ).catch(() => {});
@@ -135,54 +145,39 @@ export async function POST(req: Request) {
         },
       }).catch(() => {});
 
-      if (wantTranscript) {
-        let msgs: TranscriptMessageRow[];
-        if (d1) {
-          const [rawMsgs, users] = await Promise.all([
-            queryChatD1<TranscriptMessageRow & { senderUserId?: string | null }>(
-              'SELECT m.direction, m.body, m."senderType", m."senderUserId", m."createdAt" ' +
-                'FROM "MessageLog" m ' +
-                'WHERE m."conversationId" = ?1 AND m."tenantId" = ?2 AND m."isInternalNote" = 0 ' +
-                'ORDER BY m."createdAt" ASC LIMIT 200',
-              [conv.id, claims.tenantId],
-              d1,
-            ),
-            queryD1<{ id: string; name: string | null; email: string }>(
-              'SELECT id, name, email FROM "User" WHERE "tenantId" = ?',
-              [claims.tenantId],
-            ).catch(() => []),
-          ]);
-          const userMap = new Map(users.map((u) => [u.id, (u.name?.trim() || u.email) ?? null]));
-          msgs = rawMsgs.map((m) => ({
-            direction: m.direction,
-            body: m.body,
-            senderType: m.senderType,
-            senderName: m.senderUserId ? (userMap.get(m.senderUserId) ?? null) : null,
-            createdAt: m.createdAt,
-          }));
-        } else {
-          msgs = await query<TranscriptMessageRow>(
-            'SELECT m.direction, m.body, m."senderType", ' +
-              'COALESCE(NULLIF(TRIM(u.name), \'\'), u.email) AS "senderName", m."createdAt" ' +
-              'FROM "MessageLog" m ' +
-              'LEFT JOIN "User" u ON u.id = m."senderUserId" ' +
-              'WHERE m."conversationId" = $1 AND m."tenantId" = $2 AND m."isInternalNote" = false ' +
-              'ORDER BY m."createdAt" ASC LIMIT 200',
-            [conv.id, claims.tenantId],
-          );
-        }
+      if (invalidWhatsapp) {
+        transcriptError = "Nomor WhatsApp tujuan tidak valid";
+      } else if (wantTranscript) {
+        const msgs = await loadConversationTranscriptMessages(claims.tenantId, conv.id);
         const widgetTitle =
           typeof widget.theme?.title === "string" && widget.theme.title
             ? widget.theme.title
             : "Livechat";
-        const emailRes = await sendLivechatTranscriptEmail({
-          to: email,
-          title: widgetTitle,
-          visitorName: conv.contactName,
-          messages: msgs,
-        });
-        transcriptSent = emailRes.ok;
-        if (!emailRes.ok) transcriptError = emailRes.error;
+        if (wantWhatsapp) {
+          const device = await resolveReadyDeviceForTenant(claims.tenantId);
+          if (!device) {
+            transcriptError = "Tidak ada perangkat WhatsApp yang siap untuk mengirim transkrip";
+          } else {
+            const waRes = await sendWhatsappTranscript({
+              sessionId: device.sessionId,
+              chatId: whatsappChatId,
+              title: widgetTitle,
+              contactName: conv.contactName,
+              messages: msgs,
+            });
+            transcriptSent = waRes.ok;
+            if (!waRes.ok) transcriptError = waRes.error;
+          }
+        } else {
+          const emailRes = await sendLivechatTranscriptEmail({
+            to: email,
+            title: widgetTitle,
+            visitorName: conv.contactName,
+            messages: msgs,
+          });
+          transcriptSent = emailRes.ok;
+          if (!emailRes.ok) transcriptError = emailRes.error;
+        }
       }
     }
 

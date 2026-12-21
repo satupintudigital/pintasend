@@ -11,6 +11,7 @@ import {
   Checks,
   DownloadSimple,
   File as FileIcon,
+  FileText,
   Image as ImageIcon,
   Lightning,
   LockSimple,
@@ -33,6 +34,7 @@ import { FormattedChatText } from "@/components/chat/FormattedChatText";
 import { MediaLightbox, type LightboxImageItem } from "./MediaLightbox";
 import { QuickReplyModal } from "./QuickReplyModal";
 import { RichMessageModal } from "./RichMessageModal";
+import { SendTranscriptModal } from "./SendTranscriptModal";
 import { StatusComposerModal } from "@/components/status/StatusComposerModal";
 import {
   downloadMediaToUserStorage,
@@ -330,6 +332,7 @@ export function ChatThread({
   const [quickReplyInitial, setQuickReplyInitial] = useState<CannedResponseItem | null>(null);
   const [richModalOpen, setRichModalOpen] = useState(false);
   const [statusModalOpen, setStatusModalOpen] = useState(false);
+  const [transcriptModalOpen, setTranscriptModalOpen] = useState(false);
   const [statusDevices, setStatusDevices] = useState<Array<{ id: string; label: string }>>([]);
   const [statusDevicesLoading, setStatusDevicesLoading] = useState(false);
 
@@ -1701,6 +1704,17 @@ export function ChatThread({
               <Broadcast size={13} />
               Status
             </button>
+            {conversation.channelType === "whatsapp_baileys" && (
+              <button
+                type="button"
+                onClick={() => setTranscriptModalOpen(true)}
+                title="Kirim transkrip percakapan ke WhatsApp"
+                className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink-2 px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:border-accent hover:text-accent-bright"
+              >
+                <FileText size={13} />
+                Transkrip
+              </button>
+            )}
             <span className="hidden font-mono text-[10px] text-fg-faint sm:inline">
               Enter kirim · Shift+Enter baris baru · <code className="rounded bg-surface-2 px-1">/shortcut</code>
             </span>
@@ -1901,6 +1915,20 @@ export function ChatThread({
             open={statusModalOpen}
             devices={statusDevices}
             onClose={() => setStatusModalOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {transcriptModalOpen && (
+          <SendTranscriptModal
+            conversationId={conversation.id}
+            defaultNumber={conversation.contactChatId || conversation.externalThreadId}
+            onClose={() => setTranscriptModalOpen(false)}
+            onSent={() => {
+              onRefreshList();
+              void loadMessages(conversation.id, true);
+            }}
           />
         )}
       </AnimatePresence>

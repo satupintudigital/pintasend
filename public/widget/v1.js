@@ -925,12 +925,12 @@
       chk.type = "checkbox";
       chk.checked = true;
       lbl.appendChild(chk);
-      lbl.appendChild(document.createTextNode("Kirim transkrip ke email"));
+      lbl.appendChild(document.createTextNode("Kirim transkrip ke WhatsApp"));
       var emIn = document.createElement("input");
       emIn.className = "ps-input";
-      emIn.type = "email";
-      emIn.placeholder = "Email tujuan transkrip";
-      emIn.value = (state.contact && state.contact.email) || "";
+      emIn.type = "tel";
+      emIn.placeholder = "Nomor WhatsApp tujuan transkrip";
+      emIn.value = (state.contact && state.contact.phone) || "";
       var cfBtn = document.createElement("button");
       cfBtn.className = "ps-btn";
       cfBtn.type = "submit";
@@ -942,7 +942,7 @@
       ef.addEventListener("submit", function (ev) {
         ev.preventDefault();
         cfBtn.disabled = true;
-        var targetEmail = emIn.value.trim();
+        var targetPhone = emIn.value.trim();
         fetch(apiBase + "/api/public/livechat/end", {
           method: "POST",
           headers: {
@@ -950,8 +950,8 @@
             Authorization: "Bearer " + state.visitorToken,
           },
           body: JSON.stringify({
-            sendTranscript: chk.checked && Boolean(targetEmail),
-            email: targetEmail || undefined,
+            sendTranscript: chk.checked && Boolean(targetPhone),
+            whatsapp: targetPhone || undefined,
           }),
         })
           .then(function (r) {
@@ -968,8 +968,10 @@
             var doneMsg = document.createElement("div");
             doneMsg.textContent =
               res && res.transcriptSent
-                ? "Sesi berakhir. Transkrip dikirim ke " + targetEmail
-                : "Sesi livechat telah berakhir.";
+                ? "Sesi berakhir. Transkrip dikirim ke WhatsApp " + targetPhone
+                : res && res.transcriptError
+                  ? "Sesi berakhir. Transkrip belum terkirim: " + res.transcriptError
+                  : "Sesi livechat telah berakhir.";
             panelBox.appendChild(doneMsg);
           })
           .finally(function () {

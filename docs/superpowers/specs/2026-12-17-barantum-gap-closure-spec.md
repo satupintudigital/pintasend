@@ -29,6 +29,7 @@
 - [x] **AI Agent, Knowledge Base & Keunggulan Unik PintaSend:** Auto-reply KB, ekstraksi `MarketingLead`, Waiting List berbasis persetujuan user, auto-retry LLM (3x), **LLM Model Masking & Per-Tenant Pricing Snapshot**, **Notifikasi Penyesuaian Tarif AI ke Tenant**, **Contact Trust Level (1–5) + Auto-Lock AI 72 Jam**, **Inbound Media Restriction & Prompt-Injection Guard** (`inputGuard.ts` + `<USER_UNTRUSTED_TEXT>`), **AI Chat Quality & Lead Neglect Audit** (`/analytics`), **Monthly AI Spend Cap** (default global Rp 500.000 + self-serve tenant + cron KV snapshot), serta **Dedicated `/ai-usage`** (role-scoped cost, filter Harian/Bulanan/Rentang, rekap harian, pagination).
 - [x] **Tenant Billing & Invoice Center (`/billing`):** Daftar terpadu `Order` & `Invoice` (Lunas / Belum Dibayar / Kedaluwarsa), filter status/jenis/search, pagination, aksi **Bayar**, modal **Detail & Cetak PDF**, serta tab **Penggunaan & Biaya AI** khusus `owner` & `tenant_admin`.
 - [x] **Campaign, Billing & Cloudflare Edge:** Broadcast massal, D1 hot-path (`pintasend-chat`), KV cache, cron sync 2 jam ke Neon (`chat-sync-pintasend`), maintenance cron (`maintenance-pintasend`), self-serve Tripay, dan Platform Admin Console.
+- [x] **Kirim Transkrip Chat via WhatsApp:** Tombol **Transkrip** di Inbox WhatsApp (nomor tujuan default nomor kontak, bisa diubah; tetap bisa dipakai saat percakapan selesai) dan opsi kirim transkrip saat akhir sesi Livechat standalone/widget. Transkrip dikirim sebagai pesan WhatsApp lewat device siap tenant, tanpa email. Spec: `docs/superpowers/specs/2026-12-21-whatsapp-transcript-design.md`.
 
 ---
 
@@ -69,6 +70,7 @@
 | 29 | **Inbound Media Gate & Prompt-Injection Guard** | — | — | — | — | `[x] Go Live` (Tolak media saat AI aktif + sanitizer `<USER_UNTRUSTED_TEXT>`) | — |
 | 30 | **LLM Pricing Snapshot, Notice & Monthly Spend Cap** | — | — | — | — | `[x] Go Live` (Snapshot per-log + notif tarif + Spend Cap Rp 500rb + cron KV) | — |
 | 31 | **Tenant Billing Center & Role-Scoped AI Usage** | Parsial | Parsial | — | Parsial | `[x] Go Live` (`/billing` terpadu + `/ai-usage` filter harian/bulanan & pagination) | — |
+| 32 | **Kirim Transkrip Chat via WhatsApp (Inbox & Livechat)** | ✓ (email) | ✓ (email) | ✓ | ✓ | `[x] Go Live` (Inbox + Livechat akhir sesi, kirim ke nomor WA tanpa email) | — |
 
 ---
 
@@ -120,6 +122,7 @@ Menutup gap pengelolaan penyimpanan (*Cloud Storage*) sekaligus menjaga pemakaia
 - **P1.2 Multi-Step Menu Bot (`BotFlow`):** Builder menu interaktif (mis. `1. Info Harga`, `2. Cek Order`, `3. Hubungi CS`) dengan state sesi di KV (`PINTSEND_CACHE`, TTL 30 menit) — **0 token LLM** sebelum eskalasi ke AI/CS.
 - **P1.3 AI Multimodal (Vision + Voice Note STT):** Kemampuan AI Agent membaca gambar produk/bukti transfer masuk dan mentranskrip voice note (`audio/ogg`) pelanggan sebelum menjawab (menutup keunggulan Cekat.AI).
 - **P1.4 OpenWA Rich UI Finishing:** `[x] Selesai` — UI WhatsApp Status / Story composer (Devices & Inbox, riwayat, hapus) & Multi-Image Album (`send-album`) di Inbox & Campaign. Spec: `docs/superpowers/specs/2026-12-21-openwa-rich-ui-design.md`.
+- **P1.5 Kirim Transkrip Chat via WhatsApp:** `[x] Selesai` — `src/lib/whatsappTranscript.ts` + `src/lib/transcriptMessages.ts`; route `POST /api/inbox/conversations/[id]/messages/transcript` + tombol **Transkrip** di `ChatThread`; opsi akhir sesi Livechat standalone & widget `v1.js` memakai nomor WhatsApp; `POST /api/public/livechat/end` menerima `whatsapp` (email tetap sebagai cadangan). Spec: `docs/superpowers/specs/2026-12-21-whatsapp-transcript-design.md`.
 
 ---
 
