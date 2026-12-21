@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ArrowRight } from "@phosphor-icons/react/ssr";
 import { Reveal } from "@/components/Reveal";
 import { AmbientParallax } from "@/components/AmbientParallax";
@@ -55,7 +56,14 @@ export function CtaSection() {
             </div>
 
             <p className="mt-6 text-xs text-fg-faint">
-              Tanpa kartu kredit · Setup kurang dari 5 menit
+              Baru mencoba?{" "}
+              <Link
+                href="/register?mode=demo"
+                className="font-semibold text-accent-bright hover:underline"
+              >
+                Mulai demo gratis 14 hari
+              </Link>{" "}
+              · Tanpa kartu kredit · Setup kurang dari 5 menit
             </p>
           </div>
         </div>

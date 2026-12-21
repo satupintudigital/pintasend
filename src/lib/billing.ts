@@ -17,6 +17,7 @@ import { addCredit } from "@/lib/credit";
 import { recordAudit } from "@/lib/audit";
 import { monthPeriodRange } from "@/lib/monthPeriod";
 import { syncTenantD1 } from "@/lib/tenantStore";
+import { DEMO_PLAN_ID } from "@/lib/demoTrial";
 
 export type OrderKind = "first_subscription" | "renewal_subscription" | "addon" | "topup";
 export type OrderStatus = "pending" | "paid" | "expired" | "cancelled";
@@ -456,7 +457,8 @@ export async function finalizePaidOrder(
       await query(
         `UPDATE "Tenant" SET "planId" = $2, "planAssignedAt" = now(),
            "planPeriodEnd" = $3,
-           "activatedAt" = COALESCE("activatedAt", now())
+           "activatedAt" = COALESCE("activatedAt", now()),
+           "trialEndsAt" = NULL
          WHERE id = $1`,
         [order.tenantId, order.planId, periodEnd.toISOString()],
       );
@@ -497,14 +499,17 @@ export async function finalizePaidOrder(
           name: string;
           suspendedAt: string | null;
           activatedAt: string | null;
-        }>('SELECT id, name, "suspendedAt", "activatedAt" FROM "Tenant" WHERE id = $1', [
+          planId?: string | null;
+        }>('SELECT id, name, "suspendedAt", "activatedAt", "planId" FROM "Tenant" WHERE id = $1', [
           order.tenantId,
         ]);
-        if (tenant && !tenant.activatedAt) {
+        // Tenant pending ATAU demo (plan Demo) boleh pindah ke Espresso prepaid.
+        if (tenant && (!tenant.activatedAt || tenant.planId === DEMO_PLAN_ID)) {
           const activated = await query<{ id: string }>(
-            'UPDATE "Tenant" SET "planId" = $2, "planAssignedAt" = now(), "activatedAt" = now(), "updatedAt" = now() ' +
-              'WHERE id = $1 AND "activatedAt" IS NULL RETURNING id',
-            [order.tenantId, order.planId],
+            'UPDATE "Tenant" SET "planId" = $2, "planAssignedAt" = now(), ' +
+              '"activatedAt" = COALESCE("activatedAt", now()), "trialEndsAt" = NULL, "updatedAt" = now() ' +
+              'WHERE id = $1 AND ("activatedAt" IS NULL OR "planId" = $3) RETURNING id',
+            [order.tenantId, order.planId, DEMO_PLAN_ID],
           );
           if (activated.length > 0) {
             await syncTenantD1({
@@ -512,6 +517,7 @@ export async function finalizePaidOrder(
               name: tenant.name,
               suspendedAt: tenant.suspendedAt,
               activatedAt: new Date().toISOString(),
+              trialEndsAt: null,
             }).catch(() => undefined);
           }
         }

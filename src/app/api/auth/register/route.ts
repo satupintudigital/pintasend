@@ -23,7 +23,7 @@ async function verifyTurnstile(token: unknown): Promise<boolean> {
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as
-    | { name?: unknown; email?: unknown; password?: unknown; tenantName?: unknown; turnstileToken?: unknown; plan?: unknown; addon?: unknown }
+    | { name?: unknown; email?: unknown; password?: unknown; tenantName?: unknown; turnstileToken?: unknown; plan?: unknown; addon?: unknown; demo?: unknown }
     | null;
   if (!body) return Response.json({ error: "Body JSON tidak valid" }, { status: 400 });
 
@@ -41,19 +41,26 @@ export async function POST(req: Request) {
     return Response.json({ error: "Verifikasi captcha gagal, coba lagi" }, { status: 400 });
   }
 
+  // Mode demo gratis 14 hari: langsung aktif, tanpa checkout.
+  const isDemo = body.demo === true;
+
   // Redirect target: /checkout dgn query yang dikirim client (whitelist plan/addon valid).
-  let redirectTo = "/checkout";
-  const catalog = await getPublicCatalog().catch(() => null);
-  const planId = typeof body.plan === "string" ? body.plan : "";
-  const addon = typeof body.addon === "string" ? body.addon : "";
-  const params = new URLSearchParams();
-  if (planId && catalog?.plans.some((p) => p.id === planId)) params.set("plan", planId);
-  if (addon && catalog?.addons.some((a) => a.key === addon)) params.set("addon", addon);
-  const qs = params.toString();
-  if (qs) redirectTo += `?${qs}`;
+  let redirectTo = isDemo ? "/home" : "/checkout";
+  if (!isDemo) {
+    const catalog = await getPublicCatalog().catch(() => null);
+    const planId = typeof body.plan === "string" ? body.plan : "";
+    const addon = typeof body.addon === "string" ? body.addon : "";
+    const params = new URLSearchParams();
+    if (planId && catalog?.plans.some((p) => p.id === planId)) params.set("plan", planId);
+    if (addon && catalog?.addons.some((a) => a.key === addon)) params.set("addon", addon);
+    const qs = params.toString();
+    if (qs) redirectTo += `?${qs}`;
+  }
 
   try {
-    const { tenantId } = await registerTenantOwner(input);
+    const { tenantId } = isDemo
+      ? await registerTenantOwner(input, { demo: true })
+      : await registerTenantOwner(input);
     // Auto sign-in → langsung masuk dashboard/checkout (tenant pending tetap
     // boleh login — gate pending hanya utk operasi WhatsApp, bukan login).
     await signIn("credentials", { email: input.email, password: input.password, redirect: false });

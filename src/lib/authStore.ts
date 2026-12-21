@@ -329,8 +329,9 @@ export async function verifyApiKey(raw: string): Promise<{ tenantId: string; key
           revokedAt: string | null;
           suspendedAt: string | null;
           activatedAt: string | null;
+          trialEndsAt: string | null;
         }>(
-          "SELECT k.id, k.tenantId, k.revokedAt, t.suspendedAt, t.activatedAt FROM ApiKey k " +
+          "SELECT k.id, k.tenantId, k.revokedAt, t.suspendedAt, t.activatedAt, t.trialEndsAt FROM ApiKey k " +
             "LEFT JOIN Tenant t ON k.tenantId = t.id WHERE k.keyHash = ?",
           [keyHash],
         );
@@ -342,6 +343,7 @@ export async function verifyApiKey(raw: string): Promise<{ tenantId: string; key
         if (r.revokedAt) return { found: false };
         if (r.suspendedAt) return { found: false };
         if (!r.activatedAt) return { found: false };
+        if (r.trialEndsAt && new Date(r.trialEndsAt).getTime() <= Date.now()) return { found: false };
         return { tenantId: r.tenantId, keyId: r.id };
       } catch {
         return undefined;
@@ -360,9 +362,10 @@ export async function verifyApiKey(raw: string): Promise<{ tenantId: string; key
         tenantName: string;
         suspendedAt: string | null;
         activatedAt: string | null;
+        trialEndsAt: string | null;
       }>(
         `SELECT k.id, k."tenantId", k.label, k."keyHash", k.prefix, k."createdAt", k."lastUsedAt", k."revokedAt",
-                t.name AS "tenantName", t."suspendedAt", t."activatedAt"
+                t.name AS "tenantName", t."suspendedAt", t."activatedAt", t."trialEndsAt"
          FROM "ApiKey" k
          LEFT JOIN "Tenant" t ON k."tenantId" = t.id
          WHERE k."keyHash" = $1`,
@@ -377,15 +380,17 @@ export async function verifyApiKey(raw: string): Promise<{ tenantId: string; key
         revokedAt: n.revokedAt,
         suspendedAt: n.suspendedAt,
         activatedAt: n.activatedAt,
+        trialEndsAt: n.trialEndsAt ?? null,
       };
       if (row.revokedAt) return { found: false };
       if (row.suspendedAt) return { found: false };
       if (!row.activatedAt) return { found: false };
+      if (row.trialEndsAt && new Date(row.trialEndsAt).getTime() <= Date.now()) return { found: false };
       (async () => {
         try {
           await queryD1(
-            "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt) VALUES (?, ?, ?, ?)",
-            [n.tenantId, n.tenantName, n.suspendedAt, n.activatedAt],
+            "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt, trialEndsAt) VALUES (?, ?, ?, ?, ?)",
+            [n.tenantId, n.tenantName, n.suspendedAt, n.activatedAt, n.trialEndsAt ?? null],
           );
           await queryD1(
             "INSERT OR REPLACE INTO ApiKey (id, tenantId, label, keyHash, prefix, createdAt, lastUsedAt, revokedAt) " +

@@ -31,13 +31,32 @@ export default async function DashboardLayout({
     : false;
 
   const activation = session.user.tenantId
-    ? await getTenantActivation(session.user.tenantId).catch(() => ({ pending: false }))
-    : { pending: false };
+    ? await getTenantActivation(session.user.tenantId).catch(() => ({
+        pending: false,
+        trialEndsAt: null,
+        trialExpired: false,
+      }))
+    : { pending: false, trialEndsAt: null, trialExpired: false };
 
   const isPlatformAdmin = session.user.role === "platform_admin";
   const principal = parsePrincipal(session);
   const name = session.user.name ?? session.user.email;
   const initial = (name ?? "?").charAt(0).toUpperCase();
+
+  const trialEndsAt = activation.trialEndsAt ?? null;
+  const trialExpired = Boolean(activation.trialExpired);
+  const restricted = activation.pending || trialExpired;
+  const trialEndsLabel = trialEndsAt
+    ? new Intl.DateTimeFormat("id-ID", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        timeZone: "Asia/Jakarta",
+      }).format(new Date(trialEndsAt))
+    : null;
+  const trialDaysLeft = trialEndsAt
+    ? Math.max(0, Math.ceil((new Date(trialEndsAt).getTime() - Date.now()) / 86_400_000))
+    : 0;
 
   return (
     <div className="min-h-[100dvh] bg-ink">
@@ -54,7 +73,7 @@ export default async function DashboardLayout({
             isOwner={session.user.role === "owner"}
             isPlatformAdmin={isPlatformAdmin}
             hasCampaign={hasCampaign}
-            pending={activation.pending}
+            pending={restricted}
             canManageBot={principal ? hasPermission(principal, "bot:manage") : false}
             canManageDevices={principal ? hasPermission(principal, "devices:manage") : false}
             canManageMessages={principal ? hasPermission(principal, "messages:manage") : false}
@@ -89,7 +108,7 @@ export default async function DashboardLayout({
             isOwner={session.user.role === "owner"}
             isPlatformAdmin={isPlatformAdmin}
             hasCampaign={hasCampaign}
-            pending={activation.pending}
+            pending={restricted}
             canManageBot={principal ? hasPermission(principal, "bot:manage") : false}
             canManageDevices={principal ? hasPermission(principal, "devices:manage") : false}
             canManageMessages={principal ? hasPermission(principal, "messages:manage") : false}
@@ -100,7 +119,34 @@ export default async function DashboardLayout({
 
         <DashboardMainFrame
           banners={
-            (impersonatedId || (isPlatformAdmin && !impersonatedId)) ? (
+            <>
+              {trialEndsAt && !trialExpired && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/25 bg-accent/10 px-4 py-2.5 text-sm text-fg">
+                  <span>
+                    Demo gratis aktif sampai <strong>{trialEndsLabel}</strong> (sisa {trialDaysLeft} hari).
+                  </span>
+                  <Link
+                    href="/langganan"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent-bright transition hover:border-accent"
+                  >
+                    Lihat paket
+                  </Link>
+                </div>
+              )}
+              {trialExpired && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300/30 bg-rose-300/10 px-4 py-2.5 text-sm text-fg">
+                  <span>
+                    Masa demo 14 hari sudah berakhir. Pilih paket berbayar untuk melanjutkan.
+                  </span>
+                  <Link
+                    href="/langganan"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink transition hover:bg-accent-bright"
+                  >
+                    Pilih paket
+                  </Link>
+                </div>
+              )}
+              {(impersonatedId || (isPlatformAdmin && !impersonatedId)) && (
               <>
                 {impersonatedId && <ImpersonationBanner tenantName={tenantInfo?.name} />}
                 {isPlatformAdmin && !impersonatedId && (
@@ -118,7 +164,8 @@ export default async function DashboardLayout({
                   </div>
                 )}
               </>
-            ) : null
+              )}
+            </>
           }
         >
           {children}

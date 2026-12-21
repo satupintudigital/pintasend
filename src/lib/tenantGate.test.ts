@@ -40,6 +40,8 @@ describe("tenantGate", () => {
       activatedAt: "2026-01-01T00:00:00.000Z",
       suspendedAt: null,
       planId: null,
+      trialEndsAt: null,
+      trialExpired: false,
       pending: false,
     });
     expect(q1).not.toHaveBeenCalled();
@@ -93,6 +95,25 @@ describe("tenantGate", () => {
     expect(suspended.ok).toBe(false);
     if (!suspended.ok) expect(suspended.code).toBe("TENANT_SUSPENDED");
     expect(q1).not.toHaveBeenCalled();
+  });
+
+  it("demo: trialEndsAt di masa depan → aktif; sudah lewat → TENANT_TRIAL_EXPIRED", async () => {
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+    const past = new Date(Date.now() - 86_400_000).toISOString();
+    d1.mockResolvedValueOnce({ activatedAt: "2026-01-01T00:00:00.000Z", suspendedAt: null, trialEndsAt: future });
+    const active = await getTenantActivation("t1");
+    expect(active.trialEndsAt).toBe(future);
+    expect(active.trialExpired).toBe(false);
+    d1.mockResolvedValueOnce({ activatedAt: "2026-01-01T00:00:00.000Z", suspendedAt: null, trialEndsAt: future });
+    expect(await assertTenantCanOperate("t1")).toEqual({ ok: true });
+
+    d1.mockResolvedValueOnce({ activatedAt: "2026-01-01T00:00:00.000Z", suspendedAt: null, trialEndsAt: past });
+    const expired = await getTenantActivation("t1");
+    expect(expired.trialExpired).toBe(true);
+    d1.mockResolvedValueOnce({ activatedAt: "2026-01-01T00:00:00.000Z", suspendedAt: null, trialEndsAt: past });
+    const gate = await assertTenantCanOperate("t1");
+    expect(gate.ok).toBe(false);
+    if (!gate.ok) expect(gate.code).toBe("TENANT_TRIAL_EXPIRED");
   });
 
   it("assertTenantCanOperate: aktif → ok; pending → TENANT_PENDING; suspended → TENANT_SUSPENDED", async () => {

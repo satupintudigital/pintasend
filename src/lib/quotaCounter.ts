@@ -34,6 +34,21 @@ export function monthStartWib(now = new Date()): string {
   return `${currentMonthKey(now)}-01T00:00:00+07:00`;
 }
 
+/** Tanggal berjalan (YYYY-MM-DD, zona WIB). */
+export function currentDateKeyWib(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
+/** Awal hari berjalan di Asia/Jakarta → ISO offset WIB (00:00:00+07:00). */
+export function dayStartWib(now = new Date()): string {
+  return `${currentDateKeyWib(now)}T00:00:00+07:00`;
+}
+
 interface QuotaState {
   /** Pemakaian kuota bulan berjalan. */
   used: number;

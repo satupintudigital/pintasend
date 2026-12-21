@@ -20,18 +20,20 @@ export async function setTenantSuspended(
   );
   if (rows.length === 0) return { updated: false, d1Ok: false };
 
-  // Ambil name & activatedAt yang sudah ada di D1 — INSERT OR REPLACE tidak
-  // boleh menghapusnya (activatedAt penting utk gate pending tenant).
-  const d1Row = await queryD1One<{ name: string; activatedAt: string | null }>(
-    "SELECT name, activatedAt FROM Tenant WHERE id = ?",
-    [tenantId],
-  );
+  // Ambil name, activatedAt & trialEndsAt yang sudah ada di D1 — INSERT OR
+  // REPLACE tidak boleh menghapusnya (penting utk gate pending/demo tenant).
+  const d1Row = await queryD1One<{
+    name: string;
+    activatedAt: string | null;
+    trialEndsAt?: string | null;
+  }>("SELECT name, activatedAt, trialEndsAt FROM Tenant WHERE id = ?", [tenantId]);
   const name = d1Row?.name ?? "Tenant";
   const activatedAt = d1Row?.activatedAt ?? null;
+  const trialEndsAt = d1Row?.trialEndsAt ?? null;
   try {
     const changes = await changesD1(
-      "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt) VALUES (?, ?, ?, ?)",
-      [tenantId, name, suspendedAt, activatedAt],
+      "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt, trialEndsAt) VALUES (?, ?, ?, ?, ?)",
+      [tenantId, name, suspendedAt, activatedAt, trialEndsAt],
     );
     return { updated: true, d1Ok: changes > 0 };
   } catch (e) {
@@ -48,11 +50,12 @@ export async function syncTenantD1(tenant: {
   name: string;
   suspendedAt: string | null;
   activatedAt: string | null;
+  trialEndsAt?: string | null;
 }): Promise<boolean> {
   try {
     const changes = await changesD1(
-      "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt) VALUES (?, ?, ?, ?)",
-      [tenant.id, tenant.name, tenant.suspendedAt, tenant.activatedAt],
+      "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt, trialEndsAt) VALUES (?, ?, ?, ?, ?)",
+      [tenant.id, tenant.name, tenant.suspendedAt, tenant.activatedAt, tenant.trialEndsAt ?? null],
     );
     return changes > 0;
   } catch (e) {

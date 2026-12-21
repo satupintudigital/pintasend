@@ -8,6 +8,7 @@ const columns = [
       { label: "Fitur", href: "#fitur" },
       { label: "Cara Kerja", href: "#cara-kerja" },
       { label: "Harga", href: "#harga" },
+      { label: "Demo Gratis 14 Hari", href: "/register?mode=demo" },
     ],
   },
   {

@@ -68,6 +68,22 @@ describe("POST /api/auth/register", () => {
     expect(signInMock).toHaveBeenCalled();
   });
 
+  it("mode demo → 200, registerTenantOwner({ demo: true }), redirect /home", async () => {
+    registerMock.mockResolvedValueOnce({ tenantId: "t1", userId: "u1" });
+    const res = await POST(
+      jsonReq({ name: "Alice", email: "demo@b.id", password: "password123", tenantName: "PT Demo", demo: true }),
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { ok: boolean; redirectTo: string };
+    expect(data.ok).toBe(true);
+    expect(data.redirectTo).toBe("/home");
+    expect(registerMock).toHaveBeenCalledWith(
+      { name: "Alice", email: "demo@b.id", password: "password123", tenantName: "PT Demo" },
+      { demo: true },
+    );
+    expect(signInMock).toHaveBeenCalled();
+  });
+
   it("validasi gagal → 400 tanpa signIn", async () => {
     const { validateRegisterInput } = await import("@/lib/register");
     (validateRegisterInput as unknown as ReturnType<typeof vi.fn>).mockReturnValueOnce("Password minimal 8 karakter");

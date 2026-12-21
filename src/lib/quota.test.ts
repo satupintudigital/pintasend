@@ -113,4 +113,18 @@ describe("quota", () => {
     neonQuery.mockResolvedValueOnce([{ maxAiRepliesPerMonth: null }]);
     expect(await checkAiReplyQuota("t1")).toEqual({ ok: true, used: 0, max: null });
   });
+
+  it("checkAiReplyQuota: paket demo pakai batas harian 50/hari (WIB)", async () => {
+    neonQuery.mockResolvedValueOnce([{ maxAiRepliesPerMonth: null, maxAiRepliesPerDay: 50 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 49 }]);
+    expect(await checkAiReplyQuota("t-demo")).toEqual({ ok: true, used: 49, max: 50 });
+    const dailySql = neonQuery.mock.calls[1][0] as string;
+    const dailyParams = neonQuery.mock.calls[1][1] as unknown[];
+    expect(dailySql).toContain("feature = 'auto_reply'");
+    expect(dailyParams[1]).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\+07:00$/);
+
+    neonQuery.mockResolvedValueOnce([{ maxAiRepliesPerMonth: null, maxAiRepliesPerDay: 50 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 50 }]);
+    expect(await checkAiReplyQuota("t-demo")).toEqual({ ok: false, used: 50, max: 50 });
+  });
 });

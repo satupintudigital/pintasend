@@ -2,6 +2,11 @@
 // Membuat Tenant (activatedAt NULL = pending) + User role owner, ditulis ke
 // Neon (source of truth) lalu di-clone ke D1 (auth). TenantBalance di-init 0.
 // Email sambutan best-effort (tidak menggagalkan registrasi).
+//
+// Mode demo (`{ demo: true }`): Tenant langsung aktif dengan paket "Demo 14
+// Hari" (planId DEMO_PLAN_ID), trialEndsAt = sekarang + 14 hari. Limit paket
+// (2 device, 10 FAQ, 50 balasan AI/hari, 500 pesan/bulan) berlaku otomatis
+// lewat Plan.
 
 import bcrypt from "bcryptjs";
 import { query } from "@/lib/db";
@@ -9,12 +14,20 @@ import { queryD1 } from "@/lib/d1";
 import { uuidv7 } from "@/lib/uuidv7";
 import { createUser } from "@/lib/authStore";
 import { sendWelcomeEmail } from "@/lib/email";
+import { DEMO_PLAN_ID, demoEndsAt } from "@/lib/demoTrial";
+
+export { DEMO_PLAN_ID, DEMO_TRIAL_DAYS, demoEndsAt } from "@/lib/demoTrial";
 
 export interface RegisterInput {
   name: string;
   email: string;
   password: string;
   tenantName: string;
+}
+
+export interface RegisterOptions {
+  demo?: boolean;
+  now?: Date;
 }
 
 export class EmailAlreadyTakenError extends Error {
@@ -36,16 +49,20 @@ export function validateRegisterInput(input: RegisterInput): string | null {
 }
 
 /**
- * Daftarkan owner + tenant baru (pending). Neon source of truth → D1 clone.
- * Email duplikat (Neon unique) → EmailAlreadyTakenError; tenant orphan
- * di-rollback seperti pola createUserWithTenant.
+ * Daftarkan owner + tenant baru. Default: pending (activatedAt NULL).
+ * Mode demo: paket Demo + langsung aktif + trialEndsAt 14 hari.
+ * Neon source of truth → D1 clone. Email duplikat (Neon unique) →
+ * EmailAlreadyTakenError; tenant orphan di-rollback seperti createUserWithTenant.
  */
 export async function registerTenantOwner(
   input: RegisterInput,
+  opts?: RegisterOptions,
 ): Promise<{ tenantId: string; userId: string }> {
   const email = input.email.trim().toLowerCase();
   const tenantName = input.tenantName.trim();
   const name = input.name.trim();
+  const demo = opts?.demo === true;
+  const now = opts?.now ?? new Date();
 
   const tenantId = uuidv7();
   const passwordHash = bcrypt.hashSync(input.password, 10);
@@ -54,9 +71,20 @@ export async function registerTenantOwner(
   const existing = await query<{ id: string }>('SELECT id FROM "User" WHERE email = $1', [email]);
   if (existing.length > 0) throw new EmailAlreadyTakenError(email);
 
+  const trialEndsAt = demo ? demoEndsAt(now) : null;
+  const activatedAt = demo ? now.toISOString() : null;
+
   let userId = "";
   try {
-    await query('INSERT INTO "Tenant" (id, name) VALUES ($1, $2)', [tenantId, tenantName]);
+    if (demo) {
+      await query(
+        'INSERT INTO "Tenant" (id, name, "planId", "planAssignedAt", "activatedAt", "trialEndsAt") ' +
+          "VALUES ($1, $2, $3, now(), now(), $4)",
+        [tenantId, tenantName, DEMO_PLAN_ID, trialEndsAt],
+      );
+    } else {
+      await query('INSERT INTO "Tenant" (id, name) VALUES ($1, $2)', [tenantId, tenantName]);
+    }
     const user = await createUser({
       tenantId,
       email,
@@ -72,14 +100,15 @@ export async function registerTenantOwner(
     throw e;
   }
 
-  // Inisialisasi saldo + clone tenant ke D1 (activatedAt null → gate pending).
+  // Inisialisasi saldo + clone tenant ke D1 (pending → activatedAt NULL;
+  // demo → activatedAt + trialEndsAt terisi).
   await query(
     'INSERT INTO "TenantBalance" ("tenantId", balance) VALUES ($1, 0) ON CONFLICT ("tenantId") DO NOTHING',
     [tenantId],
   ).catch(() => {});
   await queryD1(
-    "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt) VALUES (?, ?, NULL, NULL)",
-    [tenantId, tenantName],
+    "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt, trialEndsAt) VALUES (?, ?, NULL, ?, ?)",
+    [tenantId, tenantName, activatedAt, trialEndsAt],
   ).catch((e) => console.error("register: clone tenant D1 gagal:", e));
 
   await sendWelcomeEmail({ email, name });

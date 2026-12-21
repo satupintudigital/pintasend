@@ -4,7 +4,8 @@ CREATE TABLE IF NOT EXISTS Tenant (
   id          TEXT PRIMARY KEY,
   name        TEXT NOT NULL,
   suspendedAt TEXT,
-  activatedAt TEXT
+  activatedAt TEXT,
+  trialEndsAt TEXT
 );
 
 CREATE TABLE IF NOT EXISTS User (

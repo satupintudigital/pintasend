@@ -50,6 +50,8 @@ interface MyResponse {
   balance: number;
   orders: OrderRow[];
   pending: boolean;
+  trialEndsAt?: string | null;
+  trialExpired?: boolean;
   deviceCount: number;
   renewalTriggered: boolean;
 }
@@ -125,7 +127,15 @@ export function SubscriptionDashboard() {
     return <div className="h-72 animate-pulse rounded-2xl border border-line bg-surface/60" />;
   }
 
-  const { plan, pending } = data;
+  const { plan, pending, trialEndsAt, trialExpired } = data;
+  const trialDateLabel = trialEndsAt
+    ? new Intl.DateTimeFormat("id-ID", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        timeZone: "Asia/Jakarta",
+      }).format(new Date(trialEndsAt))
+    : null;
   const canPayRenewal =
     plan && !pending && plan.planId && plan.planKind === "subscription" && plan.planPeriodEnd
       ? new Date(plan.planPeriodEnd) <= new Date()
@@ -144,6 +154,50 @@ export function SubscriptionDashboard() {
           </span>
         )}
       </div>
+
+      {/* Banner demo: aktif atau sudah berakhir */}
+      {trialExpired && (
+        <div className="flex flex-col gap-4 rounded-2xl border border-rose-300/30 bg-rose-300/10 p-6 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <Warning size={22} weight="fill" className="mt-0.5 shrink-0 text-rose-200" />
+            <div>
+              <p className="font-display text-base font-semibold text-rose-100">
+                Masa demo 14 hari sudah berakhir
+              </p>
+              <p className="mt-1 text-sm text-rose-200/80">
+                Pilih paket berbayar untuk mengaktifkan kembali fitur operasional.
+              </p>
+            </div>
+          </div>
+          <Link
+            href={firstSubscriptionPlan ? `/checkout?plan=${firstSubscriptionPlan.id}` : "/checkout"}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-accent px-5 py-3 text-sm font-semibold text-accent-ink transition-all hover:bg-accent-bright active:scale-[0.98]"
+          >
+            Pilih paket <ArrowRight size={15} weight="bold" />
+          </Link>
+        </div>
+      )}
+      {!trialExpired && trialEndsAt && (
+        <div className="flex flex-col gap-4 rounded-2xl border border-accent/30 bg-accent/10 p-6 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <Warning size={22} weight="fill" className="mt-0.5 shrink-0 text-accent-bright" />
+            <div>
+              <p className="font-display text-base font-semibold text-fg">
+                Demo gratis aktif sampai {trialDateLabel}
+              </p>
+              <p className="mt-1 text-sm text-fg-muted">
+                Upgrade ke paket berbayar kapan saja agar akun tetap aktif setelah masa demo habis.
+              </p>
+            </div>
+          </div>
+          <Link
+            href={firstSubscriptionPlan ? `/checkout?plan=${firstSubscriptionPlan.id}` : "/checkout"}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-accent/40 bg-accent/10 px-5 py-3 text-sm font-semibold text-accent-bright transition hover:border-accent"
+          >
+            Lihat paket <ArrowRight size={15} weight="bold" />
+          </Link>
+        </div>
+      )}
 
       {/* Banner tenant pending */}
       {pending && (

@@ -151,7 +151,7 @@ export function AiUsagePanel({
       {showHeader && (
         <div>
           <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-faint">
-            Operasional · Monitoring LLM
+            Operasional · Pemakaian AI
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-fg">
             Penggunaan & Token AI
@@ -665,7 +665,7 @@ export function AiUsagePanel({
             Rekap Pemakaian Harian
           </h2>
           <p className="mb-4 text-xs text-fg-muted">
-            Rincian pemanggilan LLM per hari pada periode terpilih.
+            Rincian pemakaian AI per hari pada periode terpilih.
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -727,7 +727,7 @@ export function AiUsagePanel({
         </div>
         {!usage?.recentLogs || usage.recentLogs.length === 0 ? (
           <div className="rounded-xl border border-dashed border-line p-8 text-center text-xs text-fg-muted">
-            Belum ada histori pesan AI / LLM yang cocok dengan filter saat ini.
+            Belum ada histori pesan AI yang cocok dengan filter saat ini.
           </div>
         ) : (
           <div className="overflow-x-auto">

@@ -1,5 +1,5 @@
 import { query, queryOne } from "@/lib/db";
-import { monthStartWib } from "./quotaCounter";
+import { monthStartWib, dayStartWib } from "./quotaCounter";
 import {
   ADDON_AI_REPLIES,
   ADDON_FAQ_ENTRIES,
@@ -8,7 +8,7 @@ import {
 } from "./addonKeys";
 
 // Sumber tunggal definisi awal bulan WIB — dipakai counter KV & query Neon.
-export { monthStartWib };
+export { monthStartWib, dayStartWib };
 
 export interface QuotaInfo {
   maxDevices: number;
@@ -125,14 +125,33 @@ export async function countAiRepliesThisMonth(tenantId: string): Promise<number>
   return rows[0]?.count ?? 0;
 }
 
+export async function countAiRepliesToday(tenantId: string): Promise<number> {
+  const rows = await query<{ count: number }>(
+    'SELECT COUNT(*)::int AS count FROM "AiUsageLog" ' +
+      "WHERE \"tenantId\" = $1 AND feature = 'auto_reply' AND status = 'success' " +
+      'AND "createdAt" >= $2',
+    [tenantId, dayStartWib()],
+  );
+  return rows[0]?.count ?? 0;
+}
+
 // Kuota balasan AI otomatis = Plan.maxAiRepliesPerMonth + bonus add-on Extra AI.
+// Bila Plan.maxAiRepliesPerDay terisi (paket Demo), batas dihitung per hari WIB.
 // null / tanpa plan = unlimited.
 export async function checkAiReplyQuota(tenantId: string): Promise<QuotaCheck> {
-  const row = await queryOne<{ maxAiRepliesPerMonth: number | null }>(
-    'SELECT p."maxAiRepliesPerMonth" FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId" WHERE t.id = $1',
+  const row = await queryOne<{
+    maxAiRepliesPerMonth: number | null;
+    maxAiRepliesPerDay?: number | null;
+  }>(
+    'SELECT p."maxAiRepliesPerMonth", p."maxAiRepliesPerDay" FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId" WHERE t.id = $1',
     [tenantId],
   );
-  if (!row || row.maxAiRepliesPerMonth === null) return { ok: true, used: 0, max: null };
+  if (!row) return { ok: true, used: 0, max: null };
+  if (row.maxAiRepliesPerDay != null) {
+    const used = await countAiRepliesToday(tenantId);
+    return { ok: used < row.maxAiRepliesPerDay, used, max: row.maxAiRepliesPerDay };
+  }
+  if (row.maxAiRepliesPerMonth === null) return { ok: true, used: 0, max: null };
   const used = await countAiRepliesThisMonth(tenantId);
   const bonus = (await countActiveAddon(tenantId, EXTRA_AI_500_ADDON_KEY)) * ADDON_AI_REPLIES;
   const max = row.maxAiRepliesPerMonth + bonus;

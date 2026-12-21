@@ -375,7 +375,7 @@ export function QuickReplyModal({
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent-bright">
                       <Sparkle size={14} weight="fill" />
-                      Auto-Generate dengan Gemini AI
+                      Auto-Generate dengan AI
                     </span>
                     <select
                       aria-label="Nada bahasa AI"

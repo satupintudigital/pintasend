@@ -26,10 +26,12 @@ export async function POST(req: Request) {
   });
 
   if (!res.ok) {
-    return Response.json(
-      { error: res.error ?? "Gagal menjalankan simulasi AI" },
-      { status: res.error?.includes("GEMINI_API_KEY") ? 503 : 502 },
-    );
+    const status = res.error?.includes("GEMINI_API_KEY") ? 503 : 502;
+    const error =
+      status === 503
+        ? "Layanan AI sedang tidak tersedia. Coba lagi beberapa saat lagi."
+        : "Gagal menjalankan simulasi AI. Coba lagi beberapa saat lagi.";
+    return Response.json({ error }, { status });
   }
 
   return Response.json({

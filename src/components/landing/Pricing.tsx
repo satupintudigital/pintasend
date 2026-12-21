@@ -95,7 +95,40 @@ export function Pricing() {
           </p>
         )}
 
-        <div className="mt-14 grid items-stretch gap-4 md:grid-cols-3">
+        <Reveal>
+          <div className="mt-10 flex flex-col gap-6 rounded-2xl border border-accent/30 bg-gradient-to-r from-accent/10 via-surface to-surface p-6 md:flex-row md:items-center md:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-accent px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-accent-ink">
+                  Demo Gratis 14 Hari
+                </span>
+                <span className="text-xs text-fg-faint">Langsung aktif · tanpa kartu kredit</span>
+              </div>
+              <h3 className="mt-3 font-display text-xl font-semibold tracking-tight md:text-2xl">
+                Coba semua fitur inti gratis 14 hari sebelum memilih paket.
+              </h3>
+              <ul className="mt-4 grid gap-x-6 gap-y-1.5 text-sm text-fg-muted sm:grid-cols-2">
+                <li>• 50 balasan AI otomatis per hari</li>
+                <li>• 10 entri Knowledge Base</li>
+                <li>• 2 perangkat WhatsApp</li>
+                <li>• 1 livechat widget + 500 pesan/bulan</li>
+                <li>• 3 user dan 200 kontak</li>
+              </ul>
+              <p className="mt-3 text-xs text-fg-faint">
+                Setelah 14 hari, pilih paket berbayar untuk melanjutkan. Data tetap tersimpan.
+              </p>
+            </div>
+            <Link
+              href="/register?mode=demo"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-accent px-6 py-3 text-sm font-semibold text-accent-ink shadow-[0_0_28px_-10px_rgba(16,185,129,0.9)] transition-all hover:bg-accent-bright active:scale-[0.98]"
+            >
+              Mulai Demo Gratis 14 Hari
+              <ArrowUpRight size={14} weight="bold" />
+            </Link>
+          </div>
+        </Reveal>
+
+        <div className="mt-8 grid items-stretch gap-4 md:grid-cols-3">
           {loading && !error
             ? [0, 1, 2].map((i) => (
                 <div key={i} className="h-[420px] animate-pulse rounded-2xl border border-line bg-surface/60" />

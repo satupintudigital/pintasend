@@ -178,6 +178,12 @@ export function Hero() {
               />
             </a>
             <a
+              href="/register?mode=demo"
+              className="inline-flex items-center gap-2 rounded-full border border-accent/40 bg-accent/10 px-6 py-3 text-sm font-medium text-accent-bright transition-colors hover:border-accent hover:bg-accent/15"
+            >
+              Coba Demo Gratis 14 Hari
+            </a>
+            <a
               href="#api"
               className="inline-flex items-center gap-2 rounded-full border border-line bg-surface/50 px-6 py-3 text-sm font-medium text-fg-muted transition-colors hover:border-accent/50 hover:text-fg"
             >

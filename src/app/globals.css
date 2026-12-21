@@ -197,6 +197,11 @@ button, a {
   animation-delay: var(--enter-delay, 0s);
 }
 
+/* Transisi panel tab dashboard: satu gerak singkat saat konten berganti. */
+.bk-panel-in {
+  animation: bkFadeUp 0.35s var(--ease-out) both;
+}
+
 /* ── Entrance blur (headline & elemen hero): fade + blur → tajam ── */
 @keyframes bkBlurUp {
   from {
@@ -429,7 +434,8 @@ button, a {
     transform: none !important;
   }
 
-  .bk-enter {
+  .bk-enter,
+  .bk-panel-in {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;

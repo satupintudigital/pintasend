@@ -78,6 +78,8 @@ export async function GET() {
       balance,
       orders,
       pending: activation.pending,
+      trialEndsAt: activation.trialEndsAt,
+      trialExpired: activation.trialExpired,
       deviceCount: devices.length,
       renewalTriggered: renewal.invoiceCreated || renewal.orderCreated,
     });

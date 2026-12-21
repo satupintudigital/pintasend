@@ -71,8 +71,29 @@ describe("registerTenantOwner", () => {
     const d1Sql = d1q.mock.calls[0][0] as string;
     expect(d1Sql).toContain("INSERT OR REPLACE INTO Tenant");
     expect(d1Sql).toContain("activatedAt");
-    expect(d1q.mock.calls[0][1]).toEqual([res.tenantId, "PT Alice"]);
+    expect(d1q.mock.calls[0][1]).toEqual([res.tenantId, "PT Alice", null, null]);
     // Email sambutan best-effort
     expect(sendWelcomeEmail).toHaveBeenCalledWith({ email: "alice@b.id", name: "Alice" });
+  });
+
+  it("registrasi demo: paket Demo + langsung aktif + trialEndsAt 14 hari", async () => {
+    q.mockImplementation(async () => []);
+    const now = new Date("2026-12-21T00:00:00.000Z");
+    const res = await registerTenantOwner(
+      { name: "Demo", email: "demo@b.id", password: "password123", tenantName: "PT Demo" },
+      { demo: true, now },
+    );
+    expect(res.tenantId).toBeTruthy();
+    const tenantSql = q.mock.calls[1][0] as string;
+    const tenantParams = q.mock.calls[1][1] as unknown[];
+    expect(tenantSql).toContain('INSERT INTO "Tenant"');
+    expect(tenantSql).toContain('"planId"');
+    expect(tenantSql).toContain('"trialEndsAt"');
+    expect(tenantParams[2]).toBe("00000000-0000-7000-8000-000000000104");
+    expect(tenantParams[3]).toBe("2027-01-04T00:00:00.000Z");
+    const d1Params = d1q.mock.calls[0][1] as unknown[];
+    expect(d1Params[0]).toBe(res.tenantId);
+    expect(d1Params[2]).toBe(now.toISOString());
+    expect(d1Params[3]).toBe("2027-01-04T00:00:00.000Z");
   });
 });

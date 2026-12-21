@@ -73,6 +73,10 @@ vi.mock("@/lib/db", () => ({
   queryOne: vi.fn(),
 }));
 
+vi.mock("@/lib/tenantGate", () => ({
+  assertTenantCanOperate: vi.fn().mockResolvedValue({ ok: true }),
+}));
+
 const baseInput = {
   tenantId: "t1",
   conversationId: "conv-1",

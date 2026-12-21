@@ -31,6 +31,7 @@ import {
 } from "./inputGuard";
 import { checkTenantSpendCap } from "./spendCap";
 import { checkAiReplyQuota } from "@/lib/quota";
+import { assertTenantCanOperate } from "@/lib/tenantGate";
 
 export interface AutoReplyInput {
   tenantId: string;
@@ -474,6 +475,8 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   if (input.assignedAgentId !== null) {
     return { handled: false };
   }
+  const gate = await assertTenantCanOperate(input.tenantId).catch(() => ({ ok: true as const }));
+  if (!gate.ok) return { handled: false };
   const text = input.incomingText.trim();
   if (!text) return { handled: false };
 

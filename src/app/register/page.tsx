@@ -27,6 +27,9 @@ function RegisterContent() {
   const presetAddon = searchParams.get("addon") ?? undefined;
 
   const [catalog, setCatalog] = useState<PublicCatalog | null>(null);
+  const [mode, setMode] = useState<"paid" | "demo">(
+    searchParams.get("mode") === "demo" ? "demo" : "paid",
+  );
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -68,7 +71,9 @@ function RegisterContent() {
         }
       })
       .catch(() => {
-        if (mounted) setError("Katalog harga gagal dimuat. Muat ulang halaman.");
+        if (mounted && searchParams.get("mode") !== "demo") {
+          setError("Katalog harga gagal dimuat. Muat ulang halaman.");
+        }
       });
     return () => {
       mounted = false;
@@ -131,8 +136,9 @@ function RegisterContent() {
           email,
           password,
           tenantName,
-          plan: planId || undefined,
-          addon: addonKeys[0] || undefined,
+          ...(mode === "demo"
+            ? { demo: true }
+            : { plan: planId || undefined, addon: addonKeys[0] || undefined }),
           turnstileToken: token || undefined,
         }),
       });
@@ -143,7 +149,12 @@ function RegisterContent() {
         setTurnstileToken("");
         return;
       }
-      const target = data.redirectTo && data.redirectTo.startsWith("/") ? data.redirectTo : "/checkout";
+      const target =
+        data.redirectTo && data.redirectTo.startsWith("/")
+          ? data.redirectTo
+          : mode === "demo"
+            ? "/home"
+            : "/checkout";
       router.push(target);
       router.refresh();
     } catch {
@@ -172,12 +183,37 @@ function RegisterContent() {
           <Logo />
           <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight md:text-3xl">Buat akun PintaSend</h1>
           <p className="max-w-[46ch] text-sm leading-relaxed text-fg-muted">
-            Setelah daftar kamu langsung diarahkan ke pembayaran untuk mengaktifkan paket.
+            {mode === "demo"
+              ? "Coba semua fitur gratis 14 hari. Akun langsung aktif tanpa pembayaran."
+              : "Setelah daftar kamu langsung diarahkan ke pembayaran untuk mengaktifkan paket."}
           </p>
         </div>
 
         <div className="rounded-2xl border border-line bg-surface p-6 shadow-[0_40px_100px_-50px_rgba(16,185,129,0.35)] md:p-8">
           <form onSubmit={onSubmit} className="space-y-5">
+            <div className="grid grid-cols-2 gap-2 rounded-2xl border border-line bg-ink-2 p-1">
+              <button
+                type="button"
+                onClick={() => setMode("paid")}
+                aria-pressed={mode === "paid"}
+                className={`rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
+                  mode === "paid" ? "bg-accent text-accent-ink" : "text-fg-muted hover:text-fg"
+                }`}
+              >
+                Paket Berbayar
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("demo")}
+                aria-pressed={mode === "demo"}
+                className={`rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
+                  mode === "demo" ? "bg-accent text-accent-ink" : "text-fg-muted hover:text-fg"
+                }`}
+              >
+                Coba Demo Gratis 14 Hari
+              </button>
+            </div>
+
             <div className="grid gap-5 sm:grid-cols-2">
               <div>
                 <label htmlFor="name" className="mb-1.5 block text-sm font-medium text-fg">Nama lengkap</label>
@@ -197,6 +233,22 @@ function RegisterContent() {
               <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={fieldClass} placeholder="Minimal 8 karakter" autoComplete="new-password" minLength={8} required />
             </div>
 
+            {mode === "demo" ? (
+              <div className="space-y-2 rounded-2xl border border-accent/30 bg-accent/5 p-4 text-sm">
+                <p className="font-semibold text-fg">Yang kamu dapat selama 14 hari gratis:</p>
+                <ul className="space-y-1 text-xs text-fg-muted">
+                  <li>• 50 balasan AI otomatis per hari</li>
+                  <li>• 10 entri Knowledge Base</li>
+                  <li>• 2 perangkat WhatsApp</li>
+                  <li>• 1 livechat widget + 500 pesan/bulan</li>
+                  <li>• Langsung aktif tanpa pembayaran, tanpa kartu kredit</li>
+                </ul>
+                <p className="text-xs text-fg-faint">
+                  Setelah 14 hari, pilih paket berbayar untuk melanjutkan. Data tetap tersimpan.
+                </p>
+              </div>
+            ) : (
+              <>
             {/* Pilihan paket — dinamis dari katalog */}
             <div>
               <p className="mb-2 text-sm font-medium text-fg">Pilih paket</p>
@@ -272,6 +324,9 @@ function RegisterContent() {
               </div>
             )}
 
+              </>
+            )}
+
             {TURNSTILE_REQUIRED && (
               <div className="flex justify-center">
                 <div ref={turnstileRef} />
@@ -287,12 +342,12 @@ function RegisterContent() {
 
             <button
               type="submit"
-              disabled={loading || !catalog}
+              disabled={loading || (mode === "paid" && !catalog)}
               className="flex w-full items-center justify-center gap-2 rounded-full bg-accent px-5 py-3 text-sm font-semibold text-accent-ink shadow-[0_0_32px_-12px_rgba(16,185,129,0.9)] transition-all hover:bg-accent-bright active:scale-[0.98] disabled:opacity-50"
             >
               {loading ? "Membuat akun…" : (
                 <>
-                  Lanjut ke pembayaran
+                  {mode === "demo" ? "Mulai Demo Gratis 14 Hari" : "Lanjut ke pembayaran"}
                   <ArrowRight size={15} weight="bold" />
                 </>
               )}

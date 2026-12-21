@@ -33,13 +33,13 @@ describe("tenantStore.setTenantSuspended", () => {
     expect(r).toEqual({ updated: true, d1Ok: true });
     expect(neonQuery.mock.calls[0][0]).toContain('"suspendedAt"');
     expect(d1Changes.mock.calls[0][0]).toContain("INSERT OR REPLACE INTO Tenant");
-    expect(d1Changes.mock.calls[0][1]).toEqual(["t1", "PintaSend Demo", "2026-08-18T00:00:00.000Z", "2026-01-01T00:00:00.000Z"]);
+    expect(d1Changes.mock.calls[0][1]).toEqual(["t1", "PintaSend Demo", "2026-08-18T00:00:00.000Z", "2026-01-01T00:00:00.000Z", null]);
   });
 
   it("activate (suspendedAt null) ikut di-clone ke D1, activatedAt tetap", async () => {
     const r = await setTenantSuspended("t1", null);
     expect(r).toEqual({ updated: true, d1Ok: true });
-    expect(d1Changes.mock.calls[0][1]).toEqual(["t1", "PintaSend Demo", null, "2026-01-01T00:00:00.000Z"]);
+    expect(d1Changes.mock.calls[0][1]).toEqual(["t1", "PintaSend Demo", null, "2026-01-01T00:00:00.000Z", null]);
   });
 
   it("syncTenantD1 menulis 4 kolom activatedAt", async () => {
@@ -47,7 +47,7 @@ describe("tenantStore.setTenantSuspended", () => {
     const ok = await syncTenantD1({ id: "t1", name: "PintaSend Demo", suspendedAt: null, activatedAt: "2026-09-04T00:00:00.000Z" });
     expect(ok).toBe(true);
     expect(d1Changes.mock.calls[0][0]).toContain("INSERT OR REPLACE INTO Tenant");
-    expect(d1Changes.mock.calls[0][1]).toEqual(["t1", "PintaSend Demo", null, "2026-09-04T00:00:00.000Z"]);
+    expect(d1Changes.mock.calls[0][1]).toEqual(["t1", "PintaSend Demo", null, "2026-09-04T00:00:00.000Z", null]);
   });
 
   it("tenant tidak ditemukan → updated false, tanpa clone D1", async () => {

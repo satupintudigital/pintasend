@@ -88,10 +88,12 @@ export async function POST(req: Request) {
   });
 
   if (!aiRes.ok || !aiRes.data) {
-    return Response.json(
-      { error: aiRes.error ?? "Gagal menghasilkan template dari Gemini" },
-      { status: aiRes.statusCode === 503 ? 503 : 502 },
-    );
+    const status = aiRes.statusCode === 503 ? 503 : 502;
+    const error =
+      status === 503
+        ? "Layanan AI sedang tidak tersedia. Coba lagi beberapa saat lagi."
+        : "Gagal menghasilkan template. Coba lagi beberapa saat lagi.";
+    return Response.json({ error }, { status });
   }
 
   const title = typeof aiRes.data.title === "string" ? aiRes.data.title.trim() : "";
