@@ -48,6 +48,7 @@ export async function POST(req: Request) {
           ? { mediaType: body.mediaType, mediaUrl: body.mediaUrl }
           : {}),
         ...(typeof body.filename === "string" ? { filename: body.filename } : {}),
+        ...(body.mediaItems !== undefined ? { mediaItems: body.mediaItems } : {}),
         ...(typeof body.audienceTag === "string" && body.audienceTag.trim()
           ? { audienceTag: body.audienceTag.trim() }
           : { audienceTag: null }),

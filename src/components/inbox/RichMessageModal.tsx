@@ -1,10 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ChartBar, MapPin, SpinnerGap, UserPlus, X } from "@phosphor-icons/react";
+import { ChartBar, Images, MapPin, SpinnerGap, Trash, UserPlus, X } from "@phosphor-icons/react";
 import { motion } from "motion/react";
 
-type RichTab = "poll" | "location" | "contact";
+type RichTab = "poll" | "location" | "contact" | "album";
+
+interface AlbumUploadItem {
+  url: string;
+  type: string;
+  filename: string;
+  mimetype: string;
+  size: number;
+}
 
 interface PollTemplateOption {
   id: string;
@@ -58,7 +66,57 @@ export function RichMessageModal({
   const [contactName, setContactName] = useState("");
   const [contactNumber, setContactNumber] = useState("");
 
+  // Album state
+  const [albumItems, setAlbumItems] = useState<AlbumUploadItem[]>([]);
+  const [albumCaption, setAlbumCaption] = useState("");
+  const [albumUploading, setAlbumUploading] = useState(false);
+
   if (!open) return null;
+
+  async function handleAlbumFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+    setErr("");
+    const remaining = 10 - albumItems.length;
+    if (remaining <= 0) {
+      setErr("Maksimal 10 file dalam album.");
+      return;
+    }
+    const accepted = files.slice(0, remaining);
+    let warning = files.length > remaining ? "Maksimal 10 file dalam album. File berlebih diabaikan." : "";
+    setAlbumUploading(true);
+    const uploaded: AlbumUploadItem[] = [];
+    for (const file of accepted) {
+      if (file.size > 10 * 1024 * 1024) {
+        warning = `File ${file.name} lebih dari 10 MB dan dilewati.`;
+        continue;
+      }
+      if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {
+        warning = `File ${file.name} bukan gambar/video dan dilewati.`;
+        continue;
+      }
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch("/api/inbox/attachments", { method: "POST", body: fd });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          data?: AlbumUploadItem;
+          error?: string;
+        };
+        if (!res.ok || !json.ok || !json.data) throw new Error(json.error ?? "Gagal mengunggah file");
+        uploaded.push(json.data);
+      } catch (error) {
+        warning = error instanceof Error ? error.message : "Gagal mengunggah file";
+      }
+    }
+    if (uploaded.length > 0) {
+      setAlbumItems((prev) => [...prev, ...uploaded].slice(0, 10));
+    }
+    if (warning) setErr(warning);
+    setAlbumUploading(false);
+  }
 
   async function submitRich(e: React.FormEvent) {
     e.preventDefault();
@@ -84,6 +142,17 @@ export function RichMessageModal({
           longitude: Number(lng),
           description: locDesc.trim(),
           address: locAddr.trim(),
+        };
+      } else if (tab === "album") {
+        payload = {
+          kind: "album",
+          caption: albumCaption.trim(),
+          media: albumItems.map((m) => ({
+            type: m.type,
+            url: m.url,
+            mimetype: m.mimetype,
+            filename: m.filename,
+          })),
         };
       } else {
         payload = {
@@ -137,7 +206,7 @@ export function RichMessageModal({
           </button>
         </div>
 
-        <div className="mb-4 grid grid-cols-3 gap-1.5 rounded-xl border border-line bg-ink-2 p-1">
+        <div className="mb-4 grid grid-cols-4 gap-1.5 rounded-xl border border-line bg-ink-2 p-1">
           <button
             type="button"
             onClick={() => setTab("poll")}
@@ -164,6 +233,15 @@ export function RichMessageModal({
             }`}
           >
             <UserPlus size={13} /> Kontak
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("album")}
+            className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${
+              tab === "album" ? "bg-surface text-fg shadow-2xs" : "text-fg-muted hover:text-fg"
+            }`}
+          >
+            <Images size={13} /> Album
           </button>
         </div>
 
@@ -305,6 +383,64 @@ export function RichMessageModal({
             </>
           )}
 
+          {tab === "album" && (
+            <>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-fg-muted">
+                  File album (2–10 gambar/video, maks 10 MB per file)
+                </label>
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*,video/*"
+                  disabled={albumUploading || albumItems.length >= 10}
+                  onChange={(e) => void handleAlbumFiles(e)}
+                  className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg file:mr-2 file:rounded-lg file:border-0 file:bg-surface-2 file:px-2 file:py-1 file:text-xs file:text-fg disabled:opacity-60"
+                />
+                {albumUploading && (
+                  <p className="mt-1.5 flex items-center gap-1.5 text-xs text-fg-muted">
+                    <SpinnerGap size={12} className="animate-spin" /> Mengunggah…
+                  </p>
+                )}
+              </div>
+              {albumItems.length > 0 && (
+                <ul className="max-h-40 space-y-1.5 overflow-y-auto">
+                  {albumItems.map((item, idx) => (
+                    <li
+                      key={`${item.url}-${idx}`}
+                      className="flex items-center gap-2 rounded-xl border border-line bg-ink-2 px-2.5 py-1.5"
+                    >
+                      <span className="truncate text-xs text-fg">{item.filename}</span>
+                      <span className="ml-auto shrink-0 font-mono text-[10px] text-fg-faint">
+                        {item.type} · {(item.size / 1024).toFixed(0)} KB
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAlbumItems((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label={`Hapus ${item.filename}`}
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface hover:text-fg"
+                      >
+                        <Trash size={13} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div>
+                <label className="mb-1 block text-xs font-medium text-fg-muted">
+                  Caption album (opsional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={albumCaption}
+                  onChange={(e) => setAlbumCaption(e.target.value)}
+                  placeholder="Tulis caption untuk album…"
+                  className="w-full rounded-xl border border-line bg-ink-2 p-3 text-xs text-fg focus:border-accent focus:outline-none"
+                />
+              </div>
+            </>
+          )}
+
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -315,7 +451,7 @@ export function RichMessageModal({
             </button>
             <button
               type="submit"
-              disabled={busy}
+              disabled={busy || (tab === "album" && (albumUploading || albumItems.length < 2))}
               className="inline-flex items-center gap-1.5 rounded-full bg-accent px-5 py-2 text-xs font-semibold text-accent-ink hover:opacity-90 disabled:opacity-50"
             >
               {busy && <SpinnerGap size={13} className="animate-spin" />}

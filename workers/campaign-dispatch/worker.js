@@ -223,7 +223,7 @@ async function runDispatch(env) {
     // 1. Claim campaign tertua yang siap jalan.
     const campaigns = await client.query(
       `SELECT id, "tenantId", "deviceId", name, status, "messageBody", "mediaType", "mediaUrl",
-              filename, "minDelaySec", "maxDelaySec", "totalRecipients"
+              filename, "mediaItemsJson", "minDelaySec", "maxDelaySec", "totalRecipients"
        FROM "Campaign"
        WHERE status IN ('running','scheduled') AND ("scheduledAt" IS NULL OR "scheduledAt" <= now())
        ORDER BY "createdAt" ASC
@@ -394,7 +394,27 @@ async function runDispatch(env) {
       const caption = renderTemplate(campaign.messageBody, vars);
       try {
         let sendResult;
-        if (campaign.mediaType && campaign.mediaUrl) {
+        const rawAlbum = campaign.mediaItemsJson;
+        const parsedAlbum =
+          typeof rawAlbum === "string"
+            ? (() => { try { return JSON.parse(rawAlbum); } catch { return null; } })()
+            : rawAlbum;
+        const albumItems = Array.isArray(parsedAlbum) ? parsedAlbum : [];
+        if (albumItems.length >= 2) {
+          const albumCaption = caption
+            ? applyFootnote ? withFootnote(caption, footnote(env)) : caption
+            : "";
+          sendResult = await gatewaySend(env, device.sessionId, "send-album", {
+            chatId: recipient.chatId,
+            media: albumItems.map((m) => ({
+              type: m.type,
+              url: m.url,
+              ...(m.mimetype ? { mimetype: m.mimetype } : {}),
+              ...(m.filename ? { filename: m.filename } : {}),
+            })),
+            ...(albumCaption ? { caption: albumCaption } : {}),
+          });
+        } else if (campaign.mediaType && campaign.mediaUrl) {
           const mediaPath = `send-${campaign.mediaType}`;
           sendResult = await gatewaySend(env, device.sessionId, mediaPath, {
             chatId: recipient.chatId,

@@ -5,6 +5,7 @@ import {
   ArrowClockwise,
   ArrowDown,
   ArrowLeft,
+  Broadcast,
   Check,
   CheckCircle,
   Checks,
@@ -32,6 +33,7 @@ import { FormattedChatText } from "@/components/chat/FormattedChatText";
 import { MediaLightbox, type LightboxImageItem } from "./MediaLightbox";
 import { QuickReplyModal } from "./QuickReplyModal";
 import { RichMessageModal } from "./RichMessageModal";
+import { StatusComposerModal } from "@/components/status/StatusComposerModal";
 import {
   downloadMediaToUserStorage,
   type StructuredMediaMeta,
@@ -302,7 +304,7 @@ export function ChatThread({
   const [composerText, setComposerText] = useState("");
   const [isInternalNote, setIsInternalNote] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
-  const [attachment, setAttachment] = useState<PendingAttachment | null>(null);
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -327,6 +329,9 @@ export function ChatThread({
   const [quickReplyOpen, setQuickReplyOpen] = useState(false);
   const [quickReplyInitial, setQuickReplyInitial] = useState<CannedResponseItem | null>(null);
   const [richModalOpen, setRichModalOpen] = useState(false);
+  const [statusModalOpen, setStatusModalOpen] = useState(false);
+  const [statusDevices, setStatusDevices] = useState<Array<{ id: string; label: string }>>([]);
+  const [statusDevicesLoading, setStatusDevicesLoading] = useState(false);
 
   // Realtime WebSocket & collision presence
   const [wsConnected, setWsConnected] = useState(false);
@@ -450,7 +455,7 @@ export function ChatThread({
         setMessages([]);
         return;
       }
-      setAttachment(null);
+      setAttachments([]);
       setHasMore(false);
       setOldestCursor(null);
       void loadMessages(convId);
@@ -721,7 +726,7 @@ export function ChatThread({
 
   async function sendMessageText(rawText: string, includeAttachment = true) {
     const text = rawText.trim();
-    const att = includeAttachment ? attachment : null;
+    const att = includeAttachment && attachments.length === 1 ? attachments[0] : null;
     if (!conversation || (!text && !att) || sending) return;
     const replyAllowed = canReplyInConversation(currentUser, conversation);
 
@@ -745,7 +750,7 @@ export function ChatThread({
       if (!res.ok) throw new Error(json.error ?? "Gagal mengirim pesan");
 
       setComposerText("");
-      if (att) setAttachment(null);
+      if (att) setAttachments([]);
       const created = json.data;
       if (created) {
         setMessages((prev) => {
@@ -784,28 +789,115 @@ export function ChatThread({
     }
   }
 
-  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    if (file.size > 10 * 1024 * 1024) {
-      setError("Ukuran file maksimal 10 MB");
+  async function sendAlbumMessage(rawCaption: string) {
+    if (!conversation || attachments.length < 2 || sending) return;
+    const caption = rawCaption.trim();
+    const replyAllowed = canReplyInConversation(currentUser, conversation);
+    if (!replyAllowed || isInternalNote) {
+      setError(
+        "Album hanya untuk balasan WhatsApp. Kurangi jadi 1 lampiran atau matikan catatan internal.",
+      );
       return;
     }
-    setUploading(true);
+    if (conversation.channelType !== "whatsapp_baileys") {
+      setError("Album hanya tersedia untuk kanal WhatsApp.");
+      return;
+    }
+    if (attachments.some((a) => a.type !== "image" && a.type !== "video")) {
+      setError("Album hanya mendukung gambar dan video.");
+      return;
+    }
+    setSending(true);
     setError("");
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch("/api/inbox/attachments", { method: "POST", body: fd });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error ?? "Gagal mengunggah lampiran");
-      setAttachment(json.data as PendingAttachment);
+      const res = await fetch(`/api/inbox/conversations/${conversation.id}/messages/rich`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "album",
+          caption,
+          media: attachments.map((a) => ({
+            type: a.type,
+            url: a.url,
+            mimetype: a.mimetype,
+            filename: a.filename,
+          })),
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error ?? "Gagal mengirim album");
+      setComposerText("");
+      setAttachments([]);
+      onRefreshList();
+      void loadMessages(conversation.id, true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mengunggah lampiran");
+      setError(err instanceof Error ? err.message : "Gagal mengirim album");
     } finally {
-      setUploading(false);
+      setSending(false);
     }
+  }
+
+  async function openStatusModal() {
+    setStatusModalOpen(true);
+    if (statusDevices.length > 0 || statusDevicesLoading) return;
+    setStatusDevicesLoading(true);
+    try {
+      const res = await fetch("/api/devices");
+      const json = (await res.json().catch(() => ({}))) as {
+        devices?: Array<{ id: string; label: string; status?: string }>;
+      };
+      const list = Array.isArray(json.devices) ? json.devices : [];
+      setStatusDevices(
+        list
+          .filter((d) => d.status === "ready")
+          .map((d) => ({ id: d.id, label: d.label })),
+      );
+    } catch {
+      // biarkan daftar kosong; modal menampilkan "Belum ada device siap."
+    } finally {
+      setStatusDevicesLoading(false);
+    }
+  }
+
+  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+    const remaining = 10 - attachments.length;
+    if (remaining <= 0) {
+      setError("Maksimal 10 lampiran.");
+      return;
+    }
+    const accepted = files.slice(0, remaining);
+    let warning = files.length > remaining ? "Maksimal 10 lampiran. File berlebih diabaikan." : "";
+    setUploading(true);
+    setError("");
+    const uploaded: PendingAttachment[] = [];
+    for (const file of accepted) {
+      if (file.size > 10 * 1024 * 1024) {
+        warning = `Ukuran file ${file.name} lebih dari 10 MB`;
+        continue;
+      }
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch("/api/inbox/attachments", { method: "POST", body: fd });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          data?: PendingAttachment;
+          error?: string;
+        };
+        if (!res.ok || !json.ok || !json.data) throw new Error(json.error ?? "Gagal mengunggah lampiran");
+        uploaded.push(json.data);
+      } catch (err) {
+        warning = err instanceof Error ? err.message : "Gagal mengunggah lampiran";
+      }
+    }
+    if (uploaded.length > 0) {
+      setAttachments((prev) => [...prev, ...uploaded].slice(0, 10));
+    }
+    if (warning) setError(warning);
+    setUploading(false);
   }
 
   async function retryMessage(msg: InboxMessageItem) {
@@ -837,6 +929,10 @@ export function ChatThread({
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
+    if (attachments.length > 1) {
+      await sendAlbumMessage(composerText);
+      return;
+    }
     await sendMessageText(composerText);
   }
 
@@ -942,14 +1038,16 @@ export function ChatThread({
   );
   const threadSub = formatThreadIdentifier(conversation.externalThreadId);
 
-  const lightboxImages: LightboxImageItem[] = previewPendingAttachment && attachment?.type === "image"
+  const pendingImage =
+    attachments.length === 1 && attachments[0]?.type === "image" ? attachments[0] : null;
+  const lightboxImages: LightboxImageItem[] = previewPendingAttachment && pendingImage
     ? [
         {
           id: "pending-attachment",
-          url: attachment.url,
-          title: attachment.filename,
-          caption: attachment.filename,
-          mimetype: attachment.mimetype,
+          url: pendingImage.url,
+          title: pendingImage.filename,
+          caption: pendingImage.filename,
+          mimetype: pendingImage.mimetype,
           mediaType: "image",
           channelType: conversation.channelType,
           contactName: contactTitle,
@@ -1553,6 +1651,7 @@ export function ChatThread({
             <input
               ref={fileInputRef}
               type="file"
+              multiple
               className="hidden"
               accept="image/*,audio/*,video/*,application/pdf,text/plain,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"
               onChange={(e) => void handleFileSelect(e)}
@@ -1593,6 +1692,15 @@ export function ChatThread({
                 + Rich WA
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => void openStatusModal()}
+              title="Kirim Status WhatsApp"
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink-2 px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:border-accent hover:text-accent-bright"
+            >
+              <Broadcast size={13} />
+              Status
+            </button>
             <span className="hidden font-mono text-[10px] text-fg-faint sm:inline">
               Enter kirim · Shift+Enter baris baru · <code className="rounded bg-surface-2 px-1">/shortcut</code>
             </span>
@@ -1626,47 +1734,63 @@ export function ChatThread({
           </div>
         )}
 
-        {attachment && (
-          <div className="mb-2 flex items-center gap-2 rounded-xl border border-line bg-ink-2 p-2">
-            {attachment.type === "image" ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setPreviewPendingAttachment(true);
-                  setLightboxIndex(0);
-                }}
-                title="Pratinjau gambar di Blackbox"
-                className="group relative h-10 w-10 shrink-0 overflow-hidden rounded-lg"
+        {attachments.length > 0 && (
+          <div className="mb-2 space-y-1.5">
+            {attachments.map((att, idx) => (
+              <div
+                key={`${att.url}-${idx}`}
+                className="flex items-center gap-2 rounded-xl border border-line bg-ink-2 p-2"
               >
-                <img
-                  src={attachment.url}
-                  alt={attachment.filename}
-                  className="h-full w-full object-cover"
-                />
-                <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
-                  <MagnifyingGlassPlus size={14} weight="bold" />
-                </span>
-              </button>
-            ) : (
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface text-fg-muted">
-                <FileIcon size={18} />
-              </span>
-            )}
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-medium text-fg">{attachment.filename}</p>
-              <p className="font-mono text-[10px] text-fg-faint">
-                {attachment.type} · {(attachment.size / 1024).toFixed(0)} KB
+                {att.type === "image" ? (
+                  attachments.length === 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewPendingAttachment(true);
+                        setLightboxIndex(0);
+                      }}
+                      title="Pratinjau gambar di Blackbox"
+                      className="group relative h-10 w-10 shrink-0 overflow-hidden rounded-lg"
+                    >
+                      <img src={att.url} alt={att.filename} className="h-full w-full object-cover" />
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                        <MagnifyingGlassPlus size={14} weight="bold" />
+                      </span>
+                    </button>
+                  ) : (
+                    <img
+                      src={att.url}
+                      alt={att.filename}
+                      className="h-10 w-10 shrink-0 rounded-lg object-cover"
+                    />
+                  )
+                ) : (
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface text-fg-muted">
+                    <FileIcon size={18} />
+                  </span>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium text-fg">{att.filename}</p>
+                  <p className="font-mono text-[10px] text-fg-faint">
+                    {att.type} · {(att.size / 1024).toFixed(0)} KB
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                  title="Hapus lampiran"
+                  aria-label="Hapus lampiran"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface hover:text-fg"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            ))}
+            {attachments.length > 1 && (
+              <p className="text-[10px] text-fg-faint">
+                {attachments.length} lampiran akan dikirim sebagai 1 album (gambar/video).
               </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAttachment(null)}
-              title="Hapus lampiran"
-              aria-label="Hapus lampiran"
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface hover:text-fg"
-            >
-              <X size={14} />
-            </button>
+            )}
           </div>
         )}
 
@@ -1678,7 +1802,7 @@ export function ChatThread({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                if ((composerText.trim() || attachment) && !sending) {
+                if ((composerText.trim() || attachments.length > 0) && !sending) {
                   void handleSend(e);
                 }
               }
@@ -1698,7 +1822,7 @@ export function ChatThread({
           />
           <button
             type="submit"
-            disabled={sending || uploading || (!composerText.trim() && !attachment)}
+            disabled={sending || uploading || (!composerText.trim() && attachments.length === 0)}
             className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-opacity disabled:opacity-50 ${
               showNoteMode
                 ? "bg-amber-500 text-white hover:opacity-90"
@@ -1767,6 +1891,16 @@ export function ChatThread({
               onRefreshList();
               void loadMessages(conversation.id, true);
             }}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {statusModalOpen && (
+          <StatusComposerModal
+            open={statusModalOpen}
+            devices={statusDevices}
+            onClose={() => setStatusModalOpen(false)}
           />
         )}
       </AnimatePresence>

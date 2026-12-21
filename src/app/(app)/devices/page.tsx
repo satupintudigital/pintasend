@@ -15,11 +15,13 @@ import {
   MagnifyingGlass,
   QrCode,
   PaperPlaneTilt,
+  Broadcast,
   Info,
   ShieldCheck,
 } from "@phosphor-icons/react";
 import { Spotlight } from "@/components/Spotlight";
 import { QuickSendModal } from "@/components/dashboard/QuickSendModal";
+import { StatusComposerModal } from "@/components/status/StatusComposerModal";
 
 interface Device {
   id: string;
@@ -136,6 +138,7 @@ export default function DevicesPage() {
   const [submitting, setSubmitting] = useState(false);
   const [quickSendOpen, setQuickSendOpen] = useState(false);
   const [quickSendDevice, setQuickSendDevice] = useState<Device | null>(null);
+  const [statusDevice, setStatusDevice] = useState<Device | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const loadDevices = useCallback(async () => {
     setLoading(true);
@@ -513,6 +516,14 @@ export default function DevicesPage() {
                         Kirim Uji Coba
                       </button>
                       <button
+                        onClick={() => setStatusDevice(d)}
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-line bg-surface-2 px-2 text-xs font-medium text-fg hover:border-accent hover:text-accent-bright transition-colors"
+                        title="Kirim Status WhatsApp"
+                      >
+                        <Broadcast size={12} />
+                        Status
+                      </button>
+                      <button
                         onClick={() => deviceAction(d.id, "logout")}
                         className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-line bg-surface-2 px-2.5 text-xs text-fg-muted hover:border-red-500/30 hover:text-red-400 transition-colors"
                         title="Logout dari nomor WhatsApp"
@@ -698,6 +709,13 @@ export default function DevicesPage() {
           }}
         />
       )}
+
+      <StatusComposerModal
+        open={statusDevice !== null}
+        deviceId={statusDevice?.id}
+        deviceLabel={statusDevice?.label}
+        onClose={() => setStatusDevice(null)}
+      />
     </div>
   );
 }

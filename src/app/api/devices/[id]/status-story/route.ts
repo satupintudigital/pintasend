@@ -22,7 +22,10 @@ export async function GET(
     return Response.json({ ok: true, data: statuses });
   } catch (err) {
     if (err instanceof GatewayError) {
-      return Response.json({ error: err.message }, { status: err.status === 501 ? 501 : 502 });
+      return Response.json(
+        { error: err.status === 501 ? "Gateway belum mendukung fitur ini." : err.message },
+        { status: err.status === 501 ? 501 : 502 },
+      );
     }
     return Response.json({ error: "Gagal memuat status WhatsApp" }, { status: 500 });
   }
@@ -49,6 +52,7 @@ export async function POST(
     url?: unknown;
     caption?: unknown;
     backgroundColor?: unknown;
+    font?: unknown;
   } | null;
   if (!body || typeof body !== "object") {
     return Response.json({ error: "Body wajib JSON" }, { status: 400 });
@@ -75,11 +79,15 @@ export async function POST(
     const res = await gateway.sendStatusText(device.sessionId, {
       text,
       ...(typeof body.backgroundColor === "string" ? { backgroundColor: body.backgroundColor } : {}),
+      ...(typeof body.font === "number" && Number.isFinite(body.font) ? { font: body.font } : {}),
     });
     return Response.json({ ok: true, data: res }, { status: 201 });
   } catch (err) {
     if (err instanceof GatewayError) {
-      return Response.json({ error: err.message }, { status: 502 });
+      return Response.json(
+        { error: err.status === 501 ? "Gateway belum mendukung fitur ini." : err.message },
+        { status: err.status === 501 ? 501 : 502 },
+      );
     }
     return Response.json({ error: "Gagal mengirim status WhatsApp" }, { status: 500 });
   }

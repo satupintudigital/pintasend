@@ -51,7 +51,7 @@
 | 11 | **Centralized Polling, Schedule & Tally Analytics** | — | — | — | — | `[x] Go Live` (`/polls` + auto-resolve + `poll.vote` rekapan) | — |
 | 12 | **AI Agent + Knowledge Base + Lead Capture** | ✓ | ✓ | ✓ | ✓ | `[x] Go Live` (`MarketingLead` + Waiting List + Auto-Retry) | — |
 | 13 | **Anti-Spam LLM (Trust Level 1–5) & Model Masking** | — | — | — | — | `[x] Go Live` (Keunggulan unik PintaSend) | — |
-| 14 | **Rich Messaging WA (Poll, Lokasi, Kontak, Album, Catalog, Status)** | Parsial | Parsial | Parsial | Parsial | `[~] Parsial` (Poll/Lokasi/Kontak UI + API Catalog/Status aktif; UI Status/Album menyusul) | **P1** |
+| 14 | **Rich Messaging WA (Poll, Lokasi, Kontak, Album, Catalog, Status)** | Parsial | Parsial | Parsial | Parsial | `[x] Go Live` (Poll/Lokasi/Kontak/Album/Status UI + API Catalog/Status aktif) | **P1** |
 | 15 | **Channel Adapters (IG, FB, Telegram, TikTok, Email, SMS, Marketplace)** | ✓ | ✓ | ✓ | ✓ | `[ ] Gap` (baru `whatsapp_baileys` & `livechat`) | **P1** |
 | 16 | **Visual Flow Builder & Multi-Step Menu (`BotFlow`)** | ✓ | ✓ | ✓ | ✓ | `[ ] Gap` (baru `BotRule` 1-step + Fallback Menu) | **P1** |
 | 17 | **AI Multimodal (Baca Gambar/Vision & Transkrip Voice Note STT)** | — | — | ✓ | — | `[ ] Gap` (LLM baru memproses teks; belum baca foto/audio masuk) | **P1** |
@@ -119,7 +119,7 @@ Menutup gap pengelolaan penyimpanan (*Cloud Storage*) sekaligus menjaga pemakaia
 - **P1.1 Channel Adapters:** `telegram` (Bot API webhook), `instagram` & `facebook` (Meta Graph API), dan `email` (Cloudflare Email Routing + Resend).
 - **P1.2 Multi-Step Menu Bot (`BotFlow`):** Builder menu interaktif (mis. `1. Info Harga`, `2. Cek Order`, `3. Hubungi CS`) dengan state sesi di KV (`PINTSEND_CACHE`, TTL 30 menit) — **0 token LLM** sebelum eskalasi ke AI/CS.
 - **P1.3 AI Multimodal (Vision + Voice Note STT):** Kemampuan AI Agent membaca gambar produk/bukti transfer masuk dan mentranskrip voice note (`audio/ogg`) pelanggan sebelum menjawab (menutup keunggulan Cekat.AI).
-- **P1.4 OpenWA Rich UI Finishing:** UI WhatsApp Status / Story composer & Multi-Image Album (`send-album`) di Inbox & Campaign.
+- **P1.4 OpenWA Rich UI Finishing:** `[x] Selesai` — UI WhatsApp Status / Story composer (Devices & Inbox, riwayat, hapus) & Multi-Image Album (`send-album`) di Inbox & Campaign. Spec: `docs/superpowers/specs/2026-12-21-openwa-rich-ui-design.md`.
 
 ---
 

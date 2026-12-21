@@ -593,6 +593,7 @@ model Campaign {
   mediaType       String? // image|video|audio|document (null = text saja)
   mediaUrl        String?
   filename        String?
+  mediaItemsJson  Json? // P1.4: daftar album [{type,url,mimetype,filename}] (2–10 image/video)
   audienceTag     String? // null = semua kontak non opt-out; else filter tag
   minDelaySec     Int       @default(5) // jeda minimum antar pesan (detik)
   maxDelaySec     Int       @default(15) // jeda maksimum (acak di antara keduanya)

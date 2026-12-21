@@ -83,6 +83,14 @@ function progressPct(c: CampaignView): number {
   return Math.min(100, Math.round((done / c.totalRecipients) * 100));
 }
 
+interface CampaignAlbumItem {
+  url: string;
+  type: string;
+  filename: string;
+  mimetype: string;
+  size: number;
+}
+
 export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
   const [campaigns, setCampaigns] = useState<CampaignView[]>([]);
   const [addonActive, setAddonActive] = useState(hasAddon);
@@ -100,6 +108,9 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
   const [messageBody, setMessageBody] = useState("Hai {{nama}}, ada promo spesial untukmu!");
   const [mediaType, setMediaType] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
+  const [mediaMode, setMediaMode] = useState<"none" | "single" | "album">("none");
+  const [albumItems, setAlbumItems] = useState<CampaignAlbumItem[]>([]);
+  const [albumUploading, setAlbumUploading] = useState(false);
   const [minDelaySec, setMinDelaySec] = useState(5);
   const [maxDelaySec, setMaxDelaySec] = useState(15);
   const [scheduledAt, setScheduledAt] = useState("");
@@ -156,6 +167,51 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
     };
   }, [detailId]);
 
+  async function handleAlbumFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+    setError("");
+    const remaining = 10 - albumItems.length;
+    if (remaining <= 0) {
+      setError("Maksimal 10 file album.");
+      return;
+    }
+    const accepted = files.slice(0, remaining);
+    let warning = files.length > remaining ? "Maksimal 10 file album. File berlebih diabaikan." : "";
+    setAlbumUploading(true);
+    const uploaded: CampaignAlbumItem[] = [];
+    for (const file of accepted) {
+      if (file.size > 10 * 1024 * 1024) {
+        warning = `Ukuran file ${file.name} lebih dari 10 MB`;
+        continue;
+      }
+      if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {
+        warning = `File ${file.name} bukan gambar/video`;
+        continue;
+      }
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch("/api/inbox/attachments", { method: "POST", body: fd });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          data?: CampaignAlbumItem;
+          error?: string;
+        };
+        if (!res.ok || !json.ok || !json.data) throw new Error(json.error ?? "Gagal mengunggah file");
+        uploaded.push(json.data);
+      } catch (err) {
+        warning = err instanceof Error ? err.message : "Gagal mengunggah file";
+      }
+    }
+    if (uploaded.length > 0) {
+      setAlbumItems((prev) => [...prev, ...uploaded].slice(0, 10));
+    }
+    if (warning) setError(warning);
+    setAlbumUploading(false);
+  }
+
   async function createCampaign() {
     setSaving(true);
     setError("");
@@ -168,7 +224,17 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
           messageBody,
           ...(deviceId ? { deviceId } : {}),
           ...(audienceTag.trim() ? { audienceTag: audienceTag.trim() } : {}),
-          ...(mediaType && mediaUrl ? { mediaType, mediaUrl } : {}),
+          ...(mediaMode === "single" && mediaType && mediaUrl ? { mediaType, mediaUrl } : {}),
+          ...(mediaMode === "album" && albumItems.length >= 2
+            ? {
+                mediaItems: albumItems.map((m) => ({
+                  type: m.type,
+                  url: m.url,
+                  mimetype: m.mimetype,
+                  filename: m.filename,
+                })),
+              }
+            : {}),
           minDelaySec,
           maxDelaySec,
           ...(scheduledAt ? { scheduledAt: new Date(scheduledAt).toISOString() } : {}),
@@ -181,6 +247,8 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
       setScheduledAt("");
       setMediaType("");
       setMediaUrl("");
+      setMediaMode("none");
+      setAlbumItems([]);
       setAudienceTag("");
       setNotice(`Draft "${name}" dibuat. Tekan Mulai untuk menjalankannya.`);
       void load();
@@ -294,15 +362,71 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
             <p className="-mt-2 font-mono text-[11px] text-fg-faint">
               Variabel tersedia: {"{{nama}}"}, {"{{nomor}}"}, {"{{tanggal}}"}
             </p>
-            <div className="grid gap-3 sm:grid-cols-[140px_1fr_220px]">
-              <select className={fieldClass} value={mediaType} onChange={(e) => setMediaType(e.target.value)}>
-                <option value="">Tanpa media</option>
-                <option value="image">Gambar</option>
-                <option value="video">Video</option>
-                <option value="audio">Audio</option>
-                <option value="document">Dokumen</option>
+            <div className="grid gap-3 sm:grid-cols-[180px_1fr_220px]">
+              <select
+                className={fieldClass}
+                value={mediaMode}
+                onChange={(e) => setMediaMode(e.target.value as "none" | "single" | "album")}
+              >
+                <option value="none">Tanpa media</option>
+                <option value="single">Media tunggal (URL)</option>
+                <option value="album">Album (2–10 file)</option>
               </select>
-              <input className={fieldClass} placeholder="URL media publik (https://…)" value={mediaUrl} onChange={(e) => setMediaUrl(e.target.value)} disabled={!mediaType} />
+              {mediaMode === "single" ? (
+                <div className="grid grid-cols-[110px_1fr] gap-2">
+                  <select className={fieldClass} value={mediaType} onChange={(e) => setMediaType(e.target.value)}>
+                    <option value="">Tipe</option>
+                    <option value="image">Gambar</option>
+                    <option value="video">Video</option>
+                    <option value="audio">Audio</option>
+                    <option value="document">Dokumen</option>
+                  </select>
+                  <input
+                    className={fieldClass}
+                    placeholder="URL media publik (https://…)"
+                    value={mediaUrl}
+                    onChange={(e) => setMediaUrl(e.target.value)}
+                    disabled={!mediaType}
+                  />
+                </div>
+              ) : mediaMode === "album" ? (
+                <div className="space-y-1.5">
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*,video/*"
+                    disabled={albumUploading || albumItems.length >= 10}
+                    onChange={(e) => void handleAlbumFiles(e)}
+                    className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg file:mr-2 file:rounded-lg file:border-0 file:bg-surface-2 file:px-2 file:py-1 file:text-xs file:text-fg disabled:opacity-60"
+                  />
+                  {albumUploading && <p className="text-xs text-fg-faint">Mengunggah…</p>}
+                  {albumItems.length > 0 && (
+                    <ul className="max-h-32 space-y-1 overflow-y-auto">
+                      {albumItems.map((item, idx) => (
+                        <li
+                          key={`${item.url}-${idx}`}
+                          className="flex items-center gap-2 rounded-lg border border-line-soft bg-ink-2 px-2 py-1 text-[11px] text-fg"
+                        >
+                          <span className="truncate">{item.filename}</span>
+                          <button
+                            type="button"
+                            onClick={() => setAlbumItems((prev) => prev.filter((_, i) => i !== idx))}
+                            aria-label={`Hapus ${item.filename}`}
+                            className="ml-auto shrink-0 text-fg-faint hover:text-fg"
+                          >
+                            <X size={12} />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {albumItems.length > 0 && albumItems.length < 2 && (
+                    <p className="text-[11px] text-amber-400">Album butuh minimal 2 file.</p>
+                  )}
+                </div>
+              ) : (
+                <div />
+              )}
               <label className="flex items-center gap-2 rounded-xl border border-line bg-ink-2 px-3 text-xs text-fg-faint">
                 Jadwal
                 <input
@@ -314,7 +438,16 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
               </label>
             </div>
             <div className="flex justify-end">
-              <button className={btnPrimary} onClick={() => void createCampaign()} disabled={saving || !name.trim() || !messageBody.trim()}>
+              <button
+                className={btnPrimary}
+                onClick={() => void createCampaign()}
+                disabled={
+                  saving ||
+                  !name.trim() ||
+                  !messageBody.trim() ||
+                  (mediaMode === "album" && (albumUploading || albumItems.length < 2))
+                }
+              >
                 {saving ? "Menyimpan…" : "Simpan Draft"}
               </button>
             </div>

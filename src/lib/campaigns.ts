@@ -14,6 +14,7 @@
 // Dispatch TIDAK berjalan di request Workers (batas eksekusi) — pola antrean.
 
 import { query, queryOne } from "@/lib/db";
+import { resolveCampaignMedia } from "./campaigns/mediaItems";
 import { checkRateLimit } from "./rate-limit";
 import { logEvent } from "./requestLogger";
 import { getTenantConfig } from "./tenantConfig";
@@ -34,7 +35,7 @@ export const CAMPAIGN_STATUSES = [
 ] as const;
 export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
 
-const CAMPAIGN_MEDIA_TYPES = ["image", "video", "audio", "document"] as const;
+export const CAMPAIGN_MEDIA_TYPES = ["image", "video", "audio", "document"] as const;
 export type CampaignMediaType = (typeof CAMPAIGN_MEDIA_TYPES)[number];
 
 const MAX_NAME_LENGTH = 100;
@@ -96,6 +97,7 @@ export interface CreateCampaignInput {
   mediaType?: string;
   mediaUrl?: string;
   filename?: string;
+  mediaItems?: unknown;
   audienceTag?: string | null;
   minDelaySec?: number;
   maxDelaySec?: number;
@@ -120,19 +122,24 @@ export async function createCampaign(
     return { ok: false, status: 400, error: `"messageBody" maksimal ${MAX_BODY_LENGTH} karakter` };
   }
 
+  const resolvedMedia = resolveCampaignMedia({
+    mediaType: input.mediaType,
+    mediaUrl: input.mediaUrl,
+    filename: input.filename,
+    mediaItems: input.mediaItems,
+  });
+  if (!resolvedMedia.ok) return { ok: false, status: 400, error: resolvedMedia.error };
+
   let mediaType: CampaignMediaType | null = null;
   let mediaUrl: string | null = null;
   let filename: string | null = null;
-  if (input.mediaType !== undefined || input.mediaUrl !== undefined) {
-    if (!CAMPAIGN_MEDIA_TYPES.includes(input.mediaType as CampaignMediaType)) {
-      return { ok: false, status: 400, error: '"mediaType" harus image|video|audio|document' };
-    }
-    mediaType = input.mediaType as CampaignMediaType;
-    mediaUrl = (input.mediaUrl ?? "").trim();
-    if (!/^https?:\/\//i.test(mediaUrl)) {
-      return { ok: false, status: 400, error: '"mediaUrl" wajib URL http(s) yang dapat diakses publik' };
-    }
-    filename = input.filename?.trim().slice(0, 200) || null;
+  let mediaItemsJson: string | null = null;
+  if (resolvedMedia.value.mode === "single") {
+    mediaType = resolvedMedia.value.mediaType as CampaignMediaType;
+    mediaUrl = resolvedMedia.value.mediaUrl;
+    filename = resolvedMedia.value.filename;
+  } else if (resolvedMedia.value.mode === "album") {
+    mediaItemsJson = JSON.stringify(resolvedMedia.value.items);
   }
 
   const minDelaySec = clampDelay(input.minDelaySec, 5);
@@ -162,9 +169,9 @@ export async function createCampaign(
   const id = uuidv7();
   await query(
     `INSERT INTO "Campaign" (id, "tenantId", "deviceId", name, status, "messageBody",
-       "mediaType", "mediaUrl", "filename", "audienceTag", "minDelaySec", "maxDelaySec", "scheduledAt")
-     VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10, $11, $12)`,
-    [id, ctx.tenantId, deviceId, name, body, mediaType, mediaUrl, filename,
+       "mediaType", "mediaUrl", "filename", "mediaItemsJson", "audienceTag", "minDelaySec", "maxDelaySec", "scheduledAt")
+     VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13)`,
+    [id, ctx.tenantId, deviceId, name, body, mediaType, mediaUrl, filename, mediaItemsJson,
      input.audienceTag?.trim() || null, minDelaySec, maxDelaySec, scheduledAt],
   );
 
@@ -425,6 +432,7 @@ export interface CampaignDetail extends CampaignSummaryRow {
   messageBody: string;
   mediaType: string | null;
   mediaUrl: string | null;
+  mediaItemsJson: unknown;
   startedAt: string | null;
   completedAt: string | null;
   failReason: string | null;
@@ -435,7 +443,7 @@ export async function getCampaignDetail(id: string, tenantId: string): Promise<C
   const campaign = await queryOne<Omit<CampaignDetail, "recipients">>(
     `SELECT id, name, status, "deviceLabel", "totalRecipients", "sentCount", "failedCount",
             "skippedCount", "scheduledAt", "createdAt", "messageBody", "mediaType", "mediaUrl",
-            "startedAt", "completedAt", "failReason"
+            "mediaItemsJson", "startedAt", "completedAt", "failReason"
      FROM "Campaign" WHERE id = $1 AND "tenantId" = $2`,
     [id, tenantId],
   );

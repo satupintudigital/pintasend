@@ -7,6 +7,7 @@ import {
   SEND_GATE_NOT_OWNER_MESSAGE,
   SEND_GATE_RESOLVED_MESSAGE,
 } from "@/lib/inbox/sendGate";
+import { parseAlbumMedia } from "@/lib/inbox/album";
 import { insertMessageLog } from "@/lib/messageStore";
 import { getPollTemplateById, recordPollDispatch } from "@/lib/polls";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
@@ -132,6 +133,23 @@ export async function POST(
       extId = res?.messageId ?? res?.id ?? null;
       logType = "contact";
       logBody = `👤 Kontak: ${contactName} (${contactNumber})`;
+    } else if (body.kind === "album") {
+      const parsed = parseAlbumMedia(body.media);
+      if (!parsed.ok) {
+        return Response.json({ error: parsed.error }, { status: 400 });
+      }
+      const caption = typeof body.caption === "string" ? body.caption.trim() : "";
+      const res = await gateway.sendAlbum(sessionId, chatId, {
+        media: parsed.media.map((m) => ({
+          type: m.type,
+          url: m.url,
+          ...(m.mimetype ? { mimetype: m.mimetype } : {}),
+        })),
+        ...(caption ? { caption } : {}),
+      });
+      extId = res?.messageId ?? res?.id ?? null;
+      logType = "image";
+      logBody = caption || `🖼️ Album (${parsed.media.length} media)`;
     } else if (body.kind === "poll") {
       const pollTemplateId =
         typeof body.pollTemplateId === "string" && body.pollTemplateId.trim()
