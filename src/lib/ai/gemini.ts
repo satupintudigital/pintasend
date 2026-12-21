@@ -13,7 +13,12 @@ import { markWorkSignal } from "@/lib/workSignal";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
-export type AiFeature = "auto_reply" | "template_generate" | "playground" | "chat_audit";
+export type AiFeature =
+  | "auto_reply"
+  | "template_generate"
+  | "playground"
+  | "chat_audit"
+  | "system_prompt_generate";
 
 export interface GeminiUsage {
   promptTokens: number;

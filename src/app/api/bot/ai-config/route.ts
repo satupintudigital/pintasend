@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth";
 import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
 import { sanitizeFallbackButtons } from "@/lib/ai/buttonFallback";
 import { getAiBotConfig, upsertAiBotConfig } from "@/lib/ai/knowledgeStore";
+import { queryOne } from "@/lib/db";
 
 export async function GET() {
   const principal = parsePrincipal(await auth());
@@ -11,10 +12,16 @@ export async function GET() {
   }
 
   try {
-    const config = await getAiBotConfig(principal.tenantId);
+    const [config, tenant] = await Promise.all([
+      getAiBotConfig(principal.tenantId),
+      queryOne<{ name: string }>('SELECT name FROM "Tenant" WHERE id = $1 LIMIT 1', [
+        principal.tenantId,
+      ]).catch(() => null),
+    ]);
     return Response.json({
       ok: true,
       canManage: hasPermission(principal, "bot:manage"),
+      tenantName: tenant?.name ?? null,
       data: config,
     });
   } catch (err) {

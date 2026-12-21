@@ -72,6 +72,14 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
   const [savingConfig, setSavingConfig] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
+  const [tenantName, setTenantName] = useState("");
+  const [showGenerator, setShowGenerator] = useState(false);
+  const [genBusinessName, setGenBusinessName] = useState("");
+  const [genBusinessType, setGenBusinessType] = useState("");
+  const [genTone, setGenTone] = useState<"ramah" | "profesional" | "singkat">("ramah");
+  const [genBusinessHours, setGenBusinessHours] = useState("");
+  const [generatingPrompt, setGeneratingPrompt] = useState(false);
+  const [genError, setGenError] = useState("");
 
   const [config, setConfig] = useState<AiConfigState>({
     isActive: false,
@@ -117,6 +125,10 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
           setConfig(cfgRes.data);
           setKeywordsText((cfgRes.data.escalationKeywords ?? []).join(", "));
           if (typeof cfgRes.canManage === "boolean") setCanManage(cfgRes.canManage);
+          if (typeof cfgRes.tenantName === "string" && cfgRes.tenantName) {
+            setTenantName(cfgRes.tenantName);
+            setGenBusinessName((prev) => prev || cfgRes.tenantName);
+          }
         }
         if (kbRes?.ok && Array.isArray(kbRes.data)) {
           setEntries(kbRes.data);
@@ -198,6 +210,46 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
       setErr(e instanceof Error ? e.message : "Gagal mengunggah media");
     } finally {
       setUploadingMediaTarget(null);
+    }
+  }
+
+  async function generateSystemPrompt() {
+    if (!canManage || generatingPrompt) return;
+    if (!genBusinessType.trim()) {
+      setGenError("Isi jenis usaha / layanan / produk dulu.");
+      return;
+    }
+    setGeneratingPrompt(true);
+    setGenError("");
+    setMsg("");
+    try {
+      const res = await fetch("/api/bot/ai-config/generate-prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          businessName: genBusinessName.trim(),
+          businessType: genBusinessType.trim(),
+          tone: genTone,
+          businessHours: genBusinessHours.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error ?? "Gagal membuat System Prompt dengan AI");
+      }
+      setConfig((p) => ({
+        ...p,
+        personaName: typeof json.data?.personaName === "string" ? json.data.personaName : p.personaName,
+        systemPrompt: typeof json.data?.systemPrompt === "string" ? json.data.systemPrompt : p.systemPrompt,
+      }));
+      setShowGenerator(false);
+      setMsg(
+        "System Prompt berhasil dibuat AI. Periksa dan edit dulu bila perlu, lalu klik Simpan Pengaturan.",
+      );
+    } catch (e: unknown) {
+      setGenError(e instanceof Error ? e.message : "Gagal membuat System Prompt dengan AI");
+    } finally {
+      setGeneratingPrompt(false);
     }
   }
 
@@ -420,11 +472,120 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-fg-muted">
-              System Prompt / SOP Gaya Bahasa
-            </label>
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-xs font-medium text-fg-muted">
+                System Prompt / SOP Gaya Bahasa
+              </label>
+              {canManage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGenError("");
+                    if (!genBusinessName.trim()) setGenBusinessName(tenantName);
+                    setShowGenerator((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-3 py-1 text-[11px] font-semibold text-accent-bright transition hover:border-accent"
+                >
+                  <Sparkle size={12} weight="fill" />
+                  {showGenerator ? "Tutup Form AI" : "Buat dengan AI"}
+                </button>
+              )}
+            </div>
+
+            {showGenerator && (
+              <div className="mb-3 space-y-3 rounded-xl border border-accent/30 bg-accent/5 p-4">
+                <p className="text-xs text-fg-muted">
+                  Isi profil singkat usaha. AI akan membaca Knowledge Base yang aktif dan menyusun
+                  Nama Persona + System Prompt. Hasilnya masuk ke kolom di bawah untuk Anda periksa
+                  dulu sebelum disimpan.
+                </p>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-fg-muted">
+                      Nama Usaha
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!canManage || generatingPrompt}
+                      value={genBusinessName}
+                      onChange={(e) => setGenBusinessName(e.target.value)}
+                      placeholder="Contoh: Toko Kopi Nusantara"
+                      className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-fg-muted">
+                      Gaya Bahasa
+                    </label>
+                    <select
+                      disabled={!canManage || generatingPrompt}
+                      value={genTone}
+                      onChange={(e) =>
+                        setGenTone(e.target.value as "ramah" | "profesional" | "singkat")
+                      }
+                      className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
+                    >
+                      <option value="ramah">Ramah &amp; hangat</option>
+                      <option value="profesional">Profesional &amp; formal</option>
+                      <option value="singkat">Singkat &amp; langsung</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-fg-muted">
+                    Jenis Usaha / Layanan / Produk
+                  </label>
+                  <textarea
+                    rows={2}
+                    disabled={!canManage || generatingPrompt}
+                    value={genBusinessType}
+                    onChange={(e) => setGenBusinessType(e.target.value)}
+                    placeholder="Contoh: Kedai kopi & pastry, melayani dine-in, take away, dan pesanan katering kantor."
+                    className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-fg-muted">
+                    Jam Operasional (opsional)
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!canManage || generatingPrompt}
+                    value={genBusinessHours}
+                    onChange={(e) => setGenBusinessHours(e.target.value)}
+                    placeholder="Contoh: Senin–Sabtu 08.00–20.00 WIB"
+                    className="w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
+                  />
+                </div>
+                {genError && <p className="text-xs text-rose-500">{genError}</p>}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!canManage || generatingPrompt}
+                    onClick={() => void generateSystemPrompt()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-accent-ink transition hover:bg-accent-bright disabled:opacity-50"
+                  >
+                    {generatingPrompt ? (
+                      <SpinnerGap size={13} className="animate-spin" />
+                    ) : (
+                      <Sparkle size={13} weight="fill" />
+                    )}
+                    {generatingPrompt ? "Menyusun System Prompt..." : "Generate System Prompt"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={generatingPrompt}
+                    onClick={() => setShowGenerator(false)}
+                    className="rounded-xl border border-line bg-ink-2 px-3.5 py-2 text-xs font-medium text-fg-muted hover:text-fg disabled:opacity-50"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            )}
+
             <textarea
-              rows={3}
+              rows={8}
               disabled={!canManage}
               value={config.systemPrompt}
               onChange={(e) => setConfig((p) => ({ ...p, systemPrompt: e.target.value }))}

@@ -521,6 +521,7 @@ export function AiUsagePanel({
               <option value="auto_reply">Auto-Reply</option>
               <option value="playground">Playground</option>
               <option value="template_generate">Template Generator</option>
+              <option value="system_prompt_generate">System Prompt Generator</option>
               <option value="chat_audit">Chat Audit</option>
             </select>
 
