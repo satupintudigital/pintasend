@@ -1,8 +1,8 @@
 import { auth } from "@/lib/auth";
-import { getPlatformMetrics } from "@/lib/platform";
+import { getPlatformMetrics, parsePlatformMetricRange } from "@/lib/platform";
 
-// Metrik lintas tenant — khusus platform_admin.
-export async function GET() {
+// Metrik lintas tenant — khusus platform_admin. Mendukung ?days=7|30|90.
+export async function GET(request: Request) {
   const session = await auth();
   if (!session?.user) return Response.json({ error: "Unauthorized" }, { status: 401 });
   if (session.user.role !== "platform_admin") {
@@ -10,7 +10,8 @@ export async function GET() {
   }
 
   try {
-    const metrics = await getPlatformMetrics();
+    const days = parsePlatformMetricRange(new URL(request.url).searchParams.get("days") ?? undefined);
+    const metrics = await getPlatformMetrics({ days });
     return Response.json({ metrics });
   } catch (e) {
     console.error("platform/metrics:", e);

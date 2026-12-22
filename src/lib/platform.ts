@@ -190,46 +190,531 @@ export async function setTenantAddon(
   return rows.length > 0;
 }
 
+// Tenant internal/demo bawaan seed — aktivitasnya tetap dihitung sebagai
+// pemakaian platform, tetapi TIDAK dihitung sebagai pelanggan berbayar/MRR.
+export const PLATFORM_INTERNAL_TENANT_IDS = [
+  "00000000-0000-7000-8000-000000000001", // PintaSend Demo
+  "00000000-0000-7000-8000-000000000002", // Wavio/PintaSend Platform
+] as const;
+
+export const PLATFORM_METRIC_RANGES = [7, 30, 90] as const;
+export type PlatformMetricRange = (typeof PLATFORM_METRIC_RANGES)[number];
+
+/** Normalisasi input rentang hari dari query string; default 30 hari. */
+export function parsePlatformMetricRange(raw: unknown): PlatformMetricRange {
+  const n = Number(raw);
+  return n === 7 || n === 90 ? n : 30;
+}
+
+export interface PlatformDailyMessagePoint {
+  day: string;
+  incoming: number;
+  outgoing: number;
+  failed: number;
+  total: number;
+}
+
+export interface PlatformTenantUsage {
+  id: string;
+  name: string;
+  messages: number;
+  planName: string | null;
+  isInternal: boolean;
+}
+
+export interface PlatformDeliveryStatus {
+  status: string;
+  count: number;
+}
+
+export type PlatformDeviceStatus = PlatformDeliveryStatus;
+
+export interface PlatformConversationSummary {
+  total: number;
+  open: number;
+  pending: number;
+  resolved: number;
+  other: number;
+  resolutionRate: number | null;
+}
+
+export interface PlatformAiUsage {
+  totalRequests: number;
+  successRequests: number;
+  errorRequests: number;
+  successRate: number | null;
+  totalTokens: number;
+  avgLatencyMs: number | null;
+  byFeature: { feature: string; requests: number; tokens: number }[];
+}
+
+export interface PlatformPlanDistributionRow {
+  planName: string;
+  kind: string;
+  priceMonthly: number | null;
+  tenants: number;
+}
+
+export interface PlatformSubscriptionRow {
+  tenantId: string;
+  tenantName: string;
+  planName: string;
+  planKind: string;
+  priceMonthly: number | null;
+  periodEnd: string | null;
+  suspended: boolean;
+  isInternal: boolean;
+}
+
+export interface PlatformDeviceAttentionRow {
+  id: string;
+  label: string;
+  tenantName: string;
+  status: string;
+  hasRestriction: boolean;
+  updatedAt: string;
+}
+
+export interface PlatformMetricsSummary {
+  totalMessages: number;
+  incomingMessages: number;
+  outgoingMessages: number;
+  failedMessages: number;
+  deliverySuccessRate: number | null;
+  previousTotalMessages: number;
+  messageDeltaPct: number | null;
+  activeTenants: number;
+  totalTenants: number;
+  suspendedTenants: number;
+  payingTenants: number;
+  newTenants: number;
+  onlineDevices: number;
+  totalDevices: number;
+  attentionDevices: number;
+}
+
 export interface PlatformMetrics {
+  /** Rentang hari yang dipilih (7/30/90), selalu termasuk hari ini (WIB). */
+  rangeDays: PlatformMetricRange;
+  generatedAt: string;
   messagesPerDay: { day: string; count: number }[];
-  deviceStatus: { status: string; count: number }[];
-  topTenants: { id: string; name: string; messages: number }[];
+  deviceStatus: PlatformDeviceStatus[];
+  topTenants: PlatformTenantUsage[];
   financial: {
     mrr: number;
     totalRevenueMtd: number;
     totalOrdersPaid: number;
     prepaidVolume: number;
   };
+  summary: PlatformMetricsSummary;
+  dailyBreakdown: PlatformDailyMessagePoint[];
+  deliveryBreakdown: PlatformDeliveryStatus[];
+  conversations: PlatformConversationSummary;
+  aiUsage: PlatformAiUsage;
+  planDistribution: PlatformPlanDistributionRow[];
+  subscriptions: PlatformSubscriptionRow[];
+  deviceAttention: PlatformDeviceAttentionRow[];
+}
+
+const WIB_TIME_ZONE = "Asia/Jakarta";
+
+function wibDateKey(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: WIB_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+function shiftDay(day: string, deltaDays: number): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10);
+}
+
+/** Daftar tanggal WIB (YYYY-MM-DD) berurutan, berakhir di hari ini. */
+function buildWibDaySeries(days: number, now: Date): string[] {
+  const today = wibDateKey(now);
+  const [y, m, d] = today.split("-").map(Number);
+  const base = Date.UTC(y, m - 1, d);
+  return Array.from({ length: days }, (_, i) =>
+    new Date(base - (days - 1 - i) * 86400000).toISOString().slice(0, 10),
+  );
+}
+
+function wibDayStartIso(day: string): string {
+  return `${day}T00:00:00+07:00`;
+}
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+interface DailyMessageRow {
+  day: string;
+  incoming: number;
+  outgoing: number;
+  failed: number;
+}
+
+interface PrevCountRow {
+  count: number;
+}
+
+interface DeliveryStatusRow {
+  status: string;
+  count: number;
+}
+
+interface TopTenantRow {
+  id: string;
+  name: string;
+  planName: string | null;
+  messages: number;
+}
+
+interface DeviceStatusRow {
+  status: string;
+  count: number;
+}
+
+interface DeviceAttentionDbRow {
+  id: string;
+  label: string;
+  status: string;
+  restriction: string | null;
+  tenantName: string;
+  updatedAt: string;
+}
+
+interface FinancialRow {
+  mrr: number;
+  totalRevenueMtd: number;
+  totalOrdersPaid: number;
+  prepaidVolume: number;
+}
+
+interface TenantPlanDbRow {
+  id: string;
+  name: string;
+  planName: string | null;
+  planKind: string | null;
+  priceMonthly: number | null;
+  suspended: number | boolean;
+  createdDate: string;
+  planPeriodEndLabel: string | null;
+}
+
+interface ConversationStatusRow {
+  status: string;
+  count: number;
+}
+
+interface AiUsageDbRow {
+  feature: string;
+  requests: number;
+  success: number;
+  errors: number;
+  tokens: number;
+  latencyMs: number;
 }
 
 // Metrik lintas tenant — agregasi Neon. Dipakai halaman /platform (ringkasan)
 // dan /platform/metrics. Jalur admin, bukan hot path.
-export async function getPlatformMetrics(): Promise<PlatformMetrics> {
-  const [messagesPerDay, deviceStatus, topTenants, financialRows] = await Promise.all([
-    query<{ day: string; count: number }>(
-      `SELECT TO_CHAR("createdAt" AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD') AS day, COUNT(*)::int AS count
-       FROM "MessageLog" WHERE "createdAt" >= now() - interval '30 days'
-       GROUP BY day ORDER BY day ASC`,
+//
+// Catatan zona waktu: MessageLog.createdAt & Device.updatedAt bertipe
+// `timestamp without time zone` dan menyimpan jam UTC, sedangkan createdAt
+// Tenant/AiUsageLog dan Order.paidAt sudah timestamptz. Konversi ke WIB
+// dilakukan eksplisit agar pengelompokan hari tidak bergeser 7 jam.
+export async function getPlatformMetrics(options?: {
+  days?: number;
+  now?: Date;
+}): Promise<PlatformMetrics> {
+  const now = options?.now ?? new Date();
+  const rangeDays = parsePlatformMetricRange(options?.days ?? 30);
+  const daySeries = buildWibDaySeries(rangeDays, now);
+  const startDay = daySeries[0];
+  const startIso = wibDayStartIso(startDay);
+  const prevStartIso = wibDayStartIso(shiftDay(startDay, -rangeDays));
+  const todayWib = wibDateKey(now);
+  const rangeEndIso = wibDayStartIso(shiftDay(todayWib, 1));
+  const monthStartIso = `${todayWib.slice(0, 7)}-01T00:00:00+07:00`;
+  const messageTsExpr = `COALESCE(m."triggeredAt", (m."createdAt" AT TIME ZONE 'UTC'))`;
+
+  const [
+    dailyRows,
+    prevRows,
+    deliveryRows,
+    topTenantRows,
+    deviceStatusRows,
+    deviceAttentionRows,
+    financialRows,
+    tenantRows,
+    conversationRows,
+    aiRows,
+  ] = await Promise.all([
+    query<DailyMessageRow>(
+      `SELECT TO_CHAR((${messageTsExpr} AT TIME ZONE '${WIB_TIME_ZONE}'), 'YYYY-MM-DD') AS day,
+              COUNT(*) FILTER (WHERE m.direction = 'incoming')::int AS incoming,
+              COUNT(*) FILTER (WHERE m.direction = 'outgoing')::int AS outgoing,
+              COUNT(*) FILTER (WHERE m.direction = 'outgoing' AND m.status = 'failed')::int AS failed
+       FROM "MessageLog" m
+       WHERE COALESCE(m."isInternalNote", false) = false
+         AND ${messageTsExpr} >= $1::timestamptz
+         AND ${messageTsExpr} < $2::timestamptz
+       GROUP BY 1 ORDER BY 1 ASC`,
+      [startIso, rangeEndIso],
     ),
-    query<{ status: string; count: number }>(
-      'SELECT status, COUNT(*)::int AS count FROM "Device" GROUP BY status ORDER BY count DESC',
+    query<PrevCountRow>(
+      `SELECT COUNT(*)::int AS count
+       FROM "MessageLog" m
+       WHERE COALESCE(m."isInternalNote", false) = false
+         AND ${messageTsExpr} >= $1::timestamptz
+         AND ${messageTsExpr} < $2::timestamptz`,
+      [prevStartIso, startIso],
     ),
-    query<{ id: string; name: string; messages: number }>(
-      `SELECT t.id, t.name, COUNT(m.id)::int AS messages
-       FROM "MessageLog" m JOIN "Tenant" t ON t.id = m."tenantId"
-       GROUP BY t.id, t.name ORDER BY messages DESC LIMIT 5`,
+    query<DeliveryStatusRow>(
+      `SELECT COALESCE(NULLIF(m.status, ''), 'unknown') AS status, COUNT(*)::int AS count
+       FROM "MessageLog" m
+       WHERE COALESCE(m."isInternalNote", false) = false
+         AND m.direction = 'outgoing'
+         AND ${messageTsExpr} >= $1::timestamptz
+         AND ${messageTsExpr} < $2::timestamptz
+       GROUP BY 1 ORDER BY count DESC, status ASC`,
+      [startIso, rangeEndIso],
     ),
-    query<{ mrr: number; totalRevenueMtd: number; totalOrdersPaid: number; prepaidVolume: number }>(
-      `SELECT 
-         (SELECT COALESCE(SUM(p."priceMonthly"), 0)::int FROM "Tenant" t JOIN "Plan" p ON p.id = t."planId" WHERE t."suspendedAt" IS NULL AND p.kind = 'subscription') AS mrr,
-         (SELECT COALESCE(SUM(amount), 0)::int FROM "Order" WHERE status = 'paid' AND "paidAt" >= date_trunc('month', now())) AS "totalRevenueMtd",
-         (SELECT COUNT(*)::int FROM "Order" WHERE status = 'paid' AND "paidAt" >= date_trunc('month', now())) AS "totalOrdersPaid",
-         (SELECT COALESCE(SUM("creditMessages"), 0)::int FROM "Order" WHERE status = 'paid' AND kind = 'topup' AND "paidAt" >= date_trunc('month', now())) AS "prepaidVolume"`
+    query<TopTenantRow>(
+      `SELECT t.id, t.name, p.name AS "planName", COUNT(m.id)::int AS messages
+       FROM "MessageLog" m
+       JOIN "Tenant" t ON t.id = m."tenantId"
+       LEFT JOIN "Plan" p ON p.id = t."planId"
+       WHERE COALESCE(m."isInternalNote", false) = false
+         AND ${messageTsExpr} >= $1::timestamptz
+         AND ${messageTsExpr} < $2::timestamptz
+       GROUP BY t.id, t.name, p.name
+       ORDER BY messages DESC, t.name ASC
+       LIMIT 5`,
+      [startIso, rangeEndIso],
+    ),
+    query<DeviceStatusRow>(
+      'SELECT status, COUNT(*)::int AS count FROM "Device" GROUP BY status ORDER BY count DESC, status ASC',
+    ),
+    query<DeviceAttentionDbRow>(
+      `SELECT d.id, d.label, d.status, d.restriction,
+              COALESCE(t.name, 'Tanpa tenant') AS "tenantName",
+              TO_CHAR(d."updatedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+       FROM "Device" d
+       LEFT JOIN "Tenant" t ON t.id = d."tenantId"
+       WHERE d.status NOT IN ('ready', 'connected')
+          OR (d.restriction IS NOT NULL AND d.restriction <> '')
+       ORDER BY d."updatedAt" DESC
+       LIMIT 50`,
+    ),
+    query<FinancialRow>(
+      `SELECT
+         (SELECT COALESCE(SUM(COALESCE(p."priceMonthly", 0)), 0)::int
+            FROM "Tenant" t JOIN "Plan" p ON p.id = t."planId"
+           WHERE t."suspendedAt" IS NULL AND p.kind = 'subscription'
+             AND t.id NOT IN ($2, $3)
+             AND (t."planPeriodEnd" IS NULL OR t."planPeriodEnd" > now())) AS mrr,
+         (SELECT COALESCE(SUM(amount), 0)::int
+            FROM "Order"
+           WHERE status = 'paid' AND "paidAt" >= $1::timestamptz) AS "totalRevenueMtd",
+         (SELECT COUNT(*)::int
+            FROM "Order"
+           WHERE status = 'paid' AND "paidAt" >= $1::timestamptz) AS "totalOrdersPaid",
+         (SELECT COALESCE(SUM("creditMessages"), 0)::int
+            FROM "Order"
+           WHERE status = 'paid' AND kind = 'topup' AND "paidAt" >= $1::timestamptz) AS "prepaidVolume"`,
+      [monthStartIso, ...PLATFORM_INTERNAL_TENANT_IDS],
+    ),
+    query<TenantPlanDbRow>(
+      `SELECT t.id, t.name, p.name AS "planName", p.kind AS "planKind", p."priceMonthly",
+              CASE WHEN t."suspendedAt" IS NOT NULL THEN 1 ELSE 0 END AS suspended,
+              TO_CHAR(((t."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE '${WIB_TIME_ZONE}'), 'YYYY-MM-DD') AS "createdDate",
+              TO_CHAR(t."planPeriodEnd" AT TIME ZONE '${WIB_TIME_ZONE}', 'YYYY-MM-DD') AS "planPeriodEndLabel"
+       FROM "Tenant" t
+       LEFT JOIN "Plan" p ON p.id = t."planId"
+       ORDER BY t."createdAt" ASC`,
+    ),
+    query<ConversationStatusRow>(
+      `SELECT COALESCE(NULLIF(c.status, ''), 'unknown') AS status, COUNT(*)::int AS count
+       FROM "Conversation" c
+       WHERE c."createdAt" >= $1::timestamptz
+         AND c."createdAt" < $2::timestamptz
+       GROUP BY 1 ORDER BY count DESC, status ASC`,
+      [startIso, rangeEndIso],
+    ),
+    query<AiUsageDbRow>(
+      `SELECT a.feature,
+              COUNT(*)::int AS requests,
+              COUNT(*) FILTER (WHERE a.status = 'success')::int AS success,
+              COUNT(*) FILTER (WHERE a.status <> 'success')::int AS errors,
+              COALESCE(SUM(a."totalTokens"), 0)::int AS tokens,
+              COALESCE(SUM(a."latencyMs"), 0)::int AS "latencyMs"
+       FROM "AiUsageLog" a
+       WHERE a."createdAt" >= $1::timestamptz
+         AND a."createdAt" < $2::timestamptz
+       GROUP BY a.feature
+       ORDER BY requests DESC, a.feature ASC`,
+      [startIso, rangeEndIso],
     ),
   ]);
-  const fin = financialRows[0] || { mrr: 0, totalRevenueMtd: 0, totalOrdersPaid: 0, prepaidVolume: 0 };
+
+  // Hari tanpa pesan tetap dikembalikan dengan nilai 0 agar grafik tidak bolong.
+  const dailyByDay = new Map<string, DailyMessageRow>();
+  for (const r of dailyRows) dailyByDay.set(r.day, r);
+  const dailyBreakdown: PlatformDailyMessagePoint[] = daySeries.map((day) => {
+    const r = dailyByDay.get(day);
+    const incoming = Number(r?.incoming ?? 0);
+    const outgoing = Number(r?.outgoing ?? 0);
+    const failed = Number(r?.failed ?? 0);
+    return { day, incoming, outgoing, failed, total: incoming + outgoing };
+  });
+
+  const incomingMessages = dailyBreakdown.reduce((s, d) => s + d.incoming, 0);
+  const outgoingMessages = dailyBreakdown.reduce((s, d) => s + d.outgoing, 0);
+  const failedMessages = dailyBreakdown.reduce((s, d) => s + d.failed, 0);
+  const totalMessages = incomingMessages + outgoingMessages;
+  const deliverySuccessRate =
+    outgoingMessages > 0
+      ? round1(((outgoingMessages - failedMessages) / outgoingMessages) * 100)
+      : null;
+  const previousTotalMessages = Number(prevRows[0]?.count ?? 0);
+  const messageDeltaPct =
+    previousTotalMessages > 0
+      ? round1(((totalMessages - previousTotalMessages) / previousTotalMessages) * 100)
+      : null;
+
+  const deviceStatus: PlatformDeviceStatus[] = deviceStatusRows.map((r) => ({
+    status: r.status,
+    count: Number(r.count),
+  }));
+  const totalDevices = deviceStatus.reduce((s, d) => s + d.count, 0);
+  const onlineDevices = deviceStatus
+    .filter((d) => d.status === "ready" || d.status === "connected")
+    .reduce((s, d) => s + d.count, 0);
+  const deviceAttention: PlatformDeviceAttentionRow[] = deviceAttentionRows.map((r) => ({
+    id: r.id,
+    label: r.label,
+    tenantName: r.tenantName || "Tanpa tenant",
+    status: r.status,
+    hasRestriction: Boolean(r.restriction && r.restriction.trim() !== ""),
+    updatedAt: r.updatedAt,
+  }));
+
+  const internalIds = new Set<string>(PLATFORM_INTERNAL_TENANT_IDS);
+  const totalTenants = tenantRows.length;
+  const suspendedTenants = tenantRows.filter((r) => Boolean(Number(r.suspended))).length;
+  const activeTenants = totalTenants - suspendedTenants;
+  const newTenants = tenantRows.filter((r) => r.createdDate >= startDay).length;
+  const payingTenants = tenantRows.filter(
+    (r) =>
+      !internalIds.has(r.id) &&
+      Number(r.suspended) !== 1 &&
+      r.planKind === "subscription" &&
+      r.planName !== null &&
+      (r.planPeriodEndLabel === null || r.planPeriodEndLabel >= todayWib),
+  ).length;
+
+  const planMap = new Map<string, PlatformPlanDistributionRow>();
+  for (const r of tenantRows) {
+    const planName = r.planName ?? "Tanpa plan";
+    const existing = planMap.get(planName);
+    if (existing) {
+      existing.tenants += 1;
+    } else {
+      planMap.set(planName, {
+        planName,
+        kind: r.planKind ?? "none",
+        priceMonthly: r.priceMonthly !== null && r.priceMonthly !== undefined ? Number(r.priceMonthly) : null,
+        tenants: 1,
+      });
+    }
+  }
+  const planDistribution = [...planMap.values()].sort((a, b) => {
+    const priceDiff = (b.priceMonthly ?? -1) - (a.priceMonthly ?? -1);
+    return priceDiff !== 0 ? priceDiff : b.tenants - a.tenants;
+  });
+
+  const subscriptions: PlatformSubscriptionRow[] = tenantRows
+    .filter((r) => r.planName !== null)
+    .map((r) => ({
+      tenantId: r.id,
+      tenantName: r.name,
+      planName: r.planName as string,
+      planKind: r.planKind ?? "subscription",
+      priceMonthly: r.priceMonthly !== null && r.priceMonthly !== undefined ? Number(r.priceMonthly) : null,
+      periodEnd: r.planPeriodEndLabel,
+      suspended: Boolean(Number(r.suspended)),
+      isInternal: internalIds.has(r.id),
+    }))
+    .sort(
+      (a, b) =>
+        Number(a.isInternal) - Number(b.isInternal) ||
+        (b.priceMonthly ?? 0) - (a.priceMonthly ?? 0) ||
+        a.tenantName.localeCompare(b.tenantName),
+    );
+
+  const topTenants: PlatformTenantUsage[] = topTenantRows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    messages: Number(r.messages),
+    planName: r.planName,
+    isInternal: internalIds.has(r.id),
+  }));
+
+  const aiTotalRequests = aiRows.reduce((s, r) => s + Number(r.requests), 0);
+  const aiSuccessRequests = aiRows.reduce((s, r) => s + Number(r.success), 0);
+  const aiErrorRequests = aiRows.reduce((s, r) => s + Number(r.errors), 0);
+  const aiTotalTokens = aiRows.reduce((s, r) => s + Number(r.tokens), 0);
+  const aiTotalLatencyMs = aiRows.reduce((s, r) => s + Number(r.latencyMs), 0);
+  const aiUsage: PlatformAiUsage = {
+    totalRequests: aiTotalRequests,
+    successRequests: aiSuccessRequests,
+    errorRequests: aiErrorRequests,
+    successRate: aiTotalRequests > 0 ? round1((aiSuccessRequests / aiTotalRequests) * 100) : null,
+    totalTokens: aiTotalTokens,
+    avgLatencyMs: aiTotalRequests > 0 ? Math.round(aiTotalLatencyMs / aiTotalRequests) : null,
+    byFeature: aiRows.map((r) => ({
+      feature: r.feature,
+      requests: Number(r.requests),
+      tokens: Number(r.tokens),
+    })),
+  };
+
+  const conversationCount = (status: string) =>
+    Number(conversationRows.find((r) => r.status === status)?.count ?? 0);
+  const conversationTotal = conversationRows.reduce((s, r) => s + Number(r.count), 0);
+  const conversationOpen = conversationCount("open");
+  const conversationPending = conversationCount("pending");
+  const conversationResolved = conversationCount("resolved");
+  const conversations: PlatformConversationSummary = {
+    total: conversationTotal,
+    open: conversationOpen,
+    pending: conversationPending,
+    resolved: conversationResolved,
+    other: Math.max(
+      0,
+      conversationTotal - conversationOpen - conversationPending - conversationResolved,
+    ),
+    resolutionRate:
+      conversationTotal > 0 ? round1((conversationResolved / conversationTotal) * 100) : null,
+  };
+
+  const fin = financialRows[0] || {
+    mrr: 0,
+    totalRevenueMtd: 0,
+    totalOrdersPaid: 0,
+    prepaidVolume: 0,
+  };
+
   return {
-    messagesPerDay,
+    rangeDays,
+    generatedAt: now.toISOString(),
+    messagesPerDay: dailyBreakdown.map((d) => ({ day: d.day, count: d.total })),
     deviceStatus,
     topTenants,
     financial: {
@@ -238,6 +723,30 @@ export async function getPlatformMetrics(): Promise<PlatformMetrics> {
       totalOrdersPaid: Number(fin.totalOrdersPaid || 0),
       prepaidVolume: Number(fin.prepaidVolume || 0),
     },
+    summary: {
+      totalMessages,
+      incomingMessages,
+      outgoingMessages,
+      failedMessages,
+      deliverySuccessRate,
+      previousTotalMessages,
+      messageDeltaPct,
+      activeTenants,
+      totalTenants,
+      suspendedTenants,
+      payingTenants,
+      newTenants,
+      onlineDevices,
+      totalDevices,
+      attentionDevices: deviceAttention.length,
+    },
+    dailyBreakdown,
+    deliveryBreakdown: deliveryRows.map((r) => ({ status: r.status, count: Number(r.count) })),
+    conversations,
+    aiUsage,
+    planDistribution,
+    subscriptions,
+    deviceAttention,
   };
 }
 
