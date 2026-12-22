@@ -1,4 +1,5 @@
 import { query, queryOne } from "./db";
+import { uuidv7 } from "./uuidv7";
 
 export interface PhysicalTemplateContent {
   event?: string;
@@ -99,10 +100,10 @@ export function createTemplateSyncDb(): TemplateIngestDb {
         const source = Object.keys(create).length ? create : update;
         const result = await queryOne<{ id: string; version: number; checksum: string }>(
           'INSERT INTO "TenantWhatsAppTemplate" (id, "tenantId", "nalaniagaStoreId", event, "canonicalName", header, body, footer, version, checksum, "isActive", "createdAt", "updatedAt")\n' +
-            "VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, true, now(), now())\n" +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true, now(), now())\n" +
             'ON CONFLICT ("tenantId", event) DO UPDATE SET "nalaniagaStoreId" = EXCLUDED."nalaniagaStoreId", "canonicalName" = EXCLUDED."canonicalName", header = EXCLUDED.header, body = EXCLUDED.body, footer = EXCLUDED.footer, version = EXCLUDED.version, checksum = EXCLUDED.checksum, "isActive" = true, "updatedAt" = now()\n' +
             'RETURNING id, version, checksum',
-          [source.tenantId, source.nalaniagaStoreId, source.event, source.canonicalName, source.header ?? null, source.body, source.footer ?? null, source.version, source.checksum],
+          [uuidv7(), source.tenantId, source.nalaniagaStoreId, source.event, source.canonicalName, source.header ?? null, source.body, source.footer ?? null, source.version, source.checksum],
         );
         if (!result) throw new Error("Template catalog tidak dapat disimpan");
         return result;
@@ -125,9 +126,9 @@ export function createTemplateSyncDb(): TemplateIngestDb {
         const source = Object.keys(create).length ? create : update;
         await query(
           'INSERT INTO "TenantWhatsAppTemplateDevice" (id, "tenantId", "deviceId", "templateId", "physicalTemplateName", "canonicalVersion", checksum, status, "attempts", "nextAttemptAt", "createdAt", "updatedAt")\n' +
-            "VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, 0, $8, now(), now())\n" +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, now(), now())\n" +
             'ON CONFLICT ("deviceId", "templateId") DO UPDATE SET "physicalTemplateName" = EXCLUDED."physicalTemplateName", "canonicalVersion" = EXCLUDED."canonicalVersion", checksum = EXCLUDED.checksum, status = EXCLUDED.status, "lastError" = NULL, "nextAttemptAt" = EXCLUDED."nextAttemptAt", "syncedAt" = NULL, "updatedAt" = now()',
-          [source.tenantId, source.deviceId, source.templateId, source.physicalTemplateName, source.canonicalVersion, source.checksum, source.status, source.nextAttemptAt],
+          [uuidv7(), source.tenantId, source.deviceId, source.templateId, source.physicalTemplateName, source.canonicalVersion, source.checksum, source.status, source.nextAttemptAt],
         );
         return source;
       },
@@ -140,9 +141,9 @@ export function createTemplateSyncDb(): TemplateIngestDb {
         const source = Object.keys(create).length ? create : update;
         await query(
           'INSERT INTO "TenantWhatsAppTemplateSyncJob" (id, "tenantId", "templateId", "deviceId", "canonicalVersion", checksum, status, "attempts", "nextAttemptAt", "createdAt", "updatedAt")\n' +
-            "VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, 0, $7, now(), now())\n" +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, now(), now())\n" +
             'ON CONFLICT ("deviceId", "templateId", "canonicalVersion", checksum) DO UPDATE SET status = EXCLUDED.status, "lastError" = NULL, "nextAttemptAt" = EXCLUDED."nextAttemptAt", "updatedAt" = now()',
-          [source.tenantId, source.templateId, source.deviceId, source.canonicalVersion, source.checksum, source.status, source.nextAttemptAt],
+          [uuidv7(), source.tenantId, source.templateId, source.deviceId, source.canonicalVersion, source.checksum, source.status, source.nextAttemptAt],
         );
         return source;
       },

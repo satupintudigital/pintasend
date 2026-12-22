@@ -19,7 +19,7 @@ Browser ──► Cloudflare Workers (OpenNext Next.js 16)  ──► Neon Postg
 ```
 
 - **Runtime DB:** raw SQL via `@neondatabase/serverless` (`src/lib/db.ts`). Prisma **tidak** berjalan di Worker (bundle > 3 MiB free tier). Prisma dipakai hanya untuk schema → generate DDL.
-- **ID:** UUID v7 dibangkitkan aplikasi (`src/lib/uuidv7.ts`) — `@default(uuid(7))` Prisma tidak diterapkan oleh raw SQL.
+- **ID:** UUID v7 dibangkitkan aplikasi (`src/lib/uuidv7.ts`; script Node memakai `prisma/uuidv7.mjs`) — `@default(uuid(7))` Prisma tidak diterapkan oleh raw SQL. Neon (PostgreSQL 18) punya default `uuidv7()` di semua kolom `id` (`prisma/migrations/2026-12-22-uuidv7-defaults.sql`); D1 memakai ID dari aplikasi. Migrasi data lama v4→v7: `prisma/migrate-uuidv4-to-v7.mjs`.
 - **Gateway (v0.22.0):** hanya dicapai via hostname tunnel (`owa.nalaniaga.id`) — Worker memblokir fetch IP mentah (error 1003), dan port `2785` di VPS terikat `127.0.0.1` + tertutup firewall sehingga tidak bisa diakses via IP mentah. Detail deploy, upgrade, dan modifikasi compose lokal: [`docs/gateway-deploy.md`](docs/gateway-deploy.md).
 - **Isolasi tenant:** semua query device di-scope `tenantId`; admin key Gateway internal-only.
 

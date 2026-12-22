@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { uuidv7, uuidv7Timestamp } from "./uuidv7";
+import { uuidv7, uuidv7FromTimestamp, uuidv7Timestamp } from "./uuidv7";
 
 const UUID_V7_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -42,5 +42,12 @@ describe("uuidv7", () => {
     const earlyTs = early.replace(/-/g, "").slice(0, 12);
     const lateTs = late.replace(/-/g, "").slice(0, 12);
     expect(parseInt(lateTs, 16)).toBeGreaterThanOrEqual(parseInt(earlyTs, 16));
+  });
+
+  it("uuidv7FromTimestamp memakai timestamp eksplisit (untuk migrasi data lama)", () => {
+    const ms = Date.UTC(2026, 0, 2, 3, 4, 5, 678);
+    const id = uuidv7FromTimestamp(ms);
+    expect(id).toMatch(UUID_V7_RE);
+    expect(uuidv7Timestamp(id).getTime()).toBe(ms);
   });
 });

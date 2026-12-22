@@ -5,7 +5,7 @@
 // Pemakaian: node prisma/backfill-omnichannel-conversations.mjs
 import { Client } from "@neondatabase/serverless";
 import "dotenv/config";
-import { randomUUID } from "node:crypto";
+import { uuidv7 } from "./uuidv7.mjs";
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL tidak diset");
@@ -28,7 +28,7 @@ try {
     );
     let caId = existing.rows[0]?.id;
     if (!caId) {
-      caId = randomUUID();
+      caId = uuidv7();
       await client.query(
         'INSERT INTO "ChannelAccount" (id, "tenantId", type, name, "externalId", "deviceId", status) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT ("tenantId", type, "externalId") DO NOTHING',
         [caId, d.tenantId, "whatsapp_baileys", d.label || "WhatsApp", d.sessionId, d.id, "active"],
@@ -83,7 +83,7 @@ try {
       );
       channelAccountId = ex.rows[0]?.id;
       if (!channelAccountId) {
-        channelAccountId = randomUUID();
+        channelAccountId = uuidv7();
         await client.query(
           'INSERT INTO "ChannelAccount" (id, "tenantId", type, name, "externalId", status) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT ("tenantId", type, "externalId") DO NOTHING',
           [channelAccountId, t.tenantId, "whatsapp_baileys", "WhatsApp (Legacy)", fallbackExt, "disconnected"],
@@ -98,7 +98,7 @@ try {
     );
     let contactId = cRes.rows[0]?.id;
     if (!contactId) {
-      contactId = randomUUID();
+      contactId = uuidv7();
       await client.query(
         'INSERT INTO "Contact" (id, "tenantId", "chatId") VALUES ($1, $2, $3) ON CONFLICT ("tenantId", "chatId") DO NOTHING',
         [contactId, t.tenantId, t.chatId],
@@ -112,7 +112,7 @@ try {
 
     await client.query(
       'INSERT INTO "ContactIdentity" (id, "tenantId", "contactId", "channelType", "externalUserId") VALUES ($1, $2, $3, $4, $5) ON CONFLICT ("tenantId", "channelType", "externalUserId") DO NOTHING',
-      [randomUUID(), t.tenantId, contactId, "whatsapp_baileys", t.chatId],
+      [uuidv7(), t.tenantId, contactId, "whatsapp_baileys", t.chatId],
     );
 
     // Conversation
@@ -125,7 +125,7 @@ try {
     );
     let conversationId = existingConv.rows[0]?.id;
     if (!conversationId) {
-      conversationId = randomUUID();
+      conversationId = uuidv7();
       const preview = String(t.body ?? "").slice(0, 140);
       await client.query(
         `INSERT INTO "Conversation"

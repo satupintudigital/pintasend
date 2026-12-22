@@ -29,13 +29,21 @@ if (typeof crypto !== "undefined" && crypto.getRandomValues) {
 }
 
 export function uuidv7(): string {
+  return uuidv7FromTimestamp(Date.now());
+}
+
+/**
+ * UUID v7 dengan timestamp eksplisit (ms Unix epoch). Dipakai untuk migrasi
+ * data lama: timestamp diambil dari `createdAt` baris agar urutan tetap benar.
+ */
+export function uuidv7FromTimestamp(inputMs: number): string {
   const bytes = new Uint8Array(16);
   _getRandomValues(bytes);
 
   // Timestamp: 48 bits of Unix epoch milliseconds (big-endian)
   // NOTE: Do NOT use >>> or & 0xff directly — JS bitwise ops work on 32-bit
   // signed integers and will truncate timestamps larger than 2^32 (~2106).
-  const ms = Date.now();
+  const ms = Number.isFinite(inputMs) && inputMs >= 0 ? Math.floor(inputMs) : Date.now();
   bytes[0] = Math.floor(ms / 2 ** 40) % 256;
   bytes[1] = Math.floor(ms / 2 ** 32) % 256;
   bytes[2] = Math.floor(ms / 2 ** 24) % 256;

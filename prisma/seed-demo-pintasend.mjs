@@ -6,7 +6,7 @@
 //
 // Pemakaian: node prisma/seed-demo-pintasend.mjs
 import { Client } from "@neondatabase/serverless";
-import { randomUUID } from "node:crypto";
+import { uuidv7 } from "./uuidv7.mjs";
 import "dotenv/config";
 
 const DEMO_TENANT_ID = "00000000-0000-7000-8000-000000000001";
@@ -117,7 +117,7 @@ try {
        "updatedAt" = NOW()
      RETURNING id, "isActive", "personaName", "channelsJson"`,
     [
-      randomUUID(),
+      uuidv7(),
       DEMO_TENANT_ID,
       "Asisten PintaSend",
       SYSTEM_PROMPT,
@@ -153,7 +153,7 @@ try {
         `INSERT INTO "KnowledgeEntry"
            (id, "tenantId", title, category, content, keywords, "isActive", "createdBy", "createdAt", "updatedAt")
          VALUES ($1, $2, $3, $4, $5, $6, true, 'seed-demo', NOW(), NOW())`,
-        [randomUUID(), DEMO_TENANT_ID, entry.title, entry.category, entry.content, entry.keywords],
+        [uuidv7(), DEMO_TENANT_ID, entry.title, entry.category, entry.content, entry.keywords],
       );
       console.log("INSERTED KB:", entry.title);
     }
@@ -171,7 +171,7 @@ try {
     channelAccountId = channelRes.rows[0].id;
     console.log("OK ChannelAccount (existing):", channelRes.rows[0]);
   } else {
-    channelAccountId = randomUUID();
+    channelAccountId = uuidv7();
     const insChannel = await client.query(
       `INSERT INTO "ChannelAccount"
          (id, "tenantId", type, name, "externalId", status, "createdAt", "updatedAt")
@@ -200,8 +200,8 @@ try {
     );
     console.log("OK LivechatWidget (existing):", { id: widget.id, widgetKey: widget.widgetKey, isActive: widget.isActive });
   } else {
-    const widgetId = randomUUID();
-    const widgetKey = `wgt_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    const widgetId = uuidv7();
+    const widgetKey = `wgt_${uuidv7().replace(/-/g, "").slice(0, 16)}`;
     const insWidget = await client.query(
       `INSERT INTO "LivechatWidget"
          (id, "tenantId", "channelAccountId", "widgetKey", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive", "createdAt", "updatedAt")
