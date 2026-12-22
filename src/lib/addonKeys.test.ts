@@ -23,6 +23,7 @@ describe("addonKeys — single source", () => {
       "extra_storage_10gb",
       "extra_ai_500",
       "extra_faq_50",
+      "ai_chat_assistant",
     ]);
     expect(new Set(ADDON_KEYS).size).toBe(ADDON_KEYS.length);
     for (const k of ADDON_KEYS) {
@@ -38,6 +39,7 @@ describe("addonKeys — single source", () => {
     expect(isGrantableAddonKey("extra_storage_10gb")).toBe(true);
     expect(isGrantableAddonKey("extra_ai_500")).toBe(true);
     expect(isGrantableAddonKey("extra_faq_50")).toBe(true);
+    expect(isGrantableAddonKey("ai_chat_assistant")).toBe(true);
     expect(isGrantableAddonKey("campaign")).toBe(false);
     expect(isGrantableAddonKey("hack_key")).toBe(false);
     expect(isGrantableAddonKey("")).toBe(false);

@@ -54,7 +54,7 @@ function fmtStorage(mb: number | null | undefined): string {
 }
 
 function fmtMessages(plan: ComparisonPlanInput): string {
-  if (plan.kind === "prepaid") return "Bayar per pesan";
+  if (plan.kind === "prepaid") return "Sesuai pemakaian";
   return fmtLimit(plan.maxMessagesPerMonth);
 }
 
@@ -186,18 +186,23 @@ export function buildPlanComparison(inputPlans: ComparisonPlanInput[]): PlanComp
           values: allPlans(inputPlans, () => "Add-on"),
         },
         {
+          label: "AI Chat Assistant",
+          hint: "Asisten chat AI yang membalas pelanggan otomatis 24/7",
+          values: allPlans(inputPlans, () => "Add-on"),
+        },
+        {
           label: "Extra AI",
-          hint: "+500 balasan AI/bulan — Rp 99.000/bln",
+          hint: "+500 balasan AI/bulan",
           values: allPlans(inputPlans, () => "Add-on"),
         },
         {
           label: "Extra FAQ",
-          hint: "+50 entri FAQ — Rp 49.000/bln",
+          hint: "+50 entri FAQ",
           values: allPlans(inputPlans, () => "Add-on"),
         },
         {
           label: "Extra storage",
-          hint: "Tambah kuota media 5 GB (Rp 75.000/bln) atau 10 GB (Rp 125.000/bln)",
+          hint: "Tambah kuota media 5 GB atau 10 GB",
           values: allPlans(inputPlans, () => "Add-on"),
         },
       ],

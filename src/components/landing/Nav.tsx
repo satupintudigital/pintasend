@@ -9,7 +9,7 @@ const links = [
   { href: "#fitur", label: "Fitur" },
   { href: "#cara-kerja", label: "Cara Kerja" },
   { href: "#api", label: "API" },
-  { href: "#harga", label: "Harga" },
+  { href: "#paket", label: "Paket" },
 ];
 
 export function Nav() {
@@ -86,7 +86,7 @@ export function Nav() {
             <ArrowUpRight size={14} />
           </Link>
           <a
-            href="#harga"
+            href="#paket"
             className="rounded-full bg-accent px-4 py-2 text-sm font-semibold text-accent-ink shadow-[0_0_24px_-8px_rgba(16,185,129,0.8)] transition-all hover:bg-accent-bright hover:shadow-[0_0_32px_-6px_rgba(52,211,153,0.7)] active:scale-[0.97]"
           >
             Mulai Sekarang
@@ -135,7 +135,7 @@ export function Nav() {
                 </a>
               ))}
               <a
-                href="#harga"
+                href="#paket"
                 onClick={() => setOpen(false)}
                 className="mt-2 rounded-full bg-accent px-4 py-3 text-center text-sm font-semibold text-accent-ink"
               >

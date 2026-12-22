@@ -2,31 +2,27 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, CheckCircle, Timer } from "@phosphor-icons/react";
+import { ArrowUpRight, CheckCircle, PuzzlePiece } from "@phosphor-icons/react";
 import { Reveal } from "@/components/Reveal";
 import { AmbientParallax } from "@/components/AmbientParallax";
 import type { PublicCatalog } from "@/lib/catalog";
 import { PricingComparison } from "@/components/landing/PricingComparison";
 
-// ─── Landing harga — dinamis dari /api/public/catalog (Plan + Addon + setting) ─
-// Toggle Bulanan/Tahunan dihapus (harga tahunan belum ada di DB). CTA tiap plan
-// → /register?plan=<id> (addon di-bundle saat register/checkout pertama).
-// Tampilkan skeleton saat loading & error kecil bila katalog gagal dimuat.
+// ─── Landing paket — dinamis dari /api/public/catalog (Plan + Addon) ─────────
+// Harga tidak ditampilkan di landing: paket menampilkan "Hubungi Kami" dan
+// add-on hanya menampilkan daftar modul yang tersedia. CTA paket → WhatsApp.
 
-const rupiah = (n: number) => `Rp ${n.toLocaleString("id-ID")}`;
+const CONTACT_WHATSAPP = "6281776753715";
 
-function formatPrice(plan: PublicCatalog["plans"][number]): { price: string; unit: string } {
-  if (plan.kind === "prepaid" && plan.pricePerMessage != null) {
-    return { price: `Rp ${plan.pricePerMessage.toLocaleString("id-ID")}`, unit: "/pesan" };
-  }
-  if (plan.priceMonthly != null) {
-    return { price: rupiah(plan.priceMonthly), unit: "/bulan" };
-  }
-  return { price: "Hubungi kami", unit: "" };
+function contactUrl(planName?: string): string {
+  const text = planName
+    ? `Halo PintaSend, saya ingin bertanya tentang paket ${planName}.`
+    : "Halo PintaSend, saya ingin bertanya tentang paket dan add-on.";
+  return `https://wa.me/${CONTACT_WHATSAPP}?text=${encodeURIComponent(text)}`;
 }
 
 function planNote(plan: PublicCatalog["plans"][number]): string {
-  if (plan.kind === "prepaid") return "Prepaid — isi saldo pesan, tanpa biaya bulanan";
+  if (plan.kind === "prepaid") return "Fleksibel sesuai pemakaian";
   if (plan.maxMessagesPerMonth != null) {
     return `${plan.maxMessagesPerMonth.toLocaleString("id-ID")} pesan per bulan`;
   }
@@ -59,12 +55,12 @@ export function Pricing() {
   }, []);
 
   const plans = catalog?.plans ?? [];
-  const purchasableAddons = (catalog?.addons ?? []).filter((a) => a.priceMonthly != null);
+  const addons = catalog?.addons ?? [];
   // Highlight tengah (Latte bila 3 kartu) agar konsisten dengan seed.
   const highlightIndex = plans.length === 3 ? 1 : 0;
 
   return (
-    <section id="harga" className="relative overflow-hidden border-t border-line-soft bg-surface/40">
+    <section id="paket" className="relative overflow-hidden border-t border-line-soft bg-surface/40">
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
         <AmbientParallax className="h-full">
           <div
@@ -77,21 +73,20 @@ export function Pricing() {
       <div className="mx-auto max-w-7xl px-5 py-24 md:py-32">
         <Reveal>
           <div className="text-center">
-            <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Harga</p>
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Paket</p>
             <h2 className="mx-auto mt-3 max-w-[22ch] text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
-              Harga sederhana, tanpa hitungan rumit.
+              Paket yang fleksibel untuk setiap kebutuhan.
             </h2>
             <p className="mx-auto mt-4 max-w-[58ch] leading-relaxed text-fg-muted">
-              {catalog
-                ? `Biaya aktivasi ${rupiah(catalog.settings.activationFeeRp)} sekali khusus paket bulanan. Espresso: bayar sesuai pesan, tanpa biaya bulanan.`
-                : "Biaya aktivasi sekali khusus paket bulanan. Espresso: bayar sesuai pesan, tanpa biaya bulanan."}
+              Pilih kapasitas sesuai skala bisnis Anda. Hubungi kami untuk konsultasi dan
+              informasi lebih lanjut.
             </p>
           </div>
         </Reveal>
 
         {error && (
           <p className="mt-10 rounded-2xl border border-line bg-surface p-4 text-center text-sm text-fg-muted">
-            Harga gagal dimuat — silakan muat ulang halaman.
+            Katalog paket gagal dimuat — silakan muat ulang halaman.
           </p>
         )}
 
@@ -115,7 +110,7 @@ export function Pricing() {
                 <li>• 3 user dan 200 kontak</li>
               </ul>
               <p className="mt-3 text-xs text-fg-faint">
-                Setelah 14 hari, pilih paket berbayar untuk melanjutkan. Data tetap tersimpan.
+                Setelah 14 hari, pilih paket untuk melanjutkan. Data tetap tersimpan.
               </p>
             </div>
             <Link
@@ -135,7 +130,6 @@ export function Pricing() {
               ))
             : plans.map((p, i) => {
                 const highlighted = i === highlightIndex;
-                const { price, unit } = formatPrice(p);
                 const card = (
                   <div className={`flex h-full flex-col rounded-2xl p-6 ${highlighted ? "bg-surface" : "border border-line bg-surface"}`}>
                     <div className="flex items-center justify-between">
@@ -146,9 +140,15 @@ export function Pricing() {
                     </div>
                     {!highlighted && <p className="mt-1 text-sm text-fg-faint">{p.tagline}</p>}
 
-                    <div className="mt-5 flex items-baseline gap-1">
-                      <span className="bk-tabular font-display text-4xl font-semibold tracking-tight">{price}</span>
-                      <span className="text-sm text-fg-faint">{unit}</span>
+                    <div className="mt-5">
+                      <a
+                        href={contactUrl(p.name)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="bk-tabular font-display text-3xl font-semibold tracking-tight text-fg transition-colors hover:text-accent-bright"
+                      >
+                        Hubungi Kami
+                      </a>
                     </div>
                     <p className="mt-1.5 text-xs text-fg-faint">{planNote(p)}</p>
 
@@ -161,17 +161,19 @@ export function Pricing() {
                       ))}
                     </ul>
 
-                    <Link
-                      href={`/register?plan=${encodeURIComponent(p.id)}`}
+                    <a
+                      href={contactUrl(p.name)}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className={`mt-8 inline-flex items-center justify-center gap-1.5 rounded-full px-5 py-3 text-sm font-semibold transition-all active:scale-[0.98] ${
                         highlighted
                           ? "bg-accent text-accent-ink shadow-[0_0_28px_-10px_rgba(16,185,129,0.9)] hover:bg-accent-bright"
                           : "border border-line text-fg hover:border-accent/50"
                       }`}
                     >
-                      {p.kind === "subscription" ? `Pilih ${p.name}` : `Mulai dengan ${p.name}`}
+                      Hubungi Kami
                       {highlighted && <ArrowUpRight size={14} weight="bold" />}
-                    </Link>
+                    </a>
                   </div>
                 );
                 return (
@@ -209,44 +211,41 @@ export function Pricing() {
           plans={plans}
         />
 
-        {/* Add-on berbayar dari katalog (priceMonthly != null) */}
-        {purchasableAddons.length > 0 && (
-          <div className="mt-4 grid gap-4 md:grid-cols-2">
-            {purchasableAddons.map((addon, i) => (
-              <Reveal key={addon.key} delay={200 + i * 60}>
-                <div className="flex flex-col gap-6 rounded-2xl border border-line bg-surface p-6 transition-colors duration-300 hover:border-accent/30 md:flex-row md:items-center md:justify-between">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span
-                        aria-hidden
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-300/20 bg-amber-300/10 text-amber-200"
-                      >
-                        <Timer size={20} weight="fill" />
-                      </span>
-                      <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-200">Add-on</span>
-                      <h3 className="font-display text-lg font-semibold">{addon.name}</h3>
-                    </div>
-                    <p className="mt-3 max-w-[68ch] text-sm leading-relaxed text-fg-muted">{addon.tagline}</p>
-                  </div>
-
-                  <div className="flex shrink-0 flex-col gap-3 md:items-end">
-                    <div className="flex items-baseline gap-1">
-                      <span className="bk-tabular font-display text-2xl font-semibold tracking-tight">
-                        {rupiah(addon.priceMonthly!)}
-                      </span>
-                      <span className="text-sm text-fg-faint">/bulan</span>
-                    </div>
-                    <Link
-                      href={`/register?addon=${encodeURIComponent(addon.key)}`}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-full border border-line px-5 py-3 text-sm font-semibold text-fg transition-all hover:border-accent/50 hover:text-accent-bright active:scale-[0.98]"
+        {/* Daftar add-on tersedia dari katalog (tanpa harga) */}
+        {addons.length > 0 && (
+          <div className="mt-16">
+            <Reveal>
+              <div className="text-center">
+                <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Add-on</p>
+                <h3 className="mx-auto mt-3 max-w-[24ch] font-display text-2xl font-semibold leading-tight tracking-tight md:text-3xl">
+                  Add-on yang tersedia
+                </h3>
+                <p className="mx-auto mt-3 max-w-[52ch] text-sm leading-relaxed text-fg-muted">
+                  Lengkapi paket Anda dengan modul tambahan yang sesuai dengan kebutuhan bisnis.
+                </p>
+              </div>
+            </Reveal>
+            <div className="mt-8 grid gap-4 md:grid-cols-2">
+              {addons.map((addon, i) => (
+                <Reveal key={addon.key} delay={100 + i * 50}>
+                  <div className="flex h-full items-start gap-4 rounded-2xl border border-line bg-surface p-5 transition-colors duration-300 hover:border-accent/30">
+                    <span
+                      aria-hidden
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent/20 bg-accent/10 text-accent-bright"
                     >
-                      Pilih addon
-                      <ArrowUpRight size={14} weight="bold" />
-                    </Link>
+                      <PuzzlePiece size={20} weight="fill" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="font-display text-base font-semibold">{addon.name}</h4>
+                        <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-fg-faint">Add-on</span>
+                      </div>
+                      <p className="mt-1.5 text-sm leading-relaxed text-fg-muted">{addon.tagline}</p>
+                    </div>
                   </div>
-                </div>
-              </Reveal>
-            ))}
+                </Reveal>
+              ))}
+            </div>
           </div>
         )}
 

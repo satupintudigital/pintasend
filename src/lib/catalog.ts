@@ -61,11 +61,11 @@ interface FeatureSource {
   includesDelay?: boolean;
 }
 
-/** Fitur ringkas kartu harga landing — dihitung dari limit Plan aktif. */
+/** Fitur ringkas kartu paket landing — dihitung dari limit Plan aktif. */
 export function buildPlanFeatures(p: FeatureSource): string[] {
   const features: string[] = [];
   if (p.kind === "prepaid") {
-    features.push("Bayar sesuai pemakaian");
+    features.push("Fleksibel sesuai pemakaian");
   } else if (p.maxMessagesPerMonth != null) {
     features.push(`${p.maxMessagesPerMonth.toLocaleString("id-ID")} pesan/bulan`);
   } else {
@@ -80,8 +80,7 @@ export function buildPlanFeatures(p: FeatureSource): string[] {
   if (p.maxFaq != null || p.maxMonthlyActiveUsers != null) {
     features.push(`${limitLabel(p.maxFaq)} FAQ · ${limitLabel(p.maxMonthlyActiveUsers)} MAU`);
   }
-  if (p.includesDelay) features.push("Random delay gratis");
-  features.push(p.kind === "prepaid" ? "Tanpa biaya bulanan" : "Biaya aktivasi sekali");
+  if (p.includesDelay) features.push("Random delay termasuk");
   return features;
 }
 

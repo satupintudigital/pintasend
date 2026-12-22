@@ -11,6 +11,7 @@ export const ADDON_KEYS = [
   "extra_storage_10gb",
   "extra_ai_500",
   "extra_faq_50",
+  "ai_chat_assistant",
 ] as const;
 export type AddonKey = (typeof ADDON_KEYS)[number];
 
@@ -23,6 +24,7 @@ export const KNOWN_ADDON_KEYS = [
   "extra_storage_10gb",
   "extra_ai_500",
   "extra_faq_50",
+  "ai_chat_assistant",
 ] as const;
 
 export const RANDOM_DELAY_ADDON_KEY = "random_delay" as const;
@@ -32,6 +34,7 @@ export const EXTRA_STORAGE_5GB_ADDON_KEY = "extra_storage_5gb" as const;
 export const EXTRA_STORAGE_10GB_ADDON_KEY = "extra_storage_10gb" as const;
 export const EXTRA_AI_500_ADDON_KEY = "extra_ai_500" as const;
 export const EXTRA_FAQ_50_ADDON_KEY = "extra_faq_50" as const;
+export const AI_CHAT_ASSISTANT_ADDON_KEY = "ai_chat_assistant" as const;
 
 /** Tambahan kuota dari add-on AI & FAQ. */
 export const ADDON_AI_REPLIES = 500;
@@ -71,6 +74,10 @@ export const ADDON_KEY_LABELS: Record<string, { label: string; desc: string }> =
   extra_faq_50: {
     label: "Extra FAQ 50 entri",
     desc: "Tambah kuota 50 entri FAQ / Knowledge Base.",
+  },
+  ai_chat_assistant: {
+    label: "AI Chat Assistant",
+    desc: "Asisten chat AI yang membalas pelanggan otomatis 24/7 berdasarkan Knowledge Base.",
   },
 };
 

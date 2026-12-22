@@ -167,7 +167,7 @@ export function Hero() {
             transition={{ ...enterSpring, delay: 0.24 }}
           >
             <a
-              href="#harga"
+              href="#paket"
               className="bk-shimmer group inline-flex items-center gap-2 rounded-full bg-accent px-6 py-3 text-sm font-semibold text-accent-ink shadow-[0_0_32px_-10px_rgba(16,185,129,0.9)] transition-all hover:bg-accent-bright hover:shadow-[0_0_44px_-8px_rgba(52,211,153,0.8)] active:scale-[0.98]"
             >
               Mulai Sekarang
