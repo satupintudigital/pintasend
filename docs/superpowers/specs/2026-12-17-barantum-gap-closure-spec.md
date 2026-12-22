@@ -1,6 +1,6 @@
 # Spec Penutupan Gap Fitur: PintaSend vs Barantum, Mekari Qontak, Cekat.AI & SleekFlow
 
-**Date:** 2026-12-17 (Unified 4-Competitor Benchmark) — diperbarui 2026-12-18 (Optimasi Jalur Panas D1/KV)  
+**Date:** 2026-12-17 (Unified 4-Competitor Benchmark) — diperbarui 2026-12-18 (Optimasi Jalur Panas D1/KV) — diperbarui 2026-12-22 (Demo Gratis 14 Hari, AI Setup Wizard, Prompt Generator, Whitelabel `/bot`, UUIDv7, Platform Metrics 7/30/90 Hari & Katalog Paket Tanpa Harga)  
 **References:**
 - **Barantum Omnichannel:** `https://www.barantum.com/id/pricing?tab=omnichannel`
 - **Mekari Qontak:** `https://qontak.com`
@@ -30,6 +30,13 @@
 - [x] **Tenant Billing & Invoice Center (`/billing`):** Daftar terpadu `Order` & `Invoice` (Lunas / Belum Dibayar / Kedaluwarsa), filter status/jenis/search, pagination, aksi **Bayar**, modal **Detail & Cetak PDF**, serta tab **Penggunaan & Biaya AI** khusus `owner` & `tenant_admin`.
 - [x] **Campaign, Billing & Cloudflare Edge:** Broadcast massal, D1 hot-path (`pintasend-chat`), KV cache, cron sync 2 jam ke Neon (`chat-sync-pintasend`), maintenance cron (`maintenance-pintasend`), self-serve Tripay, dan Platform Admin Console.
 - [x] **Kirim Transkrip Chat via WhatsApp:** Tombol **Transkrip** di Inbox WhatsApp (nomor tujuan default nomor kontak, bisa diubah; tetap bisa dipakai saat percakapan selesai) dan opsi kirim transkrip saat akhir sesi Livechat standalone/widget. Transkrip dikirim sebagai pesan WhatsApp lewat device siap tenant, tanpa email. Spec: `docs/superpowers/specs/2026-12-21-whatsapp-transcript-design.md`.
+- [x] **Demo Gratis 14 Hari:** Registrasi via tab `/register` / `/register?mode=demo` (`demo: true` → redirect `/home`), plan "Demo 14 Hari" + `Tenant.trialEndsAt`, kuota demo (3 user, 500 pesan/bulan, 200 kontak, 100 MAU, 1 campaign/bulan maks 50 penerima, 100 MB storage, 50 balasan AI/hari, 10 Knowledge Base, 2 device WhatsApp, 1 livechat), gate `TENANT_TRIAL_EXPIRED` saat trial habis (operasi & AI diblokir, menu operasional disembunyikan, banner upgrade), serta info demo di landing (Pricing, CTA, Footer). Spec: `docs/superpowers/specs/2026-12-21-demo-trial-14-hari-design.md`.
+- [x] **AI Bot Setup Wizard (`/bot/setup`):** Wizard 5 langkah (Profil Usaha → Periksa & Aktifkan AI → Knowledge Base → Uji Simulasi → Selesai) dengan progres tersimpan di tabel `TenantAiSetup` dan endpoint `GET/PATCH /api/bot/ai-setup`; tenant dengan izin `bot:manage` yang belum selesai dialihkan dari `/bot` ke wizard. Spec: `docs/superpowers/specs/2026-12-21-ai-setup-wizard-design.md`.
+- [x] **AI System Prompt Generator:** Tombol **Buat dengan AI** di Pengaturan AI memanggil `POST /api/bot/ai-config/generate-prompt` untuk menyusun draf Nama Persona + System Prompt dari profil usaha dan Knowledge Base aktif, lengkap dengan rate limit, Spend Cap, dan pencatatan `AiUsageLog` fitur `system_prompt_generate`. Spec: `docs/superpowers/specs/2026-12-21-ai-system-prompt-generator-design.md`.
+- [x] **Polish & Whitelabel `/bot` + Livechat:** Header `/bot` baru (ikon Robot, tombol Setup Wizard), panel AI & Knowledge Base ditulis ulang (strip metrik, tab scroll + badge, kartu terpisah, toggle modern, KB/playground gaya bubble chat, leads table berlabel Indonesia), serta penghapusan istilah vendor/LLM (Gemini/LLM) dari seluruh teks dan pesan error yang terlihat tenant; standalone Livechat di-polish responsif & dinamis.
+- [x] **UUIDv7 untuk Semua Tabel:** 50 model Prisma `@default(uuid(7))`, default DB Neon `DEFAULT uuidv7()` untuk 51 kolom `id`, generator runtime `src/lib/uuidv7.ts`, dan migrasi data existing 90 UUIDv4 → UUIDv7 di Neon + D1 (termasuk seluruh referensi `*Id`). Detail: §6.6.
+- [x] **Platform Admin Metrics Dashboard (Rentang 7/30/90 Hari):** `/platform/metrics` mendukung filter 7/30/90 hari (WIB, default 30), KPI utama (total pesan, tingkat sukses kirim, tenant aktif, device online), aktivitas pesan harian, status pesan keluar, pemakaian AI, percakapan baru, status device + device perlu perhatian, top 5 tenant, sebaran paket & langganan, serta keuangan/penagihan (MRR non-internal, pendapatan MTD, order lunas). Detail: §6.7.
+- [x] **Landing Katalog Paket Tanpa Harga & Add-on AI Chat Assistant:** Section landing `#paket` (sebelumnya `#harga`), kartu paket & add-on tanpa nominal harga dengan CTA **Hubungi Kami** ke WhatsApp, daftar add-on dari katalog, serta add-on baru `ai_chat_assistant` (katalog, seed, migrasi, perbandingan paket). Detail: §6.8.
 
 ---
 
@@ -50,7 +57,7 @@
 | 9 | **Blackbox Image Preview & Structured Download** | — | — | — | — | `[x] Go Live` (`MediaLightbox` + arsip terstruktur) | — |
 | 10 | **Button & Multimedia Fallback (0-Token saat AI Off)** | ✓ | ✓ | — | ✓ | `[x] Go Live` (menu angka/Poll + multimedia + Livechat) | — |
 | 11 | **Centralized Polling, Schedule & Tally Analytics** | — | — | — | — | `[x] Go Live` (`/polls` + auto-resolve + `poll.vote` rekapan) | — |
-| 12 | **AI Agent + Knowledge Base + Lead Capture** | ✓ | ✓ | ✓ | ✓ | `[x] Go Live` (`MarketingLead` + Waiting List + Auto-Retry) | — |
+| 12 | **AI Agent + Knowledge Base + Lead Capture** | ✓ | ✓ | ✓ | ✓ | `[x] Go Live` (`MarketingLead` + Waiting List + Auto-Retry + Setup Wizard + Prompt Generator) | — |
 | 13 | **Anti-Spam LLM (Trust Level 1–5) & Model Masking** | — | — | — | — | `[x] Go Live` (Keunggulan unik PintaSend) | — |
 | 14 | **Rich Messaging WA (Poll, Lokasi, Kontak, Album, Catalog, Status)** | Parsial | Parsial | Parsial | Parsial | `[x] Go Live` (Poll/Lokasi/Kontak/Album/Status UI + API Catalog/Status aktif) | **P1** |
 | 15 | **Channel Adapters (IG, FB, Telegram, TikTok, Email, SMS, Marketplace)** | ✓ | ✓ | ✓ | ✓ | `[ ] Gap` (baru `whatsapp_baileys` & `livechat`) | **P1** |
@@ -71,6 +78,10 @@
 | 30 | **LLM Pricing Snapshot, Notice & Monthly Spend Cap** | — | — | — | — | `[x] Go Live` (Snapshot per-log + notif tarif + Spend Cap Rp 500rb + cron KV) | — |
 | 31 | **Tenant Billing Center & Role-Scoped AI Usage** | Parsial | Parsial | — | Parsial | `[x] Go Live` (`/billing` terpadu + `/ai-usage` filter harian/bulanan & pagination) | — |
 | 32 | **Kirim Transkrip Chat via WhatsApp (Inbox & Livechat)** | ✓ (email) | ✓ (email) | ✓ | ✓ | `[x] Go Live` (Inbox + Livechat akhir sesi, kirim ke nomor WA tanpa email) | — |
+| 33 | **AI Setup Wizard & Prompt Generator Terpandu** | — | — | — | — | `[x] Go Live` (`/bot/setup` 5 langkah + `generate-prompt` + whitelabel `/bot`) | — |
+| 34 | **Demo Gratis 14 Hari (Self-Serve Trial)** | — | — | — | — | `[x] Go Live` (`/register?mode=demo` + kuota demo + gate trial habis + info landing) | — |
+| 35 | **Platform Admin Cross-Tenant Metrics (Rentang 7/30/90 Hari)** | ✓ | ✓ | ✓ | ✓ | `[x] Go Live` (`/platform/metrics` + `GET /api/platform/metrics?days=`) | — |
+| 36 | **UUIDv7 Time-Ordered IDs (Semua Tabel)** | — | — | — | — | `[x] Go Live` (generator app + default DB Neon + migrasi data v4→v7 Neon/D1) | — |
 
 ---
 
@@ -209,3 +220,56 @@ DDL: `prisma/d1-migrations/2026-12-18-credit-d1.sql` (sudah diterapkan ke D1 rem
 - Deploy ulang worker yang berubah: `maintenance-pintasend`, `webhook-delivery-pintasend`, `chat-sync-pintasend`, `d1-resync-pintasend`; pastikan binding D1/KV sesuai `wrangler.jsonc` tiap worker.
 - Data Neon yang tetap dingin: `WebhookDelivery` (hanya worker saat fallback), `CsatResponse`/`MarketingLead`/`PollVote` (hanya sync 2 jam), saldo/ledger (flush per menit), dan `Device` status (flush per menit).
 - Verifikasi: unit test terkait (`csat`, `analytics`, `autoResponder`, `polls`, `credit`, `creditSync`, `deviceNeonSync`, `webhookDelivery`, `workSignal`, worker tests) + `tsc --noEmit` + `eslint` lulus.
+
+---
+
+## 6. Demo Gratis 14 Hari, AI Setup Wizard & Polish `/bot` (2026-12-21/22)
+
+### 6.1 Demo Gratis 14 Hari
+- **Skema & migrasi:** `Plan.maxAiRepliesPerDay` (kuota balasan AI harian WIB bila terisi), `Tenant.trialEndsAt` (Neon `TIMESTAMPTZ`, D1 `pintasend-auth` `TEXT`), baris `Plan` "Demo 14 Hari" (`id 00000000-0000-7000-8000-000000000104`, `isPublic=false`, `priceMonthly=0`, `kind='subscription'`, `maxAiRepliesPerDay=50`). Migrasi: `prisma/migrations/2026-12-21-demo-trial.sql`, `prisma/d1-migrations/2026-12-21-tenant-trial-ends-at.sql` (keduanya sudah diterapkan ke Neon & D1).
+- **Limit demo:** 3 user, 500 pesan/bulan, 200 kontak, 100 MAU, 1 campaign/bulan (maks 50 penerima), 100 MB storage, 50 balasan AI/hari, 10 Knowledge Base, 2 device WhatsApp, 1 livechat. Telegram diabaikan untuk demo.
+- **Alur registrasi:** Landing (Hero) CTA ke `/register?mode=demo`; `/register` punya tab **Paket Berbayar** / **Coba Demo Gratis 14 Hari**; `POST /api/auth/register` dengan `demo: true` memanggil `registerTenantOwner(input, { demo: true })` → plan Demo, `activatedAt=now`, `trialEndsAt=now+14 hari`, clone D1 berisi `trialEndsAt`, redirect `/home`.
+- **Gate trial habis:** `getTenantActivation` mengisi `trialEndsAt`/`trialExpired`; `assertTenantCanOperate` mengembalikan `TENANT_TRIAL_EXPIRED`; device/kirim pesan/AI otomatis diblokir, menu operasional disembunyikan, banner upgrade di layout & halaman Langganan. Upgrade berbayar (subscription maupun top-up Espresso dari plan Demo) mengosongkan `trialEndsAt`.
+- **Info landing:** Kotak Demo di `Pricing.tsx` (batas demo, tanpa kartu kredit, data tetap tersimpan, tombol `/register?mode=demo`), tautan di `CtaSection.tsx` dan `Footer.tsx`, serta tautan CTA di `Hero.tsx`.
+- **Referensi kode:** `src/lib/demoTrial.ts`, `src/lib/register.ts`, `src/lib/quota.ts`, `src/lib/quotaCounter.ts`, `src/lib/tenantGate.ts`, `src/lib/billing.ts`, `src/lib/tenantStore.ts`, `src/lib/authStore.ts`, `src/app/api/auth/register/route.ts`, `src/app/register/page.tsx`, `src/components/dashboard/SubscriptionDashboard.tsx`.
+
+### 6.2 AI Bot Setup Wizard
+- **Tabel `TenantAiSetup`:** `tenantId` PK, `currentStep` (1–5, default 1), `completedAt`, `dismissedAt`, `updatedAt`. Migrasi `prisma/migrations/2026-12-21-ai-setup-wizard.sql` (sudah diterapkan ke Neon). Progres dianggap pending jika `completedAt` & `dismissedAt` kosong dan `AiBotConfig.isActive = false`; user dengan izin `bot:manage` yang membuka `/bot` dialihkan ke `/bot/setup`.
+- **Endpoint `GET/PATCH /api/bot/ai-setup`:** login + izin `bot:manage`; `GET` mengembalikan `{ ok, canManage, tenantName, progress, config, entries, deviceReady }`; `PATCH` menerima `{ currentStep?, completed?, dismissed? }` (validasi langkah 1–5, minimal satu field, 400 bila tidak valid).
+- **Langkah wizard (simpan otomatis):** (1) Profil Usaha → generate system prompt via `POST /api/bot/ai-config/generate-prompt` atau isi manual; (2) Periksa & Aktifkan AI (`PUT /api/bot/ai-config`, channel WA/Livechat, kata kunci & pesan eskalasi); (3) Knowledge Base (tambah cepat via `POST /api/bot/knowledge`); (4) Uji Simulasi (`POST /api/bot/ai-test`, tampilkan jawaban, status eskalasi, KB dirujuk); (5) Ringkasan & selesai (`completed: true`) atau tombol **Lewati dulu** (`dismissed: true`).
+- **Referensi kode:** `src/lib/ai/setupWizard.ts`, `src/app/api/bot/ai-setup/route.ts`, `src/components/bot/AiSetupWizard.tsx`, `src/app/(app)/bot/setup/page.tsx`, `src/app/(app)/bot/page.tsx`. Tes: `src/lib/ai/setupWizard.test.ts`, `src/app/api/bot/ai-setup/route.test.ts`.
+
+### 6.3 AI System Prompt Generator
+- Tombol **Buat dengan AI** di samping kolom System Prompt memanggil `POST /api/bot/ai-config/generate-prompt` (auth + izin `bot:manage`, rate limit 10/menit per user per tenant, cek Spend Cap, ambil `Tenant.name` + KB aktif).
+- `buildSystemPromptGeneratorPrompt` (`src/lib/ai/systemPromptGenerator.ts`) menyusun instruksi; hasil dicatat ke `AiUsageLog` fitur `system_prompt_generate` dan mengembalikan `{ personaName, systemPrompt, knowledgeUsed, model, usage }`.
+- `GET /api/bot/ai-config` menyertakan `tenantName`; `AiFeature` di `src/lib/ai/gemini.ts` ditambah `system_prompt_generate`; filter fitur di `AiUsagePanel` ditambah opsi **System Prompt Generator**.
+
+### 6.4 Polish & Whitelabel `/bot` + Livechat Standalone
+- **Halaman `/bot`:** eyebrow "Automation" dihapus, header baru dengan ikon Robot, judul/subjudul diperbarui, tombol **Setup Wizard**, metadata `Auto-Reply Bot — PintaSend`.
+- **Panel `AiKnowledgePanel.tsx` (ditulis ulang):** strip metrik 4 kolom (2x2 mobile), tab scroll horizontal + badge + role tab, animasi `bk-panel-in` (dengan reduced-motion), kartu terpisah, toggle switch modern, generator prompt, daftar tombol flat, KB + playground bergaya bubble chat, tabel leads dengan label status Indonesia + badge kanal. Logika fetch/save/upload/generate/addKnowledge/remove/playground/leads tetap.
+- **Whitelabel:** teks vendor/LLM di UI tenant dihapus (`Gemini LLM`, `0 token LLM`, `Uji bagaimana Gemini...`, `Monitoring Token AI` → istilah netral); `friendlyAiError` menyaring istilah vendor. Pesan error di `src/app/api/bot/ai-config/generate-prompt/route.ts`, `src/app/api/bot/ai-test/route.ts`, `src/app/api/inbox/canned-responses/generate/route.ts` dibuat generik; `QuickReplyModal.tsx` → "Auto-Generate dengan AI"; `AiUsagePanel.tsx` → "Pemakaian AI".
+- **Livechat standalone:** `src/components/chat/StandaloneWebchatClient.tsx` dan `src/app/chat/[widgetKey]/page.tsx` di-polish agar responsif dan dinamis.
+- **Validasi:** `npx tsc --noEmit` bersih; tes 75 lulus (8 file terkait demo trial) + tes endpoint bot lulus; render production `/bot` tab Pengaturan AI (desktop 1440 & mobile 390) dan tab Knowledge Base tidak mengandung `gemini|llm|google|openai|chatgpt|gpt`; deploy production sukses (versi `6f82142a-b126-4773-948c-f469175bcdf3`). Tab Leads Marketing & Rule Keyword belum dibuka visual di browser.
+
+### 6.5 Catatan commit
+- Commit `cb2f6d2` — *feat: add 14-day demo trial, AI setup wizard, and whitelabel /bot polish* (45 file). Lima file platform metrics pre-existing tidak diikutsertakan.
+
+### 6.6 UUIDv7 untuk Semua Tabel (2026-12-22)
+- **Default & generator:** 50 model Prisma memakai `@default(uuid(7))`; Neon (PostgreSQL 18) diberi default `DEFAULT uuidv7()` untuk 51 kolom `id` (`prisma/migrations/2026-12-22-uuidv7-defaults.sql`, sudah diterapkan). Runtime memakai `src/lib/uuidv7.ts`; ditambah helper `uuidv7FromTimestamp(ms)` untuk mempertahankan waktu `createdAt` saat migrasi.
+- **Sumber UUIDv4 yang ditutup:** `src/lib/templateSync.ts` (3× `gen_random_uuid()` → parameter `uuidv7()`), `prisma/seed-demo-pintasend.mjs` dan `prisma/backfill-omnichannel-conversations.mjs` (`randomUUID` → `prisma/uuidv7.mjs`).
+- **Migrasi data existing:** `prisma/migrate-uuidv4-to-v7.mjs` memetakan 90 UUIDv4 → UUIDv7 (timestamp dari `createdAt`), memperbarui PK dan seluruh kolom referensi `*Id` di Neon dalam satu transaksi (FK deferrable sementara), lalu memakai ID baru yang sama di D1 `pintasend-auth` dan `pintasend-chat`.
+- **Verifikasi:** 0 UUIDv4 internal di Neon; 0 FK orphan; 0 UUIDv4 internal di D1. Sisa 9 nilai v4 di D1 hanya ID eksternal OpenWA (`Device.sessionId`, `Device.webhookId`, `ChannelAccount.externalId`) yang memang tidak boleh diubah. Data tes non-UUID `e2e-*` dibiarkan. Tes `uuidv7.test.ts` (6) dan `templateSync.test.ts` (6) lulus; `npx tsc --noEmit` bersih.
+- **Catatan:** ID percakapan livechat yang sedang terbuka di browser tamu berubah sehingga perlu reload; ApiKey tetap valid karena autentikasi memakai hash.
+
+### 6.7 Platform Admin Metrics 7/30/90 Hari (2026-12-22)
+- **Rentang waktu:** `GET /api/platform/metrics?days=7|30|90` dan `/platform/metrics?days=` memakai `parsePlatformMetricRange` (nilai lain → default 30 hari); perhitungan WIB, seri harian selalu lengkap termasuk hari tanpa pesan.
+- **Metrik baru (`src/lib/platform.ts`):** `summary` (total pesan, masuk/keluar/gagal, tingkat sukses kirim, delta vs periode sebelumnya, tenant aktif/total/suspend/berbayar/baru, device online/total/perlu perhatian), `dailyBreakdown` (masuk/keluar/gagal per hari), `deliveryBreakdown`, `conversations` (open/pending/resolved/lainnya + resolution rate), `aiUsage` (total sukses/error, rasio sukses, token, rata-rata latency, rincian per fitur), `planDistribution`, `subscriptions`, `deviceAttention`, `topTenants` (dengan plan & tanda tenant internal/demo), serta `financial` (MRR dari plan subscription tenant aktif non-internal, pendapatan MTD, order lunas, volume prepaid). Tenant internal seed (`PLATFORM_INTERNAL_TENANT_IDS`) dikecualikan dari MRR/tenant berbayar tetapi tetap dihitung untuk aktivitas.
+- **UI (`src/components/platform/MetricsView.tsx`):** toolbar pilihan rentang 7/30/90 hari + tombol **Muat ulang** (`router.refresh`), KPI utama, grafik aktivitas pesan harian, distribusi status pesan keluar, pemakaian AI, percakapan baru, status device + daftar device perlu perhatian, top 5 tenant, sebaran paket & langganan, serta kartu keuangan & penagihan dengan empty state.
+- **Halaman & API:** `src/app/platform/metrics/page.tsx` (searchParams `days`, `force-dynamic`) dan `src/app/api/platform/metrics/route.ts` (khusus `platform_admin`).
+- **Verifikasi:** `npx vitest run src/lib/platformFinancialMetrics.test.ts` lulus (7 tes: parsing rentang, metrik keuangan, hasil kosong, agregasi WIB, tenant/langganan/device/AI/percakapan). Lima file terkait masih berupa perubahan uncommitted di working tree.
+
+### 6.8 Landing Katalog Paket Tanpa Harga & Add-on AI Chat Assistant (2026-12-22)
+- **Landing `#paket`:** section `Pricing.tsx` berubah dari `#harga` menjadi `#paket` (tautan Nav, Hero, CtaSection, Footer ikut diperbarui). Nominal harga paket & add-on tidak ditampilkan lagi; kartu paket memakai CTA **Hubungi Kami** ke WhatsApp `6281776753715` dengan pesan sesuai nama paket, dan daftar add-on hanya menampilkan modul yang tersedia.
+- **Salinan katalog:** `src/lib/catalog.ts` dan `src/lib/planComparison.ts` memakai istilah netral ("Fleksibel sesuai pemakaian", "Sesuai pemakaian", tanpa harga di hint add-on); "Biaya aktivasi sekali"/"Random delay gratis" dihapus dari ringkasan fitur kartu.
+- **Add-on baru `ai_chat_assistant`:** ditambah ke `src/lib/addonKeys.ts` (`ADDON_KEYS`, `KNOWN_ADDON_KEYS`, `ADDON_KEY_LABELS`, `AI_CHAT_ASSISTANT_ADDON_KEY`), baris perbandingan paket **AI Chat Assistant** (`planComparison.ts`), seed `prisma/seed.ts` (id `10000000-0000-7000-8000-000000000008`, `priceMonthly=NULL`), dan migrasi `prisma/migrations/2026-12-22-addon-ai-chat-assistant.sql` (sudah diterapkan ke Neon; harga NULL = aktivasi lewat kontak/grant manual).
+- **Verifikasi:** `npx vitest run src/lib/addonKeys.test.ts` dan `npx vitest run src/lib/platformFinancialMetrics.test.ts` lulus; `npx tsc --noEmit` bersih.
