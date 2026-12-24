@@ -10,6 +10,7 @@
 import { normalizeChatId } from "./chat";
 import { resolveReadyDeviceForTenant } from "./devices";
 import { gateway, GatewayError, publicGatewayError } from "./gateway";
+import { getGatewayService } from "./gateway/router";
 import { checkRateLimit } from "./rate-limit";
 import { insertMessageLog } from "./messageStore";
 import { logEvent } from "./requestLogger";
@@ -169,7 +170,7 @@ export async function executeSendBulk(
   // 6. Kirim batch async via Gateway (202) + catat log ringkasan (best-effort).
   const sentAt = new Date();
   try {
-    const result = await gateway.sendBulk(device.sessionId, {
+    const bulkPayload = {
       messages,
       ...(input.delayBetweenMessages !== undefined ||
       input.randomizeDelay !== undefined ||
@@ -182,7 +183,11 @@ export async function executeSendBulk(
             },
           }
         : {}),
-    });
+    };
+    const result =
+      device.backend === "gowa"
+        ? await getGatewayService("gowa").sendBulk(device.sessionId, bulkPayload)
+        : await gateway.sendBulk(device.sessionId, bulkPayload);
 
     // Ringkasan batch di riwayat — pesan individual tercatat via webhook ack.
     await insertMessageLog({

@@ -381,6 +381,7 @@ model Device {
   phone             String?
   restriction       String? // JSON { kind, code, expiresAt } (session.restriction)
   status            String   @default("created")
+  backend           String   @default("openwa") // "openwa" | "gowa"
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt @default(now())
   templateBindings  TenantWhatsAppTemplateDevice[]

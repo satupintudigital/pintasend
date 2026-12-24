@@ -16,11 +16,12 @@ export interface DeviceRow {
   phone: string | null;
   restriction: string | null;
   status: string;
+  backend?: string;
   createdAt: string;
   updatedAt: string;
 }
 
-const DEVICE_COLUMNS = `id, "tenantId", label, "sessionId", "webhookId", phone, restriction, status, "createdAt", "updatedAt"`;
+const DEVICE_COLUMNS = `id, "tenantId", label, "sessionId", "webhookId", phone, restriction, status, backend, "createdAt", "updatedAt"`;
 
 // Cached (logical 5s, KV safety 60s) — /v1/devices/status heavy path.
 export async function listDevicesForTenant(tenantId: string): Promise<DeviceRow[]> {
@@ -68,6 +69,7 @@ export interface ReadyDeviceRow {
   label: string;
   sessionId: string;
   status: string;
+  backend?: string;
 }
 
 /**

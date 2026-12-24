@@ -7,6 +7,8 @@ import { normalizeChatId } from "./chat";
 import { resolveReadyDeviceForTenant } from "./devices";
 import { queryOne } from "./db";
 import { gateway, GatewayError, publicGatewayError, type GatewaySendResult } from "./gateway";
+import { getGatewayService } from "./gateway/router";
+import { NotSupportedError } from "./gateway/errors";
 import { checkRateLimit } from "./rate-limit";
 import { insertMessageLog } from "./messageStore";
 import { logEvent } from "./requestLogger";
@@ -191,10 +193,27 @@ export async function executeSendTemplate(
   // 8. Kirim template via Gateway + catat log keluar (best-effort).
   const sentAt = new Date();
   try {
-    const result: GatewaySendResult = await gateway.sendTemplate(device.sessionId, chatId, {
-      templateName: physicalTemplateName,
-      vars,
-    });
+    let result: GatewaySendResult;
+    if (device.backend === "gowa") {
+      const svc = getGatewayService("gowa");
+      try {
+        result = await svc.sendTemplate(device.sessionId, chatId, physicalTemplateName, vars);
+      } catch (err) {
+        if (err instanceof NotSupportedError) {
+          const fallbackText = watermark.apply
+            ? `${templateName}\n\n${watermark.footnote}`
+            : templateName;
+          result = await svc.sendText(device.sessionId, chatId, fallbackText);
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      result = await gateway.sendTemplate(device.sessionId, chatId, {
+        templateName: physicalTemplateName,
+        vars,
+      });
+    }
 
     const messageId = result?.messageId ?? result?.id ?? null;
     await insertMessageLog({

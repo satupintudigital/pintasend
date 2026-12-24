@@ -15,6 +15,7 @@
 import { normalizeChatId, normalizePhoneNumber } from "./chat";
 import { queryD1One } from "./d1";
 import { gateway, GatewayError, publicGatewayError, type GatewaySendResult } from "./gateway";
+import { getGatewayService } from "./gateway/router";
 import { insertMessageLog } from "./messageStore";
 import { parseMediaPayload, MEDIA_LIMITS, type MediaPayload } from "./media";
 import { appendFootnote, resolveWatermarkFootnote } from "./watermark";
@@ -420,17 +421,34 @@ export async function executeSendMessage(
       ...(replyTo ? { replyTo } : {}),
     };
     const hasOptions = Object.keys(sendOptions).length > 0;
-    const result: GatewaySendResult = media
-      ? await gateway.sendMedia(device.sessionId, chatId, media.mediaType, {
-          ...(media.url ? { url: media.url } : {}),
-          ...(media.base64 ? { base64: media.base64, mimetype: media.mimetype } : {}),
-          ...(media.filename ? { filename: media.filename } : {}),
-          ...(finalCaption ? { caption: finalCaption } : {}),
-          ...sendOptions,
-        })
-      : hasOptions
-        ? await gateway.sendText(device.sessionId, chatId, finalText, sendOptions)
-        : await gateway.sendText(device.sessionId, chatId, finalText);
+    const result: GatewaySendResult =
+      device.backend === "gowa"
+        ? media
+          ? await getGatewayService("gowa").sendMedia(device.sessionId, chatId, media.mediaType, {
+              ...(media.url ? { url: media.url } : {}),
+              ...(media.base64 ? { base64: media.base64 } : {}),
+              mimetype: media.mimetype ?? "application/octet-stream",
+              filename: media.filename ?? "file",
+              ...(finalCaption ? { caption: finalCaption } : {}),
+              ...sendOptions,
+            })
+          : await getGatewayService("gowa").sendText(
+              device.sessionId,
+              chatId,
+              finalText,
+              hasOptions ? sendOptions : undefined,
+            )
+        : media
+          ? await gateway.sendMedia(device.sessionId, chatId, media.mediaType, {
+              ...(media.url ? { url: media.url } : {}),
+              ...(media.base64 ? { base64: media.base64, mimetype: media.mimetype } : {}),
+              ...(media.filename ? { filename: media.filename } : {}),
+              ...(finalCaption ? { caption: finalCaption } : {}),
+              ...sendOptions,
+            })
+          : hasOptions
+            ? await gateway.sendText(device.sessionId, chatId, finalText, sendOptions)
+            : await gateway.sendText(device.sessionId, chatId, finalText);
 
     const messageId = result?.messageId ?? result?.id ?? null;
     const response: Record<string, unknown> = {
