@@ -14,7 +14,11 @@ const mocks = {
   verifySignature: vi.fn(),
   hmacSha256Hex: vi.fn(),
   query: vi.fn(),
+  queryOne: vi.fn(),
   queryD1One: vi.fn(),
+  kvGetRaw: vi.fn().mockResolvedValue(undefined),
+  kvPutRaw: vi.fn().mockResolvedValue(undefined),
+  spendCredit: vi.fn().mockResolvedValue(undefined),
   changesD1: vi.fn(),
   cloneDeviceToD1: vi.fn(),
   getDeviceBySessionId: vi.fn(),
@@ -38,6 +42,8 @@ const mocks = {
   ensureDeviceChannelAccount: vi.fn(),
   resolveOrCreateContact: vi.fn(),
   resolveOrCreateConversation: vi.fn(),
+  attachConversationAttribution: vi.fn(),
+  assignConversationToTeam: vi.fn(),
   publishRealtimeEvent: vi.fn(),
 };
 
@@ -69,6 +75,7 @@ vi.mock("@/lib/d1", () => ({
 }));
 vi.mock("@/lib/db", () => ({
   query: (...a: unknown[]) => mocks.query(...a),
+  queryOne: (...a: unknown[]) => mocks.queryOne(...a),
 }));
 vi.mock("@/lib/devices", () => ({
   cloneDeviceToD1: (...a: unknown[]) => mocks.cloneDeviceToD1(...a),
@@ -101,6 +108,8 @@ vi.mock("@/lib/inbox/conversationStore", () => ({
   ensureDeviceChannelAccount: (...a: unknown[]) => mocks.ensureDeviceChannelAccount(...a),
   resolveOrCreateContact: (...a: unknown[]) => mocks.resolveOrCreateContact(...a),
   resolveOrCreateConversation: (...a: unknown[]) => mocks.resolveOrCreateConversation(...a),
+  attachConversationAttribution: (...a: unknown[]) => mocks.attachConversationAttribution(...a),
+  assignConversationToTeam: (...a: unknown[]) => mocks.assignConversationToTeam(...a),
 }));
 vi.mock("@/lib/webhookDelivery", () => ({
   enqueueWebhookDelivery: (...a: unknown[]) => mocks.enqueueWebhookDelivery(...a),
@@ -189,6 +198,8 @@ beforeEach(() => {
     assignedAgentId: null,
     botPaused: false,
   });
+  mocks.attachConversationAttribution.mockResolvedValue(true);
+  mocks.assignConversationToTeam.mockResolvedValue(null);
   mocks.publishRealtimeEvent.mockResolvedValue({ ok: true, skipped: false });
 });
 
@@ -286,6 +297,58 @@ describe("POST /api/webhooks/gateway — alur outbox + structured logging", () =
         body: "Halo juga!",
         status: "sent",
         messageId: "bot-msg-1",
+      }),
+    );
+  });
+
+  it("keyword routing cocok (assign_team) → percakapan dialihkan ke tim tanpa balasan teks", async () => {
+    mocks.getBotRulesCached.mockResolvedValueOnce([
+      { id: "r2", tenantId: "t1", name: "Komplain", keyword: "komplain", matchType: "contains", response: "Baik, kami hubungkan ke tim.", action: "assign_team", teamId: "team-1", isActive: true },
+    ]);
+    mocks.matchBotRule.mockReturnValueOnce({
+      id: "r2",
+      name: "Komplain",
+      response: "",
+      action: "assign_team",
+      teamId: "team-1",
+    });
+    mocks.assignConversationToTeam.mockResolvedValueOnce({ teamId: "team-1", assignedAgentId: "u-agent" });
+
+    const routeBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: { from: "62812@c.us", chatId: "62812@c.us", body: "saya mau komplain", type: "chat" },
+    });
+    const res = await post({ "x-request-id": "req-kw-route" }, routeBody);
+    expect(res.status).toBe(200);
+    expect(mocks.assignConversationToTeam).toHaveBeenCalledWith({
+      tenantId: "t1",
+      conversationId: "conv-1",
+      channelAccountId: "ca-1",
+      teamId: "team-1",
+    });
+    expect(mocks.gateway.sendText).not.toHaveBeenCalled();
+  });
+
+  it("atribusi CTWA dari metadata.adReferral disimpan ke percakapan", async () => {
+    const ctwaBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: {
+        from: "62812@c.us",
+        chatId: "62812@c.us",
+        body: "Halo",
+        type: "chat",
+        metadata: { adReferral: { sourceId: "ad-1", headline: "Promo Akhir Tahun", clickId: "click-1" } },
+      },
+    });
+    const res = await post({ "x-request-id": "req-ctwa" }, ctwaBody);
+    expect(res.status).toBe(200);
+    expect(mocks.attachConversationAttribution).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "t1",
+        conversationId: "conv-1",
+        attribution: expect.objectContaining({ source: "ctwa", label: "Promo Akhir Tahun" }),
       }),
     );
   });

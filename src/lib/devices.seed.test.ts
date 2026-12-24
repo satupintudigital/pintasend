@@ -10,16 +10,22 @@ const seedTemplatesMock = vi.fn();
 const enqueueCanonicalTemplatesMock = vi.fn();
 
 vi.mock("@/lib/gateway", () => ({
-  gateway: {
-    createSession: (...args: unknown[]) => createSessionMock(...args),
-    startSession: (...args: unknown[]) => startSessionMock(...args),
-    registerWebhook: (...args: unknown[]) => registerWebhookMock(...args),
-    deleteSession: (...args: unknown[]) => deleteSessionMock(...args),
-    deleteWebhook: (...args: unknown[]) => deleteWebhookMock(...args),
-  },
   gatewayWebhookSecret: () => Promise.resolve("secret"),
   GATEWAY_WEBHOOK_EVENTS: ["message.received", "session.status"],
 }));
+
+vi.mock("@/lib/gateway/router", () => ({
+  getGatewayService: () => mockGatewayService,
+}));
+
+const mockGatewayService = {
+  backend: "openwa",
+  createSession: (...args: unknown[]) => createSessionMock(...args),
+  startSession: (...args: unknown[]) => startSessionMock(...args),
+  registerWebhook: (...args: unknown[]) => registerWebhookMock(...args),
+  deleteSession: (...args: unknown[]) => deleteSessionMock(...args),
+  deleteWebhook: (...args: unknown[]) => deleteWebhookMock(...args),
+};
 
 vi.mock("@/lib/templates", () => ({
   seedTemplatesForSession: (...args: unknown[]) => seedTemplatesMock(...args),
