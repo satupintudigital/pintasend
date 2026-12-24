@@ -34,7 +34,7 @@ export interface GatewayService {
 
   react(sessionId: string, chatId: string, messageId: string, emoji: string): Promise<void>;
 
-  sendBulk(sessionId: string, body: unknown): Promise<{ batchId: string }>;
+  sendBulk(sessionId: string, body: unknown): Promise<{ batchId: string; status?: string; totalMessages?: number; estimatedCompletionTime?: number }>;
   getBatchStatus(sessionId: string, batchId: string): Promise<unknown>;
 
   listMessages(sessionId: string, query?: { chatId?: string; limit?: number; offset?: number; after?: string; inlineMedia?: boolean }): Promise<unknown>;

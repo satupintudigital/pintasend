@@ -3,6 +3,8 @@ import { queryD1, queryD1One } from "@/lib/d1";
 import { cacheKeys, readCached } from "./cache";
 import { uuidv7 } from "@/lib/uuidv7";
 import { gateway, gatewayWebhookSecret, GATEWAY_WEBHOOK_EVENTS } from "@/lib/gateway";
+import { getGatewayService } from "@/lib/gateway/router";
+import type { GatewayService } from "@/lib/gateway/contract";
 import { seedTemplatesForSession } from "@/lib/templates";
 import { createTemplateSyncDb, enqueueActiveTemplateSyncForDevice } from "@/lib/templateSync";
 import { deleteCachedDevice, deleteCachedDeviceList } from "@/lib/deviceCache";
@@ -183,21 +185,24 @@ function gatewayWebhookUrl(): string {
 export async function createDeviceAndStart(
   label: string,
   tenantId: string,
+  backend: "openwa" | "gowa" = "openwa",
 ): Promise<{ id: string; sessionId: string; status: string }> {
   const deviceId = uuidv7();
   const sessionName = `pintasend-${deviceId.replace(/-/g, "").slice(0, 12)}`;
+  const svc: GatewayService = getGatewayService(backend);
 
-  const owa = await gateway.createSession(sessionName);
+  const created = await svc.createSession(sessionName);
+  const sessionId = created.id;
 
   // Start engine session — createSession SAJA tidak me-load engine (sejak Gateway
   // v0.23), sehingga QR pairing tidak pernah tersedia. Pola sama dengan dashboard
   // (POST /api/devices/:id/start). Gagal start → bersihkan session, lempar error.
   let startedStatus: string;
   try {
-    const started = await gateway.startSession(owa.id);
+    const started = await svc.startSession(sessionId);
     startedStatus = started.status;
   } catch (startErr) {
-    await gateway.deleteSession(owa.id).catch(() => {});
+    await svc.deleteSession(sessionId).catch(() => {});
     throw startErr;
   }
 
@@ -207,9 +212,9 @@ export async function createDeviceAndStart(
     for (const oldDev of existing) {
       if (oldDev.status !== "ready") {
         if (oldDev.webhookId) {
-          await gateway.deleteWebhook(oldDev.sessionId, oldDev.webhookId).catch(() => {});
+          await svc.deleteWebhook(oldDev.sessionId, oldDev.webhookId).catch(() => {});
         }
-        await gateway.deleteSession(oldDev.sessionId).catch(() => {});
+        await svc.deleteSession(oldDev.sessionId).catch(() => {});
         await query('DELETE FROM "Device" WHERE id = $1', [oldDev.id]).catch(() => {});
         await queryD1("DELETE FROM Device WHERE id = ?", [oldDev.id]).catch(() => {});
       }
@@ -219,38 +224,42 @@ export async function createDeviceAndStart(
     console.error("devices: cleanup old sessions gagal:", cleanErr);
   }
 
-  // Seed template standar NalaNiaga ke session baru — best-effort: kegagalan
-  // seeding TIDAK menggagalkan pembuatan device (dashboard tetap bisa dipakai;
-  // template bisa di-seed ulang lewat halaman templates nanti).
-  await seedTemplatesForSession(owa.id).catch((e) =>
-    console.error(`devices: seed template session ${owa.id} gagal:`, String(e)),
-  );
+  // Seed template standar NalaNiaga (OpenWA only; GOWA dirender di lapis PintaSend).
+  if (backend === "openwa") {
+    await seedTemplatesForSession(sessionId).catch((e) =>
+      console.error(`devices: seed template session ${sessionId} gagal:`, String(e)),
+    );
+  }
 
   let webhookId: string | null = null;
-  try {
-    const wh = await gateway.registerWebhook(owa.id, {
-      url: gatewayWebhookUrl(),
-      // Seluruh event yang PintaSend inginkan dari Gateway — termasuk message.ack
-      // & message.failed untuk pelacakan status kirim (sent → delivered → read).
-      events: [...GATEWAY_WEBHOOK_EVENTS],
-      secret: await gatewayWebhookSecret(owa.id),
-      retryCount: 3,
-    });
-    webhookId = wh.id;
-  } catch (whErr) {
-    console.error("devices: register webhook Gateway gagal (akan direkonsiliasi otomatis):", whErr);
+  if (backend === "openwa") {
+    try {
+      const wh = await svc.registerWebhook(sessionId, {
+        url: gatewayWebhookUrl(),
+        events: [...GATEWAY_WEBHOOK_EVENTS],
+        secret: await gatewayWebhookSecret(sessionId),
+        retryCount: 3,
+      });
+      webhookId = wh.id;
+    } catch (whErr) {
+      console.error("devices: register webhook OpenWA gagal (akan direkonsiliasi otomatis):", whErr);
+    }
+  } else {
+    // GOWA: webhook di-set per device saat create/PATCH, tidak ada endpoint register terpisah.
+    // Webhook URL sudah dikonfigurasi di GOWA via env WHATSAPP_WEBHOOK saat container start.
+    webhookId = sessionId; // pakai sessionId sebagai identificator webhook di GOWA
   }
 
   const now = new Date().toISOString();
   try {
     await query(
-      'INSERT INTO "Device" (id, "tenantId", label, "sessionId", "webhookId", status, "createdAt", "updatedAt") ' +
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $7)",
-      [deviceId, tenantId, label, owa.id, webhookId, startedStatus, now],
+      'INSERT INTO "Device" (id, "tenantId", label, "sessionId", "webhookId", status, backend, "createdAt", "updatedAt") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)",
+      [deviceId, tenantId, label, sessionId, webhookId, startedStatus, backend, now],
     );
   } catch (dbErr) {
-    if (webhookId) await gateway.deleteWebhook(owa.id, webhookId).catch(() => {});
-    await gateway.deleteSession(owa.id).catch(() => {});
+    if (webhookId) await svc.deleteWebhook(sessionId, webhookId).catch(() => {});
+    await svc.deleteSession(sessionId).catch(() => {});
     throw dbErr;
   }
 
@@ -265,16 +274,17 @@ export async function createDeviceAndStart(
     id: deviceId,
     tenantId,
     label,
-    sessionId: owa.id,
+    sessionId,
     webhookId,
     phone: null,
     restriction: null,
     status: startedStatus,
+    backend,
     createdAt: now,
     updatedAt: now,
   }).catch((e) => console.error("devices: clone D1 gagal:", e));
   await deleteCachedDeviceList(tenantId);
-  return { id: deviceId, sessionId: owa.id, status: startedStatus };
+  return { id: deviceId, sessionId, status: startedStatus };
 }
 
 /** Lookup device by Gateway session id (Neon) — fallback ingest saat D1 miss. */
@@ -439,8 +449,8 @@ export async function ensureDeviceWebhookEvents(
 
 export async function cloneDeviceToD1(d: DeviceRow): Promise<void> {
   await queryD1(
-    "INSERT OR REPLACE INTO Device (id, tenantId, label, sessionId, webhookId, phone, restriction, status, createdAt, updatedAt) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT OR REPLACE INTO Device (id, tenantId, label, sessionId, webhookId, phone, restriction, status, backend, createdAt, updatedAt) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     [
       d.id,
       d.tenantId,
@@ -450,6 +460,7 @@ export async function cloneDeviceToD1(d: DeviceRow): Promise<void> {
       d.phone,
       d.restriction,
       d.status,
+      d.backend,
       d.createdAt,
       d.updatedAt,
     ],
