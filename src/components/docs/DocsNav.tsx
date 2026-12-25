@@ -18,6 +18,7 @@ export const docsSections = [
     links: [
       { href: "/docs/device", label: "Device & Pairing" },
       { href: "/docs/pesan", label: "Mengirim Pesan" },
+      { href: "/docs/use-cases", label: "Use Case & Contoh" },
       { href: "/docs/webhook", label: "Webhook & Event" },
       { href: "/docs/kuota", label: "Paket, Kuota & Billing" },
     ],

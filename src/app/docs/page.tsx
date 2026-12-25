@@ -103,6 +103,7 @@ const docMap = [
     items: [
       ["/docs/device", "Device & pairing", "Status, scan QR, reconnect, pembatasan akun"],
       ["/docs/pesan", "Mengirim pesan", "Pilih jalur kirim, deliverability, status pesan"],
+      ["/docs/use-cases", "Use case & contoh", "Reset password, invoice PDF, OTP, reminder, grup & CRM"],
       ["/docs/webhook", "Webhook & event", "Event, signature, retry, smart filters"],
       ["/docs/kuota", "Paket, kuota & billing", "Batas paket, perhitungan kuota, pembayaran"],
     ],

@@ -511,4 +511,48 @@ export const docsSearchEntries: SearchEntry[] = [
     hint: "x-request-id · waktu WIB · deviceId · messageId",
     keywords: ["dukungan", "support", "lapor", "bantuan", "request id", "tiket"],
   },
+
+  // ── Use Case & Contoh Implementasi ──
+  {
+    href: "/docs/use-cases#reset-password",
+    page: "Use Case",
+    title: "Alert & broadcast reset password",
+    hint: "Indikasi akun diretas · lupa password · POST /v1/messages & /send-bulk",
+    keywords: ["reset password", "lupa password", "hack", "diretas", "keamanan", "broadcast", "insiden", "security"],
+  },
+  {
+    href: "/docs/use-cases#order-invoice",
+    page: "Use Case",
+    title: "Notifikasi order & kirim invoice PDF",
+    hint: "mediaType document · mediaUrl · Idempotency-Key",
+    keywords: ["order", "invoice", "pdf", "pembayaran", "ecommerce", "toko", "nota"],
+  },
+  {
+    href: "/docs/use-cases#otp-login",
+    page: "Use Case",
+    title: "OTP & alert login perangkat baru",
+    hint: "GET /v1/contacts/check · fallback email/SMS",
+    keywords: ["otp", "verifikasi", "login", "2fa", "perangkat baru", "fallback"],
+  },
+  {
+    href: "/docs/use-cases#reminder-tagihan",
+    page: "Use Case",
+    title: "Reminder jatuh tempo & campaign terjadwal",
+    hint: "POST /v1/messages/send-template · POST /v1/campaigns",
+    keywords: ["reminder", "tagihan", "jatuh tempo", "campaign", "jadwal", "template", "billing"],
+  },
+  {
+    href: "/docs/use-cases#alert-grup",
+    page: "Use Case",
+    title: "Alert sistem ke grup WhatsApp",
+    hint: "GET /v1/groups · mentions · POST /v1/messages/react",
+    keywords: ["grup", "alert", "downtime", "server", "monitoring", "mention", "react", "it"],
+  },
+  {
+    href: "/docs/use-cases#segmentasi-lead",
+    page: "Use Case",
+    title: "Triage & segmentasi lead CRM dengan label",
+    hint: "POST /v1/contacts · POST /v1/labels",
+    keywords: ["crm", "lead", "prospek", "label", "segmentasi", "sales", "tag"],
+  },
 ];
