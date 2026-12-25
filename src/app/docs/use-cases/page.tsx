@@ -1,455 +1,510 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowUpRight, ShieldWarning } from "@phosphor-icons/react/ssr";
-import { Callout, CodeBlock } from "@/components/docs/primitives";
+import {
+  ArrowUpRight,
+  BellRinging,
+  CheckCircle,
+  Eye,
+  Key,
+  Receipt,
+  ShieldWarning,
+  Tag,
+  UsersThree,
+} from "@phosphor-icons/react/ssr";
+import { Callout } from "@/components/docs/primitives";
 import { Reveal } from "@/components/Reveal";
+import {
+  WaBubble,
+  WaChatPreview,
+  WaCrmBadgeStrip,
+  WaFootnote,
+  WaLink,
+  WaPdfCard,
+} from "@/components/docs/UseCasePreview";
 
 export const metadata: Metadata = {
-  title: "Use Case & Contoh Implementasi — PintaSend",
+  title: "Use Case & Contoh Pesan — PintaSend",
   description:
-    "Kumpulan resep siap pakai PintaSend REST API: alert & broadcast reset password (indikasi akun diretas), notifikasi order & PDF invoice, OTP login, reminder jatuh tempo, alert grup IT, dan segmentasi lead CRM.",
+    "Lihat langsung contoh tampilan pesan WhatsApp yang diterima pelanggan lewat PintaSend: peringatan & broadcast reset password, invoice PDF, OTP login, pengingat tagihan, alert grup IT, dan segmentasi lead CRM.",
 };
 
-const quickIndex = [
-  ["#reset-password", "01", "Alert & Broadcast Reset Password", "Keamanan"],
-  ["#order-invoice", "02", "Notifikasi Order & Invoice PDF", "E-Commerce"],
-  ["#otp-login", "03", "OTP & Alert Login Perangkat Baru", "Autentikasi"],
-  ["#reminder-tagihan", "04", "Reminder Jatuh Tempo & Campaign", "Billing"],
-  ["#alert-grup", "05", "Alert Sistem ke Grup WhatsApp", "Operasional"],
-  ["#segmentasi-lead", "06", "Triage & Segmentasi Lead CRM", "Sales / CRM"],
+const quickJump = [
+  { href: "#reset-password", label: "Reset Password", icon: ShieldWarning },
+  { href: "#order-invoice", label: "Invoice PDF", icon: Receipt },
+  { href: "#otp-login", label: "OTP Login", icon: Key },
+  { href: "#reminder-tagihan", label: "Tagihan", icon: BellRinging },
+  { href: "#alert-grup", label: "Grup IT", icon: UsersThree },
+  { href: "#segmentasi-lead", label: "Lead CRM", icon: Tag },
 ] as const;
+
+function DevLink({ href, label }: { href: string; label: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1 text-xs font-medium text-fg-faint transition-colors hover:text-accent-bright"
+    >
+      {label}
+      <ArrowUpRight size={13} />
+    </a>
+  );
+}
+
+function OutcomeList({ items }: { items: string[] }) {
+  return (
+    <ul className="mt-5 space-y-2.5 text-sm leading-relaxed text-fg-muted">
+      {items.map((item) => (
+        <li key={item} className="flex items-start gap-2.5">
+          <CheckCircle
+            size={16}
+            weight="fill"
+            className="mt-0.5 shrink-0 text-accent-bright"
+          />
+          <span>{item}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export default function DocsUseCases() {
   return (
     <div>
-      {/* Hero */}
-      <p className="bk-enter-blur font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">
-        Panduan Praktis
-      </p>
-      <h1 className="bk-enter-blur mt-3 max-w-[20ch] font-display text-4xl font-semibold leading-[1.05] tracking-tight md:text-5xl">
-        Use Case &amp; Contoh Implementasi
+      {/* Header halaman — tanpa eyebrow/kicker */}
+      <h1 className="bk-enter-blur max-w-[18ch] font-display text-4xl font-semibold leading-[1.06] tracking-tight text-fg md:text-5xl">
+        Contoh penggunaan nyata di bisnis
       </h1>
       <p
-        className="bk-enter-blur mt-5 max-w-[62ch] leading-relaxed text-fg-muted"
-        style={{ animationDelay: "80ms" }}
+        className="bk-enter-blur mt-5 max-w-[62ch] text-base leading-relaxed text-fg-muted"
+        style={{ animationDelay: "60ms" }}
       >
-        Enam pola penggunaan nyata yang bisa langsung disalin ke backend-mu. Semua contoh
-        memakai endpoint produksi{" "}
-        <code className="font-mono text-accent-bright">https://api.pintasend.id</code>{" "}
-        dan bisa diuji langsung lewat{" "}
-        <a
-          href="https://api.pintasend.id/docs"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-accent-bright underline decoration-accent/40 underline-offset-4 hover:decoration-accent-bright"
-        >
-          Interactive API Playground (Scalar)
-        </a>
-        .
+        Begini tampilan pesan WhatsApp yang benar-benar diterima pelanggan dan timmu saat
+        PintaSend terhubung ke sistem bisnismu — tanpa perlu membaca kode teknis untuk
+        memahami alurnya.
       </p>
 
-      {/* Quick index */}
-      <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {quickIndex.map(([href, num, title, tag]) => (
+      {/* Navigasi lompat ringan berbasis pill */}
+      <nav
+        aria-label="Daftar contoh penggunaan"
+        className="mt-6 flex flex-wrap gap-2 border-b border-line-soft pb-6"
+      >
+        {quickJump.map(({ href, label, icon: Icon }) => (
           <a
             key={href}
             href={href}
-            className="group rounded-xl border border-line-soft bg-surface-1 p-4 transition-colors hover:border-accent/40 hover:bg-surface-2/70"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-medium text-fg-muted transition-colors hover:border-accent/40 hover:bg-surface-2 hover:text-fg"
           >
-            <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider">
-              <span className="text-accent-bright">{num}</span>
-              <span className="text-fg-faint">{tag}</span>
-            </div>
-            <p className="mt-2 text-sm font-medium text-fg group-hover:text-accent-bright">
-              {title}
-            </p>
+            <Icon size={14} className="text-accent-bright" />
+            {label}
           </a>
         ))}
+      </nav>
+
+      {/* Daftar skenario dengan pemisah whitespace & garis tipis */}
+      <div className="divide-y divide-line-soft">
+        {/* ── 1. Reset Password & Insiden Akun (tanpa Reveal agar langsung tampil di mobile) ── */}
+        <section id="reset-password" className="scroll-mt-24 py-10">
+          <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_350px] lg:items-start">
+              <div>
+                <h2 className="font-display text-2xl font-semibold tracking-tight text-fg md:text-[28px]">
+                  Alert &amp; broadcast reset password saat akun dicurigai diretas
+                </h2>
+                <p className="mt-3 max-w-[58ch] text-sm leading-relaxed text-fg-muted">
+                  Saat sistem mendeteksi percobaan masuk berulang, lupa password, atau login dari
+                  perangkat asing, pelanggan langsung menerima peringatan di WhatsApp — jauh lebih
+                  cepat terbaca dibanding email yang sering tertimbun. Bisa dikirim untuk{" "}
+                  <strong className="font-semibold text-fg">satu akun secara instan</strong>{" "}
+                  maupun <strong className="font-semibold text-fg">broadcast bertahap</strong>{" "}
+                  saat terjadi insiden massal.
+                </p>
+
+                <OutcomeList
+                  items={[
+                    "Mengirim tautan reset sekali pakai berdurasi singkat (mis. 15 menit) — bukan password asli.",
+                    "Mencantumkan waktu kejadian dan perangkat agar pemilik akun mudah mengenali aktivitas asing.",
+                    "Broadcast massal otomatis diberi jeda acak agar pengiriman tetap aman dan tidak terduplikat.",
+                  ]}
+                />
+
+                <div className="mt-6">
+                  <Callout type="warning" title="Prinsip keamanan utama">
+                    <p>
+                      Jangan pernah mengirim password sementara dalam bentuk teks biasa lewat
+                      WhatsApp. Selalu gunakan tautan reset resmi yang kedaluwarsa otomatis dan
+                      berikan instruksi agar pengguna melapor bila tidak merasa meminta reset.
+                    </p>
+                  </Callout>
+                </div>
+
+                <div className="mt-5">
+                  <DevLink
+                    href="https://api.pintasend.id/docs#tag/messages"
+                    label="Untuk tim teknis: coba kirim pesan & broadcast di API Playground"
+                  />
+                </div>
+              </div>
+
+              <WaChatPreview
+                title="Keamanan Akun"
+                subtitle="Akun Bisnis Resmi"
+                avatar={<ShieldWarning size={18} weight="fill" />}
+                avatarClassName="bg-[#d97706] text-white"
+                caption="Contoh pesan peringatan reset password yang diterima pemilik akun."
+              >
+                <WaBubble direction="in" time="09:14">
+                  <p className="font-semibold text-[#7c2d12]">Peringatan Keamanan</p>
+                  <p>
+                    Halo <strong>Budi</strong>, kami mendeteksi 5 kali percobaan masuk gagal pada
+                    akunmu dari perangkat <strong>Chrome · Android (Surabaya)</strong>.
+                  </p>
+                  <p>
+                    Demi keamanan, segera atur ulang kata sandi lewat tautan resmi berikut
+                    (berlaku 15 menit):
+                  </p>
+                  <p>
+                    <WaLink>https://app.bisnismu.id/reset/8f2a9c</WaLink>
+                  </p>
+                  <p className="text-[#475569]">
+                    Jika ini bukan aktivitas kamu, abaikan permintaan tersebut dan hubungi tim
+                    bantuan kami.
+                  </p>
+                  <WaFootnote />
+                </WaBubble>
+                <WaBubble direction="out" time="09:15" read>
+                  <p>Terima kasih infonya, sudah saya ganti password sekarang.</p>
+                </WaBubble>
+              </WaChatPreview>
+            </div>
+        </section>
+
+        {/* ── 2. Order & Invoice PDF ── */}
+        <section id="order-invoice" className="scroll-mt-24 py-14">
+          <Reveal>
+            <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_350px] lg:items-start">
+              <div>
+                <h2 className="font-display text-2xl font-semibold tracking-tight text-fg md:text-[28px]">
+                  Konfirmasi pesanan &amp; kirim invoice PDF otomatis
+                </h2>
+                <p className="mt-3 max-w-[58ch] text-sm leading-relaxed text-fg-muted">
+                  Begitu pembayaran pelanggan terkonfirmasi, toko atau aplikasi kasirmu langsung
+                  mengirim bukti pembayaran beserta lampiran invoice PDF yang bisa disimpan
+                  pelanggan — mengurangi pertanyaan “pesanan saya sudah masuk belum?” ke tim CS.
+                </p>
+
+                <OutcomeList
+                  items={[
+                    "Lampiran PDF invoice, kuitansi, atau e-tiket terkirim rapi dalam satu pesan.",
+                    "Pelanggan bisa langsung mengunduh dokumen tanpa login ulang ke web.",
+                    "Aman dari kirim ganda walau sistem pembayaran mengirim notifikasi berulang.",
+                  ]}
+                />
+
+                <div className="mt-5">
+                  <DevLink
+                    href="https://api.pintasend.id/docs#tag/messages/POST/v1/messages"
+                    label="Untuk tim teknis: lihat parameter lampiran dokumen"
+                  />
+                </div>
+              </div>
+
+              <WaChatPreview
+                title="Toko Nusantara"
+                subtitle="Akun Bisnis Resmi"
+                avatar="TN"
+                avatarClassName="bg-[#0f766e] text-white"
+                caption="Pelanggan langsung menerima ringkasan transaksi beserta file PDF invoice."
+              >
+                <WaBubble time="13:42" read>
+                  <WaPdfCard filename="INV-2026-0091.pdf" meta="240 KB · Dokumen PDF" />
+                  <p>
+                    Terima kasih, <strong>Rina</strong>! Pembayaran sebesar{" "}
+                    <strong>Rp 450.000</strong> untuk pesanan <strong>#INV-2026-0091</strong>{" "}
+                    telah kami terima.
+                  </p>
+                  <p>Status saat ini: <strong>Sedang dikemas</strong>.</p>
+                  <WaFootnote />
+                </WaBubble>
+              </WaChatPreview>
+            </div>
+          </Reveal>
+        </section>
+
+        {/* ── 3. OTP & Alert Login ── */}
+        <section id="otp-login" className="scroll-mt-24 py-14">
+          <Reveal>
+            <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_350px] lg:items-start">
+              <div>
+                <h2 className="font-display text-2xl font-semibold tracking-tight text-fg md:text-[28px]">
+                  Kode OTP masuk &amp; peringatan perangkat baru
+                </h2>
+                <p className="mt-3 max-w-[58ch] text-sm leading-relaxed text-fg-muted">
+                  Pastikan hanya pemilik asli yang bisa masuk ke aplikasi. Sebelum mengirim kode,
+                  sistem mengecek dulu apakah nomor tujuan aktif di WhatsApp — jika tidak aktif,
+                  aplikasimu bisa otomatis mengalihkannya ke email atau SMS tanpa membuat pengguna
+                  menunggu.
+                </p>
+
+                <OutcomeList
+                  items={[
+                    "Cek keaktifan nomor WhatsApp sebelum pesan dikirim agar biaya tetap efisien.",
+                    "Mendukung fallback otomatis ke email/SMS bila nomor tidak terdaftar.",
+                    "Cocok untuk verifikasi login, penarikan dana, dan perubahan nomor telepon.",
+                  ]}
+                />
+
+                <div className="mt-5">
+                  <DevLink
+                    href="https://api.pintasend.id/docs#tag/contacts/GET/v1/contacts/check/{number}"
+                    label="Untuk tim teknis: lihat endpoint cek nomor WA"
+                  />
+                </div>
+              </div>
+
+              <WaChatPreview
+                title="Portal Pelanggan"
+                subtitle="Verifikasi Otomatis"
+                avatar={<Key size={17} weight="fill" />}
+                avatarClassName="bg-[#0f172a] text-white"
+                caption="Pesan singkat dan jelas sehingga pengguna langsung menyalin kode verifikasi."
+              >
+                <WaBubble time="20:05" read>
+                  <p>
+                    Kode verifikasi masuk kamu adalah{" "}
+                    <strong className="tracking-wider text-[#0f172a]">482 915</strong>.
+                  </p>
+                  <p>Berlaku selama <strong>5 menit</strong>.</p>
+                  <p className="text-[#54656f]">
+                    Demi keamanan akun, jangan bagikan kode ini kepada siapa pun termasuk staf
+                    kami.
+                  </p>
+                </WaBubble>
+                <WaBubble time="20:06" read={false}>
+                  <p className="font-semibold">Login perangkat baru berhasil</p>
+                  <p>iPhone 15 · Jakarta · 20:06 WIB. Bukan kamu? Amankan akunmu segera.</p>
+                </WaBubble>
+              </WaChatPreview>
+            </div>
+          </Reveal>
+        </section>
+
+        {/* ── 4. Reminder Jatuh Tempo & Campaign ── */}
+        <section id="reminder-tagihan" className="scroll-mt-24 py-14">
+          <Reveal>
+            <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_350px] lg:items-start">
+              <div>
+                <h2 className="font-display text-2xl font-semibold tracking-tight text-fg md:text-[28px]">
+                  Pengingat jatuh tempo &amp; jadwal langganan
+                </h2>
+                <p className="mt-3 max-w-[58ch] text-sm leading-relaxed text-fg-muted">
+                  Bantu pelanggan membayar tepat waktu dengan pengingat ramah H-3 dan H-0. Cocok
+                  untuk sekolah, klinik, ISP, koperasi, gym, maupun SaaS berbasis langganan.
+                  Gunakan template yang sama untuk ratusan penerima dengan nama dan nominal yang
+                  menyesuaikan masing-masing pelanggan.
+                </p>
+
+                <OutcomeList
+                  items={[
+                    "Personalisasi otomatis nama, nomor tagihan, nominal, dan tanggal jatuh tempo.",
+                    "Dijadwalkan di jam kerja agar terasa sopan dan meningkatkan tingkat baca.",
+                    "Dilengkapi progres terkirim, gagal, atau dilewati di dashboard.",
+                  ]}
+                />
+
+                <div className="mt-5">
+                  <DevLink
+                    href="https://api.pintasend.id/docs#tag/campaigns"
+                    label="Untuk tim teknis: lihat modul Campaign & Template"
+                  />
+                </div>
+              </div>
+
+              <WaChatPreview
+                title="Billing & Layanan"
+                subtitle="Pengingat Terjadwal"
+                avatar={<BellRinging size={17} weight="fill" />}
+                avatarClassName="bg-[#059669] text-white"
+                caption="Pengingat personal mengurangi keterlambatan bayar tanpa menagih manual."
+              >
+                <WaBubble time="09:00" read>
+                  <p>
+                    Halo <strong>Dimas</strong>, sekadar mengingatkan bahwa tagihan langganan{" "}
+                    <strong>#INV-1024</strong> sebesar <strong>Rp 250.000</strong> akan jatuh
+                    tempo pada <strong>28 Desember 2026</strong>.
+                  </p>
+                  <p>
+                    Bayar praktis melalui tautan resmi:{" "}
+                    <WaLink>https://bayar.bisnismu.id/1024</WaLink>
+                  </p>
+                  <p className="text-[#54656f]">
+                    Mohon abaikan pesan ini jika pembayaran sudah dilakukan.
+                  </p>
+                  <WaFootnote />
+                </WaBubble>
+              </WaChatPreview>
+            </div>
+          </Reveal>
+        </section>
+
+        {/* ── 5. Alert Sistem ke Grup WhatsApp ── */}
+        <section id="alert-grup" className="scroll-mt-24 py-14">
+          <Reveal>
+            <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_350px] lg:items-start">
+              <div>
+                <h2 className="font-display text-2xl font-semibold tracking-tight text-fg md:text-[28px]">
+                  Alert insiden server &amp; jadwal operasional ke grup tim
+                </h2>
+                <p className="mt-3 max-w-[58ch] text-sm leading-relaxed text-fg-muted">
+                  Saat terjadi gangguan sistem, antrean memanjang, atau jadwal jaga mendadak,
+                  PintaSend langsung mengirim pemberitahuan ke grup WhatsApp operasional sambil
+                  me-<em>mention</em> petugas yang sedang bertugas — lengkap dengan reaksi status
+                  otomatis agar tim tahu siapa yang sudah menangani.
+                </p>
+
+                <OutcomeList
+                  items={[
+                    "Langsung menyebut (mention) penanggung jawab on-call di dalam grup.",
+                    "Reaksi status otomatis memberi sinyal visual bahwa insiden sedang ditangani.",
+                    "Berguna untuk tim IT, operasional logistik, hingga ruang jaga klinik/RS.",
+                  ]}
+                />
+
+                <div className="mt-5">
+                  <DevLink
+                    href="https://api.pintasend.id/docs#tag/groups"
+                    label="Untuk tim teknis: lihat endpoint grup & reaksi pesan"
+                  />
+                </div>
+              </div>
+
+              <WaChatPreview
+                title="Tim Operasional IT"
+                subtitle="8 anggota · Grup Internal"
+                avatar={<UsersThree size={18} weight="fill" />}
+                avatarClassName="bg-[#1e293b] text-white"
+                verified={false}
+                caption="Notifikasi otomatis langsung sampai ke grup yang sudah dipakai tim setiap hari."
+              >
+                <WaBubble
+                  senderName="Monitor Bot"
+                  time="22:18"
+                  read
+                  reaction={
+                    <>
+                      <Eye size={12} weight="bold" className="text-[#027eb5]" />
+                      <span className="font-medium text-[#111b21]">1</span>
+                    </>
+                  }
+                >
+                  <p className="font-semibold text-[#b91c1c]">Peringatan Respons Lambat</p>
+                  <p>
+                    Waktu muat API pembayaran melewati <strong>5 detik</strong> di server Jakarta
+                    sejak 22:17 WIB.
+                  </p>
+                  <p>
+                    Mohon segera dicek{" "}
+                    <span className="font-semibold text-[#027eb5]">@Arif On-Call</span>.
+                  </p>
+                </WaBubble>
+                <WaBubble direction="in" senderName="Arif On-Call" time="22:19">
+                  <p>Siap, sedang saya cek log database sekarang.</p>
+                </WaBubble>
+              </WaChatPreview>
+            </div>
+          </Reveal>
+        </section>
+
+        {/* ── 6. Segmentasi Lead CRM ── */}
+        <section id="segmentasi-lead" className="scroll-mt-24 py-14">
+          <Reveal>
+            <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_350px] lg:items-start">
+              <div>
+                <h2 className="font-display text-2xl font-semibold tracking-tight text-fg md:text-[28px]">
+                  Klasifikasi &amp; tindak lanjut lead otomatis di CRM
+                </h2>
+                <p className="mt-3 max-w-[58ch] text-sm leading-relaxed text-fg-muted">
+                  Setiap prospek baru dari form website atau iklan langsung tersimpan di daftar
+                  kontak dengan tag minatnya (mis. <em>webinar</em>, <em>enterprise</em>) dan
+                  diberi label <strong>Hot Lead</strong>. Tim sales tinggal memfilter label di
+                  inbox PintaSend dan memprioritaskan calon pelanggan paling potensial.
+                </p>
+
+                <OutcomeList
+                  items={[
+                    "Kontak baru otomatis tercatat rapi lengkap dengan sumber dan catatan kebutuhan.",
+                    "Label memudahkan tim sales membagi prioritas tanpa spreadsheet terpisah.",
+                    "Siap ditindaklanjuti manual maupun lewat campaign terjadwal berikutnya.",
+                  ]}
+                />
+
+                <div className="mt-5">
+                  <DevLink
+                    href="https://api.pintasend.id/docs#tag/labels"
+                    label="Untuk tim teknis: lihat endpoint kontak & label"
+                  />
+                </div>
+              </div>
+
+              <div className="mx-auto w-full max-w-[360px] space-y-3 lg:mx-0">
+                <WaCrmBadgeStrip
+                  name="Rina Wijaya"
+                  label="Hot Lead"
+                  tags={["webinar-des", "enterprise", "butuh-demo"]}
+                />
+                <WaChatPreview
+                  title="Rina Wijaya"
+                  subtitle="Terlabel · Hot Lead"
+                  avatar="RW"
+                  avatarClassName="bg-[#4f46e5] text-white"
+                  verified={false}
+                  caption="Tim sales langsung melihat konteks kebutuhan prospek dari pesan pertama."
+                >
+                  <WaBubble direction="in" time="10:31">
+                    <p>
+                      Halo, saya Rina dari form website. Ingin jadwal demo paket tahunan untuk 12
+                      admin CS minggu ini.
+                    </p>
+                  </WaBubble>
+                  <WaBubble direction="out" time="10:32" read>
+                    <p>
+                      Halo Bu Rina! Terima kasih sudah menghubungi kami. Kami jadwalkan sesi demo
+                      singkat 20 menit — apakah besok pukul 10.00 WIB sesuai?
+                    </p>
+                  </WaBubble>
+                </WaChatPreview>
+              </div>
+            </div>
+          </Reveal>
+        </section>
       </div>
 
-      <div className="mt-14 space-y-16">
-        {/* ── Use Case 1: Reset Password / Insiden Akun ── */}
-        <section id="reset-password" className="scroll-mt-24">
-          <Reveal>
-            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-accent-bright">
-              01 · Keamanan &amp; Insiden
-            </p>
-            <h2 className="mt-2 font-display text-2xl font-semibold tracking-tight">
-              Alert &amp; Broadcast Reset Password (Indikasi Akun Diretas / Lupa Password)
-            </h2>
-            <p className="mt-2 max-w-[65ch] text-sm leading-relaxed text-fg-muted">
-              Saat sistem keamanan mendeteksi percobaan login gagal berulang, login mencurigakan,
-              indikasi <em>credential stuffing</em>, atau insiden kebocoran akun, kamu dapat segera
-              mengirim tautan reset password sekali pakai ke WhatsApp pengguna — baik untuk{" "}
-              <strong>1 pengguna</strong> secara real-time maupun <strong>broadcast massal</strong>{" "}
-              hingga 100 penerima per batch.
-            </p>
-
-            <div className="mt-4">
-              <Callout type="warning" title="Praktik keamanan wajib (jangan kirim password!)">
-                <ul className="list-disc space-y-1 pl-4">
-                  <li>
-                    <strong>Jangan pernah</strong> mengirim password sementara/plaintext lewat WhatsApp.
-                    Kirim tautan reset sekali pakai ber-TTL singkat (mis. 15 menit).
-                  </li>
-                  <li>
-                    Cantumkan waktu kejadian, perkiraan perangkat/lokasi, serta instruksi jelas bila
-                    pengguna tidak merasa meminta reset.
-                  </li>
-                  <li>
-                    Gunakan header <code className="font-mono">Idempotency-Key</code> agar retry
-                    antrean tidak mengirim pesan ganda ke pengguna yang sama.
-                  </li>
-                </ul>
-              </Callout>
-            </div>
-
-            <h3 className="mt-6 text-sm font-semibold text-fg">
-              A. Satu pengguna (prioritas tinggi, idempoten)
-            </h3>
-            <div className="mt-3">
-              <CodeBlock
-                lang="js"
-                code={`// POST /v1/messages — kirim tautan reset ke 1 pengguna terindikasi kompromi
-async function sendPasswordResetAlert({ phone, name, resetUrl, incidentId, deviceInfo }) {
-  const res = await fetch("https://api.pintasend.id/v1/messages", {
-    method: "POST",
-    headers: {
-      Authorization: \`Bearer \${process.env.PINTSEND_KEY}\`,
-      "Content-Type": "application/json",
-      // Cegah kirim ganda bila worker melakukan retry (8–128 karakter [A-Za-z0-9._-])
-      "Idempotency-Key": \`pwd-reset-\${incidentId}\`,
-    },
-    body: JSON.stringify({
-      to: phone, // "6281234567890"
-      text: [
-        \`[PERINGATAN KEAMANAN]\`,
-        \`Halo \${name}, kami mendeteksi aktivitas login mencurigakan pada akunmu.\`,
-        \`Perangkat/Info: \${deviceInfo}\`,
-        \`\`,
-        \`Segera reset password melalui tautan resmi (berlaku 15 menit):\`,
-        resetUrl,
-        \`\`,
-        \`Jika ini bukan kamu, segera ganti password dan hubungi tim keamanan kami.\`,
-      ].join("\\n"),
-    }),
-  });
-
-  if (!res.ok) throw new Error(\`Gagal kirim alert (\${res.status}): \${await res.text()}\`);
-  return res.json();
-}`}
-              />
-            </div>
-
-            <h3 className="mt-6 text-sm font-semibold text-fg">
-              B. Broadcast insiden massal (batch 1–100 akun + jeda acak + tracking status)
-            </h3>
-            <p className="mt-1.5 text-sm text-fg-muted">
-              Untuk banyak akun sekaligus (mis. force-reset pasca insiden), gunakan{" "}
-              <code className="font-mono text-accent-bright">POST /v1/messages/send-bulk</code>{" "}
-              dengan <code className="font-mono">delayBetweenMessages</code> dan{" "}
-              <code className="font-mono">randomizeDelay</code> agar pengiriman tidak dianggap spam
-              oleh WhatsApp. Rate limit: <strong>10 request/menit</strong> per API key.
-            </p>
-            <div className="mt-3">
-              <CodeBlock
-                lang="bash"
-                code={`# 1. Antrekan batch reset password massal (1–100 pesan per request)
-curl -X POST https://api.pintasend.id/v1/messages/send-bulk \\
-  -H "Authorization: Bearer $PINTSEND_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "delayBetweenMessages": 4000,
-    "randomizeDelay": true,
-    "stopOnError": false,
-    "messages": [
-      {
-        "to": "6281234567890",
-        "type": "text",
-        "content": {
-          "text": "Halo Budi, demi keamanan akunmu pasca aktivitas mencurigakan, silakan reset password di https://app.domainmu.id/reset?t=tok_a1b2 (berlaku 15 menit)."
-        }
-      },
-      {
-        "to": "6289876543210",
-        "type": "text",
-        "content": {
-          "text": "Halo Siti, demi keamanan akunmu pasca aktivitas mencurigakan, silakan reset password di https://app.domainmu.id/reset?t=tok_c3d4 (berlaku 15 menit)."
-        }
-      }
-    ]
-  }'
-
-# 2. Pantau progress batch dari batchId yang dikembalikan
-curl -H "Authorization: Bearer $PINTSEND_KEY" \\
-  https://api.pintasend.id/v1/messages/batch/BATCH_ID`}
-              />
-            </div>
-            <p className="mt-3 inline-flex items-center gap-1.5 text-xs text-fg-faint">
-              <ShieldWarning size={14} className="text-accent-bright" />
-              Untuk insiden &gt; 100 pengguna, pecah daftar menjadi beberapa chunk berisi maksimal
-              100 item atau gunakan modul Campaign (Use Case 04).
-            </p>
-          </Reveal>
-        </section>
-
-        {/* ── Use Case 2: Order & Invoice PDF ── */}
-        <section id="order-invoice" className="scroll-mt-24">
-          <Reveal>
-            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-accent-bright">
-              02 · E-Commerce &amp; Transaksi
-            </p>
-            <h2 className="mt-2 font-display text-2xl font-semibold tracking-tight">
-              Notifikasi Order, Konfirmasi Bayar &amp; Kirim Invoice PDF
-            </h2>
-            <p className="mt-2 max-w-[65ch] text-sm leading-relaxed text-fg-muted">
-              Setelah webhook payment gateway menyatakan transaksi <code>PAID</code>, kirim
-              ringkasan pesanan beserta file invoice PDF langsung ke WhatsApp pelanggan.
-            </p>
-            <div className="mt-4">
-              <CodeBlock
-                lang="bash"
-                code={`curl -X POST https://api.pintasend.id/v1/messages \\
-  -H "Authorization: Bearer $PINTSEND_KEY" \\
-  -H "Content-Type: application/json" \\
-  -H "Idempotency-Key: invoice-INV-2026-0091" \\
-  -d '{
-    "to": "6281234567890",
-    "mediaType": "document",
-    "mediaUrl": "https://cdn.tokomu.id/invoices/INV-2026-0091.pdf",
-    "filename": "INV-2026-0091.pdf",
-    "text": "Terima kasih! Pembayaran INV-2026-0091 sebesar Rp 450.000 telah diterima. Berikut invoice resmi Anda."
-  }'`}
-              />
-            </div>
-          </Reveal>
-        </section>
-
-        {/* ── Use Case 3: OTP & Login Perangkat Baru ── */}
-        <section id="otp-login" className="scroll-mt-24">
-          <Reveal>
-            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-accent-bright">
-              03 · Autentikasi &amp; Verifikasi
-            </p>
-            <h2 className="mt-2 font-display text-2xl font-semibold tracking-tight">
-              OTP &amp; Alert Login Perangkat Baru
-            </h2>
-            <p className="mt-2 max-w-[65ch] text-sm leading-relaxed text-fg-muted">
-              Verifikasi terlebih dahulu apakah nomor terdaftar di WhatsApp memakai{" "}
-              <code className="font-mono text-accent-bright">GET /v1/contacts/check/&#123;number&#125;</code>{" "}
-              sebelum mengirim kode OTP atau peringatan login baru — sehingga bila nomor tidak aktif
-              di WhatsApp, sistemmu bisa langsung fallback ke SMS atau email.
-            </p>
-            <div className="mt-4">
-              <CodeBlock
-                lang="js"
-                code={`async function sendOtpOrFallback(phone, code, requestId) {
-  const headers = { Authorization: \`Bearer \${process.env.PINTSEND_KEY}\` };
-
-  const checkRes = await fetch(\`https://api.pintasend.id/v1/contacts/check/\${phone}\`, { headers });
-  const check = await checkRes.json();
-  if (!check.exists) {
-    return fallbackToEmailOrSms(phone, code);
-  }
-
-  const sendRes = await fetch("https://api.pintasend.id/v1/messages", {
-    method: "POST",
-    headers: {
-      ...headers,
-      "Content-Type": "application/json",
-      "Idempotency-Key": \`otp-\${requestId}\`,
-    },
-    body: JSON.stringify({
-      to: check.whatsappId ?? phone,
-      text: \`Kode OTP masuk kamu: *\${code}* (berlaku 5 menit). Jangan bagikan kode ini kepada siapa pun.\`,
-    }),
-  });
-
-  if (sendRes.status === 409 || sendRes.status === 429) {
-    return fallbackToEmailOrSms(phone, code);
-  }
-  return sendRes.json();
-}`}
-              />
-            </div>
-          </Reveal>
-        </section>
-
-        {/* ── Use Case 4: Reminder Tagihan & Campaign ── */}
-        <section id="reminder-tagihan" className="scroll-mt-24">
-          <Reveal>
-            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-accent-bright">
-              04 · Billing &amp; Retensi
-            </p>
-            <h2 className="mt-2 font-display text-2xl font-semibold tracking-tight">
-              Reminder Jatuh Tempo &amp; Campaign Terjadwal
-            </h2>
-            <p className="mt-2 max-w-[65ch] text-sm leading-relaxed text-fg-muted">
-              Untuk pengingat personal per pelanggan, gunakan template tersimpan via{" "}
-              <code className="font-mono text-accent-bright">POST /v1/messages/send-template</code>.
-              Untuk pengingat massal terjadwal ke segmen tag tertentu (memerlukan addon{" "}
-              <code className="font-mono">campaign</code>), buat draft lalu mulai lewat{" "}
-              <code className="font-mono text-accent-bright">POST /v1/campaigns</code>.
-            </p>
-            <div className="mt-4">
-              <CodeBlock
-                lang="bash"
-                code={`# A. Kirim template personal
-curl -X POST https://api.pintasend.id/v1/messages/send-template \\
-  -H "Authorization: Bearer $PINTSEND_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "to": "6281234567890",
-    "templateName": "reminder_jatuh_tempo",
-    "vars": {
-      "nama": "Budi",
-      "invoice": "INV-1024",
-      "jatuh_tempo": "28 Des 2026"
-    }
-  }'
-
-# B. Buat campaign terjadwal untuk audiens bertag "tagihan-desember"
-curl -X POST https://api.pintasend.id/v1/campaigns \\
-  -H "Authorization: Bearer $PINTSEND_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "name": "Reminder Tagihan Desember",
-    "messageBody": "Halo {{nama}}, tagihan bulan Desember Anda jatuh tempo dalam 3 hari. Mohon abaikan bila sudah membayar.",
-    "audienceTag": "tagihan-desember",
-    "minDelaySec": 5,
-    "maxDelaySec": 15,
-    "scheduledAt": "2026-12-28T02:00:00.000Z"
-  }'
-
-# Mulai / jadwalkan campaign (ganti CAMPAIGN_ID)
-curl -X POST -H "Authorization: Bearer $PINTSEND_KEY" \\
-  https://api.pintasend.id/v1/campaigns/CAMPAIGN_ID/start`}
-              />
-            </div>
-          </Reveal>
-        </section>
-
-        {/* ── Use Case 5: Alert Sistem ke Grup WhatsApp ── */}
-        <section id="alert-grup" className="scroll-mt-24">
-          <Reveal>
-            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-accent-bright">
-              05 · Operasional &amp; Tim IT
-            </p>
-            <h2 className="mt-2 font-display text-2xl font-semibold tracking-tight">
-              Alert Insiden Server / Jadwal Layanan ke Grup WhatsApp
-            </h2>
-            <p className="mt-2 max-w-[65ch] text-sm leading-relaxed text-fg-muted">
-              Ambil ID grup target dari{" "}
-              <code className="font-mono text-accent-bright">GET /v1/groups</code>, kirim notifikasi
-              dengan <code className="font-mono">mentions</code> ke engineer on-call, lalu beri
-              reaksi emoji otomatis sebagai tanda status ditangani lewat{" "}
-              <code className="font-mono text-accent-bright">POST /v1/messages/react</code>.
-            </p>
-            <div className="mt-4">
-              <CodeBlock
-                lang="bash"
-                code={`# 1. Cari JID grup operasional
-curl -H "Authorization: Bearer $PINTSEND_KEY" \\
-  https://api.pintasend.id/v1/groups
-
-# 2. Kirim alert dengan mention engineer on-call
-curl -X POST https://api.pintasend.id/v1/messages \\
-  -H "Authorization: Bearer $PINTSEND_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "to": "120363012345678901@g.us",
-    "mentions": ["628111222333"],
-    "text": "[DOWNTIME] Latency API > 5s pada region SGP. Mohon dicek @628111222333."
-  }'
-
-# 3. Tandai pesan sudah diakui tim (perhatikan: /react wajib JID penuh)
-curl -X POST https://api.pintasend.id/v1/messages/react \\
-  -H "Authorization: Bearer $PINTSEND_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "chatId": "120363012345678901@g.us",
-    "messageId": "MESSAGE_ID_DARI_LANGKAH_2",
-    "emoji": "👀"
-  }'`}
-              />
-            </div>
-          </Reveal>
-        </section>
-
-        {/* ── Use Case 6: Segmentasi Lead CRM ── */}
-        <section id="segmentasi-lead" className="scroll-mt-24">
-          <Reveal>
-            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-accent-bright">
-              06 · Sales &amp; CRM
-            </p>
-            <h2 className="mt-2 font-display text-2xl font-semibold tracking-tight">
-              Triage &amp; Segmentasi Lead Otomatis dengan Label
-            </h2>
-            <p className="mt-2 max-w-[65ch] text-sm leading-relaxed text-fg-muted">
-              Setiap kali ada prospek baru masuk dari form landing page atau iklan, simpan kontak ke
-              audiens campaign dan beri label CRM (mis. <code>Hot Lead</code>) agar tim sales mudah
-              memfilter percakapan di inbox.
-            </p>
-            <div className="mt-4">
-              <CodeBlock
-                lang="bash"
-                code={`# 1. Upsert kontak prospek ke audiens campaign
-curl -X POST https://api.pintasend.id/v1/contacts \\
-  -H "Authorization: Bearer $PINTSEND_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "chatId": "6281234567890",
-    "name": "Rina Wijaya",
-    "tags": ["webinar-des", "enterprise"],
-    "notes": "Minta demo paket tahunan"
-  }'
-
-# 2. Buat label CRM (sekali saja saat setup)
-curl -X POST https://api.pintasend.id/v1/labels \\
-  -H "Authorization: Bearer $PINTSEND_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{ "name": "Hot Lead", "color": "#10b981", "sync": false }'
-
-# 3. Tempelkan label ke chat prospek (ganti LABEL_ID)
-curl -X POST https://api.pintasend.id/v1/labels/LABEL_ID/chats \\
-  -H "Authorization: Bearer $PINTSEND_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{ "chatId": "6281234567890@c.us" }'`}
-              />
-            </div>
-          </Reveal>
-        </section>
-
-        {/* Footer CTA */}
-        <section className="rounded-2xl border border-line-soft bg-surface-1 p-6 sm:p-8">
-          <h2 className="font-display text-xl font-semibold tracking-tight">
-            Siap mencoba langsung dengan API key-mu?
-          </h2>
-          <p className="mt-2 max-w-[58ch] text-sm leading-relaxed text-fg-muted">
-            Buka playground interaktif untuk mengetes seluruh 62 operasi{" "}
-            <code className="font-mono">/v1/*</code> langsung dari browser (same-origin di{" "}
-            <code className="font-mono">api.pintasend.id</code>), atau impor OpenAPI JSON ke Postman /
-            Insomnia.
-          </p>
-          <div className="mt-5 flex flex-wrap gap-3">
-            <a
-              href="https://api.pintasend.id/docs"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-accent-ink transition hover:bg-accent-bright"
-            >
-              Buka Scalar Playground
-              <ArrowUpRight size={15} />
-            </a>
-            <Link
-              href="/docs/api"
-              className="inline-flex items-center gap-1.5 rounded-full border border-line px-5 py-2.5 text-sm font-medium text-fg-muted transition hover:bg-surface-2 hover:text-fg"
-            >
-              Lihat Referensi API
-            </Link>
-          </div>
-        </section>
-      </div>
+      {/* Penutup halaman yang ramah bisnis + pintu ke API Playground */}
+      <section className="mt-4 rounded-2xl border border-line bg-ink-2 p-6 sm:p-8">
+        <h2 className="font-display text-2xl font-semibold tracking-tight text-fg">
+          Ingin mencoba langsung dengan nomor WhatsApp bisnismu?
+        </h2>
+        <p className="mt-2 max-w-[60ch] text-sm leading-relaxed text-fg-muted">
+          Daftar demo gratis 14 hari untuk menautkan nomormu, atau serahkan tautan API Playground
+          ke tim developer untuk pengujian teknis lengkap.
+        </p>
+        <div className="mt-6 flex flex-wrap gap-3">
+          <Link
+            href="/register?mode=demo"
+            className="inline-flex items-center gap-1.5 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-bright"
+          >
+            Coba Demo Gratis 14 Hari
+          </Link>
+          <a
+            href="https://api.pintasend.id/docs"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-5 py-2.5 text-sm font-medium text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
+          >
+            API Playground (Developer)
+            <ArrowUpRight size={15} />
+          </a>
+        </div>
+      </section>
     </div>
   );
 }
