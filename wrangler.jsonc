@@ -46,7 +46,7 @@
   "workers_dev": true,
   "vars": {
     "NEXT_PUBLIC_REALTIME_WS_URL": "wss://ws.pintasend.id",
-    "LEGACY_WEB_REDIRECT_ENABLED": "false",
+    "LEGACY_WEB_REDIRECT_ENABLED": "true",
     "SENTRY_DSN": "https://eb5773b7f06a096d65f3a42cd22ea774@sentry.satupintudigital.co.id/4"
   },
   "observability": {
