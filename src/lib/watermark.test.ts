@@ -36,7 +36,7 @@ describe("getWatermarkFootnote", () => {
 });
 
 describe("appendFootnote", () => {
-  const foot = "Dikirim via PintaSend · pintasend.satupintudigital.co.id";
+  const foot = "Dikirim via PintaSend · pintasend.id";
 
   it("footnote kosong → teks apa adanya", () => {
     expect(appendFootnote("Halo", "", 100)).toBe("Halo");

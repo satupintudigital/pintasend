@@ -1,7 +1,7 @@
 import { gateway, GatewayError } from "@/lib/gateway";
 import type { ChannelAdapter, NormalizedInboundMessage, OutboundSendPayload } from "./adapter";
 
-const DEFAULT_APP_ORIGIN = "https://pintasend.satupintudigital.co.id";
+const DEFAULT_APP_ORIGIN = "https://pintasend.id";
 
 function absoluteMediaUrl(url: string): string {
   if (/^https?:\/\//i.test(url)) return url;

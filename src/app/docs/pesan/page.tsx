@@ -266,7 +266,7 @@ export default function DocsMessaging() {
             <div className="mt-4">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages/send-template \\
+                code={`curl -X POST https://api.pintasend.id/v1/messages/send-template \\
   -H "Authorization: Bearer $PINTSEND_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -376,13 +376,13 @@ export default function DocsMessaging() {
               <CodeBlock
                 lang="bash"
                 code={`# 1. Siapkan audiens (impor CSV: nomor,nama,tags)
-curl -X POST https://pintasend.satupintudigital.co.id/v1/contacts \\
+curl -X POST https://api.pintasend.id/v1/contacts \\
   -H "Authorization: Bearer $PINTSEND_KEY" \\
   -H "Content-Type: application/json" \\
   --data-binary '{"csv":"nomor,nama,tags\\\\n081234567890,Budi,vip;pelanggan"}'
 
 # 2. Buat campaign
-curl -X POST https://pintasend.satupintudigital.co.id/v1/campaigns \\
+curl -X POST https://api.pintasend.id/v1/campaigns \\
   -H "Authorization: Bearer $PINTSEND_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -480,7 +480,7 @@ curl -X POST .../v1/campaigns/<id>/start -H "Authorization: Bearer $PINTSEND_KEY
             <div className="mt-4">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages \\
+                code={`curl -X POST https://api.pintasend.id/v1/messages \\
   -H "Authorization: Bearer $PINTSEND_KEY" \\
   -H "Content-Type: application/json" \\
   -H "Idempotency-Key: order-12345-shipped" \\

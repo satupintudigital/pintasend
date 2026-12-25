@@ -382,7 +382,7 @@ export default function DocsIndex() {
               code={`# Ganti dengan API key milikmu (dashboard → API Key)
 PINTSEND_KEY="pintasend_2f9c8a1b4d7e0a3c"
 
-curl -X POST https://pintasend.satupintudigital.co.id/v1/messages \\
+curl -X POST https://api.pintasend.id/v1/messages \\
   -H "Authorization: Bearer $PINTSEND_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{

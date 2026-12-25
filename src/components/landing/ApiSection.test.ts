@@ -6,12 +6,12 @@ const hero = readFileSync(new URL("./Hero.tsx", import.meta.url), "utf8");
 const login = readFileSync(new URL("../../app/login/page.tsx", import.meta.url), "utf8");
 
 describe("public API examples", () => {
-  it("use the deployed PintaSend host instead of the stale api.pintasend.id host", () => {
-    expect(apiSection).not.toContain("api.pintasend.id");
-    expect(hero).not.toContain("api.pintasend.id");
-    expect(apiSection).toContain("https://pintasend.satupintudigital.co.id/v1/messages");
-    expect(hero).toContain("https://pintasend.satupintudigital.co.id/v1/messages");
-    expect(login).not.toContain("api.pintasend.id");
+  it("uses the api.pintasend.id host instead of the legacy pintasend.satupintudigital.co.id host", () => {
+    expect(apiSection).not.toContain("pintasend.satupintudigital.co.id");
+    expect(hero).not.toContain("pintasend.satupintudigital.co.id");
+    expect(apiSection).toContain("https://api.pintasend.id/v1/messages");
+    expect(hero).toContain("https://api.pintasend.id/v1/messages");
+    expect(login).not.toContain("pintasend.satupintudigital.co.id");
   });
 
   it("only advertises routes implemented by the public API", () => {

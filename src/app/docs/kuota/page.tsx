@@ -276,10 +276,10 @@ export default function DocsBilling() {
                 lang="bash"
                 code={`# Cek status addon Hapus Watermark
 curl -s -H "Authorization: Bearer $PINTSEND_KEY" \\
-  https://pintasend.satupintudigital.co.id/v1/addons/remove-watermark
+  https://api.pintasend.id/v1/addons/remove-watermark
 
 # Aktifkan (footnote hilang dari pesan keluar)
-curl -X POST https://pintasend.satupintudigital.co.id/v1/addons/remove-watermark \\
+curl -X POST https://api.pintasend.id/v1/addons/remove-watermark \\
   -H "Authorization: Bearer $PINTSEND_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"active": true}'`}
@@ -318,13 +318,13 @@ curl -X POST https://pintasend.satupintudigital.co.id/v1/addons/remove-watermark
               <CodeBlock
                 lang="bash"
                 code={`# Buat order perpanjangan (memakai sesi dashboard, bukan API key)
-curl -X POST https://pintasend.satupintudigital.co.id/api/billing/orders \\
+curl -X POST https://pintasend.id/api/billing/orders \\
   -H "Content-Type: application/json" \\
   -H "Cookie: <sesi-login>" \\
   -d '{"kind":"renewal_subscription","planId":"<uuid-paket>"}'
 
 # Cek status order
-curl -s "https://pintasend.satupintudigital.co.id/api/billing/orders/<order-id>" \\
+curl -s "https://pintasend.id/api/billing/orders/<order-id>" \\
   -H "Cookie: <sesi-login>"`}
               />
             </div>

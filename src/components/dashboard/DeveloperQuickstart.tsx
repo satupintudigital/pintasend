@@ -8,14 +8,14 @@ export function DeveloperQuickstart() {
   const [copied, setCopied] = useState(false);
 
   const snippets = {
-    curl: `curl -X POST https://pintasend.satupintudigital.co.id/v1/messages \\
+    curl: `curl -X POST https://api.pintasend.id/v1/messages \\
   -H "Authorization: Bearer YOUR_PINTSEND_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "to": "6281234567890",
     "message": "Halo! Pesanan Anda sedang diproses."
   }'`,
-    node: `const res = await fetch("https://pintasend.satupintudigital.co.id/v1/messages", {
+    node: `const res = await fetch("https://api.pintasend.id/v1/messages", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_PINTSEND_KEY",
@@ -31,7 +31,7 @@ console.log(data);`,
     python: `import requests
 
 res = requests.post(
-    "https://pintasend.satupintudigital.co.id/v1/messages",
+    "https://api.pintasend.id/v1/messages",
     headers={
         "Authorization": "Bearer YOUR_PINTSEND_KEY",
         "Content-Type": "application/json"

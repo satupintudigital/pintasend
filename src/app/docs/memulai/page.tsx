@@ -231,7 +231,7 @@ export default function DocsGettingStarted() {
               <CodeBlock
                 lang="bash"
                 code={`# Cek katalog paket & addon (publik, tanpa auth)
-curl https://pintasend.satupintudigital.co.id/api/public/catalog`}
+curl https://api.pintasend.id/api/public/catalog`}
               />
             </div>
           </Reveal>
@@ -255,7 +255,7 @@ export PINTSEND_KEY="pintasend_2f9c8a1b4d7e0a3c5b8f1d2e4a6c7b9d"
 # Uji cepat: key valid atau tidak
 curl -s -o /dev/null -w "%{http_code}\\n" \\
   -H "Authorization: Bearer $PINTSEND_KEY" \\
-  https://pintasend.satupintudigital.co.id/v1/devices/status`}
+  https://api.pintasend.id/v1/devices/status`}
               />
             </div>
             <p className="mt-3 max-w-[65ch] text-sm leading-relaxed text-fg-muted">
@@ -333,7 +333,7 @@ curl -s -o /dev/null -w "%{http_code}\\n" \\
             <div className="mt-4">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages \\
+                code={`curl -X POST https://api.pintasend.id/v1/messages \\
   -H "Authorization: Bearer $PINTSEND_KEY" \\
   -H "Content-Type: application/json" \\
   -H "Idempotency-Key: uji-pertama-001" \\
@@ -461,14 +461,14 @@ curl -s -o /dev/null -w "%{http_code}\\n" \\
                 <CodeBlock
                   lang="bash"
                   code={`# 1. Layanan hidup?
-curl -s https://pintasend.satupintudigital.co.id/api/health
+curl -s https://api.pintasend.id/api/health
 
 # 2. Device siap dan nomor benar?
 curl -s -H "Authorization: Bearer $PINTSEND_KEY" \\
-  https://pintasend.satupintudigital.co.id/v1/devices/status
+  https://api.pintasend.id/v1/devices/status
 
 # 3. Kirim uji dengan idempotency agar aman di-retry
-curl -X POST https://pintasend.satupintudigital.co.id/v1/messages \\
+curl -X POST https://api.pintasend.id/v1/messages \\
   -H "Authorization: Bearer $PINTSEND_KEY" \\
   -H "Content-Type: application/json" \\
   -H "Idempotency-Key: smoke-$(date +%s)" \\

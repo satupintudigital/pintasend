@@ -526,13 +526,13 @@ export default function DocsHelp() {
                 <CodeBlock
                   lang="bash"
                   code={`# 1. Apakah layanan dan device sehat?
-curl -s https://pintasend.satupintudigital.co.id/api/health
+curl -s https://api.pintasend.id/api/health
 curl -s -H "Authorization: Bearer $PINTSEND_KEY" \\
-  https://pintasend.satupintudigital.co.id/v1/devices/status
+  https://api.pintasend.id/v1/devices/status
 
 # 2. Apakah nomor tujuan benar-benar ada di WhatsApp?
 curl -s -H "Authorization: Bearer $PINTSEND_KEY" \\
-  https://pintasend.satupintudigital.co.id/v1/contacts/check/6281234567890`}
+  https://api.pintasend.id/v1/contacts/check/6281234567890`}
                 />
               </div>
               <p className="mt-3 text-sm leading-relaxed text-fg-muted">

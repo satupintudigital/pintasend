@@ -31,19 +31,19 @@ describe("chatFormat", () => {
   });
 
   it("parses bullet lists, italic, inline code, and URLs", () => {
-    const blocks = parseChatBlocks("- Cek `API` di https://pintasend.satupintudigital.co.id.");
+    const blocks = parseChatBlocks("- Cek `API` di https://pintasend.id.");
     expect(blocks).toEqual([
-      { type: "ul", items: ["Cek `API` di https://pintasend.satupintudigital.co.id."] },
+      { type: "ul", items: ["Cek `API` di https://pintasend.id."] },
     ]);
-    const inline = parseChatInline("Cek `API` di https://pintasend.satupintudigital.co.id.");
+    const inline = parseChatInline("Cek `API` di https://pintasend.id.");
     expect(inline).toEqual([
       { type: "text", text: "Cek " },
       { type: "code", text: "API" },
       { type: "text", text: " di " },
       {
         type: "link",
-        text: "https://pintasend.satupintudigital.co.id",
-        href: "https://pintasend.satupintudigital.co.id",
+        text: "https://pintasend.id",
+        href: "https://pintasend.id",
       },
       { type: "text", text: "." },
     ]);

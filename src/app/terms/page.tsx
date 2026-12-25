@@ -12,7 +12,7 @@ export default function TermsPage() {
       <h1 className="mt-6 text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
         Syarat &amp; Ketentuan
       </h1>
-      <p className="mt-2 text-sm text-fg-faint">Terakhir diperbarui: 21 Agustus 2026</p>
+      <p className="mt-2 text-sm text-fg-faint">Terakhir diperbarui: 23 Desember 2026</p>
 
       <div className="mt-10 space-y-8 text-sm leading-relaxed text-fg-muted">
         {/* 1. Penerimaan */}
@@ -33,16 +33,62 @@ export default function TermsPage() {
             2. Deskripsi Layanan
           </h2>
           <p className="mt-3">
-            PintaSend menyediakan AI gateway multi-kanal — antarmuka REST API dan dashboard untuk
-            bisnis mengirim serta menerima pesan WhatsApp. Setiap pengguna (tenant) memiliki
-            perangkat WhatsApp yang diisolasi dan dihubungkan melalui pemindaian QR.
+            PintaSend menyediakan platform AI gateway multi-kanal — antarmuka REST API dan
+            dashboard untuk bisnis mengirim serta menerima pesan WhatsApp. PintaSend hanya
+            menyediakan platform. Setiap pengguna (tenant) memiliki perangkat WhatsApp yang
+            diisolasi dan dihubungkan melalui pemindaian QR.
           </p>
         </section>
 
-        {/* 3. Kewajiban dan Hak Pengguna */}
+        {/* 3. Sifat Layanan WhatsApp */}
         <section>
           <h2 className="font-display text-lg font-semibold text-fg">
-            3. Kewajiban dan Hak Pengguna
+            3. Sifat Layanan WhatsApp, Risiko Pemblokiran, dan Biaya Meta
+          </h2>
+          <p className="mt-3">
+            PintaSend menyediakan gateway WhatsApp yang bersifat <strong>tidak resmi
+            (unofficial)</strong>. Layanan ini tidak berafiliasi dengan, tidak disponsori oleh,
+            dan tidak memiliki persetujuan dari Meta Platforms, Inc. maupun WhatsApp LLC.
+          </p>
+          <p className="mt-3">
+            PintaSend tidak menjamin akun WhatsApp Pengguna bebas dari pembatasan,
+            penangguhan, atau pemblokiran oleh WhatsApp. Risiko tersebut melekat pada
+            penggunaan layanan unofficial dan menjadi risiko Pengguna. Tidak ada penyedia
+            yang dapat menjamin akun bebas dari pemblokiran.
+          </p>
+          <p className="mt-3">
+            Keputusan WhatsApp untuk membatasi, menangguhkan, atau memblokir akun sepenuhnya
+            merupakan kewenangan WhatsApp. PintaSend tidak mengendalikan kebijakan tersebut
+            dan tidak dapat membatalkan atau memulihkan akun yang diblokir.
+          </p>
+          <p className="mt-3">
+            Pola pemakaian Pengguna, termasuk namun tidak terbatas pada pengiriman pesan
+            massal, frekuensi pengiriman, isi pesan, laporan dari penerima, dan penggunaan
+            nomor pribadi untuk operasional bisnis, sepenuhnya menjadi tanggung jawab
+            Pengguna. PintaSend tidak bertanggung jawab atas kerugian, kehilangan pelanggan,
+            kehilangan data, atau kerugian lain akibat pembatasan, penangguhan, atau
+            pemblokiran akun WhatsApp Pengguna.
+          </p>
+          <p className="mt-3">
+            PintaSend menyediakan fitur dan panduan untuk mengurangi risiko, seperti jeda
+            pengiriman dan batas volume. Fitur tersebut membantu mengurangi risiko, tetapi
+            tidak menghilangkan risiko pemblokiran.
+          </p>
+          <p className="mt-3">
+            <strong>Biaya Meta.</strong> Pengguna hanya membayar biaya platform kepada
+            PintaSend sesuai paket yang dipilih. Segala biaya tambahan yang ditetapkan Meta
+            Platforms, Inc. atau WhatsApp LLC di luar biaya platform PintaSend — termasuk namun
+            tidak terbatas pada biaya pesan, biaya template, verifikasi bisnis, atau biaya lain
+            yang timbul dari kebijakan Meta — sepenuhnya menjadi tanggung jawab Pengguna dan
+            dibayar Pengguna langsung kepada Meta. PintaSend tidak menagih, tidak memungut,
+            dan tidak menanggung biaya tersebut.
+          </p>
+        </section>
+
+        {/* 4. Kewajiban dan Hak Pengguna */}
+        <section>
+          <h2 className="font-display text-lg font-semibold text-fg">
+            4. Kewajiban dan Hak Pengguna
           </h2>
           <p className="mt-3">
             <strong>Hak Pengguna:</strong> mengakses dan menggunakan layanan sesuai paket yang
@@ -73,10 +119,10 @@ export default function TermsPage() {
           </ul>
         </section>
 
-        {/* 4. Pertanggungjawaban Konten */}
+        {/* 5. Pertanggungjawaban Konten */}
         <section>
           <h2 className="font-display text-lg font-semibold text-fg">
-            4. Pertanggungjawaban terhadap Konten
+            5. Pertanggungjawaban terhadap Konten
           </h2>
           <p className="mt-3">
             Pengguna bertanggung jawab penuh atas seluruh Informasi Elektronik dan/atau
@@ -91,10 +137,10 @@ export default function TermsPage() {
           </p>
         </section>
 
-        {/* 5. Penggunaan yang Wajar */}
+        {/* 6. Penggunaan yang Wajar */}
         <section>
           <h2 className="font-display text-lg font-semibold text-fg">
-            5. Penggunaan yang Wajar
+            6. Penggunaan yang Wajar
           </h2>
           <p className="mt-3">
             Dilarang menggunakan layanan untuk aktivitas berikut:
@@ -112,10 +158,10 @@ export default function TermsPage() {
           </p>
         </section>
 
-        {/* 6. Mekanisme Pelaporan Konten Ilegal */}
+        {/* 7. Mekanisme Pelaporan Konten Ilegal */}
         <section>
           <h2 className="font-display text-lg font-semibold text-fg">
-            6. Mekanisme Pelaporan dan Penanganan Konten yang Dilarang
+            7. Mekanisme Pelaporan dan Penanganan Konten yang Dilarang
           </h2>
           <p className="mt-3">
             Sesuai Peraturan Menteri Komunikasi dan Informatika Nomor 5 Tahun 2020 tentang
@@ -140,7 +186,7 @@ export default function TermsPage() {
             <li>
               Form pelaporan online:{" "}
               <a href="/report" className="text-accent-bright hover:underline">
-                pintasend.satupintudigital.co.id/report
+                pintasend.id/report
               </a>
             </li>
           </ul>
@@ -150,10 +196,10 @@ export default function TermsPage() {
           </p>
         </section>
 
-        {/* 7. Kebijakan Takedown */}
+        {/* 8. Kebijakan Takedown */}
         <section>
           <h2 className="font-display text-lg font-semibold text-fg">
-            7. Kebijakan Penghentian Akses terhadap Konten yang Dilarang (Take Down)
+            8. Kebijakan Penghentian Akses terhadap Konten yang Dilarang (Take Down)
           </h2>
           <p className="mt-3">
             Berdasarkan Peraturan Menteri Komunikasi dan Informatika Nomor 5 Tahun 2020:
@@ -177,10 +223,10 @@ export default function TermsPage() {
           </ul>
         </section>
 
-        {/* 8. Tagihan & Pembatalan */}
+        {/* 9. Tagihan & Pembatalan */}
         <section>
           <h2 className="font-display text-lg font-semibold text-fg">
-            8. Tagihan &amp; Pembatalan
+            9. Tagihan &amp; Pembatalan
           </h2>
           <p className="mt-3">
             Paket bulanan ditagih di awal periode dan dapat dibatalkan kapan saja; layanan
@@ -189,22 +235,27 @@ export default function TermsPage() {
           </p>
         </section>
 
-        {/* 9. Ketersediaan Layanan */}
+        {/* 10. Ketersediaan Layanan */}
         <section>
           <h2 className="font-display text-lg font-semibold text-fg">
-            9. Ketersediaan Layanan
+            10. Ketersediaan Layanan
           </h2>
           <p className="mt-3">
             Kami berupaya menjaga ketersediaan layanan tetapi tidak menjamin bebas gangguan.
             PintaSend tidak bertanggung jawab atas kerugian tidak langsung akibat keterlambatan
             atau kegagalan pengiriman pesan.
           </p>
+          <p className="mt-3">
+            PintaSend tidak bertanggung jawab atas perubahan kebijakan, tarif, atau layanan
+            yang ditetapkan Meta Platforms, Inc. atau WhatsApp LLC, termasuk perubahan yang
+            memengaruhi pengiriman pesan atau biaya yang harus dibayar Pengguna kepada Meta.
+          </p>
         </section>
 
-        {/* 10. Perubahan Ketentuan */}
+        {/* 11. Perubahan Ketentuan */}
         <section>
           <h2 className="font-display text-lg font-semibold text-fg">
-            10. Perubahan Ketentuan
+            11. Perubahan Ketentuan
           </h2>
           <p className="mt-3">
             PintaSend berhak mengubah ketentuan ini sewaktu-waktu. Perubahan material akan
@@ -214,10 +265,10 @@ export default function TermsPage() {
           </p>
         </section>
 
-        {/* 11. Hukum yang Berlaku */}
+        {/* 12. Hukum yang Berlaku */}
         <section>
           <h2 className="font-display text-lg font-semibold text-fg">
-            11. Hukum yang Berlaku &amp; Penyelesaian Sengketa
+            12. Hukum yang Berlaku &amp; Penyelesaian Sengketa
           </h2>
           <p className="mt-3">
             Ketentuan ini tunduk pada hukum Republik Indonesia (UU No. 11/2008 tentang ITE
@@ -227,9 +278,9 @@ export default function TermsPage() {
           </p>
         </section>
 
-        {/* 12. Kontak */}
+        {/* 13. Kontak */}
         <section>
-          <h2 className="font-display text-lg font-semibold text-fg">12. Kontak</h2>
+          <h2 className="font-display text-lg font-semibold text-fg">13. Kontak</h2>
           <p className="mt-3">
             Pertanyaan, laporan pelanggaran, atau permintaan terkait ketentuan ini:
           </p>

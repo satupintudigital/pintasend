@@ -111,7 +111,7 @@ export async function POST(req: Request) {
 
   try {
     await sendEmail({
-      from: "PintaSend Report <noreply@pintasend.satupintudigital.co.id>",
+      from: "PintaSend Report <noreply@pintasend.id>",
       to: "report@pintasend.id",
       subject,
       html,

@@ -89,7 +89,7 @@ describe("sendWelcomeEmail", () => {
       html: string;
     };
     expect(arg.to).toBe("x@y.z");
-    expect(arg.from).toContain("pintasend.satupintudigital.co.id");
+    expect(arg.from).toContain("pintasend.id");
     expect(arg.html).toContain("&lt;Budi&gt;");
     expect(arg.html).not.toContain("<Budi>");
   });

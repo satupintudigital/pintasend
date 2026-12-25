@@ -25,7 +25,7 @@ const codeTokens: Token[] = [
   ["plain", " "],
   ["f", "-X POST"],
   ["plain", " "],
-  ["s", "https://pintasend.satupintudigital.co.id/v1/messages"],
+  ["s", "https://api.pintasend.id/v1/messages"],
   ["plain", " \\\n  "],
   ["f", "-H"],
   ["plain", " "],

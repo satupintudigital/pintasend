@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "pintasend",
-  "main": ".open-next/worker.js",
+  "main": "./worker.ts",
   "compatibility_date": "2026-08-17",
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
@@ -45,7 +45,9 @@
   ],
   "workers_dev": true,
   "vars": {
-    "NEXT_PUBLIC_REALTIME_WS_URL": "wss://realtime-hub-pintasend.satupintudigital.workers.dev"
+    "NEXT_PUBLIC_REALTIME_WS_URL": "wss://ws.pintasend.id",
+    "LEGACY_WEB_REDIRECT_ENABLED": "false",
+    "SENTRY_DSN": "https://eb5773b7f06a096d65f3a42cd22ea774@sentry.satupintudigital.co.id/4"
   },
   "observability": {
     "enabled": true
@@ -53,6 +55,14 @@
   "routes": [
     {
       "pattern": "pintasend.satupintudigital.co.id",
+      "custom_domain": true
+    },
+    {
+      "pattern": "pintasend.id",
+      "custom_domain": true
+    },
+    {
+      "pattern": "api.pintasend.id",
       "custom_domain": true
     }
   ]

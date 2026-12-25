@@ -23,6 +23,6 @@
     }
   ],
   "vars": {
-    "APP_BASE_URL": "https://pintasend.satupintudigital.co.id"
+    "APP_BASE_URL": "https://pintasend.id"
   }
 }

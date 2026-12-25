@@ -74,7 +74,7 @@ export const docsSearchEntries: SearchEntry[] = [
     href: "/docs/api#base-url",
     page: "Endpoint API",
     title: "Base URL",
-    hint: "https://pintasend.satupintudigital.co.id",
+    hint: "https://api.pintasend.id",
     keywords: ["base url", "url", "endpoint", "domain", "alamat"],
   },
   {

@@ -172,7 +172,7 @@ export async function resolveReadyDeviceForTenant(
 
 // URL ingest webhook PintaSend — didaftarkan ke Gateway per session.
 function gatewayWebhookUrl(): string {
-  const base = process.env.PINTSEND_PUBLIC_BASE_URL ?? "https://pintasend.satupintudigital.co.id";
+  const base = process.env.PINTSEND_PUBLIC_BASE_URL ?? "https://pintasend.id";
   return `${base}/api/webhooks/gateway`;
 }
 

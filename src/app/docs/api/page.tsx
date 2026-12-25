@@ -105,7 +105,25 @@ export default function DocsApi() {
               Semua endpoint publik diakses melalui:
             </p>
             <div className="mt-3">
-              <CodeBlock lang="text" code="https://pintasend.satupintudigital.co.id" />
+              <CodeBlock lang="text" code="https://api.pintasend.id" />
+            </div>
+            <div className="mt-4 flex flex-wrap gap-3">
+              <a
+                href="https://api.pintasend.id/docs"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition hover:bg-accent-bright"
+              >
+                Buka Interactive API Playground (Scalar) →
+              </a>
+              <a
+                href="https://api.pintasend.id/openapi.json"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-fg-muted transition hover:border-accent/50 hover:text-fg"
+              >
+                OpenAPI 3.1 JSON (Postman / Insomnia)
+              </a>
             </div>
           </section>
 
@@ -275,7 +293,7 @@ export default function DocsApi() {
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages \\\\
+                code={`curl -X POST https://api.pintasend.id/v1/messages \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -F "to=6281234567890" \\\\
   -F "mediaType=document" \\\\
@@ -461,7 +479,7 @@ export default function DocsApi() {
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages \\\\
+                code={`curl -X POST https://api.pintasend.id/v1/messages \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -H "Idempotency-Key: order-12345" \\\\
@@ -536,17 +554,17 @@ export default function DocsApi() {
               <CodeBlock
                 lang="bash"
                 code={`# Status addon saat ini
-curl -X GET "https://pintasend.satupintudigital.co.id/v1/addons/remove-watermark" \\\\
+curl -X GET "https://api.pintasend.id/v1/addons/remove-watermark" \\\\
   -H "Authorization: Bearer $PINTSEND_KEY"
 
 # Aktifkan (hapus watermark dari pesan keluar)
-curl -X POST "https://pintasend.satupintudigital.co.id/v1/addons/remove-watermark" \\\\
+curl -X POST "https://api.pintasend.id/v1/addons/remove-watermark" \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -d '{"active": true}'
 
 # Nonaktifkan (footnote kembali aktif)
-curl -X POST "https://pintasend.satupintudigital.co.id/v1/addons/remove-watermark" \\\\
+curl -X POST "https://api.pintasend.id/v1/addons/remove-watermark" \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -d '{"active": false}'`}
@@ -588,7 +606,7 @@ curl -X POST "https://pintasend.satupintudigital.co.id/v1/addons/remove-watermar
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X GET "https://pintasend.satupintudigital.co.id/v1/contacts/check/6281234567890" \\\\
+                code={`curl -X GET "https://api.pintasend.id/v1/contacts/check/6281234567890" \\\\
   -H "Authorization: Bearer $PINTSEND_KEY"`}
               />
             </div>
@@ -634,11 +652,11 @@ curl -X POST "https://pintasend.satupintudigital.co.id/v1/addons/remove-watermar
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X GET "https://pintasend.satupintudigital.co.id/v1/groups" \\\\
+                code={`curl -X GET "https://api.pintasend.id/v1/groups" \\\\
   -H "Authorization: Bearer $PINTSEND_KEY"
 
 # pilih device & paginasi
-curl -X GET "https://pintasend.satupintudigital.co.id/v1/groups?deviceId=01j5…&limit=20&offset=0" \\\\
+curl -X GET "https://api.pintasend.id/v1/groups?deviceId=01j5…&limit=20&offset=0" \\\\
   -H "Authorization: Bearer $PINTSEND_KEY"`}
               />
             </div>
@@ -697,7 +715,7 @@ curl -X GET "https://pintasend.satupintudigital.co.id/v1/groups?deviceId=01j5…
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages/send-template \\\\
+                code={`curl -X POST https://api.pintasend.id/v1/messages/send-template \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -d '{"to":"6281234567890","templateName":"pesanan_baru","vars":{"orderId":"1234"}}'`}
@@ -739,7 +757,7 @@ curl -X GET "https://pintasend.satupintudigital.co.id/v1/groups?deviceId=01j5…
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages/location \\\\
+                code={`curl -X POST https://api.pintasend.id/v1/messages/location \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -d '{"to":"6281234567890","latitude":-6.2088,"longitude":106.8456,"description":"Toko kami","address":"Jl. Sudirman 1"}'`}
@@ -762,7 +780,7 @@ curl -X GET "https://pintasend.satupintudigital.co.id/v1/groups?deviceId=01j5…
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages/contact \\\\
+                code={`curl -X POST https://api.pintasend.id/v1/messages/contact \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -d '{"to":"6281234567890","contactName":"CS NalaNiaga","contactNumber":"628111222333"}'`}
@@ -783,7 +801,7 @@ curl -X GET "https://pintasend.satupintudigital.co.id/v1/groups?deviceId=01j5…
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages/poll \\\\
+                code={`curl -X POST https://api.pintasend.id/v1/messages/poll \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -d '{"to":"120363024123456789@g.us","name":"Pilih menu hari ini?","options":["Nasi Goreng","Mie Ayam","Sate"],"allowMultipleAnswers":false}'`}
@@ -819,7 +837,7 @@ curl -X GET "https://pintasend.satupintudigital.co.id/v1/groups?deviceId=01j5…
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages/react \\\\
+                code={`curl -X POST https://api.pintasend.id/v1/messages/react \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -d '{"chatId":"6281234567890","messageId":"3EB0F2A1…","emoji":"👍"}'`}
@@ -840,7 +858,7 @@ curl -X GET "https://pintasend.satupintudigital.co.id/v1/groups?deviceId=01j5…
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages/send-bulk \\\\
+                code={`curl -X POST https://api.pintasend.id/v1/messages/send-bulk \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -d '{
@@ -882,7 +900,7 @@ curl -X GET "https://pintasend.satupintudigital.co.id/v1/groups?deviceId=01j5…
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X GET "https://pintasend.satupintudigital.co.id/v1/messages/batch/batch-1" \\\\
+                code={`curl -X GET "https://api.pintasend.id/v1/messages/batch/batch-1" \\\\
   -H "Authorization: Bearer $PINTSEND_KEY"`}
               />
             </div>
@@ -913,13 +931,13 @@ curl -X GET "https://pintasend.satupintudigital.co.id/v1/groups?deviceId=01j5…
               <CodeBlock
                 lang="bash"
                 code={`# Impor massal dari CSV (kolom: nomor, nama, tags)
-curl -X POST https://pintasend.satupintudigital.co.id/v1/contacts \\\\
+curl -X POST https://api.pintasend.id/v1/contacts \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   --data-binary '{"csv":"nomor,nama,tags\\\\n081234567890,Budi,vip;pelanggan"}'
 
 # Daftar kontak (filter q, tag, optedOut + pagination)
-curl -X GET "https://pintasend.satupintudigital.co.id/v1/contacts?tag=vip&page=1" \\\\
+curl -X GET "https://api.pintasend.id/v1/contacts?tag=vip&page=1" \\\\
   -H "Authorization: Bearer $PINTSEND_KEY"`}
               />
             </div>
@@ -928,7 +946,7 @@ curl -X GET "https://pintasend.satupintudigital.co.id/v1/contacts?tag=vip&page=1
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/campaigns \\\\
+                code={`curl -X POST https://api.pintasend.id/v1/campaigns \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -d '{
@@ -943,7 +961,7 @@ curl -X GET "https://pintasend.satupintudigital.co.id/v1/contacts?tag=vip&page=1
 }'
 
 # Mulai (draft → running/scheduled), jeda, lanjutkan, atau batalkan
-curl -X POST https://pintasend.satupintudigital.co.id/v1/campaigns/<id>/start \\\\
+curl -X POST https://api.pintasend.id/v1/campaigns/<id>/start \\\\
   -H "Authorization: Bearer $PINTSEND_KEY"`}
               />
             </div>
@@ -984,7 +1002,7 @@ curl -X POST https://pintasend.satupintudigital.co.id/v1/campaigns/<id>/start \\
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X GET "https://pintasend.satupintudigital.co.id/v1/messages/6281234567890/history?limit=50&offset=0" \\\\
+                code={`curl -X GET "https://api.pintasend.id/v1/messages/6281234567890/history?limit=50&offset=0" \\\\
   -H "Authorization: Bearer $PINTSEND_KEY"`}
               />
             </div>
@@ -1012,11 +1030,11 @@ curl -X POST https://pintasend.satupintudigital.co.id/v1/campaigns/<id>/start \\
               <CodeBlock
                 lang="bash"
                 code={`# Blokir
-curl -X POST "https://pintasend.satupintudigital.co.id/v1/contacts/6281234567890/block" \\\\
+curl -X POST "https://api.pintasend.id/v1/contacts/6281234567890/block" \\\\
   -H "Authorization: Bearer $PINTSEND_KEY"
 
 # Buka blokir
-curl -X DELETE "https://pintasend.satupintudigital.co.id/v1/contacts/6281234567890/block" \\\\
+curl -X DELETE "https://api.pintasend.id/v1/contacts/6281234567890/block" \\\\
   -H "Authorization: Bearer $PINTSEND_KEY"`}
               />
             </div>
@@ -1038,7 +1056,7 @@ curl -X DELETE "https://pintasend.satupintudigital.co.id/v1/contacts/62812345678
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/chats/read \\\\
+                code={`curl -X POST https://api.pintasend.id/v1/chats/read \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -d '{"chatId":"6281234567890","messageIds":["true_1_ABC","true_1_DEF"]}'`}
@@ -1234,7 +1252,7 @@ User-Agent: PintaSend-Webhook/1.0`}
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/retention-requests \\\\
+                code={`curl -X POST https://api.pintasend.id/v1/retention-requests \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -d '{"reason":"Arsip layanan pelanggan 6 bulan sesuai kontrak No. 123","retentionDays":180}'`}
@@ -1259,7 +1277,7 @@ User-Agent: PintaSend-Webhook/1.0`}
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X GET https://pintasend.satupintudigital.co.id/v1/retention-requests \\\\
+                code={`curl -X GET https://api.pintasend.id/v1/retention-requests \\\\
   -H "Authorization: Bearer $PINTSEND_KEY"`}
               />
             </div>
@@ -1334,7 +1352,7 @@ User-Agent: PintaSend-Webhook/1.0`}
             <div className="mt-3">
               <CodeBlock
                 lang="bash"
-                code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages \\\\
+                code={`curl -X POST https://api.pintasend.id/v1/messages \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "X-Request-Id: order-12345-trace" \\\\
   -H "Content-Type: application/json" \\\\

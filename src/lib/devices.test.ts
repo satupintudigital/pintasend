@@ -32,7 +32,7 @@ vi.mock("./gateway", () => ({
   ],
 }));
 
-const URL = "https://pintasend.satupintudigital.co.id/api/webhooks/gateway";
+const URL = "https://pintasend.id/api/webhooks/gateway";
 const device = { id: "dev1", sessionId: "owa-1", webhookId: "wh1" };
 
 function wh(over: Partial<{ id: string; url: string; events: string[] }> = {}) {

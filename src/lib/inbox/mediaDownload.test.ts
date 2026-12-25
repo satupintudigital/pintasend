@@ -9,7 +9,7 @@ import {
 describe("mediaDownload structured naming", () => {
   it("builds a clean structured filename and strips uuidv7 prefix", () => {
     const filename = buildStructuredMediaFilename({
-      url: "https://pintasend.satupintudigital.co.id/api/media/t1/inbox/01948a12-7c00-7000-8000-0123456789ab-bukti-transfer.jpg",
+      url: "https://pintasend.id/api/media/t1/inbox/01948a12-7c00-7000-8000-0123456789ab-bukti-transfer.jpg",
       channelType: "whatsapp_baileys",
       contactName: "Mhd Iqbal Syahputra",
       createdAt: "2026-12-17T08:30:45.000Z",

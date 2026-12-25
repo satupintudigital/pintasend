@@ -71,7 +71,7 @@ function renderTemplate(body, vars) {
 
 function footnote(env) {
   const raw = String(env.PINTSEND_WATERMARK_FOOTNOTE ?? "").trim();
-  return raw || "via PintaSend - https://pintasend.satupintudigital.co.id";
+  return raw || "via PintaSend - https://pintasend.id";
 }
 
 function withFootnote(text, foot) {

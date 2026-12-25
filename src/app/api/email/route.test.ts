@@ -41,7 +41,7 @@ function post(body: unknown): Promise<Response> {
 }
 
 const validBody = {
-  from: "PintaSend <noreply@pintasend.satupintudigital.co.id>",
+  from: "PintaSend <noreply@pintasend.id>",
   to: "user@example.com",
   subject: "Halo",
   html: "<p>Hai</p>",
@@ -154,7 +154,7 @@ describe("POST /api/email", () => {
     expect(await res.json()).toEqual({ email: { id: "em_123" } });
     expect(mockedSendEmail).toHaveBeenCalledWith(
       expect.objectContaining({
-        from: expect.stringContaining("noreply@pintasend.satupintudigital.co.id"),
+        from: expect.stringContaining("noreply@pintasend.id"),
         to: ["user@example.com"],
       }),
     );

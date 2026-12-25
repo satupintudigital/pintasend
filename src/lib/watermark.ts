@@ -18,7 +18,7 @@ import { tenantAddonActiveWhere } from "@/lib/tenantConfig";
 export const WATERMARK_ADDON_KEY: string = REMOVE_WATERMARK_ADDON_KEY;
 
 /** Footnote default (media iklan) - dipakai bila env tidak diset. */
-export const DEFAULT_WATERMARK_FOOTNOTE = "via PintaSend\nhttps://pintasend.satupintudigital.co.id";
+export const DEFAULT_WATERMARK_FOOTNOTE = "via PintaSend\nhttps://pintasend.id";
 
 // Cache footnote global (per proses) — setting platform jarang berubah; TTL
 // pendek menjaga hot path kirim pesan tetap 0 Neon query (query hanya sekali

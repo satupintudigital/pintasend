@@ -62,7 +62,7 @@ export default function DocsIntegrations() {
                 lang="js"
                 code={`// Contoh: kirim notifikasi order dari NalaNiaga (Node.js)
 async function sendOrderNotification(order) {
-  const res = await fetch("https://pintasend.satupintudigital.co.id/v1/messages", {
+  const res = await fetch("https://api.pintasend.id/v1/messages", {
     method: "POST",
     headers: {
       "Authorization": \`Bearer \${store.pintasendApiKey}\`,
@@ -123,7 +123,7 @@ async function sendOrderNotification(order) {
                 <div className="mt-3">
                   <CodeBlock
                     lang="bash"
-                    code={`curl -X POST https://pintasend.satupintudigital.co.id/v1/messages \\\\
+                    code={`curl -X POST https://api.pintasend.id/v1/messages \\\\
   -H "Authorization: Bearer $PINTSEND_KEY" \\\\
   -H "Content-Type: application/json" \\\\
   -d '{"to":"6281234567890","text":"Pesanan #1234 sudah dikirim"}'`}
@@ -140,7 +140,7 @@ async function sendOrderNotification(order) {
 import requests
 
 resp = requests.post(
-    "https://pintasend.satupintudigital.co.id/v1/messages",
+    "https://api.pintasend.id/v1/messages",
     headers={
         "Authorization": f"Bearer {os.environ['PINTSEND_KEY']}",
         "Content-Type": "application/json",
@@ -158,7 +158,7 @@ print(resp.json())  # {"ok": true, "messageId": "3EB0F2A1…"}`}
                   <CodeBlock
                     lang="php"
                     code={`<?php
-$ch = curl_init("https://pintasend.satupintudigital.co.id/v1/messages");
+$ch = curl_init("https://api.pintasend.id/v1/messages");
 curl_setopt_array($ch, [
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_POST => true,

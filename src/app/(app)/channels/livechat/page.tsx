@@ -25,6 +25,8 @@ interface LivechatFormState {
   preChatFields: string[];
   offlineMessage: string;
   allowedDomainsText: string;
+  aiPersonaId: string;
+  availablePersonas: { id: string; name: string }[];
 }
 
 const DEFAULT_STATE: LivechatFormState = {
@@ -39,6 +41,8 @@ const DEFAULT_STATE: LivechatFormState = {
   preChatFields: ["name", "phone"],
   offlineMessage: "Tim kami sedang offline. Tinggalkan pesan Anda.",
   allowedDomainsText: "",
+  aiPersonaId: "",
+  availablePersonas: [] as { id: string; name: string }[],
 };
 
 const AVAILABLE_FIELDS = [
@@ -56,59 +60,68 @@ export default function LivechatChannelPage() {
   const [savedMsg, setSavedMsg] = useState("");
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [origin, setOrigin] = useState("https://pintasend.satupintudigital.co.id");
+  const [origin, setOrigin] = useState("https://pintasend.id");
 
   useEffect(() => {
-    fetch("/api/channels/livechat")
-      .then((r) => r.json())
-      .then((res) => {
+    async function load() {
+      try {
+        // Load livechat config
+        const configRes = await fetch("/api/channels/livechat");
+        if (!configRes.ok) throw new Error("Gagal memuat konfigurasi livechat");
+        const config = await configRes.json();
+
+        // Load available personas
+        const personaRes = await fetch("/api/inbox/personas");
+        let personas = [] as { id: string; name: string }[];
+        if (personaRes.ok) {
+          const p = await personaRes.json();
+          personas = p.data ?? [];
+        }
+
         if (typeof window !== "undefined" && window.location.origin) {
           setOrigin(window.location.origin);
         }
-        if (!res?.ok) {
-          throw new Error(res?.error ?? "Gagal memuat konfigurasi livechat");
+        if (!config.ok || !config.data) {
+          throw new Error(config.error ?? "Gagal memuat konfigurasi livechat");
         }
-        if (typeof res.canEdit === "boolean") {
-          setCanEdit(res.canEdit);
+        if (typeof config.canEdit === "boolean") {
+          setCanEdit(config.canEdit);
         }
-        const d = res.data;
-        if (d) {
-          const theme = (d.theme ?? {}) as Record<string, unknown>;
-          const preChat = (d.preChatForm ?? {}) as Record<string, unknown>;
-          const fields = Array.isArray(preChat.fields)
-            ? preChat.fields.filter((x): x is string => typeof x === "string")
-            : ["name", "phone"];
-          setForm({
-            widgetKey: typeof d.widgetKey === "string" ? d.widgetKey : "",
-            name: typeof d.name === "string" && d.name ? d.name : "Livechat Website",
-            isActive: Boolean(d.isActive),
-            primaryColor:
-              typeof theme.primaryColor === "string" && theme.primaryColor
-                ? theme.primaryColor
-                : "#10b981",
-            title:
-              typeof theme.title === "string" && theme.title ? theme.title : "Chat dengan Kami",
-            greeting:
-              typeof theme.greeting === "string" && theme.greeting
-                ? theme.greeting
-                : "Halo! Ada yang bisa kami bantu?",
-            position: theme.position === "left" ? "left" : "right",
-            preChatEnabled: typeof preChat.enabled === "boolean" ? preChat.enabled : true,
-            preChatFields: fields,
-            offlineMessage:
-              typeof d.offlineMessage === "string"
-                ? d.offlineMessage
-                : DEFAULT_STATE.offlineMessage,
-            allowedDomainsText: Array.isArray(d.allowedDomains)
-              ? d.allowedDomains.join("\n")
-              : "",
-          });
-        }
-      })
-      .catch((e: unknown) => {
+        const d = config.data;
+        setForm({
+          widgetKey: typeof d.widgetKey === "string" ? d.widgetKey : "",
+          name: typeof d.name === "string" && d.name ? d.name : "Livechat Website",
+          isActive: Boolean(d.isActive),
+          primaryColor:
+            typeof d.theme?.primaryColor === "string" && d.theme.primaryColor
+              ? d.theme.primaryColor
+              : "#10b981",
+          title:
+            typeof d.theme?.title === "string" && d.theme.title ? d.theme.title : "Chat dengan Kami",
+          greeting:
+            typeof d.theme?.greeting === "string" && d.theme.greeting
+              ? d.theme.greeting
+              : "Halo! Ada yang bisa kami bantu?",
+          position: d.theme?.position === "left" ? "left" : "right",
+          preChatEnabled: typeof d.preChatForm?.enabled === "boolean" ? d.preChatForm.enabled : true,
+          preChatFields: Array.isArray(d.preChatForm?.fields)
+            ? (d.preChatForm.fields as unknown[]).filter((x): x is string => typeof x === "string")
+            : ["name", "phone"],
+          offlineMessage: typeof d.offlineMessage === "string" ? d.offlineMessage : DEFAULT_STATE.offlineMessage,
+          allowedDomainsText: Array.isArray(d.allowedDomains)
+            ? d.allowedDomains.join("\n")
+            : "",
+          aiPersonaId: typeof d.aiPersonaId === "string" ? d.aiPersonaId : "",
+          availablePersonas: personas,
+        });
+      } catch (e: unknown) {
         setError(e instanceof Error ? e.message : "Gagal memuat konfigurasi livechat");
-      })
-      .finally(() => setLoading(false));
+      }
+      finally {
+        setLoading(false);
+      }
+    }
+    load();
   }, []);
 
   const embedSnippet = useMemo(() => {
@@ -161,7 +174,8 @@ export default function LivechatChannelPage() {
             enabled: form.preChatEnabled,
             fields: form.preChatFields,
           },
-          offlineMessage: form.offlineMessage.trim(),
+                    offlineMessage: form.offlineMessage.trim(),
+          aiPersonaId: form.aiPersonaId || null,
         }),
       });
       const json = await res.json();
@@ -170,8 +184,9 @@ export default function LivechatChannelPage() {
       }
       setForm((prev) => ({
         ...prev,
-        widgetKey: json.data?.widgetKey ?? prev.widgetKey,
-      }));
+                widgetKey: json.data?.widgetKey ?? prev.widgetKey,
+        aiPersonaId: typeof json.data?.aiPersonaId === "string" ? json.data.aiPersonaId : "",
+      }));
       setSavedMsg("Konfigurasi livechat tersimpan dan disinkronkan ke edge.");
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Gagal menyimpan konfigurasi livechat");
@@ -303,6 +318,23 @@ export default function LivechatChannelPage() {
                 <option value="right">Kanan Bawah</option>
                 <option value="left">Kiri Bawah</option>
               </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-fg">Persona AI</label>
+              <select
+                value={form.aiPersonaId}
+                onChange={(e) => setForm((p) => ({ ...p, aiPersonaId: e.target.value || "" }))}
+                disabled={!canEdit}
+                className="w-full rounded-xl border border-line bg-ink-2 px-3.5 py-2.5 text-sm text-fg focus:border-accent focus:outline-none"
+              >
+                <option value="">Tanpa persona (global)</option>
+                {form.availablePersonas.length > 0 && form.availablePersonas.map((p: { id: string; name: string }) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+              <p className="text-xs text-fg-muted mt-1">
+                Kosongkan untuk menggunakan persona global (semua KB aktif).
+              </p>
             </div>
           </div>
 

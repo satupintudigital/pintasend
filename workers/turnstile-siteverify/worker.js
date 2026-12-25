@@ -5,22 +5,35 @@
 // CORS: worker ini dipanggil dari origin lain (pintasend.xolution.workers.dev), jadi
 // semua respons wajib menyertakan Access-Control-Allow-Origin + handler OPTIONS
 // untuk preflight (POST + Content-Type: application/json memicu preflight).
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
-  "Access-Control-Max-Age": "86400",
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://pintasend.id",
+  "https://pintasend.satupintudigital.co.id",
+  "https://pintasend.xolution.workers.dev",
+  "http://localhost:3000",
+]);
+
+function corsHeaders(request) {
+  const origin = request.headers.get("Origin") ?? "";
+  const allowOrigin = ALLOWED_ORIGINS.has(origin) ? origin : "https://pintasend.id";
+  return {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Max-Age": "86400",
+    Vary: "Origin",
+  };
+}
 
 const worker = {
   async fetch(request, env) {
+    const headers = corsHeaders(request);
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, { status: 204, headers });
     }
     if (request.method !== "POST") {
       return Response.json(
         { success: false, error: "Method not allowed" },
-        { status: 405, headers: CORS_HEADERS },
+        { status: 405, headers },
       );
     }
     try {
@@ -29,7 +42,7 @@ const worker = {
       if (!token) {
         return Response.json(
           { success: false, error: "missing-input-response" },
-          { status: 400, headers: CORS_HEADERS },
+          { status: 400, headers },
         );
       }
 
@@ -47,12 +60,12 @@ const worker = {
 
       return Response.json(
         { success: Boolean(outcome?.success), "error-codes": outcome?.["error-codes"] ?? [] },
-        { status: outcome?.success ? 200 : 400, headers: CORS_HEADERS },
+        { status: outcome?.success ? 200 : 400, headers },
       );
     } catch (e) {
       return Response.json(
         { success: false, error: String(e && e.message ? e.message : e) },
-        { status: 500, headers: CORS_HEADERS },
+        { status: 500, headers },
       );
     }
   },

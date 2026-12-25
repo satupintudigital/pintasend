@@ -28,7 +28,7 @@ const samples: Sample[] = [
   {
     id: "kirim",
     label: "Kirim pesan",
-    raw: `curl -X POST https://pintasend.satupintudigital.co.id/v1/messages \\
+    raw: `curl -X POST https://api.pintasend.id/v1/messages \\
   -H "Authorization: Bearer $PINTSEND_KEY" \\
   -d '{"to":"6281234567890","text":"Pesanan #1234 sudah dikirim"}'`,
     tokens: [
@@ -36,7 +36,7 @@ const samples: Sample[] = [
       ["plain", " "],
       ["f", "-X POST"],
       ["plain", " "],
-      ["s", "https://pintasend.satupintudigital.co.id/v1/messages"],
+      ["s", "https://api.pintasend.id/v1/messages"],
       ["plain", " \\\n  "],
       ["f", "-H"],
       ["plain", " "],

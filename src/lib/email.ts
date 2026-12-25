@@ -67,7 +67,7 @@ function escHtml(s: string): string {
 }
 
 function appBaseUrl(): string {
-  return process.env.PINTSEND_PUBLIC_BASE_URL ?? "https://pintasend.satupintudigital.co.id";
+  return process.env.PINTSEND_PUBLIC_BASE_URL ?? "https://pintasend.id";
 }
 
 // Email selamat datang untuk user baru (dipanggil dari alur pembuatan akun:
@@ -76,7 +76,7 @@ function appBaseUrl(): string {
 // cukup di-log. Pembuatan akun harus tetap sukses apa pun status email.
 export async function sendWelcomeEmail(input: { email: string; name: string }): Promise<void> {
   if (!process.env.RESEND_API_KEY) return; // email belum dikonfigurasi → skip
-  const from = process.env.EMAIL_FROM || "PintaSend <noreply@pintasend.satupintudigital.co.id>";
+  const from = process.env.EMAIL_FROM || "PintaSend <noreply@pintasend.id>";
   const firstName = escHtml(input.name.trim().split(/\s+/)[0] || input.name);
   const loginUrl = `${appBaseUrl()}/login`;
   const html = [

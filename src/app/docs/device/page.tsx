@@ -278,7 +278,7 @@ export default function DocsDevices() {
               <CodeBlock
                 lang="bash"
                 code={`curl -s -H "Authorization: Bearer $PINTSEND_KEY" \\
-  https://pintasend.satupintudigital.co.id/v1/devices/status
+  https://api.pintasend.id/v1/devices/status
 
 # {
 #   "connected": true,

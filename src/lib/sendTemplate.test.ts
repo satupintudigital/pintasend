@@ -95,7 +95,7 @@ describe("executeSendTemplate — sukses", () => {
     await executeSendTemplate({ to: "6281234567890", templateName: "sapaan_pelanggan" }, ctx);
     expect(gateway.sendTemplate).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", {
       templateName: "sapaan_pelanggan",
-      vars: { watermark: expect.stringContaining("https://pintasend.satupintudigital.co.id") },
+      vars: { watermark: expect.stringContaining("https://pintasend.id") },
     });
   });
 
@@ -104,7 +104,7 @@ describe("executeSendTemplate — sukses", () => {
     await executeSendTemplate({ to: "6281234567890", templateName: "x", deviceId: "dev2" }, ctx);
     expect(gateway.sendTemplate).toHaveBeenCalledWith("owa-2", "6281234567890@c.us", {
       templateName: "x",
-      vars: { watermark: expect.stringContaining("https://pintasend.satupintudigital.co.id") },
+      vars: { watermark: expect.stringContaining("https://pintasend.id") },
     });
   });
 
@@ -134,7 +134,7 @@ describe("executeSendTemplate — canonical physical binding", () => {
     await executeSendTemplate({ to: "6281234567890", templateName: "pesanan_baru" }, ctx);
     expect(gateway.sendTemplate).toHaveBeenCalledWith("owa-1", "6281234567890@c.us", {
       templateName: "nala_pesanan_baru_v4",
-      vars: { watermark: expect.stringContaining("https://pintasend.satupintudigital.co.id") },
+      vars: { watermark: expect.stringContaining("https://pintasend.id") },
     });
   });
 

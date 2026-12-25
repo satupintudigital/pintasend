@@ -78,7 +78,7 @@ export async function sendLivechatTranscriptEmail(input: {
     return { ok: false, error: "Layanan email belum dikonfigurasi" };
   }
   const from =
-    process.env.EMAIL_FROM || "PintaSend <noreply@pintasend.satupintudigital.co.id>";
+    process.env.EMAIL_FROM || "PintaSend <noreply@pintasend.id>";
   const html = buildLivechatTranscriptHtml(input);
   try {
     await sendEmail({

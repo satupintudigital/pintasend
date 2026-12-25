@@ -29,7 +29,7 @@ const FIELDS: {
     label: "Watermark footnote",
     desc: "Footnote iklan di setiap pesan keluar. Kosongkan untuk memakai bawaan platform.",
     type: "textarea",
-    placeholder: "via PintaSend\nhttps://pintasend.satupintudigital.co.id",
+    placeholder: "via PintaSend\nhttps://pintasend.id",
   },
   {
     key: "allow_public_registration",

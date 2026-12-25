@@ -106,7 +106,7 @@ export default async function StandaloneWebchatPage({
       preChatFields={fields}
       wsBaseUrl={
         process.env.NEXT_PUBLIC_REALTIME_WS_URL ??
-        "wss://realtime-hub-pintasend.satupintudigital.workers.dev"
+        "wss://ws.pintasend.id"
       }
     />
   );

@@ -23,7 +23,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://pintasend.satupintudigital.co.id"),
+  metadataBase: new URL("https://pintasend.id"),
   title: "PintaSend — AI Gateway Multi-Kanal untuk Bisnis",
   description:
     "Satu platform untuk WhatsApp, Telegram Bot, dan SMS — kirim pesan, dan biarkan AI menjawab pelanggan 24/7 lewat API PintaSend.",
@@ -39,7 +39,7 @@ export const metadata: Metadata = {
     title: "PintaSend — AI Gateway Multi-Kanal untuk Bisnis",
     description:
       "Kirim pesan multi-kanal lewat satu API, dan biarkan AI menjawab pelanggan 24/7. Sambungkan nomor bisnismu dalam hitungan menit.",
-    url: "https://pintasend.satupintudigital.co.id",
+    url: "https://pintasend.id",
     siteName: "PintaSend",
     locale: "id_ID",
     type: "website",

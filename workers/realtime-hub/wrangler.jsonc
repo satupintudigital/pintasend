@@ -10,6 +10,12 @@
   "observability": {
     "enabled": true
   },
+  "routes": [
+    {
+      "pattern": "ws.pintasend.id",
+      "custom_domain": true
+    }
+  ],
   "durable_objects": {
     "bindings": [
       {
