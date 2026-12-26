@@ -9,14 +9,11 @@ import { computeEffectiveSellFxRate } from "@/lib/ai/pricingCalc";
 
 function buildEffectiveFx(globalRule: AiPricingRule) {
   const mode = globalRule.fxRateMode === "manual" ? "manual" : "auto_bank";
-  const baseRate = globalRule.baseUsdToIdrRate || globalRule.usdToIdrRate || 16000;
-  const bufferPercent = Math.max(0, Number(globalRule.fxBufferPercent ?? 2));
-  const sellRate = computeEffectiveSellFxRate({
-    fxRateMode: mode,
-    baseUsdToIdrRate: baseRate,
-    manualUsdToIdrRate: globalRule.usdToIdrRate || 16000,
-    fxBufferPercent: bufferPercent,
-  });
+  const rawBaseRate = globalRule.baseUsdToIdrRate || globalRule.usdToIdrRate || 16000;
+  const bufferPercent = Math.max(0, Number(globalRule.fxBufferPercent ?? 5));
+  const baseRate =
+    mode === "auto_bank" ? Math.ceil(rawBaseRate * (1 + bufferPercent / 100)) : rawBaseRate;
+  const sellRate = globalRule.usdToIdrRate || baseRate;
   return {
     baseRate,
     sellRate,

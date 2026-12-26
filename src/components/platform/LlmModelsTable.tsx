@@ -115,18 +115,17 @@ export function LlmModelsTable({
   const [showAddAdvanced, setShowAddAdvanced] = useState(false);
   const [adding, setAdding] = useState(false);
 
-  const effectiveSellFx = useMemo(() => {
+  const effectiveBaseFx = useMemo(() => {
     if (fxRateMode === "auto_bank") {
       const buf = Number(fxBufferPercent) || 0;
-      return Math.round(fxBaseRate * (1 + buf / 100));
+      return Math.ceil((fxBaseRate || 16000) * (1 + buf / 100));
     }
-    return Number(globalUsdRate) || fxBaseRate || 16000;
+    return Number(globalUsdRate) || 16000;
   }, [fxRateMode, fxBaseRate, fxBufferPercent, globalUsdRate]);
 
-  const effectiveBaseFx = useMemo(() => {
-    if (fxRateMode === "auto_bank") return fxBaseRate || 16000;
-    return Number(globalUsdRate) || 16000;
-  }, [fxRateMode, fxBaseRate, globalUsdRate]);
+  const effectiveSellFx = useMemo(() => {
+    return Number(globalUsdRate) || effectiveBaseFx;
+  }, [globalUsdRate, effectiveBaseFx]);
 
   const activeMarkup = Number(globalMarkup) || 0;
   const activeOvIn = globalOvIn.trim() ? Number(globalOvIn) : null;
@@ -314,7 +313,7 @@ export function LlmModelsTable({
           fxRateMode,
           fxBankCode,
           fxBufferPercent: Number(fxBufferPercent) || 0,
-          usdToIdrRate: fxRateMode === "auto_bank" ? effectiveSellFx : Number(globalUsdRate) || 16000,
+          usdToIdrRate: Number(globalUsdRate) || effectiveBaseFx,
           markupPercent: Number(globalMarkup) || 0,
           overrideInputPer1MUsd: globalOvIn.trim() ? Number(globalOvIn) : null,
           overrideOutputPer1MUsd: globalOvOut.trim() ? Number(globalOvOut) : null,
@@ -973,16 +972,18 @@ export function LlmModelsTable({
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-fg-muted">
-              Kurs Manual USD → IDR
+              Kurs Jual (Override) USD → IDR
             </label>
             <input
               type="number"
               min="1000"
-              disabled={fxRateMode !== "manual"}
               value={globalUsdRate}
               onChange={(e) => setGlobalUsdRate(e.target.value)}
-              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg disabled:opacity-50"
+              className="w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 font-mono text-xs text-fg"
             />
+            <p className="mt-1 text-[10px] text-fg-muted">
+              Selisih terhadap kurs modal (+{fxBufferPercent || 0}% buffer) = profit kurs.
+            </p>
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-fg-muted">Markup / Margin (%)</label>
