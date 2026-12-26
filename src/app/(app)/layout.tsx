@@ -9,6 +9,7 @@ import { SidebarNav } from "@/components/dashboard/SidebarNav";
 import { DashboardMainFrame } from "@/components/dashboard/DashboardMainFrame";
 import { Logo } from "@/components/Logo";
 import { ImpersonationBanner } from "@/components/dashboard/ImpersonationBanner";
+import { DemoTrialBanner } from "@/components/dashboard/DemoTrialBanner";
 import { queryOne } from "@/lib/db";
 
 function Brand() {
@@ -120,31 +121,12 @@ export default async function DashboardLayout({
         <DashboardMainFrame
           banners={
             <>
-              {trialEndsAt && !trialExpired && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/25 bg-accent/10 px-4 py-2.5 text-sm text-fg">
-                  <span>
-                    Demo gratis aktif sampai <strong>{trialEndsLabel}</strong> (sisa {trialDaysLeft} hari).
-                  </span>
-                  <Link
-                    href="/langganan"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent-bright transition hover:border-accent"
-                  >
-                    Lihat paket
-                  </Link>
-                </div>
-              )}
-              {trialExpired && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300/30 bg-rose-300/10 px-4 py-2.5 text-sm text-fg">
-                  <span>
-                    Masa demo 14 hari sudah berakhir. Pilih paket berbayar untuk melanjutkan.
-                  </span>
-                  <Link
-                    href="/langganan"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink transition hover:bg-accent-bright"
-                  >
-                    Pilih paket
-                  </Link>
-                </div>
+              {(trialEndsAt || trialExpired) && (
+                <DemoTrialBanner
+                  trialEndsLabel={trialEndsLabel}
+                  trialDaysLeft={trialDaysLeft}
+                  trialExpired={trialExpired}
+                />
               )}
               {(impersonatedId || (isPlatformAdmin && !impersonatedId)) && (
               <>
