@@ -2,7 +2,13 @@ import { kvDelete, kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { queryD1 } from "@/lib/d1";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
+import { checkFaqQuota } from "@/lib/quota";
 import { uuidv7 } from "@/lib/uuidv7";
+import {
+  classifyImportRows,
+  type KnowledgeImportStatus,
+  type ParsedKnowledgeRow,
+} from "./knowledgeImport";
 
 const AI_CACHE_TTL_S = 3600;
 const aiBotCacheKey = (tenantId: string) => `tenant:cfg:${tenantId}:ai_bot`;
@@ -269,6 +275,132 @@ export async function createKnowledgeEntry(input: {
 export async function deleteKnowledgeEntry(tenantId: string, id: string): Promise<void> {
   await query('DELETE FROM "KnowledgeEntry" WHERE id = $1 AND "tenantId" = $2', [id, tenantId]);
   await kvDelete(aiKbActiveCacheKey(tenantId));
+}
+
+export interface KnowledgeImportWarning {
+  rowNumber: number;
+  title: string;
+  status: Exclude<KnowledgeImportStatus, "ready">;
+  reason: string;
+}
+
+export interface BulkImportKnowledgeResult {
+  inserted: KnowledgeEntryRecord[];
+  summary: {
+    total: number;
+    imported: number;
+    skippedDuplicate: number;
+    skippedQuota: number;
+    skippedInvalid: number;
+  };
+  warnings: KnowledgeImportWarning[];
+  quota: { used: number; max: number | null };
+}
+
+/**
+ * Mengimpor banyak entri Knowledge Base sekaligus dengan 1 query duplikat +
+ * 1 cek kuota, 1 multi-row INSERT, dan 1 invalidasi cache KV bila ada baris masuk.
+ */
+export async function bulkCreateKnowledgeEntries(input: {
+  tenantId: string;
+  entries: ParsedKnowledgeRow[];
+  createdBy?: string | null;
+}): Promise<BulkImportKnowledgeResult> {
+  const [existingRows, quota] = await Promise.all([
+    query<{ norm_title: string }>(
+      'SELECT LOWER(TRIM(title)) AS norm_title FROM "KnowledgeEntry" WHERE "tenantId" = $1',
+      [input.tenantId],
+    ),
+    checkFaqQuota(input.tenantId),
+  ]);
+
+  const existingTitleSet = new Set(
+    existingRows
+      .map((row) => row.norm_title)
+      .filter((t) => typeof t === "string" && t.length > 0),
+  );
+  const remainingQuota = quota.max === null ? null : Math.max(0, quota.max - quota.used);
+
+  const { rows: classified, summary } = classifyImportRows(
+    input.entries,
+    existingTitleSet,
+    remainingQuota,
+  );
+
+  const readyRows = classified.filter((row) => row.status === "ready");
+  const warnings: KnowledgeImportWarning[] = classified
+    .filter(
+      (row): row is typeof row & { status: Exclude<KnowledgeImportStatus, "ready"> } =>
+        row.status !== "ready",
+    )
+    .map((row) => ({
+      rowNumber: row.rowNumber,
+      title: row.title,
+      status: row.status,
+      reason: row.reason ?? "Baris dilewati.",
+    }));
+
+  if (readyRows.length === 0) {
+    return {
+      inserted: [],
+      summary: {
+        total: summary.total,
+        imported: 0,
+        skippedDuplicate: summary.skippedDuplicate,
+        skippedQuota: summary.skippedQuota,
+        skippedInvalid: summary.skippedInvalid,
+      },
+      warnings,
+      quota: { used: quota.used, max: quota.max },
+    };
+  }
+
+  const valuesPlaceholders: string[] = [];
+  const params: unknown[] = [];
+
+  readyRows.forEach((row, idx) => {
+    const base = idx * 8;
+    valuesPlaceholders.push(
+      `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8})`,
+    );
+    params.push(
+      uuidv7(),
+      input.tenantId,
+      row.title.trim(),
+      row.category.trim() || "Umum",
+      row.content.trim(),
+      row.keywords.trim(),
+      Boolean(row.isActive),
+      input.createdBy ?? null,
+    );
+  });
+
+  const inserted = await query<KnowledgeEntryRecord>(
+    'INSERT INTO "KnowledgeEntry" (id, "tenantId", title, category, content, keywords, "isActive", "createdBy") ' +
+      `VALUES ${valuesPlaceholders.join(", ")} ` +
+      'RETURNING id, "tenantId", title, category, content, keywords, "isActive", "createdBy", "createdAt", "updatedAt"',
+    params,
+  );
+
+  if (inserted.length > 0) {
+    await kvDelete(aiKbActiveCacheKey(input.tenantId));
+  }
+
+  return {
+    inserted,
+    summary: {
+      total: summary.total,
+      imported: inserted.length,
+      skippedDuplicate: summary.skippedDuplicate,
+      skippedQuota: summary.skippedQuota,
+      skippedInvalid: summary.skippedInvalid,
+    },
+    warnings,
+    quota: {
+      used: quota.used + inserted.length,
+      max: quota.max,
+    },
+  };
 }
 
 /**

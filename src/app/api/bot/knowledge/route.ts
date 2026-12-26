@@ -15,11 +15,15 @@ export async function GET() {
   }
 
   try {
-    const entries = await listKnowledgeEntries(principal.tenantId, false);
+    const [entries, quota] = await Promise.all([
+      listKnowledgeEntries(principal.tenantId, false),
+      checkFaqQuota(principal.tenantId),
+    ]);
     return Response.json({
       ok: true,
       canManage: hasPermission(principal, "bot:manage"),
       data: entries,
+      quota: { used: quota.used, max: quota.max },
     });
   } catch (err) {
     console.error("api/bot/knowledge GET:", err);
