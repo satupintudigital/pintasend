@@ -32,7 +32,7 @@ function CellValue({ value }: { value: ComparisonCell }) {
   if (value === false || value == null) {
     return <Minus size={16} className="text-fg-faint" aria-label="Tidak tersedia" />;
   }
-  return <span className="text-sm text-fg">{value}</span>;
+  return <span className="bk-tabular text-sm text-fg">{value}</span>;
 }
 
 export function PricingComparison({ open, onClose, plans }: PricingComparisonProps) {

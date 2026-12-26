@@ -13,12 +13,14 @@ import {
   Coins,
   CreditCard,
   Receipt,
+  Table,
   Warning,
   WhatsappLogo,
   X,
 } from "@phosphor-icons/react";
 import type { PublicCatalog, PublicPlan } from "@/lib/catalog";
 import { whatsappContactUrl } from "@/lib/contact";
+import { PricingComparison } from "@/components/landing/PricingComparison";
 
 const DEMO_PLAN_ID = "00000000-0000-7000-8000-000000000104";
 const DEMO_TOTAL_DAYS = 14;
@@ -202,6 +204,7 @@ export function SubscriptionDashboard() {
   const [data, setData] = useState<MyResponse | null>(null);
   const [error, setError] = useState("");
   const [topupOpen, setTopupOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
   const [topupMessages, setTopupMessages] = useState(100);
 
   useEffect(() => {
@@ -333,9 +336,20 @@ export function SubscriptionDashboard() {
           </p>
         </div>
         {!isDemo && !pending && (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
-            <CheckCircle size={14} weight="fill" /> Tenant aktif
-          </span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {upgradePlans.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setCompareOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-slate-900 hover:bg-slate-900 hover:text-white"
+              >
+                <Table size={14} weight="bold" /> Bandingkan fitur
+              </button>
+            )}
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+              <CheckCircle size={14} weight="fill" /> Tenant aktif
+            </span>
+          </div>
         )}
       </div>
 
@@ -482,7 +496,16 @@ export function SubscriptionDashboard() {
                   Data percakapan, perangkat, dan konfigurasi AI Anda langsung terbawa tanpa setup ulang.
                 </p>
               </div>
-              <span className="text-xs text-fg-faint">Aktivasi instan · Harga transparan</span>
+              {upgradePlans.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCompareOpen(true)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-4 py-2 text-xs font-semibold text-fg transition-colors hover:border-slate-900 hover:bg-slate-900 hover:text-white"
+                >
+                  <Table size={15} weight="bold" />
+                  Bandingkan fitur lengkap
+                </button>
+              )}
             </div>
 
             {upgradePlans.length === 0 ? (
@@ -835,6 +858,12 @@ export function SubscriptionDashboard() {
           </div>
         </div>
       )}
+      {/* Modal perbandingan fitur lengkap — sama dengan landing page */}
+      <PricingComparison
+        open={compareOpen}
+        onClose={() => setCompareOpen(false)}
+        plans={upgradePlans}
+      />
     </div>
   );
 }
