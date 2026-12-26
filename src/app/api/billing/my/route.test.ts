@@ -113,6 +113,29 @@ describe("GET /api/billing/my", () => {
     expect(data.plan.planName).toBe("Latte");
   });
 
+  it("akun demo (trialEndsAt atau DEMO_PLAN_ID) → isDemo true", async () => {
+    mockedAuth.mockResolvedValue(ownerSession as never);
+    mockedActivation.mockResolvedValueOnce({
+      activatedAt: "2026-12-22T00:00:00Z",
+      suspendedAt: null,
+      planId: "00000000-0000-7000-8000-000000000104",
+      trialEndsAt: "2027-01-05T00:00:00Z",
+      trialExpired: false,
+      pending: false,
+    } as never);
+    mockedQueryOne.mockResolvedValueOnce({
+      ...planRow,
+      planId: "00000000-0000-7000-8000-000000000104",
+      planName: "Demo 14 Hari",
+      maxAiRepliesPerDay: 50,
+    } as never);
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { isDemo: boolean; plan: { maxAiRepliesPerDay: number } };
+    expect(data.isDemo).toBe(true);
+    expect(data.plan.maxAiRepliesPerDay).toBe(50);
+  });
+
   it("tenant pending (belum aktivasi) → pending true, plan tetap dari join", async () => {
     mockedAuth.mockResolvedValue(ownerSession as never);
     mockedActivation.mockResolvedValueOnce({

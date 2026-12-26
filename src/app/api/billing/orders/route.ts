@@ -10,6 +10,7 @@ import {
 import { getTenantActivation } from "@/lib/tenantGate";
 import { createOrder, parseItems, type OrderItem, type OrderKind, type OrderRow } from "@/lib/billing";
 import { getPublicCatalog } from "@/lib/catalog";
+import { DEMO_PLAN_ID } from "@/lib/demoTrial";
 
 // ─── POST /api/billing/orders ───────────────────────────────────────────────
 // Buat order pembayaran self-serve (kind: first_subscription, renewal_subscription,
@@ -134,6 +135,12 @@ export async function POST(req: Request) {
         }
       }
     } else if (kind === "addon") {
+      if (activation.planId === DEMO_PLAN_ID || Boolean(activation.trialEndsAt)) {
+        return Response.json(
+          { error: "Add-on berbayar hanya tersedia setelah memilih paket berbayar.", code: "DEMO_ADDON_BLOCKED" },
+          { status: 400 },
+        );
+      }
       addonKey = typeof body.addonKey === "string" ? body.addonKey.trim() : "";
       if (!addonKey) return Response.json({ error: "Pilih addon terlebih dahulu" }, { status: 400 });
       const addon = catalog.addons.find((a) => a.key === addonKey);

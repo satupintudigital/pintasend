@@ -13,6 +13,7 @@ import { getBalance } from "@/lib/credit";
 import { listOrders } from "@/lib/billing";
 import { listDevicesForTenant } from "@/lib/devices";
 import { getPublicCatalog } from "@/lib/catalog";
+import { DEMO_PLAN_ID } from "@/lib/demoTrial";
 import { queryOne } from "@/lib/db";
 
 // ─── GET /api/billing/my ────────────────────────────────────────────────────
@@ -52,6 +53,7 @@ export async function GET() {
         priceMonthly: number | null;
         priceDisplay: string | null;
         maxMessagesPerMonth: number | null;
+        maxAiRepliesPerDay: number | null;
         maxDevices: number | null;
         maxUsers: number | null;
         activatedAt: string | null;
@@ -61,7 +63,7 @@ export async function GET() {
       }>(
         `SELECT t."planId", p.name AS "planName", p.kind AS "planKind",
                 p."priceMonthly", p."priceDisplay", p."maxMessagesPerMonth",
-                p."maxDevices", p."maxUsers",
+                p."maxAiRepliesPerDay", p."maxDevices", p."maxUsers",
                 t."activatedAt", t."suspendedAt", t."planAssignedAt", t."planPeriodEnd"
          FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId"
          WHERE t.id = $1`,
@@ -73,12 +75,15 @@ export async function GET() {
       getTenantActivation(tenantId),
     ]);
 
+    const isDemo = planRow?.planId === DEMO_PLAN_ID || Boolean(activation.trialEndsAt);
+
     return Response.json({
       catalog,
       plan: planRow ?? null,
       balance,
       orders,
       pending: activation.pending,
+      isDemo,
       trialEndsAt: activation.trialEndsAt,
       trialExpired: activation.trialExpired,
       deviceCount: devices.length,
