@@ -4,6 +4,30 @@ import { auth } from "@/lib/auth";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/cf", () => ({ getOptionalBinding: vi.fn().mockResolvedValue(null) }));
+vi.mock("@/lib/ai/modelAliases", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/modelAliases")>();
+  return {
+    ...actual,
+    listLlmModelMappings: vi.fn().mockResolvedValue([
+      {
+        id: "m1",
+        provider: "google",
+        realModel: "gemini-3.5-flash-lite",
+        displayName: "Basic LLM",
+        inputCostPer1MUsd: 0.075,
+        outputCostPer1MUsd: 0.3,
+        realInputCostPer1MUsd: 0.075,
+        realOutputCostPer1MUsd: 0.3,
+        isDefault: true,
+        baseUrl: null,
+        apiKeyEnv: null,
+        isActive: true,
+        createdAt: "",
+        updatedAt: "",
+      },
+    ]),
+  };
+});
 
 describe("POST /api/inbox/canned-responses/generate", () => {
   beforeEach(() => {
@@ -75,7 +99,8 @@ describe("POST /api/inbox/canned-responses/generate", () => {
     expect(json.ok).toBe(true);
     expect(json.data.shortcut).toBe("konfirmasi-order");
     expect(json.data.title).toBe("Konfirmasi Pesanan");
-    expect(json.data.model).toBe("gemini-3.5-flash-lite");
+    expect(json.data.model).toBe("Basic LLM");
+    expect(json.data.model).not.toMatch(/gemini/i);
     expect(fetchSpy.mock.calls[0]?.[0]).toContain("gemini-3.5-flash-lite:generateContent");
     fetchSpy.mockRestore();
   });

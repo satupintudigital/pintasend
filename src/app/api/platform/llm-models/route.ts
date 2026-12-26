@@ -1,5 +1,24 @@
 import { auth } from "@/lib/auth";
 import { createLlmModelMapping, listLlmModelMappings } from "@/lib/ai/modelAliases";
+import {
+  getProviderKeyStatus,
+  isValidBaseUrl,
+  isValidEnvName,
+} from "@/lib/ai/providers/registry";
+
+async function enrichModelWithKeyStatus<
+  T extends { provider: string; apiKeyEnv?: string | null },
+>(model: T) {
+  const status = await getProviderKeyStatus({
+    provider: model.provider,
+    apiKeyEnv: model.apiKeyEnv ?? null,
+  });
+  return {
+    ...model,
+    apiKeyConfigured: status.configured,
+    apiKeyEnvName: status.envName,
+  };
+}
 
 export async function GET() {
   const session = await auth();
@@ -9,7 +28,8 @@ export async function GET() {
   }
 
   try {
-    const models = await listLlmModelMappings();
+    const rawModels = await listLlmModelMappings();
+    const models = await Promise.all(rawModels.map(enrichModelWithKeyStatus));
     return Response.json({ ok: true, models });
   } catch (err) {
     console.error("platform/llm-models GET:", err);
@@ -30,6 +50,11 @@ export async function POST(req: Request) {
     displayName?: unknown;
     inputCostPer1MUsd?: unknown;
     outputCostPer1MUsd?: unknown;
+    realInputCostPer1MUsd?: unknown;
+    realOutputCostPer1MUsd?: unknown;
+    isDefault?: unknown;
+    baseUrl?: unknown;
+    apiKeyEnv?: unknown;
     isActive?: unknown;
   } | null;
 
@@ -43,6 +68,22 @@ export async function POST(req: Request) {
     );
   }
 
+  const rawBaseUrl = typeof body?.baseUrl === "string" ? body.baseUrl.trim() : "";
+  if (rawBaseUrl && !isValidBaseUrl(rawBaseUrl)) {
+    return Response.json(
+      { error: "baseUrl harus menggunakan protokol https:// yang valid" },
+      { status: 400 },
+    );
+  }
+
+  const rawApiKeyEnv = typeof body?.apiKeyEnv === "string" ? body.apiKeyEnv.trim() : "";
+  if (rawApiKeyEnv && !isValidEnvName(rawApiKeyEnv)) {
+    return Response.json(
+      { error: "apiKeyEnv harus berupa nama environment variable valid (contoh: OPENAI_API_KEY)" },
+      { status: 400 },
+    );
+  }
+
   try {
     const res = await createLlmModelMapping({
       provider,
@@ -52,6 +93,13 @@ export async function POST(req: Request) {
         typeof body?.inputCostPer1MUsd === "number" ? body.inputCostPer1MUsd : undefined,
       outputCostPer1MUsd:
         typeof body?.outputCostPer1MUsd === "number" ? body.outputCostPer1MUsd : undefined,
+      realInputCostPer1MUsd:
+        typeof body?.realInputCostPer1MUsd === "number" ? body.realInputCostPer1MUsd : undefined,
+      realOutputCostPer1MUsd:
+        typeof body?.realOutputCostPer1MUsd === "number" ? body.realOutputCostPer1MUsd : undefined,
+      isDefault: typeof body?.isDefault === "boolean" ? body.isDefault : undefined,
+      baseUrl: rawBaseUrl || null,
+      apiKeyEnv: rawApiKeyEnv || null,
       isActive: typeof body?.isActive === "boolean" ? body.isActive : true,
     });
     if (!res.ok) {
@@ -63,7 +111,8 @@ export async function POST(req: Request) {
       }
       return Response.json({ error: "Gagal menyimpan mapping model" }, { status: 500 });
     }
-    return Response.json({ ok: true, model: res.data }, { status: 201 });
+    const model = await enrichModelWithKeyStatus(res.data);
+    return Response.json({ ok: true, model }, { status: 201 });
   } catch (err) {
     console.error("platform/llm-models POST:", err);
     return Response.json({ error: "Gagal membuat mapping model LLM" }, { status: 500 });

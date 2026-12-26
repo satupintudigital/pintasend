@@ -1,5 +1,10 @@
 import { auth } from "@/lib/auth";
 import { deleteLlmModelMapping, updateLlmModelMapping } from "@/lib/ai/modelAliases";
+import {
+  getProviderKeyStatus,
+  isValidBaseUrl,
+  isValidEnvName,
+} from "@/lib/ai/providers/registry";
 
 export async function PATCH(
   req: Request,
@@ -18,11 +23,50 @@ export async function PATCH(
     displayName?: unknown;
     inputCostPer1MUsd?: unknown;
     outputCostPer1MUsd?: unknown;
+    realInputCostPer1MUsd?: unknown;
+    realOutputCostPer1MUsd?: unknown;
+    isDefault?: unknown;
+    baseUrl?: unknown;
+    apiKeyEnv?: unknown;
     isActive?: unknown;
   } | null;
 
   if (!body) {
     return Response.json({ error: "Body JSON tidak valid" }, { status: 400 });
+  }
+
+  let baseUrlPatch: string | null | undefined;
+  if (body.baseUrl === null) {
+    baseUrlPatch = null;
+  } else if (typeof body.baseUrl === "string") {
+    const trimmed = body.baseUrl.trim();
+    if (!trimmed) {
+      baseUrlPatch = null;
+    } else if (!isValidBaseUrl(trimmed)) {
+      return Response.json(
+        { error: "baseUrl harus menggunakan protokol https:// yang valid" },
+        { status: 400 },
+      );
+    } else {
+      baseUrlPatch = trimmed;
+    }
+  }
+
+  let apiKeyEnvPatch: string | null | undefined;
+  if (body.apiKeyEnv === null) {
+    apiKeyEnvPatch = null;
+  } else if (typeof body.apiKeyEnv === "string") {
+    const trimmed = body.apiKeyEnv.trim();
+    if (!trimmed) {
+      apiKeyEnvPatch = null;
+    } else if (!isValidEnvName(trimmed)) {
+      return Response.json(
+        { error: "apiKeyEnv harus berupa nama environment variable valid (contoh: OPENAI_API_KEY)" },
+        { status: 400 },
+      );
+    } else {
+      apiKeyEnvPatch = trimmed;
+    }
   }
 
   try {
@@ -36,12 +80,32 @@ export async function PATCH(
       ...(typeof body.outputCostPer1MUsd === "number"
         ? { outputCostPer1MUsd: body.outputCostPer1MUsd }
         : {}),
+      ...(typeof body.realInputCostPer1MUsd === "number"
+        ? { realInputCostPer1MUsd: body.realInputCostPer1MUsd }
+        : {}),
+      ...(typeof body.realOutputCostPer1MUsd === "number"
+        ? { realOutputCostPer1MUsd: body.realOutputCostPer1MUsd }
+        : {}),
+      ...(typeof body.isDefault === "boolean" ? { isDefault: body.isDefault } : {}),
+      ...(baseUrlPatch !== undefined ? { baseUrl: baseUrlPatch } : {}),
+      ...(apiKeyEnvPatch !== undefined ? { apiKeyEnv: apiKeyEnvPatch } : {}),
       ...(typeof body.isActive === "boolean" ? { isActive: body.isActive } : {}),
     });
     if (!updated) {
       return Response.json({ error: "Mapping model tidak ditemukan" }, { status: 404 });
     }
-    return Response.json({ ok: true, model: updated });
+    const status = await getProviderKeyStatus({
+      provider: updated.provider,
+      apiKeyEnv: updated.apiKeyEnv ?? null,
+    });
+    return Response.json({
+      ok: true,
+      model: {
+        ...updated,
+        apiKeyConfigured: status.configured,
+        apiKeyEnvName: status.envName,
+      },
+    });
   } catch (err) {
     console.error("platform/llm-models PATCH:", err);
     return Response.json({ error: "Gagal memperbarui mapping model LLM" }, { status: 500 });

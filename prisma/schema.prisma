@@ -870,25 +870,31 @@ model KnowledgeEntry {
 }
 
 model AiUsageLog {
-  id               String   @id @default(uuid(7))
-  tenantId         String
-  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  userId           String?
-  conversationId   String?
-  feature          String
-  model            String
-  promptTokens     Int      @default(0)
-  candidatesTokens Int      @default(0)
-  totalTokens      Int      @default(0)
-  latencyMs        Int      @default(0)
-  status           String   @default("success")
-  errorMessage     String?
-  inputPreview     String?
-  outputPreview    String?
-  costUsd          Float?
-  costIdr          Int?
+  id                  String   @id @default(uuid(7))
+  tenantId            String
+  tenant              Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId              String?
+  conversationId      String?
+  feature             String
+  model               String
+  provider            String?
+  promptTokens        Int      @default(0)
+  candidatesTokens    Int      @default(0)
+  totalTokens         Int      @default(0)
+  latencyMs           Int      @default(0)
+  status              String   @default("success")
+  errorMessage        String?
+  inputPreview        String?
+  outputPreview       String?
+  costUsd             Float?
+  costIdr             Int?
+  realCostUsd         Float?
+  realCostIdr         Int?
+  profitIdr           Int?
+  fxBaseRate          Int?
+  fxSellRate          Int?
   pricingSnapshotJson String?
-  createdAt        DateTime @default(now())
+  createdAt           DateTime @default(now())
 
   @@index([tenantId, createdAt(sort: Desc)])
   @@index([tenantId, feature, createdAt(sort: Desc)])
@@ -916,29 +922,55 @@ model AiPricingNoticeAck {
 }
 
 model LlmModelMapping {
-  id                 String   @id @default(uuid(7))
-  provider           String   @default("google")
-  realModel          String   @unique
-  displayName        String
-  inputCostPer1MUsd  Float    @default(0.075)
-  outputCostPer1MUsd Float    @default(0.30)
-  isActive           Boolean  @default(true)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt @default(now())
+  id                     String                @id @default(uuid(7))
+  provider               String                @default("google")
+  realModel              String                @unique
+  displayName            String
+  inputCostPer1MUsd      Float                 @default(0.075)
+  outputCostPer1MUsd     Float                 @default(0.30)
+  realInputCostPer1MUsd  Float                 @default(0)
+  realOutputCostPer1MUsd Float                 @default(0)
+  isDefault              Boolean               @default(false)
+  baseUrl                String?
+  apiKeyEnv              String?
+  isActive               Boolean               @default(true)
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt @default(now())
+  defaultForRules        AiPricingRule[]       @relation("DefaultModel")
+  primaryRoutes          AiFeatureModelRoute[] @relation("PrimaryRouteModel")
+  fallbackRoutes         AiFeatureModelRoute[] @relation("FallbackRouteModel")
 }
 
 model AiPricingRule {
-  id                     String   @id @default(uuid(7))
-  tenantId               String?  @unique
-  tenant                 Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  usdToIdrRate           Int      @default(16000)
-  markupPercent          Float    @default(0)
+  id                     String           @id @default(uuid(7))
+  tenantId               String?          @unique
+  tenant                 Tenant?          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  defaultModelId         String?
+  defaultModel           LlmModelMapping? @relation("DefaultModel", fields: [defaultModelId], references: [id], onDelete: SetNull)
+  usdToIdrRate           Int              @default(16000)
+  fxRateMode             String           @default("auto_bank")
+  fxBankCode             String           @default("bca")
+  fxBufferPercent        Float            @default(5)
+  baseUsdToIdrRate       Int              @default(16000)
+  fxRateType             String?
+  fxFetchedDate          String?
+  fxFetchedAt            DateTime?
+  markupPercent          Float            @default(0)
   overrideInputPer1MUsd  Float?
   overrideOutputPer1MUsd Float?
-  monthlySpendCapIdr     Int?     @default(500000)
+  monthlySpendCapIdr     Int?             @default(500000)
   notes                  String?
-  createdAt              DateTime @default(now())
-  updatedAt              DateTime @updatedAt @default(now())
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt @default(now())
+}
+
+model AiFeatureModelRoute {
+  feature         String           @id
+  modelId         String
+  model           LlmModelMapping  @relation("PrimaryRouteModel", fields: [modelId], references: [id], onDelete: Cascade)
+  fallbackModelId String?
+  fallbackModel   LlmModelMapping? @relation("FallbackRouteModel", fields: [fallbackModelId], references: [id], onDelete: SetNull)
+  updatedAt       DateTime         @updatedAt @default(now())
 }
 
 model MarketingLead {

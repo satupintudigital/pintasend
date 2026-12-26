@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth";
 import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
 import { callGeminiJson, recordAiUsage } from "@/lib/ai/gemini";
 import { listKnowledgeEntries } from "@/lib/ai/knowledgeStore";
+import { listLlmModelMappings, resolveMaskedModel } from "@/lib/ai/modelAliases";
 import { checkTenantSpendCap } from "@/lib/ai/spendCap";
 import {
   buildSystemPromptGeneratorPrompt,
@@ -82,12 +83,15 @@ export async function POST(req: Request) {
   const aiRes = await callGeminiJson<{ personaName?: unknown; systemPrompt?: unknown }>({
     prompt,
     temperature: 0.4,
+    tenantId: principal.tenantId,
+    feature: "system_prompt_generate",
   });
 
   await recordAiUsage({
     tenantId: principal.tenantId,
     userId: principal.id,
     feature: "system_prompt_generate",
+    provider: aiRes.provider,
     model: aiRes.model,
     usage: aiRes.usage,
     latencyMs: aiRes.latencyMs,
@@ -119,13 +123,16 @@ export async function POST(req: Request) {
     return Response.json({ error: "Respon AI tidak lengkap, silakan coba lagi" }, { status: 502 });
   }
 
+  const mappings = await listLlmModelMappings().catch(() => []);
+  const maskedModel = resolveMaskedModel(aiRes.model, mappings).displayName;
+
   return Response.json({
     ok: true,
     data: {
       personaName: personaName || `Asisten ${businessName}`.slice(0, 80),
       systemPrompt,
       knowledgeUsed: knowledgeEntries.length,
-      model: aiRes.model,
+      model: maskedModel,
       usage: aiRes.usage,
     },
   });

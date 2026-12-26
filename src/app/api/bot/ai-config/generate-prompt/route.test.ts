@@ -21,6 +21,30 @@ vi.mock("@/lib/ai/knowledgeStore", async (importOriginal) => {
     ]),
   };
 });
+vi.mock("@/lib/ai/modelAliases", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/modelAliases")>();
+  return {
+    ...actual,
+    listLlmModelMappings: vi.fn().mockResolvedValue([
+      {
+        id: "m1",
+        provider: "google",
+        realModel: "gemini-3.5-flash-lite",
+        displayName: "Basic LLM",
+        inputCostPer1MUsd: 0.075,
+        outputCostPer1MUsd: 0.3,
+        realInputCostPer1MUsd: 0.075,
+        realOutputCostPer1MUsd: 0.3,
+        isDefault: true,
+        baseUrl: null,
+        apiKeyEnv: null,
+        isActive: true,
+        createdAt: "",
+        updatedAt: "",
+      },
+    ]),
+  };
+});
 vi.mock("@/lib/db", () => ({
   queryOne: vi.fn().mockResolvedValue({ name: "Toko Kopi Nusantara" }),
   query: vi.fn().mockResolvedValue([]),
@@ -109,7 +133,8 @@ describe("POST /api/bot/ai-config/generate-prompt", () => {
     expect(json.data.personaName).toBe("Kopi Asisten");
     expect(json.data.systemPrompt).toBe("Anda adalah asisten resmi Toko Kopi Nusantara.");
     expect(json.data.knowledgeUsed).toBe(1);
-    expect(json.data.model).toBe("gemini-3.5-flash-lite");
+    expect(json.data.model).toBe("Basic LLM");
+    expect(json.data.model).not.toMatch(/gemini/i);
     const sentPrompt = String(fetchSpy.mock.calls[0]?.[1]?.body ?? "");
     expect(sentPrompt).toContain("Harga Paket");
     expect(sentPrompt).toContain("Kedai kopi &amp; pastry".replace("&amp;", "&"));

@@ -1,17 +1,37 @@
-import { listAiPricingRules, listLlmModelMappings } from "@/lib/ai/modelAliases";
+import {
+  listAiFeatureModelRoutes,
+  listAiPricingRules,
+  listLlmModelMappings,
+} from "@/lib/ai/modelAliases";
+import { getProviderKeyStatus } from "@/lib/ai/providers";
 import { query } from "@/lib/db";
 import { LlmModelsTable } from "@/components/platform/LlmModelsTable";
 
 export const dynamic = "force-dynamic";
 
 export default async function PlatformLlmModelsPage() {
-  const [models, pricing, tenants] = await Promise.all([
+  const [models, pricing, routes, tenants] = await Promise.all([
     listLlmModelMappings(),
     listAiPricingRules(),
+    listAiFeatureModelRoutes(),
     query<{ id: string; name: string }>(
       'SELECT id, name FROM "Tenant" ORDER BY name ASC LIMIT 200',
     ).catch(() => []),
   ]);
+
+  const enrichedModels = await Promise.all(
+    models.map(async (m) => {
+      const status = await getProviderKeyStatus({
+        provider: m.provider,
+        apiKeyEnv: m.apiKeyEnv,
+      }).catch(() => ({ provider: m.provider, envName: "", configured: false }));
+      return {
+        ...m,
+        apiKeyConfigured: status.configured,
+        apiKeyEnvName: status.envName,
+      };
+    }),
+  );
 
   return (
     <div>
@@ -20,12 +40,13 @@ export default async function PlatformLlmModelsPage() {
         Mapping Model &amp; Harga LLM
       </h1>
       <p className="mt-2 max-w-[65ch] text-[15px] leading-relaxed text-fg/80">
-        Kelola pemetaan provider &amp; nama model LLM asli ke alias yang tampil di tenant, serta
-        atur harga global/default dan override harga khusus per tenant untuk billing AI.
+        Kelola pemetaan provider &amp; nama model LLM asli ke alias yang tampil di tenant, routing
+        per fitur, kurs otomatis, override harga per tenant, serta laporan profit LLM.
       </p>
       <div className="mt-8">
         <LlmModelsTable
-          initial={models}
+          initialModels={enrichedModels}
+          initialRoutes={routes}
           initialGlobalPricing={pricing.globalRule}
           initialTenantPricing={pricing.tenantRules}
           tenants={tenants}

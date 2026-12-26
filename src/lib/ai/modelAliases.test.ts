@@ -9,6 +9,11 @@ const sampleMappings: LlmModelMapping[] = [
     displayName: "Basic LLM",
     inputCostPer1MUsd: 0.075,
     outputCostPer1MUsd: 0.3,
+    realInputCostPer1MUsd: 0.075,
+    realOutputCostPer1MUsd: 0.3,
+    isDefault: true,
+    baseUrl: null,
+    apiKeyEnv: null,
     isActive: true,
     createdAt: "",
     updatedAt: "",
@@ -30,9 +35,9 @@ describe("modelAliases", () => {
 
   it("sanitizes provider and model names from tenant-facing error messages", () => {
     const sanitized = sanitizeAiErrorForTenant(
-      "Gemini API error (503): gemini-3.5-flash-lite unavailable",
+      "Gemini API error (503): gemini-3.5-flash-lite unavailable; openai gpt-4o-mini anthropic claude-3-5-sonnet deepseek-chat groq failed",
     );
-    expect(sanitized).not.toMatch(/gemini/i);
+    expect(sanitized).not.toMatch(/gemini|openai|anthropic|claude|deepseek|groq|gpt-/i);
     expect(sanitized).toContain("Layanan AI error (503)");
   });
 });

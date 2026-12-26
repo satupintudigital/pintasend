@@ -1,4 +1,5 @@
 import { callGeminiJson, recordAiUsage } from "@/lib/ai/gemini";
+import { listLlmModelMappings, resolveMaskedModel } from "@/lib/ai/modelAliases";
 import { checkTenantSpendCap } from "@/lib/ai/spendCap";
 import { forbidden, hasPermission } from "@/lib/abac";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
@@ -71,12 +72,15 @@ export async function POST(req: Request) {
   }>({
     prompt: `${systemInstruction}\n\nPermintaan user: ${prompt}`,
     temperature: 0.6,
+    tenantId: principal.tenantId,
+    feature: "template_generate",
   });
 
   await recordAiUsage({
     tenantId: principal.tenantId,
     userId: principal.id,
     feature: "template_generate",
+    provider: aiRes.provider,
     model: aiRes.model,
     usage: aiRes.usage,
     latencyMs: aiRes.latencyMs,
@@ -110,8 +114,11 @@ export async function POST(req: Request) {
     );
   }
 
+  const mappings = await listLlmModelMappings().catch(() => []);
+  const maskedModel = resolveMaskedModel(aiRes.model, mappings).displayName;
+
   return Response.json({
     ok: true,
-    data: { shortcut, title, body, model: aiRes.model, usage: aiRes.usage },
+    data: { shortcut, title, body, model: maskedModel, usage: aiRes.usage },
   });
 }

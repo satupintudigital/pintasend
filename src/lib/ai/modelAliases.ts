@@ -5,9 +5,21 @@ import { uuidv7 } from "@/lib/uuidv7";
 const PLATFORM_AI_CACHE_TTL_S = 3600;
 const MODEL_MAPPINGS_CACHE_KEY = "platform:ai:model_mappings";
 const PRICING_RULES_CACHE_KEY = "platform:ai:pricing_rules";
+const FEATURE_ROUTES_CACHE_KEY = "platform:ai:feature_routes";
 const PRICING_NOTICE_VERSION_KEY = "platform:ai:pricing_notice_ver";
 const pricingNoticeCacheKey = (ver: string, tenantId: string) =>
   `ai:pricing_notice:v${ver}:${tenantId}`;
+
+export const AI_FEATURES = [
+  "auto_reply",
+  "playground",
+  "system_prompt_generate",
+  "campaign_generate",
+  "template_generate",
+  "chat_audit",
+] as const;
+
+export type AiFeatureKey = (typeof AI_FEATURES)[number];
 
 export interface LlmModelMapping {
   id: string;
@@ -16,10 +28,20 @@ export interface LlmModelMapping {
   displayName: string;
   inputCostPer1MUsd: number;
   outputCostPer1MUsd: number;
+  realInputCostPer1MUsd: number;
+  realOutputCostPer1MUsd: number;
+  isDefault: boolean;
+  baseUrl: string | null;
+  apiKeyEnv: string | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
 }
+
+const MODEL_MAPPING_COLUMNS =
+  'id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", ' +
+  '"realInputCostPer1MUsd", "realOutputCostPer1MUsd", "isDefault", "baseUrl", "apiKeyEnv", ' +
+  '"isActive", "createdAt", "updatedAt"';
 
 const DEFAULT_FALLBACK_DISPLAY = "Basic LLM";
 
@@ -32,8 +54,7 @@ export async function listLlmModelMappings(): Promise<LlmModelMapping[]> {
   }
   try {
     const rows = await query<LlmModelMapping>(
-      'SELECT id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", "isActive", "createdAt", "updatedAt" ' +
-        'FROM "LlmModelMapping" ORDER BY "createdAt" ASC',
+      `SELECT ${MODEL_MAPPING_COLUMNS} FROM "LlmModelMapping" ORDER BY "createdAt" ASC`,
     );
     if (rows.length > 0) {
       await kvPutRaw(MODEL_MAPPINGS_CACHE_KEY, JSON.stringify(rows), PLATFORM_AI_CACHE_TTL_S);
@@ -50,6 +71,11 @@ export async function createLlmModelMapping(input: {
   displayName: string;
   inputCostPer1MUsd?: number;
   outputCostPer1MUsd?: number;
+  realInputCostPer1MUsd?: number;
+  realOutputCostPer1MUsd?: number;
+  isDefault?: boolean;
+  baseUrl?: string | null;
+  apiKeyEnv?: string | null;
   isActive?: boolean;
 }): Promise<{ ok: true; data: LlmModelMapping } | { ok: false; conflict: boolean }> {
   const existing = await queryOne<{ id: string }>(
@@ -58,17 +84,37 @@ export async function createLlmModelMapping(input: {
   );
   if (existing) return { ok: false, conflict: true };
 
+  const newId = uuidv7();
+  const isDefault = Boolean(input.isDefault);
+  if (isDefault) {
+    await query(
+      'UPDATE "LlmModelMapping" SET "isDefault" = false, "updatedAt" = NOW() WHERE "isDefault" = true AND id <> $1',
+      [newId],
+    );
+  }
+
+  const sellIn = Number(input.inputCostPer1MUsd ?? 0.075);
+  const sellOut = Number(input.outputCostPer1MUsd ?? 0.3);
+  const realIn = Number(input.realInputCostPer1MUsd ?? sellIn);
+  const realOut = Number(input.realOutputCostPer1MUsd ?? sellOut);
+
   const row = await queryOne<LlmModelMapping>(
-    'INSERT INTO "LlmModelMapping" (id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", "isActive", "createdAt", "updatedAt") ' +
-      "VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW()) " +
-      'RETURNING id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", "isActive", "createdAt", "updatedAt"',
+    'INSERT INTO "LlmModelMapping" (id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", ' +
+      '"realInputCostPer1MUsd", "realOutputCostPer1MUsd", "isDefault", "baseUrl", "apiKeyEnv", "isActive", "createdAt", "updatedAt") ' +
+      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW()) " +
+      `RETURNING ${MODEL_MAPPING_COLUMNS}`,
     [
-      uuidv7(),
+      newId,
       input.provider.trim(),
       input.realModel.trim(),
       input.displayName.trim(),
-      Number(input.inputCostPer1MUsd ?? 0.075),
-      Number(input.outputCostPer1MUsd ?? 0.3),
+      sellIn,
+      sellOut,
+      realIn,
+      realOut,
+      isDefault,
+      input.baseUrl?.trim() || null,
+      input.apiKeyEnv?.trim() || null,
       input.isActive ?? true,
     ],
   );
@@ -85,6 +131,11 @@ export async function updateLlmModelMapping(
     displayName: string;
     inputCostPer1MUsd: number;
     outputCostPer1MUsd: number;
+    realInputCostPer1MUsd: number;
+    realOutputCostPer1MUsd: number;
+    isDefault: boolean;
+    baseUrl: string | null;
+    apiKeyEnv: string | null;
     isActive: boolean;
   }>,
 ): Promise<LlmModelMapping | null> {
@@ -110,6 +161,32 @@ export async function updateLlmModelMapping(
     params.push(Math.max(0, patch.outputCostPer1MUsd));
     sets.push(`"outputCostPer1MUsd" = $${params.length}`);
   }
+  if (typeof patch.realInputCostPer1MUsd === "number" && Number.isFinite(patch.realInputCostPer1MUsd)) {
+    params.push(Math.max(0, patch.realInputCostPer1MUsd));
+    sets.push(`"realInputCostPer1MUsd" = $${params.length}`);
+  }
+  if (typeof patch.realOutputCostPer1MUsd === "number" && Number.isFinite(patch.realOutputCostPer1MUsd)) {
+    params.push(Math.max(0, patch.realOutputCostPer1MUsd));
+    sets.push(`"realOutputCostPer1MUsd" = $${params.length}`);
+  }
+  if (typeof patch.isDefault === "boolean") {
+    if (patch.isDefault) {
+      await query(
+        'UPDATE "LlmModelMapping" SET "isDefault" = false, "updatedAt" = NOW() WHERE "isDefault" = true AND id <> $1',
+        [id],
+      );
+    }
+    params.push(patch.isDefault);
+    sets.push(`"isDefault" = $${params.length}`);
+  }
+  if (patch.baseUrl !== undefined) {
+    params.push(patch.baseUrl?.trim() || null);
+    sets.push(`"baseUrl" = $${params.length}`);
+  }
+  if (patch.apiKeyEnv !== undefined) {
+    params.push(patch.apiKeyEnv?.trim() || null);
+    sets.push(`"apiKeyEnv" = $${params.length}`);
+  }
   if (typeof patch.isActive === "boolean") {
     params.push(patch.isActive);
     sets.push(`"isActive" = $${params.length}`);
@@ -118,15 +195,13 @@ export async function updateLlmModelMapping(
   sets.push('"updatedAt" = NOW()');
 
   const existing = await queryOne<LlmModelMapping>(
-    'SELECT id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", "isActive", "createdAt", "updatedAt" ' +
-      'FROM "LlmModelMapping" WHERE id = $1 LIMIT 1',
+    `SELECT ${MODEL_MAPPING_COLUMNS} FROM "LlmModelMapping" WHERE id = $1 LIMIT 1`,
     [id],
   ).catch(() => null);
 
   const updated =
     (await queryOne<LlmModelMapping>(
-      `UPDATE "LlmModelMapping" SET ${sets.join(", ")} WHERE id = $1 ` +
-        'RETURNING id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", "isActive", "createdAt", "updatedAt"',
+      `UPDATE "LlmModelMapping" SET ${sets.join(", ")} WHERE id = $1 RETURNING ${MODEL_MAPPING_COLUMNS}`,
       params,
     )) ?? null;
   if (updated) {
@@ -164,12 +239,74 @@ export async function updateLlmModelMapping(
 }
 
 export async function deleteLlmModelMapping(id: string): Promise<boolean> {
-  const row = await queryOne<{ id: string }>(
-    'DELETE FROM "LlmModelMapping" WHERE id = $1 RETURNING id',
+  const row = await queryOne<{ id: string; isDefault: boolean }>(
+    'DELETE FROM "LlmModelMapping" WHERE id = $1 RETURNING id, "isDefault"',
     [id],
   );
-  if (row) await kvDelete(MODEL_MAPPINGS_CACHE_KEY);
+  if (row) {
+    if (row.isDefault) {
+      const oldest = await queryOne<{ id: string }>(
+        'SELECT id FROM "LlmModelMapping" WHERE "isActive" = true ORDER BY "createdAt" ASC LIMIT 1',
+      );
+      if (oldest) {
+        await query(
+          'UPDATE "LlmModelMapping" SET "isDefault" = true, "updatedAt" = NOW() WHERE id = $1',
+          [oldest.id],
+        );
+      }
+    }
+    await kvDelete(MODEL_MAPPINGS_CACHE_KEY);
+  }
   return Boolean(row);
+}
+
+// ─── ROUTING MODEL PER FITUR AI ───────────────────────────────────────────────
+
+export interface AiFeatureRouteRecord {
+  id: string;
+  feature: AiFeatureKey;
+  modelId: string;
+  fallbackModelId: string | null;
+  updatedAt: string;
+}
+
+export async function listAiFeatureModelRoutes(): Promise<AiFeatureRouteRecord[]> {
+  const cached = await kvGetRaw(FEATURE_ROUTES_CACHE_KEY);
+  if (cached) {
+    try {
+      return JSON.parse(cached) as AiFeatureRouteRecord[];
+    } catch {}
+  }
+  try {
+    const rows = await query<AiFeatureRouteRecord>(
+      'SELECT id, feature, "modelId", "fallbackModelId", "updatedAt" ' +
+        'FROM "AiFeatureModelRoute" ORDER BY feature ASC',
+    );
+    await kvPutRaw(FEATURE_ROUTES_CACHE_KEY, JSON.stringify(rows), PLATFORM_AI_CACHE_TTL_S);
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+export async function upsertAiFeatureModelRoutes(
+  routes: Array<{ feature: AiFeatureKey; modelId: string; fallbackModelId?: string | null }>,
+): Promise<AiFeatureRouteRecord[]> {
+  const results: AiFeatureRouteRecord[] = [];
+  for (const r of routes) {
+    if (!AI_FEATURES.includes(r.feature)) continue;
+    const saved = await queryOne<AiFeatureRouteRecord>(
+      'INSERT INTO "AiFeatureModelRoute" (id, feature, "modelId", "fallbackModelId", "updatedAt") ' +
+        "VALUES ($1, $2, $3, $4, NOW()) " +
+        'ON CONFLICT (feature) DO UPDATE SET "modelId" = EXCLUDED."modelId", ' +
+        '"fallbackModelId" = EXCLUDED."fallbackModelId", "updatedAt" = NOW() ' +
+        'RETURNING id, feature, "modelId", "fallbackModelId", "updatedAt"',
+      [uuidv7(), r.feature, r.modelId, r.fallbackModelId ?? null],
+    );
+    if (saved) results.push(saved);
+  }
+  await kvDelete(FEATURE_ROUTES_CACHE_KEY);
+  return results;
 }
 
 /**
@@ -201,8 +338,8 @@ export function sanitizeAiErrorForTenant(errorMessage: string | null): string | 
   if (!errorMessage) return null;
   return errorMessage
     .replace(/Gemini API error\s*\((\d+)\)/gi, "Layanan AI error ($1)")
-    .replace(/gemini-[a-z0-9.-]+/gi, "LLM")
-    .replace(/\b(gemini|openai|anthropic|claude|deepseek|groq|gpt-[a-z0-9.-]+)\b/gi, "AI");
+    .replace(/(gemini|claude|deepseek|gpt)-[a-z0-9._-]+/gi, "LLM")
+    .replace(/\b(gemini|openai|anthropic|claude|deepseek|groq)\b/gi, "AI");
 }
 
 // ─── PENGATURAN HARGA LLM (GLOBAL DEFAULT & CUSTOM PER TENANT) ────────────────
@@ -218,6 +355,14 @@ export interface AiPricingRule {
   overrideInputPer1MUsd: number | null;
   overrideOutputPer1MUsd: number | null;
   monthlySpendCapIdr?: number | null;
+  defaultModelId?: string | null;
+  fxRateMode?: "auto_bank" | "manual";
+  fxBankCode?: "bca" | "bri" | "mandiri";
+  fxBufferPercent?: number;
+  baseUsdToIdrRate?: number | null;
+  fxRateType?: string | null;
+  fxFetchedDate?: string | null;
+  fxFetchedAt?: string | null;
   notes: string | null;
   createdAt: string;
   updatedAt: string;
@@ -231,7 +376,20 @@ export interface EffectiveAiPricing {
   overrideOutputPer1MUsd: number | null;
   /** null = tanpa batas (explicitly set 0), >0 = batas bulanan dalam Rupiah */
   monthlySpendCapIdr?: number | null;
+  defaultModelId?: string | null;
+  fxRateMode?: "auto_bank" | "manual";
+  fxBankCode?: "bca" | "bri" | "mandiri";
+  fxBufferPercent?: number;
+  baseUsdToIdrRate?: number | null;
+  fxRateType?: string | null;
+  fxFetchedDate?: string | null;
+  fxFetchedAt?: string | null;
 }
+
+const PRICING_RULE_COLUMNS =
+  'id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", ' +
+  '"monthlySpendCapIdr", "defaultModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", ' +
+  '"baseUsdToIdrRate", "fxRateType", "fxFetchedDate", "fxFetchedAt", notes, "createdAt", "updatedAt"';
 
 const GLOBAL_PRICING_ID = "00000000-0000-7000-8000-000000000950";
 
@@ -248,7 +406,10 @@ export async function listAiPricingRules(): Promise<{
   try {
     const rows = await query<AiPricingRule>(
       'SELECT r.id, r."tenantId", t.name AS "tenantName", r."usdToIdrRate", r."markupPercent", ' +
-        'r."overrideInputPer1MUsd", r."overrideOutputPer1MUsd", r."monthlySpendCapIdr", r.notes, r."createdAt", r."updatedAt" ' +
+        'r."overrideInputPer1MUsd", r."overrideOutputPer1MUsd", r."monthlySpendCapIdr", ' +
+        'r."defaultModelId", r."fxRateMode", r."fxBankCode", r."fxBufferPercent", ' +
+        'r."baseUsdToIdrRate", r."fxRateType", r."fxFetchedDate", r."fxFetchedAt", ' +
+        'r.notes, r."createdAt", r."updatedAt" ' +
         'FROM "AiPricingRule" r ' +
         'LEFT JOIN "Tenant" t ON t.id = r."tenantId" ' +
         'ORDER BY r."tenantId" IS NOT NULL ASC, t.name ASC',
@@ -262,6 +423,14 @@ export async function listAiPricingRules(): Promise<{
       overrideInputPer1MUsd: null,
       overrideOutputPer1MUsd: null,
       monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
+      defaultModelId: null,
+      fxRateMode: "auto_bank",
+      fxBankCode: "bca",
+      fxBufferPercent: 2,
+      baseUsdToIdrRate: null,
+      fxRateType: null,
+      fxFetchedDate: null,
+      fxFetchedAt: null,
       notes: "Global default LLM pricing",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -282,6 +451,14 @@ export async function listAiPricingRules(): Promise<{
         overrideInputPer1MUsd: null,
         overrideOutputPer1MUsd: null,
         monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
+        defaultModelId: null,
+        fxRateMode: "auto_bank",
+        fxBankCode: "bca",
+        fxBufferPercent: 2,
+        baseUsdToIdrRate: null,
+        fxRateType: null,
+        fxFetchedDate: null,
+        fxFetchedAt: null,
         notes: null,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -298,6 +475,10 @@ export async function upsertAiPricingRule(input: {
   overrideInputPer1MUsd?: number | null;
   overrideOutputPer1MUsd?: number | null;
   monthlySpendCapIdr?: number | null;
+  defaultModelId?: string | null;
+  fxRateMode?: "auto_bank" | "manual";
+  fxBankCode?: "bca" | "bri" | "mandiri";
+  fxBufferPercent?: number;
   notes?: string | null;
 }): Promise<AiPricingRule | null> {
   const usdToIdrRate = Math.max(1000, Math.round(Number(input.usdToIdrRate) || 16000));
@@ -316,23 +497,33 @@ export async function upsertAiPricingRule(input: {
       : input.tenantId === null
         ? DEFAULT_MONTHLY_SPEND_CAP_IDR
         : null;
+  const defaultModelId = input.defaultModelId?.trim() || null;
+  const fxRateMode: "auto_bank" | "manual" =
+    input.fxRateMode === "manual" ? "manual" : "auto_bank";
+  const fxBankCode: "bca" | "bri" | "mandiri" =
+    input.fxBankCode === "bri" || input.fxBankCode === "mandiri" ? input.fxBankCode : "bca";
+  const fxBufferPercent =
+    typeof input.fxBufferPercent === "number" && Number.isFinite(input.fxBufferPercent)
+      ? Math.max(0, input.fxBufferPercent)
+      : 2;
   const notes = input.notes?.trim() || null;
 
   if (input.tenantId === null) {
     const prevGlobal = await queryOne<AiPricingRule>(
-      'SELECT id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt" ' +
-        'FROM "AiPricingRule" WHERE "tenantId" IS NULL LIMIT 1',
+      `SELECT ${PRICING_RULE_COLUMNS} FROM "AiPricingRule" WHERE "tenantId" IS NULL LIMIT 1`,
       [],
     ).catch(() => null);
     const saved =
       (await queryOne<AiPricingRule>(
-        'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt") ' +
-          "VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, NOW(), NOW()) " +
+        'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "defaultModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
+          "VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW()) " +
           'ON CONFLICT (id) DO UPDATE SET "usdToIdrRate" = EXCLUDED."usdToIdrRate", "markupPercent" = EXCLUDED."markupPercent", ' +
           '"overrideInputPer1MUsd" = EXCLUDED."overrideInputPer1MUsd", "overrideOutputPer1MUsd" = EXCLUDED."overrideOutputPer1MUsd", ' +
-          '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
-          'RETURNING id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt"',
-        [GLOBAL_PRICING_ID, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, notes],
+          '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "defaultModelId" = EXCLUDED."defaultModelId", ' +
+          '"fxRateMode" = EXCLUDED."fxRateMode", "fxBankCode" = EXCLUDED."fxBankCode", "fxBufferPercent" = EXCLUDED."fxBufferPercent", ' +
+          'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
+          `RETURNING ${PRICING_RULE_COLUMNS}`,
+        [GLOBAL_PRICING_ID, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, defaultModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
       )) ?? null;
     if (saved) {
       await kvDelete(PRICING_RULES_CACHE_KEY);
@@ -352,19 +543,20 @@ export async function upsertAiPricingRule(input: {
   }
 
   const prevTenant = await queryOne<AiPricingRule>(
-    'SELECT id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt" ' +
-      'FROM "AiPricingRule" WHERE "tenantId" = $1 LIMIT 1',
+    `SELECT ${PRICING_RULE_COLUMNS} FROM "AiPricingRule" WHERE "tenantId" = $1 LIMIT 1`,
     [input.tenantId],
   ).catch(() => null);
   const savedTenant =
     (await queryOne<AiPricingRule>(
-      'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt") ' +
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW()) " +
+      'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "defaultModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW()) " +
         'ON CONFLICT ("tenantId") DO UPDATE SET "usdToIdrRate" = EXCLUDED."usdToIdrRate", "markupPercent" = EXCLUDED."markupPercent", ' +
         '"overrideInputPer1MUsd" = EXCLUDED."overrideInputPer1MUsd", "overrideOutputPer1MUsd" = EXCLUDED."overrideOutputPer1MUsd", ' +
-        '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
-        'RETURNING id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt"',
-      [uuidv7(), input.tenantId, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, notes],
+        '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "defaultModelId" = EXCLUDED."defaultModelId", ' +
+        '"fxRateMode" = EXCLUDED."fxRateMode", "fxBankCode" = EXCLUDED."fxBankCode", "fxBufferPercent" = EXCLUDED."fxBufferPercent", ' +
+        'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
+        `RETURNING ${PRICING_RULE_COLUMNS}`,
+      [uuidv7(), input.tenantId, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, defaultModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
     )) ?? null;
   if (savedTenant) {
     await kvDelete(PRICING_RULES_CACHE_KEY);
@@ -426,6 +618,14 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
         overrideInputPer1MUsd: tenantRule.overrideInputPer1MUsd,
         overrideOutputPer1MUsd: tenantRule.overrideOutputPer1MUsd,
         monthlySpendCapIdr: cap,
+        defaultModelId: tenantRule.defaultModelId ?? globalRule?.defaultModelId ?? null,
+        fxRateMode: tenantRule.fxRateMode ?? globalRule?.fxRateMode ?? "auto_bank",
+        fxBankCode: tenantRule.fxBankCode ?? globalRule?.fxBankCode ?? "bca",
+        fxBufferPercent: tenantRule.fxBufferPercent ?? globalRule?.fxBufferPercent ?? 2,
+        baseUsdToIdrRate: tenantRule.baseUsdToIdrRate ?? globalRule?.baseUsdToIdrRate ?? null,
+        fxRateType: tenantRule.fxRateType ?? globalRule?.fxRateType ?? null,
+        fxFetchedDate: tenantRule.fxFetchedDate ?? globalRule?.fxFetchedDate ?? null,
+        fxFetchedAt: tenantRule.fxFetchedAt ?? globalRule?.fxFetchedAt ?? null,
       };
     }
     if (globalRule) {
@@ -436,6 +636,14 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
         overrideInputPer1MUsd: globalRule.overrideInputPer1MUsd,
         overrideOutputPer1MUsd: globalRule.overrideOutputPer1MUsd,
         monthlySpendCapIdr: globalCap,
+        defaultModelId: globalRule.defaultModelId ?? null,
+        fxRateMode: globalRule.fxRateMode ?? "auto_bank",
+        fxBankCode: globalRule.fxBankCode ?? "bca",
+        fxBufferPercent: globalRule.fxBufferPercent ?? 2,
+        baseUsdToIdrRate: globalRule.baseUsdToIdrRate ?? null,
+        fxRateType: globalRule.fxRateType ?? null,
+        fxFetchedDate: globalRule.fxFetchedDate ?? null,
+        fxFetchedAt: globalRule.fxFetchedAt ?? null,
       };
     }
   } catch {
@@ -448,6 +656,14 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
     overrideInputPer1MUsd: null,
     overrideOutputPer1MUsd: null,
     monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
+    defaultModelId: null,
+    fxRateMode: "auto_bank",
+    fxBankCode: "bca",
+    fxBufferPercent: 2,
+    baseUsdToIdrRate: null,
+    fxRateType: null,
+    fxFetchedDate: null,
+    fxFetchedAt: null,
   };
 }
 

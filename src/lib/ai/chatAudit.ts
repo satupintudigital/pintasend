@@ -221,11 +221,14 @@ export async function runTenantChatAudit(
       prompt,
       temperature: 0.2,
       maxAttempts: 2,
+      tenantId,
+      feature: "chat_audit",
     });
 
     await recordAiUsage({
       tenantId,
       feature: "chat_audit",
+      provider: aiRes.provider,
       model: aiRes.model,
       usage: aiRes.usage,
       latencyMs: aiRes.latencyMs,

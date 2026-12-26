@@ -3,7 +3,31 @@ import {
   deleteTenantAiPricingRule,
   listAiPricingRules,
   upsertAiPricingRule,
+  type AiPricingRule,
 } from "@/lib/ai/modelAliases";
+import { computeEffectiveSellFxRate } from "@/lib/ai/pricingCalc";
+
+function buildEffectiveFx(globalRule: AiPricingRule) {
+  const mode = globalRule.fxRateMode === "manual" ? "manual" : "auto_bank";
+  const baseRate = globalRule.baseUsdToIdrRate || globalRule.usdToIdrRate || 16000;
+  const bufferPercent = Math.max(0, Number(globalRule.fxBufferPercent ?? 2));
+  const sellRate = computeEffectiveSellFxRate({
+    fxRateMode: mode,
+    baseUsdToIdrRate: baseRate,
+    manualUsdToIdrRate: globalRule.usdToIdrRate || 16000,
+    fxBufferPercent: bufferPercent,
+  });
+  return {
+    baseRate,
+    sellRate,
+    mode,
+    bankCode: globalRule.fxBankCode ?? "bca",
+    rateType: globalRule.fxRateType ?? null,
+    fetchedDate: globalRule.fxFetchedDate ?? null,
+    fetchedAt: globalRule.fxFetchedAt ?? null,
+    bufferPercent,
+  };
+}
 
 export async function GET() {
   const session = await auth();
@@ -14,7 +38,8 @@ export async function GET() {
 
   try {
     const pricing = await listAiPricingRules();
-    return Response.json({ ok: true, ...pricing });
+    const effectiveFx = buildEffectiveFx(pricing.globalRule);
+    return Response.json({ ok: true, ...pricing, effectiveFx });
   } catch (err) {
     console.error("platform/llm-pricing GET:", err);
     return Response.json({ error: "Gagal memuat pengaturan harga LLM" }, { status: 500 });
@@ -35,6 +60,10 @@ export async function PUT(req: Request) {
     overrideInputPer1MUsd?: unknown;
     overrideOutputPer1MUsd?: unknown;
     monthlySpendCapIdr?: unknown;
+    defaultModelId?: unknown;
+    fxRateMode?: unknown;
+    fxBankCode?: unknown;
+    fxBufferPercent?: unknown;
     notes?: unknown;
   } | null;
 
@@ -71,6 +100,22 @@ export async function PUT(req: Request) {
           ? Number(body.monthlySpendCapIdr)
           : null;
 
+  const defaultModelId =
+    typeof body.defaultModelId === "string" && body.defaultModelId.trim()
+      ? body.defaultModelId.trim()
+      : null;
+
+  const fxRateMode: "auto_bank" | "manual" =
+    body.fxRateMode === "manual" ? "manual" : "auto_bank";
+
+  const fxBankCode: "bca" | "bri" | "mandiri" =
+    body.fxBankCode === "bri" || body.fxBankCode === "mandiri" ? body.fxBankCode : "bca";
+
+  const fxBufferPercent =
+    typeof body.fxBufferPercent === "number" && Number.isFinite(body.fxBufferPercent)
+      ? Math.max(0, body.fxBufferPercent)
+      : undefined;
+
   try {
     const saved = await upsertAiPricingRule({
       tenantId,
@@ -79,13 +124,18 @@ export async function PUT(req: Request) {
       overrideInputPer1MUsd,
       overrideOutputPer1MUsd,
       monthlySpendCapIdr,
+      defaultModelId,
+      fxRateMode,
+      fxBankCode,
+      fxBufferPercent,
       notes: typeof body.notes === "string" ? body.notes : null,
     });
     if (!saved) {
       return Response.json({ error: "Gagal menyimpan aturan harga LLM" }, { status: 500 });
     }
     const all = await listAiPricingRules();
-    return Response.json({ ok: true, rule: saved, ...all });
+    const effectiveFx = buildEffectiveFx(all.globalRule);
+    return Response.json({ ok: true, rule: saved, ...all, effectiveFx });
   } catch (err) {
     console.error("platform/llm-pricing PUT:", err);
     return Response.json({ error: "Gagal menyimpan pengaturan harga LLM" }, { status: 500 });

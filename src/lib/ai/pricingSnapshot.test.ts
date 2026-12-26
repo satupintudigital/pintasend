@@ -46,6 +46,11 @@ describe("AI usage pricing snapshot", () => {
         displayName: "Basic LLM",
         inputCostPer1MUsd: 0.1,
         outputCostPer1MUsd: 0.4,
+        realInputCostPer1MUsd: 0.08,
+        realOutputCostPer1MUsd: 0.32,
+        isDefault: true,
+        baseUrl: null,
+        apiKeyEnv: null,
         isActive: true,
         createdAt: "2026-12-18T00:00:00Z",
         updatedAt: "2026-12-18T00:00:00Z",
@@ -57,15 +62,18 @@ describe("AI usage pricing snapshot", () => {
       markupPercent: 50,
       overrideInputPer1MUsd: null,
       overrideOutputPer1MUsd: null,
+      fxRateMode: "manual",
     });
   });
 
-  it("stores costUsd, costIdr, and pricingSnapshotJson in recordAiUsage (D1 & Neon)", async () => {
+  it("stores costUsd, costIdr, realCostUsd, realCostIdr, profitIdr, fx rates, and pricingSnapshotJson in recordAiUsage (D1 & Neon)", async () => {
     // 1M input @ $0.10 + 1M output @ $0.40 = $0.50 * 1.5 (50% markup) = $0.75 = Rp 12.000
+    // real: 1M @ $0.08 + 1M @ $0.32 = $0.40 = Rp 6.400 -> profit Rp 5.600
     vi.mocked(getChatD1).mockResolvedValue({} as never);
     await recordAiUsage({
       tenantId: "t1",
       feature: "auto_reply",
+      provider: "google",
       model: "gemini-3.5-flash-lite",
       usage: { promptTokens: 1_000_000, candidatesTokens: 1_000_000, totalTokens: 2_000_000 },
       latencyMs: 320,
@@ -73,8 +81,8 @@ describe("AI usage pricing snapshot", () => {
     });
 
     expect(queryChatD1).toHaveBeenCalledWith(
-      expect.stringContaining('"costUsd", "costIdr", "pricingSnapshotJson"'),
-      expect.arrayContaining([0.75, 12000, expect.stringContaining('"usdToIdrRate":16000')]),
+      expect.stringContaining('"realCostUsd", "realCostIdr", "profitIdr", "fxBaseRate", "fxSellRate", "pricingSnapshotJson"'),
+      expect.arrayContaining([0.75, 12000, 0.4, 6400, 5600, 16000, 16000, expect.stringContaining('"usdToIdrRate":16000')]),
       expect.anything(),
     );
 
@@ -82,6 +90,7 @@ describe("AI usage pricing snapshot", () => {
     await recordAiUsage({
       tenantId: "t1",
       feature: "auto_reply",
+      provider: "google",
       model: "gemini-3.5-flash-lite",
       usage: { promptTokens: 1_000_000, candidatesTokens: 1_000_000, totalTokens: 2_000_000 },
       latencyMs: 320,
@@ -89,8 +98,8 @@ describe("AI usage pricing snapshot", () => {
     });
 
     expect(query).toHaveBeenCalledWith(
-      expect.stringContaining('"costUsd", "costIdr", "pricingSnapshotJson"'),
-      expect.arrayContaining([0.75, 12000, expect.stringContaining('"markupPercent":50')]),
+      expect.stringContaining('"realCostUsd", "realCostIdr", "profitIdr", "fxBaseRate", "fxSellRate", "pricingSnapshotJson"'),
+      expect.arrayContaining([0.75, 12000, 0.4, 6400, 5600, 16000, 16000, expect.stringContaining('"markupPercent":50')]),
     );
   });
 
