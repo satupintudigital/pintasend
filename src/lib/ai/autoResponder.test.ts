@@ -12,6 +12,30 @@ import { getPersona } from "./personaStore";
 import { getLastNotificationContext } from "@/lib/notifications/context";
 import { checkAiReplyQuota } from "@/lib/quota";
 import { getBotRulesCached } from "@/lib/botRules";
+import { getTenantConfig } from "@/lib/tenantConfig";
+import { getTenantActivation } from "@/lib/tenantGate";
+
+vi.mock("@/lib/tenantConfig", () => ({
+  getTenantConfig: vi.fn().mockResolvedValue({
+    plan: { maxDevices: 2, maxUsers: 3, maxMessagesPerMonth: 2000, includesDelay: false, kind: "subscription" },
+    addons: { removeWatermark: false, randomDelay: false, campaign: false, aiChatAssistant: true },
+    features: { delayEnabled: false },
+    messageCount: 0,
+    ts: Date.now(),
+  }),
+}));
+
+vi.mock("@/lib/tenantGate", () => ({
+  assertTenantCanOperate: vi.fn().mockResolvedValue({ ok: true }),
+  getTenantActivation: vi.fn().mockResolvedValue({
+    activatedAt: "2026-12-01T00:00:00.000Z",
+    suspendedAt: null,
+    planId: "00000000-0000-7000-8000-000000000102",
+    trialEndsAt: null,
+    trialExpired: false,
+    pending: false,
+  }),
+}));
 
 vi.mock("@/lib/quota", () => ({
   checkAiReplyQuota: vi.fn().mockResolvedValue({ ok: true, used: 0, max: 50 }),
@@ -92,6 +116,14 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/tenantGate", () => ({
   assertTenantCanOperate: vi.fn().mockResolvedValue({ ok: true }),
+  getTenantActivation: vi.fn().mockResolvedValue({
+    activatedAt: "2026-12-01T00:00:00.000Z",
+    suspendedAt: null,
+    planId: "00000000-0000-7000-8000-000000000102",
+    trialEndsAt: null,
+    trialExpired: false,
+    pending: false,
+  }),
 }));
 
 vi.mock("./personaResolver", () => ({
@@ -1021,5 +1053,121 @@ describe("maybeRunAiAutoReply", () => {
         ),
       }),
     );
+  });
+
+  it("blocks Gemini and falls back to BotRule when non-demo tenant lacks ai_chat_assistant addon", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      isActive: true,
+      channels: ["whatsapp_baileys"],
+      tone: "ramah",
+      escalationKeywords: [],
+      escalationMessage: "",
+      businessName: "Toko",
+      businessDescription: "",
+      greetingMessage: "",
+      fallbackMenuEnabled: false,
+      fallbackMenuText: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackInvalidReply: "",
+      llmModel: null,
+    } as never);
+    vi.mocked(getTenantConfig).mockResolvedValueOnce({
+      plan: { maxDevices: 1, maxUsers: 3, maxMessagesPerMonth: 2000, includesDelay: false, kind: "subscription" },
+      addons: { removeWatermark: false, randomDelay: false, campaign: false, aiChatAssistant: false },
+      features: { delayEnabled: false },
+      messageCount: 0,
+      ts: Date.now(),
+    });
+    vi.mocked(getTenantActivation).mockResolvedValueOnce({
+      activatedAt: "2026-12-01T00:00:00.000Z",
+      suspendedAt: null,
+      planId: "00000000-0000-7000-8000-000000000102",
+      trialEndsAt: null,
+      trialExpired: false,
+      pending: false,
+    });
+    vi.mocked(getBotRulesCached).mockResolvedValueOnce([
+      { id: "r1", keyword: "halo", matchType: "contains", response: "Halo dari bot keyword!", isActive: true, action: "reply" },
+    ] as never);
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-kw", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({
+      ...baseInput,
+      channelType: "whatsapp_baileys",
+      incomingText: "halo admin",
+    });
+
+    expect(res).toEqual({ handled: true });
+    expect(callGeminiJson).not.toHaveBeenCalled();
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ body: "Halo dari bot keyword!" }),
+    );
+  });
+
+  it("allows Gemini on Demo 14 Hari tenant even without ai_chat_assistant addon", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      isActive: true,
+      channels: ["whatsapp_baileys"],
+      tone: "ramah",
+      escalationKeywords: [],
+      escalationMessage: "",
+      businessName: "Toko Demo",
+      businessDescription: "",
+      greetingMessage: "",
+      fallbackMenuEnabled: false,
+      fallbackMenuText: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackInvalidReply: "",
+      llmModel: null,
+    } as never);
+    vi.mocked(getTenantConfig).mockResolvedValueOnce({
+      plan: { maxDevices: 2, maxUsers: 1, maxMessagesPerMonth: null, includesDelay: false, kind: "subscription" },
+      addons: { removeWatermark: false, randomDelay: false, campaign: false, aiChatAssistant: false },
+      features: { delayEnabled: false },
+      messageCount: 0,
+      ts: Date.now(),
+    });
+    vi.mocked(getTenantActivation).mockResolvedValueOnce({
+      activatedAt: "2026-12-22T00:00:00.000Z",
+      suspendedAt: null,
+      planId: "00000000-0000-7000-8000-000000000104",
+      trialEndsAt: "2027-01-05T00:00:00.000Z",
+      trialExpired: false,
+      pending: false,
+    });
+    vi.mocked(listKnowledgeEntries).mockResolvedValueOnce([]);
+    vi.mocked(callGeminiJson).mockResolvedValueOnce({
+      ok: true,
+      model: "gemini-3.5-flash-lite",
+      latencyMs: 90,
+      usage: { promptTokens: 50, candidatesTokens: 15, totalTokens: 65 },
+      data: { reply: "Halo dari AI Demo!", shouldEscalate: false, isOffTopic: false, leadCapture: null },
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-demo", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({
+      ...baseInput,
+      channelType: "whatsapp_baileys",
+      incomingText: "Ada promo?",
+    });
+
+    expect(res).toEqual({ handled: true, escalated: false });
+    expect(callGeminiJson).toHaveBeenCalledTimes(1);
   });
 });

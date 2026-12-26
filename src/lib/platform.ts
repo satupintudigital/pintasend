@@ -2,7 +2,7 @@ import { queryD1 } from "@/lib/d1";
 import { query } from "@/lib/db";
 import { invalidateAiQuotaCache } from "@/lib/quota";
 import { uuidv7 } from "@/lib/uuidv7";
-import { tenantAddonActiveWhere } from "@/lib/tenantConfig";
+import { tenantAddonActiveWhere, invalidateTenantConfig } from "@/lib/tenantConfig";
 
 export interface TenantListRow {
   id: string;
@@ -199,7 +199,10 @@ export async function setTenantAddon(
     [uuidv7(), tenantId, key, active],
   );
   if (rows.length > 0) {
-    await invalidateAiQuotaCache(tenantId);
+    await Promise.all([
+      invalidateAiQuotaCache(tenantId),
+      invalidateTenantConfig(tenantId),
+    ]);
     return true;
   }
   return false;

@@ -38,7 +38,9 @@ import {
 } from "./inputGuard";
 import { checkTenantSpendCap } from "./spendCap";
 import { checkAiReplyQuota } from "@/lib/quota";
-import { assertTenantCanOperate } from "@/lib/tenantGate";
+import { DEMO_PLAN_ID } from "@/lib/demoTrial";
+import { getTenantConfig } from "@/lib/tenantConfig";
+import { assertTenantCanOperate, getTenantActivation } from "@/lib/tenantGate";
 
 export interface AutoReplyInput {
   tenantId: string;
@@ -617,6 +619,17 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
     !input.botPaused && config.isActive && config.channels.includes(input.channelType);
   if (!aiAllowed) {
     return runButtonFallback(input, config, text);
+  }
+
+  // Opsi B: Untuk tenant non-demo, AI Chat Assistant wajib diaktifkan lewat
+  // add-on `ai_chat_assistant`. Tanpa add-on, fallback ke bot keyword/menu.
+  const [tenantCfg, activation] = await Promise.all([
+    getTenantConfig(input.tenantId),
+    getTenantActivation(input.tenantId, { includePlanId: true }),
+  ]);
+  const isDemo = activation.planId === DEMO_PLAN_ID || Boolean(activation.trialEndsAt);
+  if (!isDemo && !tenantCfg.addons.aiChatAssistant) {
+    return fallbackToStandardBot(input, config, text);
   }
 
   const trustState = await getContactTrustState(input.tenantId, input.conversationId).catch(() => null);

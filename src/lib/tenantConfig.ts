@@ -15,6 +15,7 @@ import { getBinding } from "@/lib/cf";
 import { query } from "@/lib/db";
 import { readMessageCount } from "./quotaCounter";
 import {
+  AI_CHAT_ASSISTANT_ADDON_KEY,
   CAMPAIGN_ADDON_KEY,
   RANDOM_DELAY_ADDON_KEY,
   REMOVE_WATERMARK_ADDON_KEY,
@@ -47,6 +48,8 @@ export interface TenantAddonConfig {
   randomDelay: boolean;
   /** Modul WA Campaign (blast massal) — fitur berbayar per tenant. */
   campaign: boolean;
+  /** Modul AI Chat Assistant — wajib aktif utk auto-reply AI non-demo. */
+  aiChatAssistant?: boolean;
 }
 
 export interface TenantFeatureConfig {
@@ -65,7 +68,7 @@ export interface CachedTenantConfig {
 // Default: tanpa plan, tanpa addon, tanpa delay, count 0.
 const EMPTY_CONFIG: Omit<CachedTenantConfig, "ts"> = {
   plan: { maxDevices: 0, maxUsers: 0, maxMessagesPerMonth: null, includesDelay: false, kind: null },
-  addons: { removeWatermark: false, randomDelay: false, campaign: false },
+  addons: { removeWatermark: false, randomDelay: false, campaign: false, aiChatAssistant: false },
   features: { delayEnabled: false },
   messageCount: 0,
 };
@@ -128,13 +131,15 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
     removeWm: boolean | null;
     randomDelay: boolean | null;
     campaignAddon: boolean | null;
+    aiChatAssistant: boolean | null;
   }>(
     `SELECT
        p."maxDevices", p."maxUsers", p."maxMessagesPerMonth", p."includesDelay", p.kind,
        t."delayEnabled",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${REMOVE_WATERMARK_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "removeWm",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${RANDOM_DELAY_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "randomDelay",
-       EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${CAMPAIGN_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "campaignAddon"
+       EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${CAMPAIGN_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "campaignAddon",
+       EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${AI_CHAT_ASSISTANT_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "aiChatAssistant"
      FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId"
      WHERE t.id = $1`,
     [tenantId],
@@ -156,6 +161,7 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
       removeWatermark: row.removeWm ?? false,
       randomDelay: row.randomDelay ?? false,
       campaign: row.campaignAddon ?? false,
+      aiChatAssistant: row.aiChatAssistant ?? false,
     },
     features: {
       delayEnabled: row.delayEnabled ?? false,

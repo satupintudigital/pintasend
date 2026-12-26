@@ -82,11 +82,6 @@ export function buildPlanComparison(inputPlans: ComparisonPlanInput[]): PlanComp
           values: allPlans(inputPlans, () => true),
         },
         {
-          label: "AI auto-reply + Knowledge Base",
-          hint: "Balasan otomatis berbasis FAQ dan SOP bisnis",
-          values: allPlans(inputPlans, () => true),
-        },
-        {
           label: "Broadcast & campaign blast",
           hint: "Kirim massal bertahap dengan audiens kontak",
           values: allPlans(inputPlans, () => true),
@@ -146,8 +141,8 @@ export function buildPlanComparison(inputPlans: ComparisonPlanInput[]): PlanComp
         },
         {
           label: "Balasan AI otomatis / bulan",
-          hint: "Bisa ditambah lewat add-on Extra AI",
-          values: allPlans(inputPlans, (p) => fmtLimit(p.maxAiRepliesPerMonth)),
+          hint: "Berlaku setelah add-on AI Chat Assistant aktif; bisa ditambah lewat Extra AI",
+          values: allPlans(inputPlans, (p) => `${fmtLimit(p.maxAiRepliesPerMonth)} (dengan add-on)`),
         },
         {
           label: "Kampanye broadcast / bulan",
@@ -187,22 +182,22 @@ export function buildPlanComparison(inputPlans: ComparisonPlanInput[]): PlanComp
         },
         {
           label: "AI Chat Assistant",
-          hint: "Asisten chat AI yang membalas pelanggan otomatis 24/7",
+          hint: "Wajib aktif untuk memakai balasan AI otomatis 24/7 berbasis Knowledge Base",
           values: allPlans(inputPlans, () => "Add-on"),
         },
         {
           label: "Extra AI",
-          hint: "+500 balasan AI/bulan",
+          hint: "Tambah kuota balasan AI otomatis per bulan",
           values: allPlans(inputPlans, () => "Add-on"),
         },
         {
           label: "Extra FAQ",
-          hint: "+50 entri FAQ",
+          hint: "Tambah kuota entri FAQ / Knowledge Base",
           values: allPlans(inputPlans, () => "Add-on"),
         },
         {
-          label: "Extra storage",
-          hint: "Tambah kuota media 5 GB atau 10 GB",
+          label: "Extra Storage",
+          hint: "Tambah kuota penyimpanan media",
           values: allPlans(inputPlans, () => "Add-on"),
         },
       ],

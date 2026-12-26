@@ -18,6 +18,7 @@ import { recordAudit } from "@/lib/audit";
 import { monthPeriodRange } from "@/lib/monthPeriod";
 import { syncTenantD1 } from "@/lib/tenantStore";
 import { invalidateAiQuotaCache } from "@/lib/quota";
+import { invalidateTenantConfig } from "@/lib/tenantConfig";
 import { DEMO_PLAN_ID } from "@/lib/demoTrial";
 
 export type OrderKind = "first_subscription" | "renewal_subscription" | "addon" | "topup";
@@ -566,7 +567,10 @@ async function upsertTenantAddon(
        active = true, "activeUntil" = EXCLUDED."activeUntil", "updatedAt" = now()`,
     [uuidv7(), tenantId, key, activeUntil.toISOString()],
   );
-  await invalidateAiQuotaCache(tenantId);
+  await Promise.all([
+    invalidateAiQuotaCache(tenantId),
+    invalidateTenantConfig(tenantId),
+  ]);
 }
 
 // Re-export helper parse item agar route & tugas lain tidak perlu import ulang.
