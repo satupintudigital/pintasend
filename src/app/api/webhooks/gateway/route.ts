@@ -50,7 +50,10 @@ import { MEDIA_BLOCKED_AI_MESSAGE } from "@/lib/ai/inputGuard";
 import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { maybeSendAutoGreeting } from "@/lib/inbox/businessHours";
 import { maybeCaptureWhatsappCsat } from "@/lib/inbox/csat";
+import { extractAttribution } from "@/lib/inbox/attribution";
 import {
+  assignConversationToTeam,
+  attachConversationAttribution,
   ensureDeviceChannelAccount,
   resolveOrCreateContact,
   resolveOrCreateConversation,
@@ -283,6 +286,24 @@ export async function POST(req: Request) {
           contactId: contact.id,
           externalThreadId: chatId,
         });
+        if (!Boolean(d.fromMe) && conv) {
+          const attribution = extractAttribution({
+            body: bodyText,
+            metadata: d.metadata ?? d,
+          });
+          if (attribution) {
+            await attachConversationAttribution({
+              tenantId: device.tenantId,
+              conversationId: conv.id,
+              attribution,
+            }).catch((attrErr) =>
+              logEvent("warn", "webhook_attribution_failed", requestId, {
+                tenantId: device.tenantId,
+                detail: String(attrErr),
+              }),
+            );
+          }
+        }
       } catch (e) {
         logEvent("warn", "webhook_conversation_resolve_failed", requestId, {
           tenantId: device.tenantId,
@@ -441,8 +462,23 @@ export async function POST(req: Request) {
           ? matchBotRule(await getBotRulesCached(device.tenantId), bodyText)
           : null;
         if (matched) {
+          if (matched.action === "assign_team" && matched.teamId && conv && channelAccountId) {
+            await assignConversationToTeam({
+              tenantId: device.tenantId,
+              conversationId: conv.id,
+              channelAccountId,
+              teamId: matched.teamId,
+            }).catch((routeErr) =>
+              logEvent("warn", "bot_rule_assign_team_failed", requestId, {
+                tenantId: device.tenantId,
+                ruleId: matched.id,
+                teamId: matched.teamId,
+                detail: String(routeErr),
+              }),
+            );
+          }
           const replyChatId = typeof d.chatId === "string" ? d.chatId : (typeof d.from === "string" ? d.from : "");
-          if (replyChatId) {
+          if (replyChatId && matched.response.trim()) {
             const botResult = await gateway.sendText(sessionId, replyChatId, matched.response);
             const botMessageId = botResult?.messageId ?? botResult?.id ?? null;
             // Balasan bot juga pesan keluar — catat ke riwayat agar terlihat di

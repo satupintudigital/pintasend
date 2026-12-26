@@ -19,6 +19,7 @@ const PROTECTED = [
   "/members",
   "/api-keys",
   "/webhook",
+  "/integrasi",
   "/campaign",
   "/platform",
 ];
@@ -59,6 +60,7 @@ export const config = {
     "/members/:path*",
     "/api-keys/:path*",
     "/webhook/:path*",
+    "/integrasi/:path*",
     "/campaign/:path*",
     "/platform/:path*",
   ],

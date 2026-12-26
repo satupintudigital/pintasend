@@ -20,6 +20,7 @@ import {
   type AiBotConfigRecord,
 } from "./knowledgeStore";
 import { getBotRulesCached, matchBotRule } from "@/lib/botRules";
+import { assignConversationToTeam } from "@/lib/inbox/conversationStore";
 import { filterKnowledgeForPersona, mergeEffectiveConfig, type AiPersonaRecord } from "./personaRouting";
 import { resolvePersonaForAutoReply } from "./personaResolver";
 import { getPersona } from "./personaStore";
@@ -555,9 +556,24 @@ async function fallbackToStandardBot(
 ): Promise<{ handled: boolean; escalated?: boolean }> {
   if (!input.botPaused) {
     const matchedRule = matchBotRule(await getBotRulesCached(input.tenantId).catch(() => []), text);
-    if (matchedRule && matchedRule.response.trim()) {
-      const sent = await sendAndRecordBotMessage(input, matchedRule.response);
-      return { handled: sent };
+    if (matchedRule) {
+      let routed = false;
+      if (matchedRule.action === "assign_team" && matchedRule.teamId) {
+        const assigned = await assignConversationToTeam({
+          tenantId: input.tenantId,
+          conversationId: input.conversationId,
+          channelAccountId: input.channelAccountId,
+          teamId: matchedRule.teamId,
+        }).catch(() => null);
+        routed = Boolean(assigned);
+      }
+      if (matchedRule.response.trim()) {
+        const sent = await sendAndRecordBotMessage(input, matchedRule.response);
+        return { handled: sent || routed, ...(routed ? { escalated: true } : {}) };
+      }
+      if (routed) {
+        return { handled: true, escalated: true };
+      }
     }
   }
   return runButtonFallback(input, config, text);

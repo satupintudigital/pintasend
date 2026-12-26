@@ -107,7 +107,7 @@ export function WaLivePreview({
                   <p className="pt-1 text-[10.5px] leading-snug text-[#475569]">
                     via PintaSend
                     <br />
-                    <span className="text-[#0369a1]">https://pintasend.satupintudigital.co.id</span>
+                    <span className="text-[#0369a1]">https://pintasend.id</span>
                   </p>
                 )}
               </div>
