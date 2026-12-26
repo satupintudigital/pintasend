@@ -101,21 +101,40 @@ export async function resolveOrCreateContact(input: {
   const d1 = await getChatD1();
   if (d1) {
     const now = new Date().toISOString();
-    const viaIdentity = await queryChatD1One<{ contactId: string; name: string | null }>(
-      'SELECT ci."contactId", c.name FROM "ContactIdentity" ci JOIN "Contact" c ON c.id = ci."contactId" WHERE ci."tenantId" = ?1 AND ci."channelType" = ?2 AND ci."externalUserId" = ?3 LIMIT 1',
+    const viaIdentity = await queryChatD1One<{ contactId: string; name: string | null; chatId: string | null }>(
+      'SELECT ci."contactId", c.name, c."chatId" FROM "ContactIdentity" ci JOIN "Contact" c ON c.id = ci."contactId" WHERE ci."tenantId" = ?1 AND ci."channelType" = ?2 AND ci."externalUserId" = ?3 LIMIT 1',
       [input.tenantId, input.channelType, input.externalUserId],
       d1,
     );
     if (viaIdentity) {
-      if (!viaIdentity.name && input.name) {
+      const canUpgradeChatId =
+        Boolean(input.chatId) &&
+        !/@lid$/i.test(input.chatId!) &&
+        (!viaIdentity.chatId || /@lid$/i.test(viaIdentity.chatId));
+      let nextName = viaIdentity.name;
+      if (!nextName && input.name) {
         await queryChatD1(
           'UPDATE "Contact" SET name = ?1, "updatedAt" = ?2 WHERE id = ?3 AND "tenantId" = ?4 AND (name IS NULL OR name = \'\')',
           [input.name, now, viaIdentity.contactId, input.tenantId],
           d1,
         );
-        return { id: viaIdentity.contactId, name: input.name };
+        nextName = input.name;
       }
-      return { id: viaIdentity.contactId, name: viaIdentity.name };
+      if (canUpgradeChatId) {
+        const conflict = await queryChatD1One<{ id: string }>(
+          'SELECT id FROM "Contact" WHERE "tenantId" = ?1 AND "chatId" = ?2 AND id <> ?3 LIMIT 1',
+          [input.tenantId, input.chatId, viaIdentity.contactId],
+          d1,
+        );
+        if (!conflict) {
+          await queryChatD1(
+            'UPDATE "Contact" SET "chatId" = ?1, "updatedAt" = ?2 WHERE id = ?3 AND "tenantId" = ?4',
+            [input.chatId, now, viaIdentity.contactId, input.tenantId],
+            d1,
+          ).catch(() => undefined);
+        }
+      }
+      return { id: viaIdentity.contactId, name: nextName };
     }
 
     let contactId: string | null = null;
@@ -167,19 +186,36 @@ export async function resolveOrCreateContact(input: {
     return { id: contactId, name: existingName };
   }
 
-  const viaIdentity = await queryOne<{ contactId: string; name: string | null }>(
-    'SELECT ci."contactId", c.name FROM "ContactIdentity" ci JOIN "Contact" c ON c.id = ci."contactId" WHERE ci."tenantId" = $1 AND ci."channelType" = $2 AND ci."externalUserId" = $3 LIMIT 1',
+  const viaIdentity = await queryOne<{ contactId: string; name: string | null; chatId: string | null }>(
+    'SELECT ci."contactId", c.name, c."chatId" FROM "ContactIdentity" ci JOIN "Contact" c ON c.id = ci."contactId" WHERE ci."tenantId" = $1 AND ci."channelType" = $2 AND ci."externalUserId" = $3 LIMIT 1',
     [input.tenantId, input.channelType, input.externalUserId],
   );
   if (viaIdentity) {
-    if (!viaIdentity.name && input.name) {
+    const canUpgradeChatId =
+      Boolean(input.chatId) &&
+      !/@lid$/i.test(input.chatId!) &&
+      (!viaIdentity.chatId || /@lid$/i.test(viaIdentity.chatId));
+    let nextName = viaIdentity.name;
+    if (!nextName && input.name) {
       await query(
         'UPDATE "Contact" SET name = $1, "updatedAt" = NOW() WHERE id = $2 AND "tenantId" = $3 AND (name IS NULL OR name = \'\')',
         [input.name, viaIdentity.contactId, input.tenantId],
       );
-      return { id: viaIdentity.contactId, name: input.name };
+      nextName = input.name;
     }
-    return { id: viaIdentity.contactId, name: viaIdentity.name };
+    if (canUpgradeChatId) {
+      const conflict = await queryOne<{ id: string }>(
+        'SELECT id FROM "Contact" WHERE "tenantId" = $1 AND "chatId" = $2 AND id <> $3 LIMIT 1',
+        [input.tenantId, input.chatId, viaIdentity.contactId],
+      );
+      if (!conflict) {
+        await query(
+          'UPDATE "Contact" SET "chatId" = $1, "updatedAt" = NOW() WHERE id = $2 AND "tenantId" = $3',
+          [input.chatId, viaIdentity.contactId, input.tenantId],
+        ).catch(() => undefined);
+      }
+    }
+    return { id: viaIdentity.contactId, name: nextName };
   }
 
   let contactId: string | null = null;

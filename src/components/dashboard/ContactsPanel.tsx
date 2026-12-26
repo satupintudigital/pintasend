@@ -15,6 +15,8 @@ import {
   X,
 } from "@phosphor-icons/react";
 
+import { displayPhoneFromChatId, isLidJid } from "@/lib/whatsappJid";
+
 export interface ContactView {
   id: string;
   chatId: string | null;
@@ -42,7 +44,11 @@ function parseTags(raw: string): string[] {
 }
 
 function cleanPhoneOf(contact: ContactView): string {
-  return contact.chatId ? contact.chatId.replace(/@c\.us$/, "") : "";
+  return displayPhoneFromChatId(contact.chatId);
+}
+
+function isLidContact(contact: ContactView): boolean {
+  return isLidJid(contact.chatId);
 }
 
 function tagsOf(contact: ContactView): string[] {
@@ -445,9 +451,11 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
                   return (
                     <tr key={c.id} className="transition-colors hover:bg-surface-2/40">
                       <td className="px-4 py-3.5">
-                        <div className="font-medium text-fg">{c.name || cleanPhone || "Tanpa nomor"}</div>
+                        <div className="font-medium text-fg">
+                          {c.name || cleanPhone || (isLidContact(c) ? "Kontak WhatsApp (LID)" : "Tanpa nomor")}
+                        </div>
                         <div className="font-mono text-xs text-fg-faint">
-                          {cleanPhone || "Tanpa nomor WhatsApp"}
+                          {cleanPhone || (isLidContact(c) ? "ID Privasi WA · nomor belum tersedia" : "Tanpa nomor WhatsApp")}
                         </div>
                       </td>
                       <td className="px-4 py-3.5">
@@ -568,7 +576,10 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
               </button>
             </div>
             <p className="mt-1 font-mono text-xs text-fg-faint">
-              {cleanPhoneOf(editingContact) || "Tanpa nomor WhatsApp"}
+              {cleanPhoneOf(editingContact) ||
+                (isLidContact(editingContact)
+                  ? "ID Privasi WA · nomor belum tersedia"
+                  : "Tanpa nomor WhatsApp")}
             </p>
 
             <div className="mt-4 space-y-3.5">

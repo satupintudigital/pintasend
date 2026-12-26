@@ -10,6 +10,7 @@ const mocks = {
   gateway: {
     getSession: vi.fn(),
     sendText: vi.fn(),
+    resolveContactPhone: vi.fn(),
   },
   verifySignature: vi.fn(),
   hmacSha256Hex: vi.fn(),
@@ -61,6 +62,7 @@ vi.mock("@/lib/gateway", () => {
     gateway: {
       getSession: (...a: unknown[]) => mocks.gateway.getSession(...a),
       sendText: (...a: unknown[]) => mocks.gateway.sendText(...a),
+      resolveContactPhone: (...a: unknown[]) => mocks.gateway.resolveContactPhone(...a),
     },
     GatewayError: MockGatewayError,
   };
@@ -120,6 +122,10 @@ vi.mock("@/lib/webhookDelivery", () => ({
 }));
 vi.mock("@/lib/realtime/publisher", () => ({
   publishRealtimeEvent: (...a: unknown[]) => mocks.publishRealtimeEvent(...a),
+}));
+vi.mock("@/lib/cache/kv", () => ({
+  kvGetRaw: (...a: unknown[]) => mocks.kvGetRaw(...a),
+  kvPutRaw: (...a: unknown[]) => mocks.kvPutRaw(...a),
 }));
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
@@ -757,5 +763,68 @@ describe("POST /api/webhooks/gateway — omnichannel conversation linking", () =
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual({ ok: true, skipped: "duplicate" });
     expect(mocks.insertMessageLog).not.toHaveBeenCalled();
+  });
+
+  it("message.received dari @lid → resolve nomor via gateway + cache KV, thread tetap @lid", async () => {
+    mocks.gateway.resolveContactPhone.mockResolvedValueOnce({
+      contactId: "157514385604839@lid",
+      phone: "6282221692309",
+    });
+    const msgBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: {
+        id: "wamid-lid-1",
+        from: "157514385604839@lid",
+        chatId: "157514385604839@lid",
+        pushName: "raa",
+        body: "Halo",
+        type: "chat",
+      },
+    });
+    const res = await post({ "x-request-id": "req-lid-1" }, msgBody);
+    expect(res.status).toBe(200);
+    expect(mocks.gateway.resolveContactPhone).toHaveBeenCalledWith("owa-1", "157514385604839@lid");
+    expect(mocks.kvPutRaw).toHaveBeenCalledWith(
+      "lid:pn:owa-1:157514385604839@lid",
+      "6282221692309@c.us",
+      30 * 86400,
+    );
+    expect(mocks.resolveOrCreateContact).toHaveBeenCalledWith(
+      expect.objectContaining({
+        externalUserId: "157514385604839@lid",
+        chatId: "6282221692309@c.us",
+        name: "raa",
+      }),
+    );
+    expect(mocks.resolveOrCreateConversation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        externalThreadId: "157514385604839@lid",
+      }),
+    );
+  });
+
+  it("message.received dari @lid dengan remoteJidAlt → pakai nomor payload tanpa panggil gateway", async () => {
+    const msgBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: {
+        id: "wamid-lid-alt-1",
+        from: "157514385604839@lid",
+        chatId: "157514385604839@lid",
+        remoteJidAlt: "6282221692309@s.whatsapp.net",
+        body: "Halo",
+        type: "chat",
+      },
+    });
+    const res = await post({ "x-request-id": "req-lid-alt-1" }, msgBody);
+    expect(res.status).toBe(200);
+    expect(mocks.gateway.resolveContactPhone).not.toHaveBeenCalled();
+    expect(mocks.resolveOrCreateContact).toHaveBeenCalledWith(
+      expect.objectContaining({
+        externalUserId: "157514385604839@lid",
+        chatId: "6282221692309@c.us",
+      }),
+    );
   });
 });

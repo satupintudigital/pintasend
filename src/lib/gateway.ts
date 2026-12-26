@@ -240,6 +240,12 @@ export const gateway = {
     request<{ number: string; exists: boolean; whatsappId: string | null }>(
       `/api/sessions/${sessionId}/contacts/check/${encodeURIComponent(number)}`,
     ),
+  // Resolve privacy ID (@lid) ke nomor telepon WhatsApp (OpenWA v0.35+).
+  // Respons: { contactId, phone } — phone null bila mapping belum tersedia.
+  resolveContactPhone: (sessionId: string, contactId: string) =>
+    request<{ contactId: string; phone: string | null }>(
+      `/api/sessions/${sessionId}/contacts/${encodeURIComponent(contactId)}/phone`,
+    ),
   // Blokir kontak (moderasi spam). contactId = JID (62812…@c.us / @g.us / @lid).
   blockContact: (sessionId: string, contactId: string) =>
     request<{ success?: boolean }>(`/api/sessions/${sessionId}/contacts/${encodeURIComponent(contactId)}/block`, {

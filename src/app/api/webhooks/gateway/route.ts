@@ -62,6 +62,11 @@ import {
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
 import { gateway, GatewayError } from "@/lib/gateway";
 import {
+  extractPhoneCusFromWebhookData,
+  isLidJid,
+  phoneToCusJid,
+} from "@/lib/whatsappJid";
+import {
   deliverWebhookOnce,
   enqueueWebhookDelivery,
   markWebhookDelivery,
@@ -273,12 +278,46 @@ export async function POST(req: Request) {
           (typeof contactObj.name === "string" && contactObj.name) ||
           "";
         const contactName = rawPushName.trim() && rawPushName.trim() !== "." ? rawPushName.trim() : null;
+        // Bila WhatsApp mengirim privacy ID (@lid), resolve ke nomor asli (@c.us)
+        // agar Kontak & Campaign menyimpan nomor WhatsApp yang bisa dipakai.
+        // Conversation.externalThreadId & ContactIdentity.externalUserId tetap @lid
+        // supaya balasan ke thread yang sama berjalan normal.
+        let resolvedContactChatId = chatId;
+        if (isLidJid(chatId)) {
+          const fromPayload = extractPhoneCusFromWebhookData(d);
+          if (fromPayload) {
+            resolvedContactChatId = fromPayload;
+          } else {
+            const cacheKey = `lid:pn:${device.sessionId}:${chatId}`;
+            const cachedPn = await kvGetRaw(cacheKey).catch(() => undefined);
+            if (cachedPn && cachedPn !== "null") {
+              resolvedContactChatId = cachedPn;
+            } else if (cachedPn !== "null") {
+              try {
+                const resolved = await gateway.resolveContactPhone(device.sessionId, chatId);
+                const cus = phoneToCusJid(resolved?.phone);
+                if (cus) {
+                  resolvedContactChatId = cus;
+                  await kvPutRaw(cacheKey, cus, 30 * 86400).catch(() => undefined);
+                } else {
+                  await kvPutRaw(cacheKey, "null", 600).catch(() => undefined);
+                }
+              } catch (lidErr) {
+                logEvent("warn", "webhook_lid_resolve_failed", requestId, {
+                  tenantId: device.tenantId,
+                  sessionId: device.sessionId,
+                  detail: String(lidErr),
+                });
+              }
+            }
+          }
+        }
         const contact = await resolveOrCreateContact({
           tenantId: device.tenantId,
           channelType: "whatsapp_baileys",
           externalUserId: chatId,
           name: contactName,
-          chatId,
+          chatId: resolvedContactChatId,
         });
         conv = await resolveOrCreateConversation({
           tenantId: device.tenantId,
