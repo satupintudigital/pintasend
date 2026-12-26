@@ -6,10 +6,11 @@ import { iconBtn, sectionDescCls, sectionTitleCls } from "./ui";
 
 type Period = "daily" | "monthly" | "custom";
 
-interface ProfitSummary {
-  totalCalls: number;
+interface ProfitTotals {
+  calls: number;
   promptTokens: number;
-  completionTokens: number;
+  candidatesTokens: number;
+  totalTokens: number;
   realCostIdr: number;
   sellCostIdr: number;
   profitIdr: number;
@@ -28,7 +29,6 @@ interface ProfitByModelRow {
   realCostIdr: number;
   sellCostIdr: number;
   profitIdr: number;
-  marginPercent: number;
 }
 
 interface ProfitByTenantRow {
@@ -38,11 +38,10 @@ interface ProfitByTenantRow {
   realCostIdr: number;
   sellCostIdr: number;
   profitIdr: number;
-  marginPercent: number;
 }
 
 interface ProfitResponse {
-  summary: ProfitSummary;
+  totals: ProfitTotals;
   byModel: ProfitByModelRow[];
   byTenant: ProfitByTenantRow[];
 }
@@ -64,8 +63,8 @@ export function LlmProfitReportCard() {
     try {
       const qs = new URLSearchParams({ period });
       if (period === "custom") {
-        qs.set("start", startDate);
-        qs.set("end", endDate);
+        qs.set("startDate", startDate);
+        qs.set("endDate", endDate);
       }
       const res = await fetch(`/api/platform/llm-profit?${qs.toString()}`);
       const json = (await res.json()) as Partial<ProfitResponse> & { error?: string };
@@ -73,9 +72,9 @@ export function LlmProfitReportCard() {
         setErr(json.error ?? "Gagal memuat laporan profit LLM");
         return;
       }
-      if (json.summary) {
+      if (json.totals) {
         setData({
-          summary: json.summary,
+          totals: json.totals,
           byModel: json.byModel ?? [],
           byTenant: json.byTenant ?? [],
         });
@@ -93,7 +92,7 @@ export function LlmProfitReportCard() {
     void load();
   }, [load]);
 
-  const s = data?.summary;
+  const s = data?.totals;
   const initialLoading = loading && !data;
   const dateInputCls =
     "min-w-0 flex-1 rounded-xl border border-fg-faint/30 bg-ink-2 px-2.5 py-2 text-base text-fg transition-colors focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20 sm:flex-none sm:text-xs";
@@ -253,7 +252,7 @@ export function LlmProfitReportCard() {
             </strong>
           </span>
           <span className="bk-tabular ml-auto font-mono text-[11px] text-fg-muted">
-            {(s?.totalCalls ?? 0).toLocaleString("id-ID")} request
+            {(s?.calls ?? 0).toLocaleString("id-ID")} request
           </span>
         </div>
 
@@ -262,7 +261,7 @@ export function LlmProfitReportCard() {
             <WarningCircle size={15} className="mt-0.5 shrink-0" />
             <span>
               Terdapat <strong>{s.legacyRowsWithoutRealCost}</strong> log penggunaan lama tanpa data
-              cost modal asli; nilai modal dihitung dengan estimasi historis.
+              cost modal asli; nilai omzet tetap tercatat, tetapi tidak dihitung ke modal/profit.
             </span>
           </div>
         )}

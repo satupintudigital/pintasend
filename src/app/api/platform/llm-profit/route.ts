@@ -7,7 +7,6 @@ interface RawUsageRow {
   tenantId: string | null;
   provider: string | null;
   model: string | null;
-  displayName: string | null;
   promptTokens: number | string | null;
   candidatesTokens: number | string | null;
   totalTokens: number | string | null;
@@ -20,6 +19,8 @@ interface RawUsageRow {
 }
 
 interface ParsedSnapshot {
+  provider?: string;
+  modelDisplay?: string;
   modelMarginIdr?: number;
   markupMarginIdr?: number;
   fxBufferProfitIdr?: number;
@@ -79,7 +80,7 @@ export async function GET(req: Request) {
       }
       const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
       rows = await queryChatD1<RawUsageRow>(
-        `SELECT tenantId, provider, model, displayName, promptTokens, candidatesTokens, totalTokens, costUsd, costIdr, realCostUsd, realCostIdr, profitIdr, pricingSnapshotJson FROM AiUsageLog ${where}`,
+        `SELECT tenantId, provider, model, promptTokens, candidatesTokens, totalTokens, costUsd, costIdr, realCostUsd, realCostIdr, profitIdr, pricingSnapshotJson FROM AiUsageLog ${where}`,
         params,
       );
     } else {
@@ -93,7 +94,7 @@ export async function GET(req: Request) {
       }
       const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
       rows = await query<RawUsageRow>(
-        `SELECT "tenantId", provider, model, "displayName", "promptTokens", "candidatesTokens", "totalTokens", "costUsd", "costIdr", "realCostUsd", "realCostIdr", "profitIdr", "pricingSnapshotJson" FROM "AiUsageLog" ${where}`,
+        `SELECT "tenantId", provider, model, "promptTokens", "candidatesTokens", "totalTokens", "costUsd", "costIdr", "realCostUsd", "realCostIdr", "profitIdr", "pricingSnapshotJson" FROM "AiUsageLog" ${where}`,
         params,
       );
     }
@@ -176,9 +177,11 @@ export async function GET(req: Request) {
       totals.fxBufferProfitIdr += toNum(snap.fxBufferProfitIdr);
       if (!hasReal) totals.legacyRowsWithoutRealCost += 1;
 
-      const provider = r.provider ?? "google";
+      const provider =
+        r.provider ?? (typeof snap.provider === "string" && snap.provider ? snap.provider : "google");
       const model = r.model ?? "unknown";
-      const displayName = r.displayName ?? model;
+      const displayName =
+        typeof snap.modelDisplay === "string" && snap.modelDisplay ? snap.modelDisplay : model;
       const modelKey = `${provider}::${model}::${displayName}`;
       const existingModel = byModelMap.get(modelKey) ?? {
         provider,
