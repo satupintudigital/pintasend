@@ -22,6 +22,7 @@ import {
   type NotificationTargetMode,
 } from "@/lib/notifications/presets";
 import type { NotificationTemplateRecord } from "@/lib/notifications/store";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 
 interface IntegrationsListProps {
   initialTemplates: NotificationTemplateRecord[];
@@ -56,6 +57,11 @@ function formatDateTime(iso: string | null): string {
 
 export function IntegrationsList({ initialTemplates, webhookOrigin }: IntegrationsListProps) {
   const [templates, setTemplates] = useState<NotificationTemplateRecord[]>(initialTemplates);
+  const [prevInitialTemplates, setPrevInitialTemplates] = useState(initialTemplates);
+  if (prevInitialTemplates !== initialTemplates) {
+    setPrevInitialTemplates(initialTemplates);
+    setTemplates(initialTemplates);
+  }
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [rotatedBanner, setRotatedBanner] = useState<{
@@ -168,13 +174,16 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
           </p>
         </div>
 
-        <Link
-          href="/integrasi/wizard"
-          className="inline-flex min-h-11 items-center gap-2 rounded-full bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800"
-        >
-          <Plus size={17} weight="bold" />
-          Buat Template Baru
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <RefreshButton size="sm" />
+          <Link
+            href="/integrasi/wizard"
+            className="inline-flex min-h-11 items-center gap-2 rounded-full bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800"
+          >
+            <Plus size={17} weight="bold" />
+            Buat Template Baru
+          </Link>
+        </div>
       </div>
 
       {error && (

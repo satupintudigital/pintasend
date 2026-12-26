@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { MagnifyingGlass } from "@phosphor-icons/react";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 
 interface TenantRow {
   id: string;
@@ -25,7 +26,14 @@ export function TenantTable() {
   const q = sp.get("q") ?? "";
   const page = Math.max(1, Number(sp.get("page") ?? "1"));
   const [data, setData] = useState<{ tenants: TenantRow[]; total: number } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
   const [error, setError] = useState("");
+
+  const handleRefresh = useCallback(() => {
+    setLoading(true);
+    setReloadKey((k) => k + 1);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -33,35 +41,45 @@ export function TenantTable() {
       .then(async (res) => {
         const d = await res.json();
         if (!res.ok) throw new Error(d.error ?? "Gagal memuat");
-        if (!cancelled) setData(d);
+        if (!cancelled) {
+          setData(d);
+          setError("");
+        }
       })
-      .catch((e: Error) => !cancelled && setError(e.message));
+      .catch((e: Error) => !cancelled && setError(e.message))
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [q, page]);
+  }, [q, page, reloadKey]);
 
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
   return (
     <div className="space-y-4">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const input = new FormData(e.currentTarget).get("q") as string;
-          router.push(`/platform/tenants?q=${encodeURIComponent(input.trim())}`);
-        }}
-      >
-        <div className="flex items-center gap-2 rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
-          <MagnifyingGlass size={16} className="text-fg-muted" />
-          <input
-            name="q"
-            defaultValue={q}
-            placeholder="Cari nama tenant…"
-            className="w-full bg-transparent text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-          />
-        </div>
-      </form>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const input = new FormData(e.currentTarget).get("q") as string;
+            router.push(`/platform/tenants?q=${encodeURIComponent(input.trim())}`);
+          }}
+          className="min-w-0 flex-1"
+        >
+          <div className="flex items-center gap-2 rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
+            <MagnifyingGlass size={16} className="text-fg-muted" />
+            <input
+              name="q"
+              defaultValue={q}
+              placeholder="Cari nama tenant…"
+              className="w-full bg-transparent text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
+            />
+          </div>
+        </form>
+        <RefreshButton size="sm" loading={loading} onRefresh={handleRefresh} />
+      </div>
 
       {error && <p className="text-sm text-red-600">{error}</p>}
       {!data && !error && <p className="text-sm text-fg-muted">Memuat…</p>}

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowClockwise, CheckCircle, DownloadSimple, HandCoins, Warning } from "@phosphor-icons/react";
 import type { PlatformOrderRow } from "@/lib/platform";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 
 interface Props {
   initial: PlatformOrderRow[];
@@ -35,6 +36,11 @@ function statusBadge(status: string): string {
 export function OrdersTable({ initial }: Props) {
   const router = useRouter();
   const [orders, setOrders] = useState(initial);
+  const [prevInitial, setPrevInitial] = useState(initial);
+  if (prevInitial !== initial) {
+    setPrevInitial(initial);
+    setOrders(initial);
+  }
   const [filter, setFilter] = useState<StatusFilter>("semua");
   const [syncing, setSyncing] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -108,7 +114,8 @@ export function OrdersTable({ initial }: Props) {
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <RefreshButton size="sm" />
           <a
             href="/api/platform/orders/export"
             className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-raised px-3 py-1.5 text-xs font-semibold text-fg transition-all hover:border-accent hover:text-emerald-700 active:scale-[0.97]"

@@ -2,16 +2,18 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  ArrowClockwise,
   CaretDown,
   CaretUp,
   Megaphone,
   Pause,
   Play,
   Plus,
+  Sparkle,
+  SpinnerGap,
   Stop,
   X,
 } from "@phosphor-icons/react";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 
 export interface CampaignView {
   id: string;
@@ -114,6 +116,9 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
   const [minDelaySec, setMinDelaySec] = useState(5);
   const [maxDelaySec, setMaxDelaySec] = useState(15);
   const [scheduledAt, setScheduledAt] = useState("");
+  // Asisten template AI
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
 
   // Detail
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -259,6 +264,34 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
     }
   }
 
+  async function generateWithAI() {
+    const prompt = aiPrompt.trim();
+    if (!prompt || aiBusy) return;
+    setAiBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/campaigns/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, audience: audienceTag.trim() || undefined }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        data?: { name?: string; messageBody?: string };
+        error?: string;
+      };
+      if (!res.ok || !data.ok || !data.data?.messageBody) {
+        throw new Error(data.error ?? "Gagal membuat template dengan AI");
+      }
+      if (data.data.messageBody) setMessageBody(data.data.messageBody);
+      if (!name.trim() && data.data.name) setName(data.data.name);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal membuat template dengan AI");
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
   async function doAction(id: string, action: "start" | "pause" | "resume" | "cancel") {
     setActionBusy(true);
     setError("");
@@ -297,10 +330,8 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
             Blast pesan massal bertahap — jeda acak antar pesan, hormati opt-out.
           </p>
         </div>
-        <div className="flex gap-2">
-          <button className={btnGhost} onClick={() => void load()} disabled={loading}>
-            <ArrowClockwise size={16} /> Muat ulang
-          </button>
+        <div className="flex items-center gap-2">
+          <RefreshButton size="sm" loading={loading} onRefresh={load} />
           <button className={btnPrimary} onClick={() => setShowCreate((v) => !v)} disabled={!addonActive}>
             <Plus size={16} /> Campaign Baru
           </button>
@@ -352,6 +383,38 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
                 Jeda maks
                 <input type="number" min={3} max={60} className="w-full bg-transparent text-right text-sm text-fg outline-none" value={maxDelaySec} onChange={(e) => setMaxDelaySec(Number(e.target.value))} />
               </label>
+            </div>
+            <div className="rounded-xl border border-line-soft bg-ink-2/60 p-3">
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-fg">
+                <Sparkle size={14} weight="fill" className="text-accent-bright" /> Buat template dengan AI
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <input
+                  className={`${fieldClass} min-w-[220px] flex-1`}
+                  placeholder="Contoh: promo Ramadan diskon 20% untuk pelanggan lama, batas akhir besok"
+                  value={aiPrompt}
+                  onChange={(e) => setAiPrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void generateWithAI();
+                    }
+                  }}
+                  disabled={aiBusy}
+                />
+                <button
+                  type="button"
+                  onClick={() => void generateWithAI()}
+                  disabled={aiBusy || !aiPrompt.trim()}
+                  className={btnGhost}
+                >
+                  {aiBusy ? <SpinnerGap size={14} className="animate-spin" /> : <Sparkle size={14} />}
+                  {aiBusy ? "Menulis..." : "Buat dengan AI"}
+                </button>
+              </div>
+              <p className="mt-1.5 text-[11px] text-fg-faint">
+                Isi pesan akan terisi otomatis — silakan edit sebelum menyimpan draft.
+              </p>
             </div>
             <textarea
               className={`${fieldClass} min-h-28`}

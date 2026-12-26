@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AiUsagePanel } from "@/components/ai/AiUsagePanel";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 import {
   ArrowSquareOut,
   CheckCircle,
@@ -100,6 +101,7 @@ export function BillingInvoicesPanel({
   const [pageSize, setPageSize] = useState(10);
 
   const [loading, setLoading] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
   const [error, setError] = useState("");
   const [summary, setSummary] = useState<BillingSummary>({
     unpaidCount: 0,
@@ -116,6 +118,11 @@ export function BillingInvoicesPanel({
     totalPages: 1,
   });
   const [selectedInvoice, setSelectedInvoice] = useState<BillingInvoiceItem | null>(null);
+
+  const handleRefresh = useCallback(() => {
+    setLoading(true);
+    setReloadKey((k) => k + 1);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -162,7 +169,7 @@ export function BillingInvoicesPanel({
     return () => {
       cancelled = true;
     };
-  }, [statusFilter, kindFilter, searchQuery, page, pageSize]);
+  }, [statusFilter, kindFilter, searchQuery, page, pageSize, reloadKey]);
 
   return (
     <div className="space-y-6">
@@ -178,12 +185,17 @@ export function BillingInvoicesPanel({
             Pantau seluruh tagihan langganan, perpanjangan, add-on, dan top-up yang sudah dibayar maupun belum dibayar.
           </p>
         </div>
-        <a
-          href="/langganan"
-          className="inline-flex items-center gap-2 rounded-xl border border-accent/40 bg-accent/15 px-4 py-2 text-xs font-semibold text-accent-bright transition hover:bg-accent/25"
-        >
-          Kelola Paket & Top-up
-        </a>
+        <div className="flex flex-wrap items-center gap-2">
+          {activeTab === "invoices" && (
+            <RefreshButton size="sm" loading={loading} onRefresh={handleRefresh} />
+          )}
+          <a
+            href="/langganan"
+            className="inline-flex items-center gap-2 rounded-xl border border-accent/40 bg-accent/15 px-4 py-2 text-xs font-semibold text-accent-bright transition hover:bg-accent/25"
+          >
+            Kelola Paket & Top-up
+          </a>
+        </div>
       </div>
 
       {/* Tabs Billing & Penggunaan AI */}

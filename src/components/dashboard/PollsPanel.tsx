@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  ArrowClockwise,
   CalendarCheck,
   ChartBar,
   DownloadSimple,
@@ -12,6 +11,7 @@ import {
   Trash,
   X,
 } from "@phosphor-icons/react";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 
 interface PollTemplateItem {
   id: string;
@@ -233,13 +233,7 @@ export function PollsPanel() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void load()}
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-xs font-medium text-fg hover:bg-surface-2"
-          >
-            <ArrowClockwise size={14} /> Refresh
-          </button>
+          <RefreshButton size="sm" label="Refresh" loading={loading} onRefresh={load} />
           <button
             type="button"
             onClick={() => setShowCreate((v) => !v)}

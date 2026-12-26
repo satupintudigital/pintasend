@@ -26,6 +26,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { classifyMedia, MEDIA_KIND_LABEL, type MediaKind } from "@/lib/mediaInfo";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 import { SendTemplateModal } from "@/components/dashboard/SendTemplateModal";
 import { QuickSendModal } from "@/components/dashboard/QuickSendModal";
 
@@ -298,6 +299,14 @@ export function MessageHistoryPanel() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <RefreshButton
+            size="sm"
+            loading={loading}
+            onRefresh={() => {
+              setLoading(true);
+              setRefreshKey((k) => k + 1);
+            }}
+          />
           <button
             onClick={() => setQuickSendOpen(true)}
             className="inline-flex h-9 items-center gap-2 rounded-xl border border-line bg-surface-2 px-3.5 text-xs font-semibold text-fg transition-colors hover:border-accent/40 hover:text-accent-bright"

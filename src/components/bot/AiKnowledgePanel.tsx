@@ -24,6 +24,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { BotRulePanel } from "@/components/dashboard/BotRulePanel";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 import {
   KnowledgeImportModal,
   type KnowledgeImportQuota,
@@ -244,6 +245,34 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
+
+  async function refreshKb() {
+    try {
+      const kbRes = await fetch("/api/bot/knowledge").then((r) => r.json());
+      if (kbRes?.ok && Array.isArray(kbRes.data)) {
+        setEntries(kbRes.data);
+        if (
+          kbRes.quota &&
+          typeof kbRes.quota.used === "number" &&
+          (kbRes.quota.max === null || typeof kbRes.quota.max === "number")
+        ) {
+          setKbQuota({
+            used: kbRes.quota.used,
+            max: kbRes.quota.max,
+          });
+        }
+      }
+    } catch {}
+  }
+
+  async function refreshLeads() {
+    try {
+      const leadsRes = await fetch("/api/inbox/leads").then((r) => r.json());
+      if (leadsRes?.ok && Array.isArray(leadsRes.data)) {
+        setLeads(leadsRes.data);
+      }
+    } catch {}
+  }
 
   async function saveConfig(e: React.FormEvent) {
     e.preventDefault();
@@ -1258,7 +1287,10 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                         : ""}
                     </p>
                   </div>
-                  <BookOpen size={18} className="shrink-0 text-accent-bright" />
+                  <div className="flex items-center gap-2">
+                    <RefreshButton size="sm" loading={loading} onRefresh={refreshKb} />
+                    <BookOpen size={18} className="shrink-0 text-accent-bright" />
+                  </div>
                 </div>
                 {entries.length === 0 ? (
                   <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
@@ -1436,9 +1468,12 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                   penawaran marketing.
                 </p>
               </div>
-              <a href="/api/inbox/export?type=leads" className={btnSecondary}>
-                <DownloadSimple size={14} /> Export CSV
-              </a>
+              <div className="flex flex-wrap items-center gap-2">
+                <RefreshButton size="sm" loading={loading} onRefresh={refreshLeads} />
+                <a href="/api/inbox/export?type=leads" className={btnSecondary}>
+                  <DownloadSimple size={14} /> Export CSV
+                </a>
+              </div>
             </div>
             {leads.length === 0 ? (
               <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">

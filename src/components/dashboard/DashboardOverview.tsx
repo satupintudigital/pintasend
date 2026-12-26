@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   ArrowRight,
   ArrowUpRight,
-  ArrowsClockwise,
   CheckCircle,
   ChatCircleText,
   CreditCard,
@@ -19,6 +18,7 @@ import {
   Waveform,
 } from "@phosphor-icons/react";
 import { Spotlight } from "@/components/Spotlight";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 import { MessageTrendChart } from "./MessageTrendChart";
 import { QuickSendModal } from "./QuickSendModal";
 import { DeveloperQuickstart } from "./DeveloperQuickstart";
@@ -55,6 +55,7 @@ export function DashboardOverview({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <RefreshButton size="sm" />
           <button
             onClick={() => setQuickSendOpen(true)}
             className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink shadow-sm transition-all hover:bg-accent-bright active:scale-[0.98]"

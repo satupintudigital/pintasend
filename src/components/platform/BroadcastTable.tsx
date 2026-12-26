@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Megaphone, PaperPlaneTilt, Prohibit } from "@phosphor-icons/react";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 
 interface BroadcastRow {
   id: string;
@@ -58,6 +59,7 @@ export function BroadcastTable() {
 
   // Token refetch: increment setelah aksi mutasi supaya useEffect reload data.
   const [reloadKey, setReloadKey] = useState(0);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -65,15 +67,36 @@ export function BroadcastTable() {
       .then(async (res) => {
         const d = await res.json();
         if (!res.ok) throw new Error(d.error ?? "Gagal memuat");
-        if (!cancelled) setData(d);
+        if (!cancelled) {
+          setData(d);
+          setError("");
+        }
       })
       .catch((e: Error) => {
         if (!cancelled) setError(e.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
   }, [reloadKey]);
+
+  const hasRunning = Boolean(data?.broadcasts.some((b) => b.status === "running"));
+
+  useEffect(() => {
+    if (!hasRunning) return;
+    const id = setInterval(() => {
+      setReloadKey((k) => k + 1);
+    }, 5000);
+    return () => clearInterval(id);
+  }, [hasRunning]);
+
+  function handleRefresh() {
+    setLoading(true);
+    setReloadKey((k) => k + 1);
+  }
 
   async function createBroadcast(e: React.FormEvent) {
     e.preventDefault();
@@ -164,6 +187,16 @@ export function BroadcastTable() {
           watermark iklan tenant tetap dihormati.
         </p>
       </form>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-medium text-fg-muted">
+          {data ? `${data.total} broadcast tercatat` : "Daftar broadcast"}
+          {hasRunning ? " · Auto-refresh aktif (5 detik)" : ""}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <RefreshButton size="sm" loading={loading} onRefresh={handleRefresh} />
+        </div>
+      </div>
 
       {statusMsg && (
         <p className={`text-sm ${statusMsg.ok ? "text-emerald-700" : "text-red-600"}`}>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -21,6 +21,7 @@ import {
 import type { PublicCatalog, PublicPlan } from "@/lib/catalog";
 import { whatsappContactUrl } from "@/lib/contact";
 import { PricingComparison } from "@/components/landing/PricingComparison";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 
 const DEMO_PLAN_ID = "00000000-0000-7000-8000-000000000104";
 const DEMO_TOTAL_DAYS = 14;
@@ -202,21 +203,42 @@ function EnterpriseContactBand({ compact = false }: { compact?: boolean }) {
 export function SubscriptionDashboard() {
   const router = useRouter();
   const [data, setData] = useState<MyResponse | null>(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [topupOpen, setTopupOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [topupMessages, setTopupMessages] = useState(100);
 
+  const fetchMy = useCallback(async () => {
+    const r = await fetch("/api/billing/my");
+    if (r.ok) return r.json() as Promise<MyResponse>;
+    const body = (await r.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error || `Gagal memuat data langganan (HTTP ${r.status}).`);
+  }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const d = await fetchMy();
+      setData(d);
+      setError("");
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error && err.message ? err.message : "Gagal memuat data langganan.";
+      setError(msg);
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchMy]);
+
   useEffect(() => {
     let mounted = true;
-    fetch("/api/billing/my")
-      .then(async (r) => {
-        if (r.ok) return r.json() as Promise<MyResponse>;
-        const body = (await r.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(body?.error || `Gagal memuat data langganan (HTTP ${r.status}).`);
-      })
+    fetchMy()
       .then((d: MyResponse) => {
-        if (mounted) setData(d);
+        if (mounted) {
+          setData(d);
+          setError("");
+        }
       })
       .catch((err: unknown) => {
         const msg =
@@ -226,7 +248,7 @@ export function SubscriptionDashboard() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [fetchMy]);
 
   useEffect(() => {
     if (!topupOpen) return;
@@ -335,22 +357,23 @@ export function SubscriptionDashboard() {
               : "Kelola paket aktif, saldo pulsa pesan, add-on, dan riwayat tagihan."}
           </p>
         </div>
-        {!isDemo && !pending && (
-          <div className="flex flex-wrap items-center gap-2.5">
-            {upgradePlans.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setCompareOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-slate-900 hover:bg-slate-900 hover:text-white"
-              >
-                <Table size={14} weight="bold" /> Bandingkan fitur
-              </button>
-            )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {!isDemo && !pending && upgradePlans.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setCompareOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-slate-900 hover:bg-slate-900 hover:text-white"
+            >
+              <Table size={14} weight="bold" /> Bandingkan fitur
+            </button>
+          )}
+          <RefreshButton size="sm" loading={loading} onRefresh={load} />
+          {!isDemo && !pending && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
               <CheckCircle size={14} weight="fill" /> Tenant aktif
             </span>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Pending activation banner (non-demo saja) */}

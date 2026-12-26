@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowRight, ChartLineUp, Stack, UsersThree } from "@phosphor-icons/react/ssr";
 import { getPlatformMetrics, listTenants } from "@/lib/platform";
 import { Spotlight } from "@/components/Spotlight";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 export const dynamic = 'force-dynamic';
 
 export default async function PlatformHome() {
@@ -25,10 +26,17 @@ export default async function PlatformHome() {
 
   return (
     <div>
-      <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">Platform</p>
-      <h1 className="mt-3 font-display text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
-        Ringkasan Platform
-      </h1>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">Platform</p>
+          <h1 className="mt-3 font-display text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
+            Ringkasan Platform
+          </h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <RefreshButton size="sm" />
+        </div>
+      </div>
 
       <div className="mt-10 grid grid-cols-2 lg:grid-cols-4 gap-4">
         {stats.map((s) => (

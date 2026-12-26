@@ -20,6 +20,8 @@ import {
   statusLabel,
 } from "./inboxHelpers";
 import { computeSlaMetrics, formatSlaRemaining, type SlaPolicyLike } from "@/lib/inbox/slaMath";
+import { parseAttributionJson, attributionBadgeText } from "@/lib/inbox/attribution";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 import type { ChannelFilter, ConversationItem, InboxFilterTab } from "./types";
 
 interface ConversationListProps {
@@ -37,6 +39,7 @@ interface ConversationListProps {
   livechatWidgetKey?: string | null;
   error?: string;
   onRetry?: () => void;
+  onRefresh?: () => void | Promise<void>;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -72,6 +75,7 @@ export function ConversationList({
   livechatWidgetKey = null,
   error = "",
   onRetry,
+  onRefresh,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -145,6 +149,15 @@ export function ConversationList({
               <option value="whatsapp_baileys">WhatsApp</option>
               <option value="livechat">Livechat</option>
             </select>
+            {(onRefresh || onRetry) && (
+              <RefreshButton
+                iconOnly
+                size="sm"
+                loading={loading}
+                onRefresh={onRefresh ?? onRetry}
+                label="Sinkronkan percakapan"
+              />
+            )}
           </div>
         </div>
 
@@ -248,6 +261,7 @@ export function ConversationList({
               resolvedAt: conv.resolvedAt,
               policy: slaPolicy,
             })?.active ?? null;
+            const attribution = parseAttributionJson(conv.attributionJson);
             return (
               <div
                 key={conv.id}
@@ -283,6 +297,18 @@ export function ConversationList({
                       {isWa ? <WhatsappLogo size={11} weight="fill" /> : <ChatCircleDots size={11} weight="fill" />}
                       {channelBadgeLabel(conv.channelType)}
                     </span>
+                    {attribution && (
+                      <span
+                        title={
+                          attribution.source === "ctwa"
+                            ? `Sumber: Iklan CTWA${attribution.headline ? ` — ${attribution.headline}` : ""}`
+                            : `Sumber: UTM ${attribution.label}`
+                        }
+                        className="inline-flex shrink-0 max-w-[92px] items-center truncate rounded-full bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700"
+                      >
+                        {attributionBadgeText(attribution)}
+                      </span>
+                    )}
                     <span className="truncate text-sm font-semibold text-fg">
                       {title}
                     </span>

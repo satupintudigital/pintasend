@@ -410,6 +410,7 @@ export function InboxWorkspace({
             livechatWidgetKey={livechatWidgetKey}
             error={listError}
             onRetry={() => void fetchConversations()}
+            onRefresh={() => fetchConversations(true)}
             hasMore={hasMore}
             loadingMore={loadingMore}
             onLoadMore={() => void loadMoreConversations()}

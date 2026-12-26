@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle, DownloadSimple, PlusCircle, Prohibit } from "@phosphor-icons/react";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 
 interface InvoiceRow {
   id: string;
@@ -48,11 +49,17 @@ export function InvoicesTable() {
   const page = Math.max(1, Number(sp.get("page") ?? "1"));
 
   const [data, setData] = useState<{ invoices: InvoiceRow[]; total: number } | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; msg: string } | null>(null);
   const [busy, setBusy] = useState(false);
   // Token refetch — increment setelah aksi void/paid supaya useEffect reload.
   const [reloadKey, setReloadKey] = useState(0);
+
+  function handleRefresh() {
+    setLoading(true);
+    setReloadKey((k) => k + 1);
+  }
 
   const params = new URLSearchParams();
   if (status) params.set("status", status);
@@ -69,9 +76,15 @@ export function InvoicesTable() {
       .then(async (res) => {
         const d = await res.json();
         if (!res.ok) throw new Error(d.error ?? "Gagal memuat");
-        if (!cancelled) setData(d);
+        if (!cancelled) {
+          setData(d);
+          setError("");
+        }
       })
-      .catch((e: Error) => !cancelled && setError(e.message));
+      .catch((e: Error) => !cancelled && setError(e.message))
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -199,7 +212,8 @@ export function InvoicesTable() {
           </button>
         </form>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <RefreshButton size="sm" loading={loading} onRefresh={handleRefresh} />
           <a
             href={`/api/platform/invoices/export?${queryString}`}
             className="inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-2 text-xs font-semibold text-fg transition-colors hover:bg-surface-2"

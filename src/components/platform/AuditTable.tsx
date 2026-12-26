@@ -7,6 +7,7 @@ import {
   DownloadSimple,
   MagnifyingGlass,
 } from "@phosphor-icons/react";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 
 interface AuditRow {
   id: string;
@@ -52,6 +53,8 @@ export function AuditTable() {
   const page = Math.max(1, Number(sp.get("page") ?? "1"));
 
   const [data, setData] = useState<{ logs: AuditRow[]; total: number } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
 
@@ -65,19 +68,30 @@ export function AuditTable() {
   params.set("limit", String(PAGE_SIZE));
   const queryString = params.toString();
 
+  function handleRefresh() {
+    setLoading(true);
+    setReloadKey((k) => k + 1);
+  }
+
   useEffect(() => {
     let cancelled = false;
     fetch(`/api/platform/audit?${queryString}`)
       .then(async (res) => {
         const d = await res.json();
         if (!res.ok) throw new Error(d.error ?? "Gagal memuat");
-        if (!cancelled) setData(d);
+        if (!cancelled) {
+          setData(d);
+          setError("");
+        }
       })
-      .catch((e: Error) => !cancelled && setError(e.message));
+      .catch((e: Error) => !cancelled && setError(e.message))
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [queryString]);
+  }, [queryString, reloadKey]);
 
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
@@ -148,17 +162,20 @@ export function AuditTable() {
         </button>
       </form>
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-fg-muted">
           {data ? `${data.total.toLocaleString("id-ID")} entri` : "Memuat…"}
         </p>
-        <a
-          href={`/api/platform/audit/export?${queryString}`}
-          className="inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-1.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2"
-        >
-          <DownloadSimple size={14} />
-          Export CSV
-        </a>
+        <div className="flex items-center gap-2">
+          <RefreshButton size="sm" loading={loading} onRefresh={handleRefresh} />
+          <a
+            href={`/api/platform/audit/export?${queryString}`}
+            className="inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-1.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2"
+          >
+            <DownloadSimple size={14} />
+            Export CSV
+          </a>
+        </div>
       </div>
 
       {error && <p className="text-sm text-red-600">{error}</p>}

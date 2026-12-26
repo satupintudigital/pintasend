@@ -9,6 +9,7 @@ import {
   Info,
   WarningCircle,
 } from "@phosphor-icons/react";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 
 interface AiUsageLogItem {
   id: string;
@@ -200,6 +201,12 @@ export function AiUsagePanel({
     setUsagePage(1);
   }, [todayWib]);
 
+  const handleRefresh = useCallback(() => {
+    setLoadError("");
+    setUsageLoading(true);
+    setReloadNonce((n) => n + 1);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     const qs = new URLSearchParams({
@@ -323,11 +330,7 @@ export function AiUsagePanel({
           </div>
           <button
             type="button"
-            onClick={() => {
-              setLoadError("");
-              setUsageLoading(true);
-              setReloadNonce((n) => n + 1);
-            }}
+            onClick={handleRefresh}
             className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 transition hover:bg-rose-100"
           >
             <ArrowsClockwise size={13} weight="bold" />
@@ -902,6 +905,8 @@ export function AiUsagePanel({
                 Reset
               </button>
             )}
+
+            <RefreshButton size="sm" loading={usageLoading} onRefresh={handleRefresh} />
           </div>
         </div>
       </div>

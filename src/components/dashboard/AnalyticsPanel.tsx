@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ArrowClockwise, DownloadSimple, SpinnerGap } from "@phosphor-icons/react";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 import { formatSlaRemaining } from "@/lib/inbox/slaMath";
+import { attributionSourceLabel } from "@/lib/inbox/attribution";
 import { ChatAuditPanel } from "./ChatAuditPanel";
 
 interface AnalyticsData {
@@ -19,6 +21,7 @@ interface AnalyticsData {
   csatAvg: number | null;
   csatCount: number;
   channels: Array<{ type: string; count: number }>;
+  attribution: Array<{ source: string; count: number }>;
   agents: Array<{
     agentId: string;
     name: string;
@@ -234,11 +237,7 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
             <a href={`/api/inbox/export?type=performance&days=${days}`} className={exportBtnCls}>
               <DownloadSimple size={14} /> Export Performa Agen (CSV)
             </a>
-            {loading && (
-              <span className="inline-flex items-center gap-1.5 text-xs text-fg-muted">
-                <SpinnerGap size={14} className="animate-spin text-accent" /> Memuat...
-              </span>
-            )}
+            <RefreshButton size="sm" loading={loading} onRefresh={() => load(days)} />
           </div>
         ) : (
           <div className="flex items-center gap-2">
@@ -299,6 +298,27 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+                  {(data.attribution ?? []).length > 0 && (
+                    <div className="mt-4 border-t border-line-soft pt-3">
+                      <p className="text-sm font-semibold text-fg">Sumber Percakapan</p>
+                      <div className="mt-2 space-y-2">
+                        {(data.attribution ?? []).map((a) => {
+                          const pct = data.totalConversations > 0 ? Math.round((a.count / data.totalConversations) * 100) : 0;
+                          return (
+                            <div key={a.source}>
+                              <div className="flex items-center justify-between text-xs text-fg-muted">
+                                <span>{attributionSourceLabel(a.source)}</span>
+                                <span className="font-mono">{a.count} ({pct}%)</span>
+                              </div>
+                              <div className="mt-1 h-2 overflow-hidden rounded-full bg-surface-2">
+                                <div className="h-full rounded-full bg-indigo-500" style={{ width: `${pct}%` }} />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </div>

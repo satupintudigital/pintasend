@@ -13,6 +13,7 @@ import {
 } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 
 export interface PlatformDeviceRow {
   id: string;
@@ -47,7 +48,7 @@ export function DeviceInspectorTable({
   currentStatus = "",
 }: DeviceInspectorTableProps) {
   const router = useRouter();
-  const [devices, setDevices] = useState<PlatformDeviceRow[]>(initialDevices);
+  const devices = initialDevices;
   const [q, setQ] = useState(currentQ);
   const [status, setStatus] = useState(currentStatus);
   const [loadingId, setLoadingId] = useState<string | null>(null);
@@ -115,7 +116,7 @@ export function DeviceInspectorTable({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             value={status}
             onChange={(e) => handleStatusChange(e.target.value)}
@@ -127,6 +128,7 @@ export function DeviceInspectorTable({
             <option value="disconnected">Disconnected</option>
             <option value="banned">Banned</option>
           </select>
+          <RefreshButton size="sm" />
         </div>
       </form>
 
