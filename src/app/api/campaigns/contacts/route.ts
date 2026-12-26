@@ -1,5 +1,5 @@
 import { auth } from "@/lib/auth";
-import { importContacts, listContactTags, listContacts, parseContactsCsv, upsertContact, MAX_IMPORT_ROWS } from "@/lib/contacts";
+import { getContactStats, importContacts, listContactTags, listContacts, parseContactsCsv, upsertContact, MAX_IMPORT_ROWS } from "@/lib/contacts";
 import { normalizeChatId } from "@/lib/chat";
 
 // Dashboard — audiens kontak modul Campaign.
@@ -18,6 +18,13 @@ export async function GET(req: Request) {
     if (url.searchParams.get("tab") === "tags") {
       const data = await listContactTags(tenantId);
       return Response.json({ ok: true, data });
+    }
+    if (url.searchParams.get("tab") === "stats") {
+      const [stats, tags] = await Promise.all([
+        getContactStats(tenantId),
+        listContactTags(tenantId),
+      ]);
+      return Response.json({ ok: true, stats, tags });
     }
     const result = await listContacts(tenantId, {
       q: url.searchParams.get("q") ?? undefined,

@@ -206,6 +206,31 @@ export interface ContactTagSummary {
   memberCount: number;
 }
 
+export interface ContactStats {
+  total: number;
+  active: number;
+  optedOut: number;
+}
+
+/** Ringkasan jumlah kontak tenant (1 query agregat). */
+export async function getContactStats(tenantId: string): Promise<ContactStats> {
+  const rows = await query<ContactStats>(
+    `SELECT
+      COUNT(*)::int AS total,
+      COUNT(*) FILTER (WHERE "optedOut" = false)::int AS active,
+      COUNT(*) FILTER (WHERE "optedOut" = true)::int AS "optedOut"
+     FROM "Contact"
+     WHERE "tenantId" = $1`,
+    [tenantId],
+  );
+  const r = rows[0];
+  return {
+    total: Number(r?.total ?? 0),
+    active: Number(r?.active ?? 0),
+    optedOut: Number(r?.optedOut ?? 0),
+  };
+}
+
 /** Daftar tag unik tenant + jumlah kontak per tag (dari Contact.tags JSON). */
 export async function listContactTags(tenantId: string): Promise<ContactTagSummary[]> {
   const rows = await query<{ tags: string | null }>(
