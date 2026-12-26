@@ -237,10 +237,10 @@ function RegisterContent() {
               <div className="space-y-2 rounded-2xl border border-accent/30 bg-accent/5 p-4 text-sm">
                 <p className="font-semibold text-fg">Yang kamu dapat selama 14 hari gratis:</p>
                 <ul className="space-y-1 text-xs text-fg-muted">
-                  <li>• 50 balasan AI otomatis per hari</li>
-                  <li>• 10 entri Knowledge Base</li>
-                  <li>• 2 perangkat WhatsApp</li>
-                  <li>• 1 livechat widget + 500 pesan/bulan</li>
+                  <li>• 250 transaksi chat/bulan, termasuk maks. 50 balasan AI/hari</li>
+                  <li>• 2 perangkat WhatsApp dan 1 user</li>
+                  <li>• 100 MAU dan 50 kontak</li>
+                  <li>• 1 campaign/bulan (maks. 50 penerima), 1 livechat widget, dan 10 entri Knowledge Base</li>
                   <li>• Langsung aktif tanpa pembayaran, tanpa kartu kredit</li>
                 </ul>
                 <p className="text-xs text-fg-faint">
@@ -258,12 +258,7 @@ function RegisterContent() {
                 <div className="grid gap-2 sm:grid-cols-2">
                   {plans.map((p) => {
                     const checked = planId === p.id;
-                    const price =
-                      p.kind === "prepaid" && p.pricePerMessage != null
-                        ? `Rp ${p.pricePerMessage.toLocaleString("id-ID")}/pesan`
-                        : p.priceMonthly != null
-                          ? `${rupiah(p.priceMonthly)}/bulan`
-                          : "";
+                    const price = "Hubungi kami";
                     return (
                       <button
                         key={p.id}
@@ -315,7 +310,7 @@ function RegisterContent() {
                         <span className="min-w-0">
                           <span className="block text-sm font-semibold text-fg">{a.name}</span>
                           <span className="block text-xs text-fg-faint">{a.tagline}</span>
-                          <span className="mt-0.5 block text-xs font-medium text-accent-bright">{rupiah(a.priceMonthly!)}/bulan</span>
+                          <span className="mt-0.5 block text-xs font-medium text-accent-bright">Hubungi kami</span>
                         </span>
                       </button>
                     );

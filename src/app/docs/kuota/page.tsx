@@ -10,6 +10,9 @@ import {
 } from "@phosphor-icons/react/ssr";
 import { Anchor, Callout, CodeBlock } from "@/components/docs/primitives";
 import { Reveal } from "@/components/Reveal";
+import { getPublicCatalog, type PublicAddon, type PublicPlan } from "@/lib/catalog";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Paket, Kuota & Billing — PintaSend",
@@ -17,11 +20,27 @@ export const metadata: Metadata = {
     "Rincian paket Espresso, Latte, dan Mocha: batas device, user, kuota pesan, addon, perhitungan kuota per penerima, alur pembayaran, dan kebijakan retensi.",
 };
 
-const plans = [
+interface PlanRow {
+  name: string;
+  kind: string;
+  price: string;
+  devices: string;
+  users: string;
+  quota: string;
+  delay: string;
+}
+
+interface AddonCard {
+  name: string;
+  price: string;
+  desc: string;
+}
+
+const FALLBACK_PLANS: PlanRow[] = [
   {
     name: "Espresso",
     kind: "Prabayar",
-    price: "Rp 600 / pesan",
+    price: "Hubungi kami",
     devices: "1",
     users: "1",
     quota: "Tanpa batas bulanan — saldo pulsa · FAQ 5 · AI 25 balasan / bulan",
@@ -30,7 +49,7 @@ const plans = [
   {
     name: "Latte",
     kind: "Langganan",
-    price: "Rp 599.000 / bulan",
+    price: "Hubungi kami",
     devices: "1",
     users: "3",
     quota: "2.000 pesan / bulan · FAQ 10 · AI 500 balasan / bulan",
@@ -39,13 +58,74 @@ const plans = [
   {
     name: "Mocha",
     kind: "Langganan",
-    price: "Rp 899.000 / bulan",
+    price: "Hubungi kami",
     devices: "2",
     users: "5",
     quota: "25.000 pesan / bulan · FAQ 30 · AI 2.000 balasan / bulan",
     delay: "Termasuk",
   },
 ];
+
+const FALLBACK_ADDONS: AddonCard[] = [
+  {
+    name: "Extra AI 500 balasan",
+    price: "Hubungi kami",
+    desc: "Menambah kuota 500 balasan AI otomatis per bulan di luar limit paket.",
+  },
+  {
+    name: "Extra FAQ 50 entri",
+    price: "Hubungi kami",
+    desc: "Menambah kuota 50 entri FAQ / Knowledge Base di luar limit paket.",
+  },
+  {
+    name: "Random Delay",
+    price: "Hubungi kami",
+    desc: "Jeda acak 3–10 detik sebelum pesan benar-benar dikirim, mengurangi pola kirim yang terlihat seperti bot. Sudah termasuk di Mocha.",
+  },
+  {
+    name: "Hapus Watermark",
+    price: "Hubungi kami",
+    desc: 'Menghapus footnote "via PintaSend" dari semua pesan keluar tenant. Bisa diaktifkan sendiri lewat API atau dashboard.',
+  },
+  {
+    name: "Campaign",
+    price: "Hubungi kami",
+    desc: "Membuka modul blast bertahap dengan audiens kontak, opt-out, penjadwalan, dan event campaign.completed.",
+  },
+];
+
+function mapPlanRow(p: PublicPlan): PlanRow {
+  const isPrepaid = p.kind === "prepaid";
+  const parts: string[] = [];
+  if (isPrepaid) {
+    parts.push("Tanpa batas bulanan — saldo pulsa");
+  } else if (p.maxMessagesPerMonth != null) {
+    parts.push(`${p.maxMessagesPerMonth.toLocaleString("id-ID")} pesan / bulan`);
+  } else {
+    parts.push("Unlimited pesan / bulan");
+  }
+  if (p.maxFaq != null) parts.push(`FAQ ${p.maxFaq.toLocaleString("id-ID")}`);
+  if (p.maxAiRepliesPerMonth != null) {
+    parts.push(`AI ${p.maxAiRepliesPerMonth.toLocaleString("id-ID")} balasan / bulan`);
+  }
+  return {
+    name: p.name,
+    kind: isPrepaid ? "Prabayar" : "Langganan",
+    price: "Hubungi kami",
+    devices: p.maxDevices.toLocaleString("id-ID"),
+    users: p.maxUsers.toLocaleString("id-ID"),
+    quota: parts.join(" · "),
+    delay: p.includesDelay ? "Termasuk" : "Addon",
+  };
+}
+
+function mapAddonCard(a: PublicAddon): AddonCard {
+  return {
+    name: a.name,
+    price: "Hubungi kami",
+    desc: a.tagline || "Addon opsional yang dapat diaktifkan sesuai kebutuhan.",
+  };
+}
 
 const counting = [
   ["POST /v1/messages (teks atau media)", "1 pesan per penerima"],
@@ -57,7 +137,22 @@ const counting = [
   ["Cek nomor, daftar grup, baca riwayat, kelola kontak & label", "0 — operasi baca/kelola"],
 ];
 
-export default function DocsBilling() {
+export default async function DocsBilling() {
+  let plans: PlanRow[] = FALLBACK_PLANS;
+  let addons: AddonCard[] = FALLBACK_ADDONS;
+
+  try {
+    const catalog = await getPublicCatalog();
+    if (catalog.plans.length > 0) {
+      plans = catalog.plans.map(mapPlanRow);
+    }
+    if (catalog.addons.length > 0) {
+      addons = catalog.addons.map(mapAddonCard);
+    }
+  } catch {
+    // Fallback to static snapshot when DB is unreachable
+  }
+
   return (
     <div>
       <p className="bk-enter-blur font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">
@@ -235,33 +330,7 @@ export default function DocsBilling() {
           <Reveal>
             <Anchor id="addon">Addon</Anchor>
             <div className="mt-4 grid gap-4 md:grid-cols-3">
-              {[
-                {
-                  name: "Extra AI 500 balasan",
-                  price: "Rp 99.000 / bulan",
-                  desc: "Menambah kuota 500 balasan AI otomatis per bulan di luar limit paket.",
-                },
-                {
-                  name: "Extra FAQ 50 entri",
-                  price: "Rp 49.000 / bulan",
-                  desc: "Menambah kuota 50 entri FAQ / Knowledge Base di luar limit paket.",
-                },
-                {
-                  name: "Random Delay",
-                  price: "Rp 49.000 / bulan",
-                  desc: "Jeda acak 3–10 detik sebelum pesan benar-benar dikirim, mengurangi pola kirim yang terlihat seperti bot. Sudah termasuk di Mocha.",
-                },
-                {
-                  name: "Hapus Watermark",
-                  price: "Harga mengikuti katalog",
-                  desc: "Menghapus footnote \"via PintaSend\" dari semua pesan keluar tenant. Bisa diaktifkan sendiri lewat API atau dashboard.",
-                },
-                {
-                  name: "Campaign",
-                  price: "Harga mengikuti katalog",
-                  desc: "Membuka modul blast bertahap dengan audiens kontak, opt-out, penjadwalan, dan event campaign.completed.",
-                },
-              ].map((a) => (
+              {addons.map((a) => (
                 <div key={a.name} className="rounded-xl border border-line bg-surface p-4">
                   <p className="text-sm font-semibold text-fg">{a.name}</p>
                   <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.15em] text-accent-bright">

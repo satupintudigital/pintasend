@@ -206,15 +206,15 @@ export default function DocsGettingStarted() {
             </p>
             <ul className="mt-3 list-disc space-y-1.5 pl-5 text-sm text-fg-muted">
               <li>
-                <strong>Espresso</strong> — prabayar, saldo pulsa Rp 600/pesan. Cocok untuk
+                <strong>Espresso</strong> — prabayar berbasis saldo pulsa. Cocok untuk
                 uji coba atau volume kecil tak beraturan.
               </li>
               <li>
-                <strong>Latte</strong> — langganan bulanan Rp 599.000 dengan 2.000 pesan,
+                <strong>Latte</strong> — langganan bulanan dengan 2.000 pesan,
                 AI 500 balasan/bulan, FAQ 10, dan 1 device.
               </li>
               <li>
-                <strong>Mocha</strong> — langganan bulanan Rp 899.000 dengan 25.000 pesan,
+                <strong>Mocha</strong> — langganan bulanan dengan 25.000 pesan,
                 AI 2.000 balasan/bulan, FAQ 30, 2 device, dan random delay sudah termasuk.
               </li>
             </ul>
