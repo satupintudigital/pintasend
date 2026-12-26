@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth";
 import {
   forbidden,
   parsePrincipal,
+  roleAtLeast,
   unauthorized,
   type Principal,
   type SessionLike,
@@ -25,7 +26,7 @@ function guardTenantBilling(
 ): { ok: true; principal: Principal } | { ok: false; response: Response } {
   const principal = parsePrincipal(session);
   if (!principal) return { ok: false, response: unauthorized() };
-  if (principal.role !== "owner" && principal.role !== "tenant_admin") {
+  if (!roleAtLeast(principal.role, "tenant_admin")) {
     return { ok: false, response: forbidden("Forbidden — khusus owner / tenant admin") };
   }
   return { ok: true, principal };

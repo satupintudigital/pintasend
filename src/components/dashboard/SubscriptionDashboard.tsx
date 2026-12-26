@@ -93,12 +93,17 @@ export function SubscriptionDashboard() {
   useEffect(() => {
     let mounted = true;
     fetch("/api/billing/my")
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then(async (r) => {
+        if (r.ok) return r.json() as Promise<MyResponse>;
+        const body = (await r.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `Gagal memuat data langganan (HTTP ${r.status}).`);
+      })
       .then((d: MyResponse) => {
         if (mounted) setData(d);
       })
-      .catch(() => {
-        if (mounted) setError("Gagal memuat data langganan.");
+      .catch((err: unknown) => {
+        const msg = err instanceof Error && err.message ? err.message : "Gagal memuat data langganan.";
+        if (mounted) setError(msg);
       });
     return () => {
       mounted = false;

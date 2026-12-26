@@ -1,5 +1,5 @@
 import { auth } from "@/lib/auth";
-import { forbidden, parsePrincipal, unauthorized } from "@/lib/abac";
+import { forbidden, parsePrincipal, roleAtLeast, unauthorized } from "@/lib/abac";
 import { parseItems, type OrderItem } from "@/lib/billing";
 import { query } from "@/lib/db";
 
@@ -89,7 +89,7 @@ function formatYm(iso: string | null): string {
 export async function GET(req: Request) {
   const principal = parsePrincipal(await auth());
   if (!principal) return unauthorized();
-  if (principal.role !== "owner" && principal.role !== "tenant_admin") {
+  if (!roleAtLeast(principal.role, "tenant_admin")) {
     return forbidden("Forbidden — khusus owner / tenant admin");
   }
 

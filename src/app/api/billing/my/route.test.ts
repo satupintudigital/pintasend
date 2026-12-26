@@ -34,6 +34,9 @@ const ownerSession = {
 const memberSession = {
   user: { id: "u3", email: "member@x.id", role: "member", tenantId: "t1" },
 };
+const platformAdminSession = {
+  user: { id: "u-pa", email: "admin@x.id", role: "platform_admin", tenantId: "t1" },
+};
 
 const catalog = { plans: [], addons: [], settings: {} };
 
@@ -100,6 +103,14 @@ describe("GET /api/billing/my", () => {
     expect(data.pending).toBe(false);
     expect(data.deviceCount).toBe(2);
     expect(data.renewalTriggered).toBe(true);
+  });
+
+  it("platform_admin di User Dashboard → tetap 200 untuk tenant aktifnya", async () => {
+    mockedAuth.mockResolvedValue(platformAdminSession as never);
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { plan: { planName: string } };
+    expect(data.plan.planName).toBe("Latte");
   });
 
   it("tenant pending (belum aktivasi) → pending true, plan tetap dari join", async () => {
