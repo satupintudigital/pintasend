@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ChartLineUp, WarningCircle } from "@phosphor-icons/react";
+import { ArrowsClockwise, ChartLineUp, WarningCircle } from "@phosphor-icons/react";
+import { iconBtn, sectionDescCls, sectionTitleCls } from "./ui";
 
 type Period = "daily" | "monthly" | "custom";
 
@@ -87,27 +88,44 @@ export function LlmProfitReportCard() {
   }, [period, startDate, endDate]);
 
   useEffect(() => {
+    // Load data when the period or date range changes; state updates happen in the request.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load]);
 
   const s = data?.summary;
+  const initialLoading = loading && !data;
+  const dateInputCls =
+    "min-w-0 flex-1 rounded-xl border border-fg-faint/30 bg-ink-2 px-2.5 py-2 text-base text-fg transition-colors focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20 sm:flex-none sm:text-xs";
 
   return (
-    <div className="rounded-2xl border border-line bg-surface p-6 space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-2 font-display text-base font-semibold text-fg">
-            <ChartLineUp size={18} className="text-fg-muted" />
-            Laporan Profit &amp; Margin LLM
-          </h2>
-          <p className="mt-1 text-sm leading-relaxed text-fg-muted">
-            Ringkasan modal asli, omzet tagihan tenant, dan estimasi net profit berdasarkan kurs
-            dan markup.
-          </p>
+    <section
+      aria-labelledby="llm-profit-title"
+      aria-busy={loading}
+      className="rounded-2xl border border-line bg-surface"
+    >
+      <div className="flex flex-col gap-4 p-5 sm:p-6 lg:flex-row lg:items-start lg:justify-between">
+        <div className="flex items-start gap-3">
+          <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-emerald-700 sm:flex">
+            <ChartLineUp size={20} weight="duotone" />
+          </span>
+          <div>
+            <h2 id="llm-profit-title" className={sectionTitleCls}>
+              Laporan Profit &amp; Margin LLM
+            </h2>
+            <p className={sectionDescCls}>
+              Ringkasan modal asli, omzet tagihan tenant, dan estimasi net profit berdasarkan kurs
+              dan markup.
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-line bg-ink-2 p-1">
+          <div
+            role="group"
+            aria-label="Periode laporan"
+            className="inline-flex rounded-full border border-line bg-ink-2 p-1"
+          >
             {(
               [
                 { id: "daily", label: "Hari Ini" },
@@ -119,7 +137,8 @@ export function LlmProfitReportCard() {
                 key={tab.id}
                 type="button"
                 onClick={() => setPeriod(tab.id)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                aria-pressed={period === tab.id}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
                   period === tab.id
                     ? "bg-accent text-accent-ink"
                     : "text-fg-muted hover:text-fg"
@@ -129,14 +148,24 @@ export function LlmProfitReportCard() {
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={() => void load()}
+            disabled={loading || (period === "custom" && (!startDate || !endDate))}
+            aria-label="Muat ulang laporan"
+            title="Muat ulang laporan"
+            className={iconBtn}
+          >
+            <ArrowsClockwise size={14} className={loading ? "animate-spin" : ""} />
+          </button>
           {period === "custom" && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex w-full items-center gap-2 sm:w-auto">
               <input
                 type="date"
                 aria-label="Tanggal mulai"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="rounded-lg border border-fg-faint/30 bg-ink-2 px-2.5 py-1.5 text-xs text-fg"
+                className={dateInputCls}
               />
               <span className="text-xs text-fg-muted">–</span>
               <input
@@ -144,166 +173,225 @@ export function LlmProfitReportCard() {
                 aria-label="Tanggal selesai"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
-                className="rounded-lg border border-fg-faint/30 bg-ink-2 px-2.5 py-1.5 text-xs text-fg"
+                className={dateInputCls}
               />
             </div>
           )}
         </div>
       </div>
 
-      {err && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700">
-          {err}
-        </div>
-      )}
-
-      {/* KPI Strip */}
-      <div className="grid gap-3 md:grid-cols-3">
-        <div className="rounded-xl border border-line bg-ink-2 p-4">
-          <div className="text-xs text-fg-muted">Cost Modal (Rp)</div>
-          <div className="mt-1 font-mono text-xl font-semibold text-fg">
-            {loading && !s ? "…" : fmtRp(s?.realCostIdr ?? 0)}
+      <div className="space-y-6 border-t border-line-soft p-5 sm:p-6">
+        {err && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700"
+          >
+            {err}
           </div>
-        </div>
-        <div className="rounded-xl border border-line bg-ink-2 p-4">
-          <div className="text-xs text-fg-muted">Omzet / Tagihan Tenant (Rp)</div>
-          <div className="mt-1 font-mono text-xl font-semibold text-fg">
-            {loading && !s ? "…" : fmtRp(s?.sellCostIdr ?? 0)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/50 p-4">
-          <div className="text-xs text-emerald-800">Net Profit (Rp &amp; %)</div>
-          <div className="mt-1 flex items-baseline gap-2 font-mono text-xl font-semibold text-emerald-900">
-            <span>{loading && !s ? "…" : fmtRp(s?.profitIdr ?? 0)}</span>
-            <span className="text-xs font-medium text-emerald-700">
-              ({(s?.marginPercent ?? 0).toFixed(1)}%)
-            </span>
-          </div>
-        </div>
-      </div>
+        )}
 
-      {/* Breakdown Badges */}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="rounded-full border border-line bg-ink-2 px-3 py-1 font-mono text-fg">
-          Margin Model: <strong>{fmtRp(s?.modelMarginIdr ?? 0)}</strong>
-        </span>
-        <span className="rounded-full border border-line bg-ink-2 px-3 py-1 font-mono text-fg">
-          Markup: <strong>{fmtRp(s?.markupMarginIdr ?? 0)}</strong>
-        </span>
-        <span className="rounded-full border border-line bg-ink-2 px-3 py-1 font-mono text-fg">
-          Profit Buffer Kurs: <strong>{fmtRp(s?.fxBufferProfitIdr ?? 0)}</strong>
-        </span>
-        <span className="ml-auto font-mono text-[11px] text-fg-muted">
-          {(s?.totalCalls ?? 0).toLocaleString("id-ID")} request
-        </span>
-      </div>
+        {/* KPI strip */}
+        <dl className="grid gap-5 border-b border-line-soft pb-6 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-line-soft">
+          <div className="sm:pr-6">
+            <dt className="text-xs font-medium text-fg-muted">Cost Modal</dt>
+            <dd
+              className={`bk-tabular mt-1 font-mono text-xl font-semibold text-fg sm:text-2xl ${
+                initialLoading ? "animate-pulse text-fg-faint" : ""
+              }`}
+            >
+              {initialLoading ? "…" : fmtRp(s?.realCostIdr ?? 0)}
+            </dd>
+            <dd className="mt-1 text-[11px] text-fg-muted">Biaya model asli (Rp)</dd>
+          </div>
+          <div className="sm:px-6">
+            <dt className="text-xs font-medium text-fg-muted">Omzet / Tagihan Tenant</dt>
+            <dd
+              className={`bk-tabular mt-1 font-mono text-xl font-semibold text-fg sm:text-2xl ${
+                initialLoading ? "animate-pulse text-fg-faint" : ""
+              }`}
+            >
+              {initialLoading ? "…" : fmtRp(s?.sellCostIdr ?? 0)}
+            </dd>
+            <dd className="mt-1 text-[11px] text-fg-muted">Nilai yang ditagihkan (Rp)</dd>
+          </div>
+          <div className="sm:pl-6">
+            <dt className="text-xs font-medium text-emerald-800">Net Profit</dt>
+            <dd
+              className={`bk-tabular mt-1 flex flex-wrap items-baseline gap-2 font-mono text-xl font-semibold text-emerald-700 sm:text-2xl ${
+                initialLoading ? "animate-pulse text-emerald-700/50" : ""
+              }`}
+            >
+              <span>{initialLoading ? "…" : fmtRp(s?.profitIdr ?? 0)}</span>
+              {!initialLoading && (
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                  {(s?.marginPercent ?? 0).toFixed(1)}%
+                </span>
+              )}
+            </dd>
+            <dd className="mt-1 text-[11px] text-fg-muted">Omzet dikurangi modal asli</dd>
+          </div>
+        </dl>
 
-      {s && s.legacyRowsWithoutRealCost > 0 && (
-        <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800">
-          <WarningCircle size={15} className="mt-0.5 shrink-0" />
-          <span>
-            Terdapat <strong>{s.legacyRowsWithoutRealCost}</strong> log penggunaan lama tanpa data
-            cost modal asli; nilai modal dihitung dengan estimasi historis.
+        {/* Breakdown pills */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="rounded-full border border-line bg-ink-2 px-3 py-1 font-mono text-[11px] text-fg-muted">
+            Margin Model:{" "}
+            <strong className="bk-tabular font-semibold text-fg">
+              {fmtRp(s?.modelMarginIdr ?? 0)}
+            </strong>
+          </span>
+          <span className="rounded-full border border-line bg-ink-2 px-3 py-1 font-mono text-[11px] text-fg-muted">
+            Markup:{" "}
+            <strong className="bk-tabular font-semibold text-fg">
+              {fmtRp(s?.markupMarginIdr ?? 0)}
+            </strong>
+          </span>
+          <span className="rounded-full border border-line bg-ink-2 px-3 py-1 font-mono text-[11px] text-fg-muted">
+            Profit Buffer Kurs:{" "}
+            <strong className="bk-tabular font-semibold text-fg">
+              {fmtRp(s?.fxBufferProfitIdr ?? 0)}
+            </strong>
+          </span>
+          <span className="bk-tabular ml-auto font-mono text-[11px] text-fg-muted">
+            {(s?.totalCalls ?? 0).toLocaleString("id-ID")} request
           </span>
         </div>
-      )}
 
-      {/* Two compact tables */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="overflow-hidden rounded-xl border border-line">
-          <div className="border-b border-fg-faint/30 bg-ink-2 px-3.5 py-2 font-mono text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
-            Profit per Model
+        {s && s.legacyRowsWithoutRealCost > 0 && (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800">
+            <WarningCircle size={15} className="mt-0.5 shrink-0" />
+            <span>
+              Terdapat <strong>{s.legacyRowsWithoutRealCost}</strong> log penggunaan lama tanpa data
+              cost modal asli; nilai modal dihitung dengan estimasi historis.
+            </span>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-line-soft bg-ink-2/50 font-mono text-[10px] uppercase text-fg-muted">
-                <tr>
-                  <th className="px-3 py-2">Model</th>
-                  <th className="px-3 py-2 text-right">Modal</th>
-                  <th className="px-3 py-2 text-right">Omzet</th>
-                  <th className="px-3 py-2 text-right">Profit</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line-soft">
-                {(data?.byModel ?? []).length === 0 ? (
+        )}
+
+        {/* Per-model & per-tenant breakdown */}
+        <div className="grid gap-8 lg:grid-cols-2">
+          <div className="min-w-0">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+              Profit per Model
+            </h3>
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-line text-[10px] font-mono uppercase tracking-wider text-fg-muted">
                   <tr>
-                    <td colSpan={4} className="px-3 py-4 text-center text-fg-muted">
-                      Belum ada data pada periode ini.
-                    </td>
+                    <th scope="col" className="py-2 pr-3">
+                      Model
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right">
+                      Modal
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right">
+                      Omzet
+                    </th>
+                    <th scope="col" className="py-2 pl-3 text-right">
+                      Profit
+                    </th>
                   </tr>
-                ) : (
-                  (data?.byModel ?? []).map((row) => (
-                    <tr key={`${row.provider}:${row.model}`}>
-                      <td className="px-3 py-2">
-                        <div className="font-medium text-fg">
-                          {row.displayName || row.model}
-                        </div>
-                        <div className="font-mono text-[10px] text-fg-muted">
-                          {row.provider} · {row.calls}x
-                        </div>
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-fg-muted">
-                        {fmtRp(row.realCostIdr)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-fg">
-                        {fmtRp(row.sellCostIdr)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono font-semibold text-emerald-700">
-                        {fmtRp(row.profitIdr)}
+                </thead>
+                <tbody className="divide-y divide-line-soft">
+                  {initialLoading ? (
+                    <tr>
+                      <td colSpan={4} className="py-5 text-center text-fg-muted">
+                        Memuat data…
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div className="overflow-hidden rounded-xl border border-line">
-          <div className="border-b border-fg-faint/30 bg-ink-2 px-3.5 py-2 font-mono text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
-            Profit per Tenant
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-line-soft bg-ink-2/50 font-mono text-[10px] uppercase text-fg-muted">
-                <tr>
-                  <th className="px-3 py-2">Tenant</th>
-                  <th className="px-3 py-2 text-right">Modal</th>
-                  <th className="px-3 py-2 text-right">Omzet</th>
-                  <th className="px-3 py-2 text-right">Profit</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line-soft">
-                {(data?.byTenant ?? []).length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="px-3 py-4 text-center text-fg-muted">
-                      Belum ada data pada periode ini.
-                    </td>
-                  </tr>
-                ) : (
-                  (data?.byTenant ?? []).map((row) => (
-                    <tr key={row.tenantId}>
-                      <td className="px-3 py-2">
-                        <div className="font-medium text-fg">{row.tenantName}</div>
-                        <div className="font-mono text-[10px] text-fg-muted">{row.calls}x</div>
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-fg-muted">
-                        {fmtRp(row.realCostIdr)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-fg">
-                        {fmtRp(row.sellCostIdr)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono font-semibold text-emerald-700">
-                        {fmtRp(row.profitIdr)}
+                  ) : (data?.byModel ?? []).length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-5 text-center text-fg-muted">
+                        Belum ada pemakaian pada periode ini.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    (data?.byModel ?? []).map((row) => (
+                      <tr key={`${row.provider}:${row.model}`}>
+                        <td className="py-2.5 pr-3">
+                          <div className="font-medium text-fg">{row.displayName || row.model}</div>
+                          <div className="mt-0.5 font-mono text-[10px] text-fg-faint">
+                            {row.provider} · {row.calls}x
+                          </div>
+                        </td>
+                        <td className="bk-tabular whitespace-nowrap px-3 py-2.5 text-right font-mono text-fg-muted">
+                          {fmtRp(row.realCostIdr)}
+                        </td>
+                        <td className="bk-tabular whitespace-nowrap px-3 py-2.5 text-right font-mono text-fg">
+                          {fmtRp(row.sellCostIdr)}
+                        </td>
+                        <td className="bk-tabular whitespace-nowrap py-2.5 pl-3 text-right font-mono font-semibold text-emerald-700">
+                          {fmtRp(row.profitIdr)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+              Profit per Tenant
+            </h3>
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-line text-[10px] font-mono uppercase tracking-wider text-fg-muted">
+                  <tr>
+                    <th scope="col" className="py-2 pr-3">
+                      Tenant
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right">
+                      Modal
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right">
+                      Omzet
+                    </th>
+                    <th scope="col" className="py-2 pl-3 text-right">
+                      Profit
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line-soft">
+                  {initialLoading ? (
+                    <tr>
+                      <td colSpan={4} className="py-5 text-center text-fg-muted">
+                        Memuat data…
+                      </td>
+                    </tr>
+                  ) : (data?.byTenant ?? []).length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-5 text-center text-fg-muted">
+                        Belum ada pemakaian pada periode ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    (data?.byTenant ?? []).map((row) => (
+                      <tr key={row.tenantId}>
+                        <td className="py-2.5 pr-3">
+                          <div className="font-medium text-fg">{row.tenantName}</div>
+                          <div className="mt-0.5 font-mono text-[10px] text-fg-faint">
+                            {row.calls}x
+                          </div>
+                        </td>
+                        <td className="bk-tabular whitespace-nowrap px-3 py-2.5 text-right font-mono text-fg-muted">
+                          {fmtRp(row.realCostIdr)}
+                        </td>
+                        <td className="bk-tabular whitespace-nowrap px-3 py-2.5 text-right font-mono text-fg">
+                          {fmtRp(row.sellCostIdr)}
+                        </td>
+                        <td className="bk-tabular whitespace-nowrap py-2.5 pl-3 text-right font-mono font-semibold text-emerald-700">
+                          {fmtRp(row.profitIdr)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

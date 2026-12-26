@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { CaretRight } from "@phosphor-icons/react/ssr";
 import {
   listAiFeatureModelRoutes,
   listAiPricingRules,
@@ -33,9 +35,19 @@ export default async function PlatformLlmModelsPage() {
     }),
   );
 
+  const globalRule = pricing.globalRule;
+
   return (
     <div>
-      <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">Platform</p>
+      <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-xs text-fg-muted">
+        <Link href="/platform" className="font-medium transition-colors hover:text-fg">
+          Platform
+        </Link>
+        <CaretRight size={10} className="text-fg-faint" aria-hidden="true" />
+        <span className="font-medium text-fg-muted" aria-current="page">
+          Model LLM
+        </span>
+      </nav>
       <h1 className="mt-3 font-display text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
         Mapping Model &amp; Harga LLM
       </h1>
@@ -43,11 +55,12 @@ export default async function PlatformLlmModelsPage() {
         Kelola pemetaan provider &amp; nama model LLM asli ke alias yang tampil di tenant, routing
         per fitur, kurs otomatis, override harga per tenant, serta laporan profit LLM.
       </p>
-      <div className="mt-8">
+
+      <div className="mt-6">
         <LlmModelsTable
           initialModels={enrichedModels}
           initialRoutes={routes}
-          initialGlobalPricing={pricing.globalRule}
+          initialGlobalPricing={globalRule}
           initialTenantPricing={pricing.tenantRules}
           tenants={tenants}
         />

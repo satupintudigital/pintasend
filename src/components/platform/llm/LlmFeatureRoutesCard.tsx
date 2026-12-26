@@ -1,12 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { Check, GitBranch } from "@phosphor-icons/react";
-import type {
-  AiFeatureKey,
-  AiFeatureRouteRecord,
-  LlmModelMapping,
-} from "@/lib/ai/modelAliases";
+import { ArrowsClockwise, Check, GitBranch, Info } from "@phosphor-icons/react";
+import type { AiFeatureKey, AiFeatureRouteRecord, LlmModelMapping } from "@/lib/ai/modelAliases";
+import type { NotifyFn } from "./types";
+import {
+  Field,
+  btnPrimary,
+  sectionDescCls,
+  sectionTitleCls,
+  selectCls,
+} from "./ui";
 
 const FEATURE_LABELS: ReadonlyArray<{ key: AiFeatureKey; label: string }> = [
   { key: "auto_reply", label: "Auto Reply WA / Livechat" },
@@ -20,9 +24,11 @@ const FEATURE_LABELS: ReadonlyArray<{ key: AiFeatureKey; label: string }> = [
 export function LlmFeatureRoutesCard({
   models,
   initialRoutes,
+  onNotify,
 }: {
   models: LlmModelMapping[];
   initialRoutes: AiFeatureRouteRecord[];
+  onNotify: NotifyFn;
 }) {
   const activeModels = models.filter((m) => m.isActive);
 
@@ -41,12 +47,8 @@ export function LlmFeatureRoutesCard({
   });
 
   const [saving, setSaving] = useState(false);
-  const [err, setErr] = useState("");
-  const [msg, setMsg] = useState("");
 
   async function handleSave() {
-    setErr("");
-    setMsg("");
     setSaving(true);
     try {
       const routes = FEATURE_LABELS.map((f) => ({
@@ -66,7 +68,7 @@ export function LlmFeatureRoutesCard({
         error?: string;
       };
       if (!res.ok) {
-        setErr(data.error ?? "Gagal menyimpan routing fitur LLM");
+        onNotify("err", data.error ?? "Gagal menyimpan routing fitur LLM");
         return;
       }
       if (data.routes) {
@@ -81,66 +83,135 @@ export function LlmFeatureRoutesCard({
           return next;
         });
       }
-      setMsg("Routing model per fitur berhasil disimpan.");
+      onNotify("ok", "Routing model per fitur disimpan.");
     } catch {
-      setErr("Gagal menghubungi server");
+      onNotify("err", "Gagal menghubungi server");
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div className="rounded-2xl border border-line bg-surface p-6 space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-2 font-display text-base font-semibold text-fg">
-            <GitBranch size={18} className="text-fg-muted" />
-            Routing Model per Fitur AI
-          </h2>
-          <p className="mt-1 text-sm leading-relaxed text-fg-muted">
-            Pilih model utama dan opsional model fallback untuk masing-masing fitur. Jika belum
-            diatur, sistem menggunakan model default.
-          </p>
+    <section
+      aria-labelledby="llm-routing-title"
+      className="rounded-2xl border border-line bg-surface"
+    >
+      <div className="flex flex-col gap-3 border-b border-line-soft p-5 sm:flex-row sm:items-start sm:justify-between sm:p-6">
+        <div className="flex items-start gap-3">
+          <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-emerald-700 sm:flex">
+            <GitBranch size={20} weight="duotone" />
+          </span>
+          <div>
+            <h2 id="llm-routing-title" className={sectionTitleCls}>
+              Routing Model per Fitur AI
+            </h2>
+            <p className={sectionDescCls}>
+              Pilih model utama dan opsional model fallback untuk tiap fitur. Jika belum diatur,
+              sistem memakai model default.
+            </p>
+          </div>
         </div>
         <button
           type="button"
           disabled={saving || activeModels.length === 0}
           onClick={() => void handleSave()}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-ink hover:opacity-90 disabled:opacity-50"
+          className={`${btnPrimary} w-full shrink-0 sm:w-auto`}
         >
-          <Check size={14} weight="bold" />
-          {saving ? "Menyimpan..." : "Simpan Routing Fitur"}
+          {saving ? (
+            <ArrowsClockwise size={14} className="animate-spin" />
+          ) : (
+            <Check size={14} weight="bold" />
+          )}
+          {saving ? "Menyimpan..." : "Simpan Routing"}
         </button>
       </div>
 
-      {err && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700">
-          {err}
-        </div>
-      )}
-      {msg && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-700">
-          {msg}
+      {activeModels.length === 0 && (
+        <div className="flex items-start gap-2.5 border-b border-line-soft bg-amber-50/60 px-5 py-3.5 text-xs leading-relaxed text-amber-800 sm:px-6">
+          <Info size={15} className="mt-0.5 shrink-0" />
+          <span>
+            Belum ada model aktif. Tambahkan atau aktifkan model di tab Mapping Model sebelum
+            mengatur routing fitur.
+          </span>
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-line">
+      {/* Mobile & tablet stacked fields */}
+      <ul className="divide-y divide-line-soft md:hidden">
+        {FEATURE_LABELS.map((f) => (
+          <li key={f.key} className="space-y-3 p-5 sm:p-6">
+            <div>
+              <p className="text-sm font-semibold text-fg">{f.label}</p>
+              <p className="mt-0.5 font-mono text-[10px] text-fg-faint">{f.key}</p>
+            </div>
+            <Field label="Model utama">
+              <select
+                aria-label={`Model utama ${f.label}`}
+                value={draft[f.key].modelId}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    [f.key]: { ...prev[f.key], modelId: e.target.value },
+                  }))
+                }
+                className={selectCls}
+              >
+                <option value="">Ikuti Model Default</option>
+                {activeModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName} ({m.provider} / {m.realModel})
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Model fallback (opsional)">
+              <select
+                aria-label={`Model fallback ${f.label}`}
+                value={draft[f.key].fallbackModelId}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    [f.key]: { ...prev[f.key], fallbackModelId: e.target.value },
+                  }))
+                }
+                className={selectCls}
+              >
+                <option value="">Tanpa Fallback</option>
+                {activeModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName} ({m.provider} / {m.realModel})
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </li>
+        ))}
+      </ul>
+
+      {/* Desktop table */}
+      <div className="hidden overflow-x-auto md:block">
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-fg-faint/30 bg-ink-2 font-mono text-[10px] uppercase tracking-wider text-fg-muted">
+          <thead className="border-b border-line bg-ink-2/70 font-mono text-[10px] uppercase tracking-wider text-fg-muted">
             <tr>
-              <th className="px-4 py-2.5">Fitur AI</th>
-              <th className="px-4 py-2.5">Model Utama</th>
-              <th className="px-4 py-2.5">Model Fallback (Opsional)</th>
+              <th scope="col" className="px-5 py-3 lg:px-6">
+                Fitur AI
+              </th>
+              <th scope="col" className="px-3 py-3">
+                Model Utama
+              </th>
+              <th scope="col" className="px-5 py-3 lg:px-6">
+                Model Fallback (opsional)
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line-soft">
             {FEATURE_LABELS.map((f) => (
-              <tr key={f.key} className="hover:bg-surface-2/40">
-                <td className="px-4 py-2.5">
+              <tr key={f.key} className="transition-colors hover:bg-ink-2/40">
+                <td className="px-5 py-3 lg:px-6">
                   <div className="font-semibold text-fg">{f.label}</div>
-                  <div className="font-mono text-[10px] text-fg-muted">{f.key}</div>
+                  <div className="mt-0.5 font-mono text-[10px] text-fg-faint">{f.key}</div>
                 </td>
-                <td className="px-4 py-2.5">
+                <td className="px-3 py-3">
                   <select
                     aria-label={`Model utama ${f.label}`}
                     value={draft[f.key].modelId}
@@ -150,7 +221,7 @@ export function LlmFeatureRoutesCard({
                         [f.key]: { ...prev[f.key], modelId: e.target.value },
                       }))
                     }
-                    className="w-full min-w-[200px] rounded-lg border border-fg-faint/30 bg-ink-2 px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:bg-surface focus:outline-none"
+                    className={`${selectCls} min-w-[200px] py-2 text-xs`}
                   >
                     <option value="">Ikuti Model Default</option>
                     {activeModels.map((m) => (
@@ -160,7 +231,7 @@ export function LlmFeatureRoutesCard({
                     ))}
                   </select>
                 </td>
-                <td className="px-4 py-2.5">
+                <td className="px-5 py-3 lg:px-6">
                   <select
                     aria-label={`Model fallback ${f.label}`}
                     value={draft[f.key].fallbackModelId}
@@ -170,7 +241,7 @@ export function LlmFeatureRoutesCard({
                         [f.key]: { ...prev[f.key], fallbackModelId: e.target.value },
                       }))
                     }
-                    className="w-full min-w-[200px] rounded-lg border border-fg-faint/30 bg-ink-2 px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:bg-surface focus:outline-none"
+                    className={`${selectCls} min-w-[200px] py-2 text-xs`}
                   >
                     <option value="">Tanpa Fallback</option>
                     {activeModels.map((m) => (
@@ -185,6 +256,6 @@ export function LlmFeatureRoutesCard({
           </tbody>
         </table>
       </div>
-    </div>
+    </section>
   );
 }
