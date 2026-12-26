@@ -5,16 +5,20 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
+  ArrowUpRight,
   Bank,
+  Buildings,
   Check,
   CheckCircle,
   Coins,
   CreditCard,
   Receipt,
   Warning,
+  WhatsappLogo,
   X,
 } from "@phosphor-icons/react";
 import type { PublicCatalog, PublicPlan } from "@/lib/catalog";
+import { whatsappContactUrl } from "@/lib/contact";
 
 const DEMO_PLAN_ID = "00000000-0000-7000-8000-000000000104";
 const DEMO_TOTAL_DAYS = 14;
@@ -117,6 +121,80 @@ function isRecommendedPlan(plans: PublicPlan[], plan: PublicPlan): boolean {
   if (subs.length === 0) return false;
   const preferred = subs.find((p) => p.name.toLowerCase() === "latte") ?? subs[0];
   return preferred.id === plan.id;
+}
+
+function displayPlanTagline(plan: PublicPlan): string {
+  if (
+    plan.tagline?.trim().toLowerCase() === "unlimited" &&
+    plan.maxMessagesPerMonth != null
+  ) {
+    return "Kapasitas tinggi bulanan";
+  }
+  return plan.tagline;
+}
+
+function EnterpriseContactBand({ compact = false }: { compact?: boolean }) {
+  const href = whatsappContactUrl(
+    "Halo SatuPintuDigital, saya ingin konsultasi paket Enterprise PintaSend untuk kebutuhan bisnis kami.",
+  );
+  return (
+    <article
+      className={`flex flex-col gap-5 rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-50 via-surface to-emerald-50/40 ${
+        compact ? "p-5 sm:flex-row sm:items-center sm:justify-between" : "p-6 lg:flex-row lg:items-center lg:justify-between"
+      }`}
+    >
+      <div className="min-w-0 space-y-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Buildings size={20} weight="duotone" className="shrink-0 text-slate-900" />
+          <h3 className="font-display text-lg font-semibold tracking-tight text-fg">
+            Enterprise
+          </h3>
+          <span className="rounded-full border border-slate-200 bg-surface px-2.5 py-0.5 text-[11px] font-semibold text-fg-muted">
+            Kustom
+          </span>
+        </div>
+        <p className="max-w-[62ch] text-sm text-fg-muted">
+          Untuk organisasi dengan volume pesan tinggi, banyak perangkat/divisi, integrasi sistem internal, atau kebutuhan SLA khusus.
+        </p>
+        {!compact && (
+          <ul className="grid gap-x-6 gap-y-1.5 pt-1 text-xs text-fg-muted sm:grid-cols-2">
+            <li className="flex items-center gap-2">
+              <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
+              Perangkat WhatsApp &amp; user kustom
+            </li>
+            <li className="flex items-center gap-2">
+              <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
+              Kuota pesan &amp; balasan AI sesuai skala
+            </li>
+            <li className="flex items-center gap-2">
+              <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
+              Bantuan integrasi API, webhook &amp; SSO
+            </li>
+            <li className="flex items-center gap-2">
+              <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
+              Dukungan teknis prioritas SatuPintuDigital
+            </li>
+          </ul>
+        )}
+      </div>
+
+      <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
+        {!compact && (
+          <p className="text-xs font-medium text-fg-faint">Penawaran menyesuaikan kebutuhan</p>
+        )}
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition-all hover:bg-slate-800 active:scale-[0.98] sm:w-auto"
+        >
+          <WhatsappLogo size={17} weight="fill" className="text-emerald-400" />
+          Hubungi Kami
+          <ArrowUpRight size={14} weight="bold" />
+        </a>
+      </div>
+    </article>
+  );
 }
 
 export function SubscriptionDashboard() {
@@ -436,7 +514,7 @@ export function SubscriptionDashboard() {
                           <h3 className="font-display text-lg font-semibold tracking-tight text-fg">
                             {p.name}
                           </h3>
-                          <p className="mt-0.5 text-xs text-fg-muted">{p.tagline}</p>
+                          <p className="mt-0.5 text-xs text-fg-muted">{displayPlanTagline(p)}</p>
                         </div>
                         {recommended && (
                           <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
@@ -500,6 +578,8 @@ export function SubscriptionDashboard() {
                 })}
               </div>
             )}
+
+            <EnterpriseContactBand />
           </section>
         </>
       ) : (
@@ -646,6 +726,8 @@ export function SubscriptionDashboard() {
               </ul>
             </section>
           )}
+
+          <EnterpriseContactBand compact />
         </>
       )}
 
