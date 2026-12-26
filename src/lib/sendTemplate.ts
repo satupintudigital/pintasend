@@ -16,6 +16,8 @@ import { resolveWatermarkFootnote } from "./watermark";
 import { getTenantConfig } from "./tenantConfig";
 import { prepaidSendGate, spendCredit } from "./credit";
 import { uuidv7 } from "./uuidv7";
+import { getNotificationTemplateBySlug } from "./notifications/store";
+import { executeNotificationTemplate } from "./notifications/execute";
 
 export interface SendTemplateContext {
   tenantId: string;
@@ -37,7 +39,7 @@ export interface SendTemplateInput {
 
 export type SendTemplateResult =
   | { ok: true; status: 200; body: Record<string, unknown> }
-  | { ok: false; status: number; error: string; retryAfterSec?: number };
+  | { ok: false; status: number; error: string; missingVars?: string[]; retryAfterSec?: number };
 
 const MAX_TEMPLATE_NAME = 100;
 const MAX_VARS = 50;
@@ -52,7 +54,7 @@ async function resolveTemplateName(
   tenantId: string,
   deviceId: string,
   canonicalName: string,
-): Promise<{ ok: true; name: string } | { ok: false; status: 409; error: string }> {
+): Promise<{ ok: true; name: string; canonicalFound: boolean } | { ok: false; status: 409; error: string }> {
   const binding = await queryOne<TemplateBinding>(
     'SELECT b."physicalTemplateName", b.status, b."canonicalVersion" FROM "TenantWhatsAppTemplateDevice" b JOIN "TenantWhatsAppTemplate" t ON t.id = b."templateId" WHERE b."tenantId" = $1 AND b."deviceId" = $2 AND t."canonicalName" = $3 ORDER BY b."canonicalVersion" DESC LIMIT 1',
     [tenantId, deviceId, canonicalName],
@@ -60,11 +62,11 @@ async function resolveTemplateName(
   // Legacy/manual Gateway templates remain usable when no canonical catalog row
   // exists. Once a canonical binding exists, never silently send an older
   // physical version while sync is pending or failed.
-  if (!binding) return { ok: true, name: canonicalName };
+  if (!binding) return { ok: true, name: canonicalName, canonicalFound: false };
   if (binding.status !== "synced") {
     return { ok: false, status: 409, error: "Template belum tersinkron ke device ini" };
   }
-  return { ok: true, name: binding.physicalTemplateName };
+  return { ok: true, name: binding.physicalTemplateName, canonicalFound: true };
 }
 
 export async function executeSendTemplate(
@@ -174,6 +176,16 @@ export async function executeSendTemplate(
   //    client. Template legacy tanpa catalog tetap kompatibel.
   const resolved = await resolveTemplateName(ctx.tenantId, device.id, templateName);
   if (!resolved.ok) return resolved;
+  if (!resolved.canonicalFound) {
+    const customTpl = await getNotificationTemplateBySlug(ctx.tenantId, templateName);
+    if (customTpl && customTpl.isActive) {
+      return executeNotificationTemplate(
+        customTpl,
+        { to: input.to, vars: input.vars, deviceId: input.deviceId, allowTargetOverride: true },
+        ctx,
+      );
+    }
+  }
   const physicalTemplateName = resolved.name;
 
   // 7. Watermark footnote (media iklan platform) — template Gateway menyimpan

@@ -8,6 +8,8 @@ import { insertMessageLog } from "./messageStore";
 import { getTenantConfig } from "./tenantConfig";
 import { prepaidSendGate, spendCredit } from "./credit";
 import { DEFAULT_WATERMARK_FOOTNOTE } from "./watermark";
+import { getNotificationTemplateBySlug, type NotificationTemplateRecord } from "./notifications/store";
+import { executeNotificationTemplate } from "./notifications/execute";
 
 // ── Mocks ───────────────────────────────────────────────────────────────────
 vi.mock("./devices", () => ({ resolveReadyDeviceForTenant: vi.fn() }));
@@ -34,6 +36,8 @@ vi.mock("./gateway", () => {
 vi.mock("./rate-limit", () => ({ checkRateLimit: vi.fn() }));
 
 vi.mock("./messageStore", () => ({ insertMessageLog: vi.fn(async () => {}) }));
+vi.mock("./notifications/store", () => ({ getNotificationTemplateBySlug: vi.fn() }));
+vi.mock("./notifications/execute", () => ({ executeNotificationTemplate: vi.fn() }));
 
 const ctx = { tenantId: "t1", keyId: "k1", requestId: "req-tpl-1" };
 
@@ -56,6 +60,7 @@ beforeEach(() => {
   });
   vi.mocked(prepaidSendGate).mockResolvedValue({ ok: true });
   vi.mocked(spendCredit).mockResolvedValue({ ok: true, balance: 0 });
+  vi.mocked(getNotificationTemplateBySlug).mockResolvedValue(null);
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -143,6 +148,65 @@ describe("executeSendTemplate — canonical physical binding", () => {
     const result = await executeSendTemplate({ to: "6281234567890", templateName: "pesanan_baru" }, ctx);
     expect(result).toMatchObject({ ok: false, status: 409 });
     expect(gateway.sendTemplate).not.toHaveBeenCalled();
+  });
+
+  it("canonical tidak ditemukan + NotificationTemplate aktif cocok slug → delegasi ke executeNotificationTemplate", async () => {
+    const customTpl: NotificationTemplateRecord = {
+      id: "ntpl-1",
+      tenantId: "t1",
+      slug: "iot-alert",
+      name: "IoT Alert",
+      presetKey: "iot_down",
+      category: "alert",
+      bodyTemplate: "Device {{name}} down",
+      variables: [{ key: "name", sample: "Sensor-1", required: true }],
+      targetMode: "number",
+      defaultTarget: "628111111111",
+      defaultDeviceId: null,
+      mentions: [],
+      isSensitive: false,
+      aiFollowUpEnabled: false,
+      aiPersonaId: null,
+      aiContextTemplate: null,
+      webhookTokenPrefix: "whk_12345678",
+      isActive: true,
+      lastTriggeredAt: null,
+      triggerCount: 0,
+      createdAt: "2026-12-26T00:00:00.000Z",
+      updatedAt: "2026-12-26T00:00:00.000Z",
+    };
+    vi.mocked(queryOne).mockResolvedValue(undefined);
+    vi.mocked(getNotificationTemplateBySlug).mockResolvedValue(customTpl);
+    vi.mocked(executeNotificationTemplate).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: { ok: true, messageId: "m-ntpl-1", templateSlug: "iot-alert" },
+    });
+
+    const result = await executeSendTemplate(
+      { to: "081234567890", templateName: "iot-alert", vars: { name: "Sensor-1" }, deviceId: "dev1" },
+      ctx,
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      status: 200,
+      body: { ok: true, messageId: "m-ntpl-1", templateSlug: "iot-alert" },
+    });
+    expect(getNotificationTemplateBySlug).toHaveBeenCalledWith("t1", "iot-alert");
+    expect(executeNotificationTemplate).toHaveBeenCalledWith(
+      customTpl,
+      { to: "081234567890", vars: { name: "Sensor-1" }, deviceId: "dev1", allowTargetOverride: true },
+      ctx,
+    );
+    expect(gateway.sendTemplate).not.toHaveBeenCalled();
+  });
+
+  it("canonical ditemukan → tidak fallback ke NotificationTemplate", async () => {
+    vi.mocked(queryOne).mockResolvedValue({ physicalTemplateName: "nala_pesanan_baru_v4", status: "synced", canonicalVersion: 4 });
+    await executeSendTemplate({ to: "6281234567890", templateName: "pesanan_baru" }, ctx);
+    expect(getNotificationTemplateBySlug).not.toHaveBeenCalled();
+    expect(executeNotificationTemplate).not.toHaveBeenCalled();
   });
 });
 
