@@ -97,9 +97,34 @@ export async function executeSendTemplate(
     }
   }
 
-  // 2. Normalisasi nomor → chatId.
-  const chatId = normalizeChatId(input.to);
+  // 2. Normalisasi nomor → chatId (jika `to` kosong, tahan dulu sampai cek
+  //    custom NotificationTemplate yang mungkin punya defaultTarget statis).
+  const rawTo = input.to.trim();
+  const chatId = rawTo ? normalizeChatId(rawTo) : null;
+  if (rawTo && !chatId) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Nomor tidak valid. Gunakan format 6281234567890 atau 081234567890",
+    };
+  }
+
+  // 2b. Cek custom NotificationTemplate di D1 (0 Neon) lebih dulu bila `to` kosong,
+  //     agar template bertarget statis tetap bisa dikirim tanpa menyertakan `to`.
   if (!chatId) {
+    const customTpl = await getNotificationTemplateBySlug(ctx.tenantId, templateName);
+    if (customTpl) {
+      if (!customTpl.isActive) {
+        return { ok: false, status: 409, error: "Template notifikasi sedang nonaktif" };
+      }
+      if (customTpl.targetMode !== "dynamic") {
+        return executeNotificationTemplate(
+          customTpl,
+          { vars: input.vars, deviceId: input.deviceId, allowTargetOverride: true },
+          ctx,
+        );
+      }
+    }
     return {
       ok: false,
       status: 400,
@@ -178,7 +203,10 @@ export async function executeSendTemplate(
   if (!resolved.ok) return resolved;
   if (!resolved.canonicalFound) {
     const customTpl = await getNotificationTemplateBySlug(ctx.tenantId, templateName);
-    if (customTpl && customTpl.isActive) {
+    if (customTpl) {
+      if (!customTpl.isActive) {
+        return { ok: false, status: 409, error: "Template notifikasi sedang nonaktif" };
+      }
       return executeNotificationTemplate(
         customTpl,
         { to: input.to, vars: input.vars, deviceId: input.deviceId, allowTargetOverride: true },

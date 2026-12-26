@@ -3,7 +3,12 @@ import {
   listNotificationTemplates,
   type NotificationTemplateInput,
 } from "@/lib/notifications/store";
-import { mapTemplateStoreError, parseJsonObject, requireOwnerSession } from "./_auth";
+import {
+  mapTemplateStoreError,
+  parseJsonObject,
+  requireOwnerSession,
+  validateTemplateOptionalFields,
+} from "./_auth";
 
 export async function GET() {
   const guard = await requireOwnerSession();
@@ -34,6 +39,10 @@ export async function POST(req: Request) {
       { error: "Nama dan isi template notifikasi wajib diisi" },
       { status: 400 },
     );
+  }
+  const fieldError = validateTemplateOptionalFields(body);
+  if (fieldError) {
+    return Response.json({ error: fieldError }, { status: 400 });
   }
 
   try {

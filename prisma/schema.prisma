@@ -105,6 +105,7 @@ model Tenant {
   pollDispatches              PollDispatch[]
   pollVotes                   PollVote[]
   chatAuditResults            ChatAuditResult[]
+  notificationTemplates       NotificationTemplate[]
 }
 
 // ─── STORAGE MANAGEMENT (P0.1) ──────────────────────────────────────────────
@@ -386,6 +387,7 @@ model Device {
   updatedAt         DateTime @updatedAt @default(now())
   templateBindings  TenantWhatsAppTemplateDevice[]
   templateSyncJobs  TenantWhatsAppTemplateSyncJob[]
+  notificationTemplates NotificationTemplate[]
 }
 
 model Webhook {
@@ -1073,4 +1075,38 @@ model ChatAuditResult {
 
   @@index([tenantId, grade, auditedAt(sort: Desc)])
   @@index([tenantId, agentUserId])
+}
+
+// ─── NOTIFICATION TEMPLATES & INBOUND WEBHOOKS ──────────────────────────────
+// Main DB = Neon; daily driver = D1 (pintasend-auth) via write-through + d1-resync.
+// lastTriggeredAt & triggerCount di-update D1 saja (0 Neon di hot path).
+model NotificationTemplate {
+  id                 String    @id @default(uuid(7))
+  tenantId           String
+  tenant             Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  slug               String
+  name               String
+  presetKey          String    @default("custom")
+  category           String    @default("alert")
+  bodyTemplate       String
+  variablesJson      String    @default("[]")
+  targetMode         String    @default("number")
+  defaultTarget      String?
+  defaultDeviceId    String?
+  defaultDevice      Device?   @relation(fields: [defaultDeviceId], references: [id], onDelete: SetNull)
+  mentionsJson       String    @default("[]")
+  isSensitive        Boolean   @default(false)
+  aiFollowUpEnabled  Boolean   @default(false)
+  aiPersonaId        String?
+  aiContextTemplate  String?
+  webhookTokenHash   String    @unique
+  webhookTokenPrefix String
+  isActive           Boolean   @default(true)
+  lastTriggeredAt    DateTime?
+  triggerCount       Int       @default(0)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt @default(now())
+
+  @@unique([tenantId, slug])
+  @@index([tenantId, isActive])
 }

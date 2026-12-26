@@ -55,7 +55,10 @@ export async function POST(req: Request) {
 
   if (!result.ok) {
     return Response.json(
-      { error: result.error },
+      {
+        error: result.error,
+        ...(result.missingVars ? { missingVars: result.missingVars } : {}),
+      },
       {
         status: result.status,
         headers: {

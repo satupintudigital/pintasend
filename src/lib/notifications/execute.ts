@@ -10,6 +10,9 @@ export interface ExecuteNotificationInput {
   deviceId?: string;
   mentions?: string[];
   mediaUrl?: string;
+  mediaType?: string;
+  mimetype?: string;
+  filename?: string;
   /** true untuk REST API (Bearer API key) & dashboard test; false untuk Inbound Webhook statis. */
   allowTargetOverride: boolean;
 }
@@ -59,12 +62,29 @@ export async function executeNotificationTemplate(
       ? input.mentions
       : template.mentions;
 
+  const mediaUrl = input.mediaUrl?.trim() || "";
+  const mediaType = input.mediaType?.trim().toLowerCase() || "";
+  if (mediaUrl && !mediaType) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Field "mediaType" wajib diisi saat mengirim "mediaUrl"',
+    };
+  }
+
   const payload: Record<string, unknown> = {
     to: chatId,
     text: rendered.text,
     ...(deviceId ? { deviceId } : {}),
     ...(mentions.length > 0 ? { mentions } : {}),
-    ...(input.mediaUrl?.trim() ? { mediaUrl: input.mediaUrl.trim() } : {}),
+    ...(mediaUrl
+      ? {
+          mediaUrl,
+          mediaType,
+          ...(input.mimetype?.trim() ? { mimetype: input.mimetype.trim() } : {}),
+          ...(input.filename?.trim() ? { filename: input.filename.trim() } : {}),
+        }
+      : {}),
   };
 
   const headers: Record<string, string> = { "content-type": "application/json" };

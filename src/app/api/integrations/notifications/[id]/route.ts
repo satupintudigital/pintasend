@@ -4,7 +4,12 @@ import {
   updateNotificationTemplate,
   type NotificationTemplateInput,
 } from "@/lib/notifications/store";
-import { mapTemplateStoreError, parseJsonObject, requireOwnerSession } from "../_auth";
+import {
+  mapTemplateStoreError,
+  parseJsonObject,
+  requireOwnerSession,
+  validateTemplateOptionalFields,
+} from "../_auth";
 
 export async function GET(
   _req: Request,
@@ -45,6 +50,10 @@ export async function PATCH(
     (body.bodyTemplate !== undefined && typeof body.bodyTemplate !== "string")
   ) {
     return Response.json({ error: "Nama dan isi template harus berupa teks" }, { status: 400 });
+  }
+  const fieldError = validateTemplateOptionalFields(body);
+  if (fieldError) {
+    return Response.json({ error: fieldError }, { status: 400 });
   }
 
   const { id } = await context.params;

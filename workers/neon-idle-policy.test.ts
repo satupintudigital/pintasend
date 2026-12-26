@@ -50,12 +50,9 @@ describe("Neon idle policy", () => {
     expect(worker, "message-retention/worker.js").toMatch(/async\s+scheduled\s*\(/);
   });
 
-  it("d1-resync tetap worker otonom ber-cron (D1, bukan Neon)", () => {
+  it("d1-resync tidak boleh punya cron (full-scan Neon — on-demand saja)", () => {
     const config = readWorkerFile("d1-resync", "wrangler.jsonc");
-    expect(config, "d1-resync/wrangler.jsonc").toMatch(/"triggers"\s*:/);
-    expect(config, "d1-resync/wrangler.jsonc").toMatch(/"crons"\s*:/);
-
-    const worker = readWorkerFile("d1-resync", "worker.js");
-    expect(worker, "d1-resync/worker.js").toMatch(/async\s+scheduled\s*\(/);
+    expect(config, "d1-resync/wrangler.jsonc").not.toMatch(/"triggers"\s*:/);
+    expect(config, "d1-resync/wrangler.jsonc").not.toMatch(/"crons"\s*:/);
   });
 });

@@ -1,4 +1,5 @@
 import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
+import { queryD1One } from "@/lib/d1";
 import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { estimateAiTokenCost, resolveAiUsageDateRange } from "./knowledgeStore";
@@ -162,6 +163,18 @@ export async function syncAllMonthlyAiSpendSnapshots(): Promise<{
 }
 
 async function getTenantSelfSpendCapIdr(tenantId: string): Promise<number | null> {
+  try {
+    const d1Row = await queryD1One<{ aiSpendCapIdr?: number | null }>(
+      "SELECT aiSpendCapIdr FROM Tenant WHERE id = ?",
+      [tenantId],
+    );
+    if (d1Row && d1Row.aiSpendCapIdr !== undefined) {
+      const val = d1Row.aiSpendCapIdr;
+      return typeof val === "number" && Number.isFinite(val) && val > 0 ? Math.round(val) : null;
+    }
+  } catch {
+    // Fallback to Neon if D1 binding/column is unavailable
+  }
   try {
     const row = await queryOne<{ aiSpendCapIdr: number | null }>(
       'SELECT "aiSpendCapIdr" FROM "Tenant" WHERE id = $1 LIMIT 1',

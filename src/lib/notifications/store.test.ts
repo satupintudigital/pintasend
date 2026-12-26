@@ -4,12 +4,20 @@ vi.mock("@/lib/db", () => ({
   query: vi.fn(),
   queryOne: vi.fn(),
 }));
+vi.mock("@/lib/d1", () => ({
+  queryD1: vi.fn().mockResolvedValue([]),
+  queryD1One: vi.fn().mockResolvedValue(undefined),
+}));
 
+import { queryD1, queryD1One } from "@/lib/d1";
 import { query, queryOne } from "@/lib/db";
 import {
   createNotificationTemplate,
+  deleteNotificationTemplate,
   generateWebhookToken,
   getNotificationTemplateByWebhookToken,
+  listNotificationTemplates,
+  recordNotificationTrigger,
   rotateNotificationWebhookToken,
 } from "./store";
 
@@ -30,6 +38,7 @@ const mockRow = (over: Record<string, unknown> = {}) => ({
   aiFollowUpEnabled: false,
   aiPersonaId: null,
   aiContextTemplate: null,
+  webhookTokenHash: "a".repeat(64),
   webhookTokenPrefix: "whk_abcd1234",
   isActive: true,
   lastTriggeredAt: null,
@@ -39,7 +48,7 @@ const mockRow = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe("notification store", () => {
+describe("notification store (Neon main + D1 daily driver)", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it("generates whk_ token with SHA-256 hash and 8-char prefix", async () => {
@@ -49,7 +58,7 @@ describe("notification store", () => {
     expect(t.tokenPrefix).toBe(t.rawToken.slice(0, 12));
   });
 
-  it("forces aiFollowUpEnabled=false when preset is sensitive", async () => {
+  it("forces aiFollowUpEnabled=false when sensitive and writes through Neon -> D1", async () => {
     vi.mocked(queryOne).mockResolvedValueOnce(mockRow());
     await createNotificationTemplate("t-1", {
       slug: "otp-login",
@@ -69,19 +78,74 @@ describe("notification store", () => {
     expect(params[13]).toBe(false);
     expect(params[14]).toBeNull();
     expect(params[15]).toBeNull();
+    expect(queryD1).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT OR REPLACE INTO NotificationTemplate"),
+      expect.any(Array),
+    );
+  });
+
+  it("rejects static targetMode without defaultTarget", async () => {
+    await expect(
+      createNotificationTemplate("t-1", {
+        slug: "iot-down",
+        name: "IoT Down",
+        bodyTemplate: "Alert {{x}}",
+        targetMode: "group",
+        defaultTarget: "",
+      }),
+    ).rejects.toThrow("INVALID_TARGET");
+    expect(queryOne).not.toHaveBeenCalled();
+  });
+
+  it("reads exclusively from D1 (0 Neon queries)", async () => {
+    vi.mocked(queryD1).mockResolvedValueOnce([mockRow({ isSensitive: 1, isActive: 1 })]);
+    const list = await listNotificationTemplates("t-1");
+    expect(list).toHaveLength(1);
+    expect(query).not.toHaveBeenCalled();
+    expect(queryOne).not.toHaveBeenCalled();
+
+    const validToken = "whk_" + "a".repeat(32);
+    vi.mocked(queryD1One).mockResolvedValueOnce(mockRow({ isSensitive: 0, isActive: 1 }));
+    const found = await getNotificationTemplateByWebhookToken(validToken);
+    expect(found?.slug).toBe("otp-login");
+    expect(queryOne).not.toHaveBeenCalled();
   });
 
   it("rejects invalid webhook token prefix before DB query", async () => {
     const res = await getNotificationTemplateByWebhookToken("invalid");
     expect(res).toBeNull();
+    expect(queryD1One).not.toHaveBeenCalled();
     expect(queryOne).not.toHaveBeenCalled();
   });
 
-  it("rotates webhook token and updates hash+prefix", async () => {
+  it("rotates webhook token in Neon and clones to D1", async () => {
     vi.mocked(queryOne).mockResolvedValueOnce(mockRow({ webhookTokenPrefix: "whk_new12345" }));
     const res = await rotateNotificationWebhookToken("t-1", "tpl-1");
     expect(res?.webhookToken.startsWith("whk_")).toBe(true);
     expect(queryOne).toHaveBeenCalledTimes(1);
+    expect(queryD1).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT OR REPLACE INTO NotificationTemplate"),
+      expect.any(Array),
+    );
+  });
+
+  it("deletes from Neon and removes replica from D1", async () => {
+    vi.mocked(queryOne).mockResolvedValueOnce({ id: "tpl-1" });
+    const ok = await deleteNotificationTemplate("t-1", "tpl-1");
+    expect(ok).toBe(true);
+    expect(queryD1).toHaveBeenCalledWith(
+      expect.stringContaining("DELETE FROM NotificationTemplate"),
+      ["tpl-1", "t-1"],
+    );
+  });
+
+  it("records trigger stats on D1 only (0 Neon writes)", async () => {
+    await recordNotificationTrigger("tpl-1");
+    expect(queryD1).toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE NotificationTemplate SET lastTriggeredAt"),
+      expect.arrayContaining(["tpl-1"]),
+    );
     expect(query).not.toHaveBeenCalled();
+    expect(queryOne).not.toHaveBeenCalled();
   });
 });

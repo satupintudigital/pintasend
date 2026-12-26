@@ -8,10 +8,12 @@ vi.mock("@/lib/notifications/execute", () => ({
 }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: vi.fn().mockResolvedValue({ allowed: true, retryAfterSec: 0 }),
+  clientIp: () => "1.2.3.4",
 }));
 
 import { executeNotificationTemplate } from "@/lib/notifications/execute";
 import { getNotificationTemplateByWebhookToken } from "@/lib/notifications/store";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { POST } from "./route";
 
 const activeTpl = {
@@ -106,5 +108,12 @@ describe("POST /v1/hooks/[token]", () => {
     expect(res.status).toBe(400);
     const json = (await res.json()) as { missingVars?: string[] };
     expect(json.missingVars).toEqual(["device_name"]);
+  });
+
+  it("rate-limits by IP before looking up webhook token", async () => {
+    vi.mocked(checkRateLimit).mockResolvedValueOnce({ allowed: false, retryAfterSec: 30 });
+    const res = await POST(makeReq("{}"), { params: Promise.resolve({ token: "whk_spray" }) });
+    expect(res.status).toBe(429);
+    expect(getNotificationTemplateByWebhookToken).not.toHaveBeenCalled();
   });
 });

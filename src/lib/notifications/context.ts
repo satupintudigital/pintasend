@@ -11,7 +11,15 @@ export interface NotificationContextRecord {
   sentAt: string;
 }
 
-const keyFor = (tenantId: string, chatId: string) => `notif:ctx:${tenantId}:${chatId}`;
+const canonicalizeChatId = (chatId: string): string => {
+  const trimmed = chatId.trim().toLowerCase();
+  return trimmed.endsWith("@s.whatsapp.net")
+    ? `${trimmed.slice(0, -"@s.whatsapp.net".length)}@c.us`
+    : trimmed;
+};
+
+const keyFor = (tenantId: string, chatId: string) =>
+  `notif:ctx:${tenantId}:${canonicalizeChatId(chatId)}`;
 
 export async function saveLastNotificationContext(input: {
   tenantId: string;

@@ -3,9 +3,9 @@
 // Tujuan: menutup celah "D1 stale" — saat write-through (Neon → D1) gagal di
 // authStore/webhookStore/devices, D1 tertinggal dari Neon. Job ini
 // merekonsiliasi D1 terhadap Neon (source of truth) untuk 4 replika:
-//   User, ApiKey, Device, Webhook
+//   User, ApiKey, Device, Webhook, Tenant, NotificationTemplate
 //   1. Baca SEMUA baris dari Neon.
-//   2. Upsert ke D1 (INSERT OR REPLACE) — menutup baris yang hilang/basi.
+//   2. Upsert ke D1 (INSERT OR REPLACE / DO UPDATE) — menutup baris yang hilang/basi.
 //   3. Hapus dari D1 baris yang tidak ada di Neon — menutup baris "hantu".
 //
 // Arah WAJIB Neon → D1. Membalik arah (menimpa Neon dengan isi D1) akan
@@ -20,6 +20,9 @@
 // Catatan kolom yang hanya hidup di D1:
 //   - ApiKey.lastUsedAt   — di-update saat verify (0 Neon); re-sync mereset ke
 //     nilai Neon (NULL). Metadata tampilan, bukan data kritis (disengaja).
+//   - NotificationTemplate.lastTriggeredAt / triggerCount — di-update saat
+//     trigger (0 Neon); re-sync memakai ON CONFLICT DO UPDATE tanpa menimpa kedua
+//     kolom ini agar telemetri D1 tetap utuh.
 //   - User.updatedAt      — D1 punya, Neon (tabel Prisma) tidak; re-sync menimpa
 //     dengan waktu sekarang (perubahan password sudah ikut dari Neon).
 import { Client } from "@neondatabase/serverless";
@@ -69,9 +72,10 @@ const TABLE_SPECS = [
     neonTable: "Device",
     d1Table: "Device",
     neonColumns:
-      'id, "tenantId", label, "sessionId", "webhookId", phone, status, restriction, "createdAt", "updatedAt"',
-    d1Columns: "(id, tenantId, label, sessionId, webhookId, phone, status, restriction, createdAt, updatedAt)",
-    d1Values: "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      'id, "tenantId", label, "sessionId", "webhookId", phone, status, restriction, backend, "createdAt", "updatedAt"',
+    d1Columns:
+      "(id, tenantId, label, sessionId, webhookId, phone, status, restriction, backend, createdAt, updatedAt)",
+    d1Values: "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     hasUpdatedAt: true,
     map: (d) => [
       d.id,
@@ -82,6 +86,7 @@ const TABLE_SPECS = [
       d.phone,
       d.status,
       d.restriction ?? null,
+      d.backend ?? "openwa",
       iso(d.createdAt),
       iso(d.updatedAt),
     ],
@@ -111,16 +116,65 @@ const TABLE_SPECS = [
     stat: "tenant",
     neonTable: "Tenant",
     d1Table: "Tenant",
-    // activatedAt ikut di-sync karena gate login/API key D1 (authStore)
-    // butuh membedakan tenant pending vs aktif (self-serve billing).
-    neonColumns: 'id, name, "suspendedAt", "activatedAt"',
-    d1Columns: "(id, name, suspendedAt, activatedAt)",
-    d1Values: "(?, ?, ?, ?)",
+    // activatedAt & trialEndsAt dipakai gate login/API key D1 (authStore &
+    // tenantGate); planId & aiSpendCapIdr mencegah wake Neon di /ai-usage &
+    // spendCap.
+    neonColumns: 'id, name, "suspendedAt", "activatedAt", "trialEndsAt", "planId", "aiSpendCapIdr"',
+    d1Columns: "(id, name, suspendedAt, activatedAt, trialEndsAt, planId, aiSpendCapIdr)",
+    d1Values: "(?, ?, ?, ?, ?, ?, ?)",
     map: (t) => [
       t.id,
       t.name,
       t.suspendedAt ? new Date(t.suspendedAt).toISOString() : null,
       t.activatedAt ? new Date(t.activatedAt).toISOString() : null,
+      t.trialEndsAt ? new Date(t.trialEndsAt).toISOString() : null,
+      t.planId ?? null,
+      typeof t.aiSpendCapIdr === "number" && Number.isFinite(t.aiSpendCapIdr)
+        ? Math.round(t.aiSpendCapIdr)
+        : null,
+    ],
+  },
+  {
+    stat: "notificationTemplate",
+    neonTable: "NotificationTemplate",
+    d1Table: "NotificationTemplate",
+    neonColumns:
+      'id, "tenantId", slug, name, "presetKey", category, "bodyTemplate", "variablesJson", ' +
+      '"targetMode", "defaultTarget", "defaultDeviceId", "mentionsJson", ' +
+      '"isSensitive", "aiFollowUpEnabled", "aiPersonaId", "aiContextTemplate", ' +
+      '"webhookTokenHash", "webhookTokenPrefix", "isActive", "lastTriggeredAt", "triggerCount", ' +
+      '"createdAt", "updatedAt"',
+    d1Columns:
+      "(id, tenantId, slug, name, presetKey, category, bodyTemplate, variablesJson, " +
+      "targetMode, defaultTarget, defaultDeviceId, mentionsJson, " +
+      "isSensitive, aiFollowUpEnabled, aiPersonaId, aiContextTemplate, " +
+      "webhookTokenHash, webhookTokenPrefix, isActive, lastTriggeredAt, triggerCount, createdAt, updatedAt)",
+    d1Values: "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    preserveTriggerStats: true,
+    map: (n) => [
+      n.id,
+      n.tenantId,
+      n.slug,
+      n.name,
+      n.presetKey ?? "custom",
+      n.category ?? "alert",
+      n.bodyTemplate,
+      n.variablesJson ?? "[]",
+      n.targetMode ?? "number",
+      n.defaultTarget ?? null,
+      n.defaultDeviceId ?? null,
+      n.mentionsJson ?? "[]",
+      n.isSensitive ? 1 : 0,
+      n.aiFollowUpEnabled ? 1 : 0,
+      n.aiPersonaId ?? null,
+      n.aiContextTemplate ?? null,
+      n.webhookTokenHash,
+      n.webhookTokenPrefix,
+      n.isActive ? 1 : 0,
+      n.lastTriggeredAt ? iso(n.lastTriggeredAt) : null,
+      Number(n.triggerCount ?? 0),
+      iso(n.createdAt),
+      iso(n.updatedAt),
     ],
   },
 ];
@@ -235,12 +289,31 @@ async function syncTable(client, d1, spec, stats) {
           continue;
         }
       }
-      await d1
-        .prepare(
-          `INSERT OR REPLACE INTO ${spec.d1Table} ${spec.d1Columns} VALUES ${spec.d1Values}`,
-        )
-        .bind(...spec.map(row))
-        .run();
+      if (spec.preserveTriggerStats) {
+        await d1
+          .prepare(
+            `INSERT INTO ${spec.d1Table} ${spec.d1Columns} VALUES ${spec.d1Values} ` +
+              "ON CONFLICT(id) DO UPDATE SET " +
+              "tenantId = excluded.tenantId, slug = excluded.slug, name = excluded.name, " +
+              "presetKey = excluded.presetKey, category = excluded.category, " +
+              "bodyTemplate = excluded.bodyTemplate, variablesJson = excluded.variablesJson, " +
+              "targetMode = excluded.targetMode, defaultTarget = excluded.defaultTarget, " +
+              "defaultDeviceId = excluded.defaultDeviceId, mentionsJson = excluded.mentionsJson, " +
+              "isSensitive = excluded.isSensitive, aiFollowUpEnabled = excluded.aiFollowUpEnabled, " +
+              "aiPersonaId = excluded.aiPersonaId, aiContextTemplate = excluded.aiContextTemplate, " +
+              "webhookTokenHash = excluded.webhookTokenHash, webhookTokenPrefix = excluded.webhookTokenPrefix, " +
+              "isActive = excluded.isActive, createdAt = excluded.createdAt, updatedAt = excluded.updatedAt",
+          )
+          .bind(...spec.map(row))
+          .run();
+      } else {
+        await d1
+          .prepare(
+            `INSERT OR REPLACE INTO ${spec.d1Table} ${spec.d1Columns} VALUES ${spec.d1Values}`,
+          )
+          .bind(...spec.map(row))
+          .run();
+      }
       upserted++;
     } catch (e) {
       failed++;

@@ -76,4 +76,35 @@ describe("notification AI context KV", () => {
     vi.mocked(kvGetRaw).mockResolvedValueOnce("{bad");
     expect(await getLastNotificationContext("t1", "62812@c.us")).toBeNull();
   });
+
+  it("canonicalizes @s.whatsapp.net and @c.us to the same KV key", async () => {
+    await saveLastNotificationContext({
+      tenantId: "t1",
+      chatId: "62812@c.us",
+      templateId: "tpl1",
+      templateSlug: "iot-down",
+      summary: "Device S1 DOWN",
+      personaId: null,
+      isSensitive: false,
+      aiFollowUpEnabled: true,
+    });
+    expect(kvPutRaw).toHaveBeenCalledWith(
+      "notif:ctx:t1:62812@c.us",
+      expect.any(String),
+      86400,
+    );
+
+    vi.mocked(kvGetRaw).mockResolvedValueOnce(
+      JSON.stringify({
+        templateId: "tpl1",
+        templateSlug: "iot-down",
+        summary: "Device S1 DOWN",
+        personaId: null,
+        sentAt: "2026-12-26T00:00:00.000Z",
+      }),
+    );
+    const ctx = await getLastNotificationContext("t1", "62812@s.whatsapp.net");
+    expect(kvGetRaw).toHaveBeenCalledWith("notif:ctx:t1:62812@c.us");
+    expect(ctx?.templateSlug).toBe("iot-down");
+  });
 });

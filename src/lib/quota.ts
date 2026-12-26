@@ -1,4 +1,6 @@
+import { kvDelete, kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { query, queryOne } from "@/lib/db";
+import { getChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { monthStartWib, dayStartWib } from "./quotaCounter";
 import {
   ADDON_AI_REPLIES,
@@ -116,29 +118,98 @@ export async function checkFaqQuota(tenantId: string): Promise<QuotaCheck> {
 }
 
 export async function countAiRepliesThisMonth(tenantId: string): Promise<number> {
+  const startWib = monthStartWib();
+  try {
+    const d1 = await getChatD1();
+    if (d1) {
+      const startUtcIso = new Date(startWib).toISOString();
+      const row = await queryChatD1One<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM "AiUsageLog" ' +
+          "WHERE \"tenantId\" = ?1 AND feature = 'auto_reply' AND status = 'success' " +
+          'AND "createdAt" >= ?2',
+        [tenantId, startUtcIso],
+        d1,
+      );
+      return Number(row?.count ?? 0);
+    }
+  } catch {
+    // Fallback ke Neon bila D1 sedang tidak tersedia.
+  }
   const rows = await query<{ count: number }>(
     'SELECT COUNT(*)::int AS count FROM "AiUsageLog" ' +
       "WHERE \"tenantId\" = $1 AND feature = 'auto_reply' AND status = 'success' " +
       'AND "createdAt" >= $2',
-    [tenantId, monthStartWib()],
+    [tenantId, startWib],
   );
   return rows[0]?.count ?? 0;
 }
 
 export async function countAiRepliesToday(tenantId: string): Promise<number> {
+  const startWib = dayStartWib();
+  try {
+    const d1 = await getChatD1();
+    if (d1) {
+      const startUtcIso = new Date(startWib).toISOString();
+      const row = await queryChatD1One<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM "AiUsageLog" ' +
+          "WHERE \"tenantId\" = ?1 AND feature = 'auto_reply' AND status = 'success' " +
+          'AND "createdAt" >= ?2',
+        [tenantId, startUtcIso],
+        d1,
+      );
+      return Number(row?.count ?? 0);
+    }
+  } catch {
+    // Fallback ke Neon bila D1 sedang tidak tersedia.
+  }
   const rows = await query<{ count: number }>(
     'SELECT COUNT(*)::int AS count FROM "AiUsageLog" ' +
       "WHERE \"tenantId\" = $1 AND feature = 'auto_reply' AND status = 'success' " +
       'AND "createdAt" >= $2',
-    [tenantId, dayStartWib()],
+    [tenantId, startWib],
   );
   return rows[0]?.count ?? 0;
 }
 
+const AI_QUOTA_CONFIG_TTL_S = 3600;
+const aiQuotaCacheKey = (tenantId: string) => `tenant:quota:ai:${tenantId}`;
+
+interface CachedAiQuotaConfig {
+  maxAiRepliesPerMonth: number | null;
+  maxAiRepliesPerDay: number | null;
+  addonCount: number;
+  hasPlan: boolean;
+}
+
+export async function invalidateAiQuotaCache(tenantId: string): Promise<void> {
+  await kvDelete(aiQuotaCacheKey(tenantId)).catch(() => {});
+}
+
 // Kuota balasan AI otomatis = Plan.maxAiRepliesPerMonth + bonus add-on Extra AI.
 // Bila Plan.maxAiRepliesPerDay terisi (paket Demo), batas dihitung per hari WIB.
-// null / tanpa plan = unlimited.
+// Plan/addon di-cache di KV (1 jam) & counter dibaca dari D1 → 0 Neon di hot path.
 export async function checkAiReplyQuota(tenantId: string): Promise<QuotaCheck> {
+  const key = aiQuotaCacheKey(tenantId);
+  const raw = await kvGetRaw(key).catch(() => null);
+  if (raw) {
+    try {
+      const cfg = JSON.parse(raw) as CachedAiQuotaConfig;
+      if (cfg && typeof cfg.hasPlan === "boolean") {
+        if (!cfg.hasPlan) return { ok: true, used: 0, max: null };
+        if (cfg.maxAiRepliesPerDay != null) {
+          const used = await countAiRepliesToday(tenantId);
+          return { ok: used < cfg.maxAiRepliesPerDay, used, max: cfg.maxAiRepliesPerDay };
+        }
+        if (cfg.maxAiRepliesPerMonth === null) return { ok: true, used: 0, max: null };
+        const used = await countAiRepliesThisMonth(tenantId);
+        const max = cfg.maxAiRepliesPerMonth + cfg.addonCount * ADDON_AI_REPLIES;
+        return { ok: used < max, used, max };
+      }
+    } catch {
+      // Refresh on malformed cache payload
+    }
+  }
+
   const row = await queryOne<{
     maxAiRepliesPerMonth: number | null;
     maxAiRepliesPerDay?: number | null;
@@ -146,15 +217,47 @@ export async function checkAiReplyQuota(tenantId: string): Promise<QuotaCheck> {
     'SELECT p."maxAiRepliesPerMonth", p."maxAiRepliesPerDay" FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId" WHERE t.id = $1',
     [tenantId],
   );
-  if (!row) return { ok: true, used: 0, max: null };
+  if (!row) {
+    const empty: CachedAiQuotaConfig = {
+      hasPlan: false,
+      maxAiRepliesPerMonth: null,
+      maxAiRepliesPerDay: null,
+      addonCount: 0,
+    };
+    await kvPutRaw(key, JSON.stringify(empty), AI_QUOTA_CONFIG_TTL_S).catch(() => {});
+    return { ok: true, used: 0, max: null };
+  }
   if (row.maxAiRepliesPerDay != null) {
+    const cfg: CachedAiQuotaConfig = {
+      hasPlan: true,
+      maxAiRepliesPerMonth: row.maxAiRepliesPerMonth ?? null,
+      maxAiRepliesPerDay: row.maxAiRepliesPerDay,
+      addonCount: 0,
+    };
+    await kvPutRaw(key, JSON.stringify(cfg), AI_QUOTA_CONFIG_TTL_S).catch(() => {});
     const used = await countAiRepliesToday(tenantId);
     return { ok: used < row.maxAiRepliesPerDay, used, max: row.maxAiRepliesPerDay };
   }
-  if (row.maxAiRepliesPerMonth === null) return { ok: true, used: 0, max: null };
+  if (row.maxAiRepliesPerMonth === null) {
+    const cfg: CachedAiQuotaConfig = {
+      hasPlan: true,
+      maxAiRepliesPerMonth: null,
+      maxAiRepliesPerDay: null,
+      addonCount: 0,
+    };
+    await kvPutRaw(key, JSON.stringify(cfg), AI_QUOTA_CONFIG_TTL_S).catch(() => {});
+    return { ok: true, used: 0, max: null };
+  }
   const used = await countAiRepliesThisMonth(tenantId);
-  const bonus = (await countActiveAddon(tenantId, EXTRA_AI_500_ADDON_KEY)) * ADDON_AI_REPLIES;
-  const max = row.maxAiRepliesPerMonth + bonus;
+  const addonCount = await countActiveAddon(tenantId, EXTRA_AI_500_ADDON_KEY);
+  const cfg: CachedAiQuotaConfig = {
+    hasPlan: true,
+    maxAiRepliesPerMonth: row.maxAiRepliesPerMonth,
+    maxAiRepliesPerDay: null,
+    addonCount,
+  };
+  await kvPutRaw(key, JSON.stringify(cfg), AI_QUOTA_CONFIG_TTL_S).catch(() => {});
+  const max = row.maxAiRepliesPerMonth + addonCount * ADDON_AI_REPLIES;
   return { ok: used < max, used, max };
 }
 

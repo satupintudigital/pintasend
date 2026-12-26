@@ -5,8 +5,9 @@
 //
 // Mode demo (`{ demo: true }`): Tenant langsung aktif dengan paket "Demo 14
 // Hari" (planId DEMO_PLAN_ID), trialEndsAt = sekarang + 14 hari. Limit paket
-// (2 device, 10 FAQ, 50 balasan AI/hari, 500 pesan/bulan) berlaku otomatis
-// lewat Plan.
+// (2 device, 1 user, 100 MAU, 50 kontak, tanpa batas chat bulanan,
+// maks. 50 balasan AI/hari) berlaku
+// otomatis lewat Plan.
 
 import bcrypt from "bcryptjs";
 import { query } from "@/lib/db";
@@ -107,8 +108,8 @@ export async function registerTenantOwner(
     [tenantId],
   ).catch(() => {});
   await queryD1(
-    "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt, trialEndsAt) VALUES (?, ?, NULL, ?, ?)",
-    [tenantId, tenantName, activatedAt, trialEndsAt],
+    "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt, trialEndsAt, planId, aiSpendCapIdr) VALUES (?, ?, NULL, ?, ?, ?, NULL)",
+    [tenantId, tenantName, activatedAt, trialEndsAt, demo ? DEMO_PLAN_ID : null],
   ).catch((e) => console.error("register: clone tenant D1 gagal:", e));
 
   await sendWelcomeEmail({ email, name });

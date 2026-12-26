@@ -17,6 +17,7 @@ import { addCredit } from "@/lib/credit";
 import { recordAudit } from "@/lib/audit";
 import { monthPeriodRange } from "@/lib/monthPeriod";
 import { syncTenantD1 } from "@/lib/tenantStore";
+import { invalidateAiQuotaCache } from "@/lib/quota";
 import { DEMO_PLAN_ID } from "@/lib/demoTrial";
 
 export type OrderKind = "first_subscription" | "renewal_subscription" | "addon" | "topup";
@@ -469,12 +470,17 @@ export async function finalizePaidOrder(
         await upsertTenantAddon(order.tenantId, it.refId, periodEnd);
       }
       if (tenant) {
-        await syncTenantD1({
-          id: tenant.id,
-          name: tenant.name,
-          suspendedAt: tenant.suspendedAt,
-          activatedAt: new Date().toISOString(),
-        }).catch(() => undefined);
+        await Promise.all([
+          syncTenantD1({
+            id: tenant.id,
+            name: tenant.name,
+            suspendedAt: tenant.suspendedAt,
+            activatedAt: new Date().toISOString(),
+            trialEndsAt: null,
+            planId: order.planId,
+          }).catch(() => undefined),
+          invalidateAiQuotaCache(order.tenantId),
+        ]);
       }
       if (order.invoiceId) {
         await query(
@@ -512,13 +518,17 @@ export async function finalizePaidOrder(
             [order.tenantId, order.planId, DEMO_PLAN_ID],
           );
           if (activated.length > 0) {
-            await syncTenantD1({
-              id: tenant.id,
-              name: tenant.name,
-              suspendedAt: tenant.suspendedAt,
-              activatedAt: new Date().toISOString(),
-              trialEndsAt: null,
-            }).catch(() => undefined);
+            await Promise.all([
+              syncTenantD1({
+                id: tenant.id,
+                name: tenant.name,
+                suspendedAt: tenant.suspendedAt,
+                activatedAt: new Date().toISOString(),
+                trialEndsAt: null,
+                planId: order.planId,
+              }).catch(() => undefined),
+              invalidateAiQuotaCache(order.tenantId),
+            ]);
           }
         }
       }
@@ -556,6 +566,7 @@ async function upsertTenantAddon(
        active = true, "activeUntil" = EXCLUDED."activeUntil", "updatedAt" = now()`,
     [uuidv7(), tenantId, key, activeUntil.toISOString()],
   );
+  await invalidateAiQuotaCache(tenantId);
 }
 
 // Re-export helper parse item agar route & tugas lain tidak perlu import ulang.

@@ -34,18 +34,27 @@ export async function getTenantActivation(
   tenantId: string,
   opts?: { includePlanId?: boolean },
 ): Promise<TenantActivation> {
-  let d1Row: { suspendedAt: string | null; activatedAt: string | null; trialEndsAt?: string | null } | undefined;
+  let d1Row:
+    | { suspendedAt: string | null; activatedAt: string | null; trialEndsAt?: string | null; planId?: string | null }
+    | undefined;
   try {
-    d1Row = await queryD1One<{ suspendedAt: string | null; activatedAt: string | null; trialEndsAt?: string | null }>(
-      "SELECT suspendedAt, activatedAt, trialEndsAt FROM Tenant WHERE id = ?",
+    d1Row = await queryD1One<{
+      suspendedAt: string | null;
+      activatedAt: string | null;
+      trialEndsAt?: string | null;
+      planId?: string | null;
+    }>(
+      "SELECT suspendedAt, activatedAt, trialEndsAt, planId FROM Tenant WHERE id = ?",
       [tenantId],
     );
   } catch {
     d1Row = undefined;
   }
   if (d1Row) {
-    let planId: string | null = null;
-    if (opts?.includePlanId) {
+    let planId: string | null = d1Row.planId ?? null;
+    // Only fall back to Neon if D1 row didn't return planId property at all
+    // (older schema/mock). A synced `null` stays 0-Neon!
+    if (opts?.includePlanId && d1Row.planId === undefined) {
       const p = await queryOne<{ planId: string | null }>(
         'SELECT "planId" FROM "Tenant" WHERE id = $1',
         [tenantId],

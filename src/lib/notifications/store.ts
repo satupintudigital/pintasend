@@ -1,4 +1,5 @@
 import { hashApiKey } from "@/lib/apiKeys";
+import { queryD1, queryD1One } from "@/lib/d1";
 import { query, queryOne } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import {
@@ -85,6 +86,18 @@ const SELECT_COLS =
   '"targetMode", "defaultTarget", "defaultDeviceId", "mentionsJson", "isSensitive", ' +
   '"aiFollowUpEnabled", "aiPersonaId", "aiContextTemplate", "webhookTokenPrefix", ' +
   '"isActive", "lastTriggeredAt", "triggerCount", "createdAt", "updatedAt"';
+
+const SELECT_COLS_WITH_HASH = `${SELECT_COLS}, "webhookTokenHash"`;
+
+const D1_SELECT_COLS =
+  "id, tenantId, slug, name, presetKey, category, bodyTemplate, variablesJson, " +
+  "targetMode, defaultTarget, defaultDeviceId, mentionsJson, isSensitive, " +
+  "aiFollowUpEnabled, aiPersonaId, aiContextTemplate, webhookTokenPrefix, " +
+  "isActive, lastTriggeredAt, triggerCount, createdAt, updatedAt";
+
+interface DbRowWithHash extends DbRow {
+  webhookTokenHash: string;
+}
 
 function toIso(v: string | Date | null | undefined): string | null {
   if (!v) return null;
@@ -202,9 +215,62 @@ function resolveSensitivityAndAi(input: {
   };
 }
 
+async function cloneRowToD1(row: DbRowWithHash): Promise<void> {
+  try {
+    await queryD1(
+      "INSERT OR REPLACE INTO NotificationTemplate (" +
+        "id, tenantId, slug, name, presetKey, category, bodyTemplate, variablesJson, " +
+        "targetMode, defaultTarget, defaultDeviceId, mentionsJson, " +
+        "isSensitive, aiFollowUpEnabled, aiPersonaId, aiContextTemplate, " +
+        "webhookTokenHash, webhookTokenPrefix, isActive, lastTriggeredAt, triggerCount, createdAt, updatedAt" +
+        ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      [
+        row.id,
+        row.tenantId,
+        row.slug,
+        row.name,
+        row.presetKey,
+        row.category,
+        row.bodyTemplate,
+        row.variablesJson,
+        row.targetMode,
+        row.defaultTarget ?? null,
+        row.defaultDeviceId ?? null,
+        row.mentionsJson,
+        row.isSensitive ? 1 : 0,
+        row.aiFollowUpEnabled ? 1 : 0,
+        row.aiPersonaId ?? null,
+        row.aiContextTemplate ?? null,
+        row.webhookTokenHash,
+        row.webhookTokenPrefix,
+        row.isActive ? 1 : 0,
+        toIso(row.lastTriggeredAt),
+        Number(row.triggerCount ?? 0),
+        toIso(row.createdAt) ?? new Date().toISOString(),
+        toIso(row.updatedAt) ?? new Date().toISOString(),
+      ],
+    );
+  } catch (e) {
+    console.error("notifications/store: clone D1 gagal, D1 stale:", e);
+  }
+}
+
+async function getNeonTemplateById(
+  tenantId: string,
+  id: string,
+): Promise<DbRowWithHash | null> {
+  if (!id) return null;
+  const row = await queryOne<DbRowWithHash>(
+    `SELECT ${SELECT_COLS_WITH_HASH} FROM "NotificationTemplate" WHERE id = $1 AND "tenantId" = $2 LIMIT 1`,
+    [id, tenantId],
+  );
+  return row ?? null;
+}
+
+// Semua jalur baca memakai D1 (pintasend-auth) → 0 koneksi Neon di hot path.
 export async function listNotificationTemplates(tenantId: string): Promise<NotificationTemplateRecord[]> {
-  const rows = await query<DbRow>(
-    `SELECT ${SELECT_COLS} FROM "NotificationTemplate" WHERE "tenantId" = $1 ORDER BY "createdAt" DESC LIMIT 100`,
+  const rows = await queryD1<DbRow>(
+    `SELECT ${D1_SELECT_COLS} FROM NotificationTemplate WHERE tenantId = ? ORDER BY createdAt DESC LIMIT 100`,
     [tenantId],
   );
   return rows.map(mapRow);
@@ -215,8 +281,8 @@ export async function getNotificationTemplateById(
   id: string,
 ): Promise<NotificationTemplateRecord | null> {
   if (!id) return null;
-  const row = await queryOne<DbRow>(
-    `SELECT ${SELECT_COLS} FROM "NotificationTemplate" WHERE id = $1 AND "tenantId" = $2 LIMIT 1`,
+  const row = await queryD1One<DbRow>(
+    `SELECT ${D1_SELECT_COLS} FROM NotificationTemplate WHERE id = ? AND tenantId = ? LIMIT 1`,
     [id, tenantId],
   );
   return row ? mapRow(row) : null;
@@ -227,8 +293,8 @@ export async function getNotificationTemplateBySlug(
   slug: string,
 ): Promise<NotificationTemplateRecord | null> {
   if (!slug) return null;
-  const row = await queryOne<DbRow>(
-    `SELECT ${SELECT_COLS} FROM "NotificationTemplate" WHERE "tenantId" = $1 AND slug = $2 LIMIT 1`,
+  const row = await queryD1One<DbRow>(
+    `SELECT ${D1_SELECT_COLS} FROM NotificationTemplate WHERE tenantId = ? AND slug = ? LIMIT 1`,
     [tenantId, slug],
   );
   return row ? mapRow(row) : null;
@@ -240,8 +306,8 @@ export async function getNotificationTemplateByWebhookToken(
   const token = rawToken.trim();
   if (!token.startsWith(WEBHOOK_TOKEN_PREFIX) || token.length < 24) return null;
   const tokenHash = await hashApiKey(token);
-  const row = await queryOne<DbRow>(
-    `SELECT ${SELECT_COLS} FROM "NotificationTemplate" WHERE "webhookTokenHash" = $1 LIMIT 1`,
+  const row = await queryD1One<DbRow>(
+    `SELECT ${D1_SELECT_COLS} FROM NotificationTemplate WHERE webhookTokenHash = ? LIMIT 1`,
     [tokenHash],
   );
   return row ? mapRow(row) : null;
@@ -262,6 +328,7 @@ export async function createNotificationTemplate(
   const targetMode: NotificationTargetMode = input.targetMode ?? "number";
   const defaultTarget =
     targetMode === "dynamic" ? null : (input.defaultTarget?.trim() || null);
+  if (targetMode !== "dynamic" && !defaultTarget) throw new Error("INVALID_TARGET");
   const variables = sanitizeVariables(bodyTemplate, input.variables);
   const mentions = sanitizeMentions(input.mentions);
   const ai = resolveSensitivityAndAi({
@@ -274,14 +341,14 @@ export async function createNotificationTemplate(
   const token = await generateWebhookToken();
   const id = uuidv7();
 
-  const row = await queryOne<DbRow>(
+  const row = await queryOne<DbRowWithHash>(
     `INSERT INTO "NotificationTemplate" (
       id, "tenantId", slug, name, "presetKey", category, "bodyTemplate", "variablesJson",
       "targetMode", "defaultTarget", "defaultDeviceId", "mentionsJson",
       "isSensitive", "aiFollowUpEnabled", "aiPersonaId", "aiContextTemplate",
       "webhookTokenHash", "webhookTokenPrefix", "isActive"
     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
-    RETURNING ${SELECT_COLS}`,
+    RETURNING ${SELECT_COLS_WITH_HASH}`,
     [
       id,
       tenantId,
@@ -305,6 +372,7 @@ export async function createNotificationTemplate(
     ],
   );
   if (!row) throw new Error("CREATE_FAILED");
+  await cloneRowToD1(row);
   return { template: mapRow(row), webhookToken: token.rawToken };
 }
 
@@ -313,8 +381,9 @@ export async function updateNotificationTemplate(
   id: string,
   input: Partial<NotificationTemplateInput>,
 ): Promise<NotificationTemplateRecord | null> {
-  const existing = await getNotificationTemplateById(tenantId, id);
-  if (!existing) return null;
+  const existingRow = await getNeonTemplateById(tenantId, id);
+  if (!existingRow) return null;
+  const existing = mapRow(existingRow);
 
   const slug = input.slug !== undefined ? input.slug.trim().toLowerCase() : existing.slug;
   if (!isValidSlug(slug)) throw new Error("INVALID_SLUG");
@@ -335,6 +404,7 @@ export async function updateNotificationTemplate(
       : input.defaultTarget !== undefined
         ? input.defaultTarget?.trim() || null
         : existing.defaultTarget;
+  if (targetMode !== "dynamic" && !defaultTarget) throw new Error("INVALID_TARGET");
   const defaultDeviceId =
     input.defaultDeviceId !== undefined
       ? input.defaultDeviceId?.trim() || null
@@ -355,14 +425,14 @@ export async function updateNotificationTemplate(
       input.aiContextTemplate !== undefined ? input.aiContextTemplate : existing.aiContextTemplate,
   });
 
-  const row = await queryOne<DbRow>(
+  const row = await queryOne<DbRowWithHash>(
     `UPDATE "NotificationTemplate" SET
       slug = $3, name = $4, "presetKey" = $5, category = $6, "bodyTemplate" = $7,
       "variablesJson" = $8, "targetMode" = $9, "defaultTarget" = $10, "defaultDeviceId" = $11,
       "mentionsJson" = $12, "isSensitive" = $13, "aiFollowUpEnabled" = $14, "aiPersonaId" = $15,
       "aiContextTemplate" = $16, "isActive" = $17, "updatedAt" = NOW()
     WHERE id = $1 AND "tenantId" = $2
-    RETURNING ${SELECT_COLS}`,
+    RETURNING ${SELECT_COLS_WITH_HASH}`,
     [
       id,
       tenantId,
@@ -383,7 +453,9 @@ export async function updateNotificationTemplate(
       input.isActive !== undefined ? input.isActive : existing.isActive,
     ],
   );
-  return row ? mapRow(row) : null;
+  if (!row) return null;
+  await cloneRowToD1(row);
+  return mapRow(row);
 }
 
 export async function rotateNotificationWebhookToken(
@@ -391,14 +463,16 @@ export async function rotateNotificationWebhookToken(
   id: string,
 ): Promise<{ template: NotificationTemplateRecord; webhookToken: string } | null> {
   const token = await generateWebhookToken();
-  const row = await queryOne<DbRow>(
+  const row = await queryOne<DbRowWithHash>(
     `UPDATE "NotificationTemplate" SET
       "webhookTokenHash" = $3, "webhookTokenPrefix" = $4, "updatedAt" = NOW()
     WHERE id = $1 AND "tenantId" = $2
-    RETURNING ${SELECT_COLS}`,
+    RETURNING ${SELECT_COLS_WITH_HASH}`,
     [id, tenantId, token.tokenHash, token.tokenPrefix],
   );
-  return row ? { template: mapRow(row), webhookToken: token.rawToken } : null;
+  if (!row) return null;
+  await cloneRowToD1(row);
+  return { template: mapRow(row), webhookToken: token.rawToken };
 }
 
 export async function deleteNotificationTemplate(tenantId: string, id: string): Promise<boolean> {
@@ -406,12 +480,22 @@ export async function deleteNotificationTemplate(tenantId: string, id: string): 
     'DELETE FROM "NotificationTemplate" WHERE id = $1 AND "tenantId" = $2 RETURNING id',
     [id, tenantId],
   );
-  return Boolean(row);
+  if (!row) return false;
+  try {
+    await queryD1("DELETE FROM NotificationTemplate WHERE id = ? AND tenantId = ?", [
+      id,
+      tenantId,
+    ]);
+  } catch (e) {
+    console.error("notifications/store: delete D1 gagal, D1 stale:", e);
+  }
+  return true;
 }
 
+// Telemetri trigger hanya di D1 (sama seperti ApiKey.lastUsedAt) → 0 Neon write.
 export async function recordNotificationTrigger(id: string): Promise<void> {
-  await query(
-    'UPDATE "NotificationTemplate" SET "lastTriggeredAt" = NOW(), "triggerCount" = "triggerCount" + 1 WHERE id = $1',
-    [id],
+  await queryD1(
+    "UPDATE NotificationTemplate SET lastTriggeredAt = ?, triggerCount = triggerCount + 1 WHERE id = ?",
+    [new Date().toISOString(), id],
   ).catch(() => {});
 }

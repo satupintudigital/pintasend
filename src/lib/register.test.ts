@@ -71,7 +71,7 @@ describe("registerTenantOwner", () => {
     const d1Sql = d1q.mock.calls[0][0] as string;
     expect(d1Sql).toContain("INSERT OR REPLACE INTO Tenant");
     expect(d1Sql).toContain("activatedAt");
-    expect(d1q.mock.calls[0][1]).toEqual([res.tenantId, "PT Alice", null, null]);
+    expect(d1q.mock.calls[0][1]).toEqual([res.tenantId, "PT Alice", null, null, null]);
     // Email sambutan best-effort
     expect(sendWelcomeEmail).toHaveBeenCalledWith({ email: "alice@b.id", name: "Alice" });
   });

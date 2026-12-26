@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth";
 import { forbidden, parsePrincipal, unauthorized } from "@/lib/abac";
 import { resolveEffectiveAiPricing } from "@/lib/ai/modelAliases";
 import { checkTenantSpendCap } from "@/lib/ai/spendCap";
+import { queryD1 } from "@/lib/d1";
 import { query } from "@/lib/db";
 
 const MIN_TENANT_CAP_IDR = 10_000;
@@ -52,6 +53,11 @@ export async function PUT(req: Request) {
       'UPDATE "Tenant" SET "aiSpendCapIdr" = $1 WHERE id = $2',
       [nextCap, principal.tenantId],
     );
+    // Write-through ke D1 Tenant agar checkTenantSpendCap() tetap 0 Neon.
+    await queryD1(
+      "UPDATE Tenant SET aiSpendCapIdr = ? WHERE id = ?",
+      [nextCap, principal.tenantId],
+    ).catch((e) => console.error("spend-cap: clone D1 gagal:", e));
 
     const spendCap = await checkTenantSpendCap(principal.tenantId);
     return Response.json({ ok: true, data: spendCap });

@@ -1,11 +1,13 @@
 -- Replika Tenant (Neon source of truth → D1) — hanya utk gate suspend
 -- (login & verifyApiKey). Plan/quota TIDAK direplikasi (ADR-9).
 CREATE TABLE IF NOT EXISTS Tenant (
-  id          TEXT PRIMARY KEY,
-  name        TEXT NOT NULL,
-  suspendedAt TEXT,
-  activatedAt TEXT,
-  trialEndsAt TEXT
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  suspendedAt   TEXT,
+  activatedAt   TEXT,
+  trialEndsAt   TEXT,
+  planId        TEXT,
+  aiSpendCapIdr INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS User (
@@ -56,6 +58,7 @@ CREATE TABLE IF NOT EXISTS Device (
   phone             TEXT,
   restriction       TEXT,
   status            TEXT NOT NULL DEFAULT 'created',
+  backend           TEXT NOT NULL DEFAULT 'openwa',
   createdAt         TEXT NOT NULL,
   updatedAt         TEXT NOT NULL
 );
@@ -84,6 +87,7 @@ CREATE TABLE IF NOT EXISTS "LivechatWidgetCache" (
   "themeJson" TEXT NOT NULL DEFAULT '{}',
   "preChatFormJson" TEXT NOT NULL DEFAULT '{}',
   "offlineMessage" TEXT NOT NULL DEFAULT '',
+  "aiPersonaId" TEXT,
   "isActive" INTEGER NOT NULL DEFAULT 1,
   "updatedAt" TEXT NOT NULL
 );
@@ -126,3 +130,35 @@ CREATE TABLE IF NOT EXISTS "CreditLedger" (
 );
 CREATE INDEX IF NOT EXISTS "CreditLedger_tenantId_createdAt_idx" ON "CreditLedger" (tenantId, createdAt);
 CREATE INDEX IF NOT EXISTS "CreditLedger_neonSynced_pending_idx" ON "CreditLedger" (neonSynced) WHERE neonSynced = 0;
+
+-- Replika NotificationTemplate (Neon source of truth → D1 via write-through + d1-resync).
+-- Jalur panas webhook /v1/hooks/[token], send-template fallback, dan dashboard
+-- membaca dari D1 (0 Neon); lastTriggeredAt & triggerCount di-update D1 saja.
+CREATE TABLE IF NOT EXISTS NotificationTemplate (
+  id                 TEXT PRIMARY KEY,
+  tenantId           TEXT NOT NULL,
+  slug               TEXT NOT NULL,
+  name               TEXT NOT NULL,
+  presetKey          TEXT NOT NULL DEFAULT 'custom',
+  category           TEXT NOT NULL DEFAULT 'alert',
+  bodyTemplate       TEXT NOT NULL,
+  variablesJson      TEXT NOT NULL DEFAULT '[]',
+  targetMode         TEXT NOT NULL DEFAULT 'number',
+  defaultTarget      TEXT,
+  defaultDeviceId    TEXT,
+  mentionsJson       TEXT NOT NULL DEFAULT '[]',
+  isSensitive        INTEGER NOT NULL DEFAULT 0,
+  aiFollowUpEnabled  INTEGER NOT NULL DEFAULT 0,
+  aiPersonaId        TEXT,
+  aiContextTemplate  TEXT,
+  webhookTokenHash   TEXT NOT NULL,
+  webhookTokenPrefix TEXT NOT NULL,
+  isActive           INTEGER NOT NULL DEFAULT 1,
+  lastTriggeredAt    TEXT,
+  triggerCount       INTEGER NOT NULL DEFAULT 0,
+  createdAt          TEXT NOT NULL,
+  updatedAt          TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_notif_tpl_tenant_slug ON NotificationTemplate(tenantId, slug);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_notif_tpl_token_hash ON NotificationTemplate(webhookTokenHash);
+CREATE INDEX IF NOT EXISTS idx_notif_tpl_tenant_active ON NotificationTemplate(tenantId, isActive);

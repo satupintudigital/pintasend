@@ -1,7 +1,8 @@
-import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
+import { changesChatD1, getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
-import { autoRouteNewConversation } from "./routing";
+import type { ConversationAttribution } from "./attribution";
+import { autoRouteNewConversation, getRoutingConfigCached } from "./routing";
 
 export interface ConversationRow {
   id: string;
@@ -13,6 +14,7 @@ export interface ConversationRow {
   assignedAgentId: string | null;
   botPaused: boolean;
   teamId?: string | null;
+  aiPersonaId?: string | null;
 }
 
 export async function ensureDeviceChannelAccount(input: {
@@ -222,7 +224,7 @@ export async function resolveOrCreateConversation(input: {
   const d1 = await getChatD1();
   if (d1) {
     const existing = await queryChatD1One<ConversationRow & { botPaused: number | boolean }>(
-      'SELECT id, "tenantId", "channelAccountId", "contactId", "externalThreadId", status, "assignedAgentId", "botPaused" ' +
+      'SELECT id, "tenantId", "channelAccountId", "contactId", "externalThreadId", status, "assignedAgentId", "botPaused", "aiPersonaId" ' +
         'FROM "Conversation" WHERE "tenantId" = ?1 AND "channelAccountId" = ?2 AND "externalThreadId" = ?3 AND status IN (\'open\', \'pending\', \'snoozed\') LIMIT 1',
       [input.tenantId, input.channelAccountId, input.externalThreadId],
       d1,
@@ -238,7 +240,7 @@ export async function resolveOrCreateConversation(input: {
       d1,
     );
     const created = await queryChatD1One<ConversationRow & { botPaused: number | boolean }>(
-      'SELECT id, "tenantId", "channelAccountId", "contactId", "externalThreadId", status, "assignedAgentId", "botPaused" ' +
+      'SELECT id, "tenantId", "channelAccountId", "contactId", "externalThreadId", status, "assignedAgentId", "botPaused", "aiPersonaId" ' +
         'FROM "Conversation" WHERE id = ?1 LIMIT 1',
       [id],
       d1,
@@ -259,7 +261,7 @@ export async function resolveOrCreateConversation(input: {
   }
 
   const existing = await queryOne<ConversationRow>(
-    'SELECT id, "tenantId", "channelAccountId", "contactId", "externalThreadId", status, "assignedAgentId", "botPaused" ' +
+    'SELECT id, "tenantId", "channelAccountId", "contactId", "externalThreadId", status, "assignedAgentId", "botPaused", "aiPersonaId" ' +
       'FROM "Conversation" WHERE "tenantId" = $1 AND "channelAccountId" = $2 AND "externalThreadId" = $3 AND status IN (\'open\', \'pending\', \'snoozed\') LIMIT 1',
     [input.tenantId, input.channelAccountId, input.externalThreadId],
   );
@@ -271,7 +273,7 @@ export async function resolveOrCreateConversation(input: {
       'VALUES ($1, $2, $3, $4, $5, \'open\') ' +
       'ON CONFLICT ("tenantId", "channelAccountId", "externalThreadId") WHERE status IN (\'open\', \'pending\', \'snoozed\') ' +
       'DO UPDATE SET "updatedAt" = NOW() ' +
-      'RETURNING id, "tenantId", "channelAccountId", "contactId", "externalThreadId", status, "assignedAgentId", "botPaused"',
+      'RETURNING id, "tenantId", "channelAccountId", "contactId", "externalThreadId", status, "assignedAgentId", "botPaused", "aiPersonaId"',
     [id, input.tenantId, input.channelAccountId, input.contactId, input.externalThreadId],
   );
   if (!created) throw new Error("Failed to create Conversation");
@@ -283,6 +285,94 @@ export async function resolveOrCreateConversation(input: {
   return routed
     ? { ...created, assignedAgentId: routed.assignedAgentId, teamId: routed.teamId, botPaused: true }
     : created;
+}
+
+// Simpan atribusi sumber percakapan (CTWA / UTM) sekali saja — tidak menimpa
+// atribusi yang sudah tercatat pada percakapan yang sama.
+export async function attachConversationAttribution(input: {
+  tenantId: string;
+  conversationId: string;
+  attribution: ConversationAttribution;
+}): Promise<boolean> {
+  const json = JSON.stringify(input.attribution);
+  const d1 = await getChatD1();
+  if (d1) {
+    const changed = await changesChatD1(
+      'UPDATE "Conversation" SET "attributionJson" = ?1, "updatedAt" = ?2 ' +
+        'WHERE id = ?3 AND "tenantId" = ?4 AND ("attributionJson" IS NULL OR "attributionJson" = \'\' OR "attributionJson" = \'{}\')',
+      [json, new Date().toISOString(), input.conversationId, input.tenantId],
+      d1,
+    );
+    return changed > 0;
+  }
+  const rows = await query<{ id: string }>(
+    'UPDATE "Conversation" SET "attributionJson" = $1, "updatedAt" = NOW() ' +
+      'WHERE id = $2 AND "tenantId" = $3 AND ("attributionJson" IS NULL OR "attributionJson" = \'\' OR "attributionJson" = \'{}\') RETURNING id',
+    [json, input.conversationId, input.tenantId],
+  );
+  return rows.length > 0;
+}
+
+// Keyword routing: alihkan percakapan ke tim. Bila tim punya strategi otomatis
+// (round_robin / least_busy) dan ada agen online, agen langsung ditugaskan dan
+// bot dijeda; bila tidak, percakapan tetap masuk antrean tim (teamId terisi).
+export async function assignConversationToTeam(input: {
+  tenantId: string;
+  conversationId: string;
+  channelAccountId: string;
+  teamId: string;
+}): Promise<{ teamId: string; assignedAgentId: string | null } | null> {
+  // Read team definition from KV-cached routing config (avoids Neon wake on hot path).
+  const cfg = await getRoutingConfigCached(input.tenantId);
+  const team = cfg.teams.find((t) => t.id === input.teamId);
+  if (!team) return null;
+
+  const routed = await autoRouteNewConversation({
+    tenantId: input.tenantId,
+    conversationId: input.conversationId,
+    channelAccountId: input.channelAccountId,
+    teamId: team.id,
+  });
+  if (routed) {
+    return { teamId: routed.teamId, assignedAgentId: routed.assignedAgentId };
+  }
+
+  const d1 = await getChatD1();
+  if (d1) {
+    await queryChatD1(
+      'UPDATE "Conversation" SET "teamId" = ?1, "updatedAt" = ?2 WHERE id = ?3 AND "tenantId" = ?4',
+      [team.id, new Date().toISOString(), input.conversationId, input.tenantId],
+      d1,
+    );
+  } else {
+    await query(
+      'UPDATE "Conversation" SET "teamId" = $1, "updatedAt" = NOW() WHERE id = $2 AND "tenantId" = $3',
+      [team.id, input.conversationId, input.tenantId],
+    );
+  }
+  return { teamId: team.id, assignedAgentId: null };
+}
+
+export async function setConversationPersona(input: {
+  tenantId: string;
+  conversationId: string;
+  personaId: string | null;
+}): Promise<boolean> {
+  const d1 = await getChatD1();
+  if (d1) {
+    // D1-only hot write: 2h chat-sync flushes aiPersonaId back to Neon.
+    const changed = await changesChatD1(
+      'UPDATE "Conversation" SET "aiPersonaId" = ?1, "updatedAt" = ?2 WHERE id = ?3 AND "tenantId" = ?4',
+      [input.personaId, new Date().toISOString(), input.conversationId, input.tenantId],
+      d1,
+    );
+    return changed > 0;
+  }
+  const rows = await query<{ id: string }>(
+    'UPDATE "Conversation" SET "aiPersonaId" = $1, "updatedAt" = NOW() WHERE id = $2 AND "tenantId" = $3 RETURNING id',
+    [input.personaId, input.conversationId, input.tenantId],
+  );
+  return rows.length > 0;
 }
 
 export async function recordConversationMessage(input: {

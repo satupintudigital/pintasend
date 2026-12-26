@@ -1,4 +1,6 @@
+import { queryD1 } from "@/lib/d1";
 import { query } from "@/lib/db";
+import { invalidateAiQuotaCache } from "@/lib/quota";
 import { uuidv7 } from "@/lib/uuidv7";
 import { tenantAddonActiveWhere } from "@/lib/tenantConfig";
 
@@ -158,7 +160,16 @@ export async function setTenantPlan(tenantId: string, planId: string | null): Pr
     'UPDATE "Tenant" SET "planId" = $1, "planAssignedAt" = now() WHERE id = $2 RETURNING id',
     [planId, tenantId],
   );
-  return rows.length > 0;
+  if (rows.length > 0) {
+    await Promise.all([
+      queryD1("UPDATE Tenant SET planId = ? WHERE id = ?", [planId, tenantId]).catch((e) =>
+        console.error("platform: sync planId D1 gagal:", e),
+      ),
+      invalidateAiQuotaCache(tenantId),
+    ]);
+    return true;
+  }
+  return false;
 }
 
 // Toggle config delay per tenant (platform admin).
@@ -187,7 +198,11 @@ export async function setTenantAddon(
       "RETURNING id",
     [uuidv7(), tenantId, key, active],
   );
-  return rows.length > 0;
+  if (rows.length > 0) {
+    await invalidateAiQuotaCache(tenantId);
+    return true;
+  }
+  return false;
 }
 
 // Tenant internal/demo bawaan seed — aktivitasnya tetap dihitung sebagai

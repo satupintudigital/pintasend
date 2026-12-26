@@ -20,20 +20,25 @@ export async function setTenantSuspended(
   );
   if (rows.length === 0) return { updated: false, d1Ok: false };
 
-  // Ambil name, activatedAt & trialEndsAt yang sudah ada di D1 — INSERT OR
-  // REPLACE tidak boleh menghapusnya (penting utk gate pending/demo tenant).
+  // Ambil kolom D1 yang sudah ada — INSERT OR REPLACE tidak boleh menghapusnya.
   const d1Row = await queryD1One<{
     name: string;
     activatedAt: string | null;
     trialEndsAt?: string | null;
-  }>("SELECT name, activatedAt, trialEndsAt FROM Tenant WHERE id = ?", [tenantId]);
+    planId?: string | null;
+    aiSpendCapIdr?: number | null;
+  }>("SELECT name, activatedAt, trialEndsAt, planId, aiSpendCapIdr FROM Tenant WHERE id = ?", [
+    tenantId,
+  ]);
   const name = d1Row?.name ?? "Tenant";
   const activatedAt = d1Row?.activatedAt ?? null;
   const trialEndsAt = d1Row?.trialEndsAt ?? null;
+  const planId = d1Row?.planId ?? null;
+  const aiSpendCapIdr = d1Row?.aiSpendCapIdr ?? null;
   try {
     const changes = await changesD1(
-      "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt, trialEndsAt) VALUES (?, ?, ?, ?, ?)",
-      [tenantId, name, suspendedAt, activatedAt, trialEndsAt],
+      "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt, trialEndsAt, planId, aiSpendCapIdr) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [tenantId, name, suspendedAt, activatedAt, trialEndsAt, planId, aiSpendCapIdr],
     );
     return { updated: true, d1Ok: changes > 0 };
   } catch (e) {
@@ -42,20 +47,42 @@ export async function setTenantSuspended(
   }
 }
 
-// Sinkronkan baris tenant (id, name, suspendedAt, activatedAt) ke D1.
-// Dipakai saat aktivasi order pertama (billing) agar gate login/API key D1
-// langsung melihat tenant aktif (activatedAt bukan NULL). INSERT OR REPLACE.
+// Sinkronkan baris tenant (id, name, suspendedAt, activatedAt, trialEndsAt,
+// planId, aiSpendCapIdr) ke D1. INSERT OR REPLACE mempertahankan kolom opsional
+// bila caller tidak menyertakannya.
 export async function syncTenantD1(tenant: {
   id: string;
   name: string;
   suspendedAt: string | null;
   activatedAt: string | null;
   trialEndsAt?: string | null;
+  planId?: string | null;
+  aiSpendCapIdr?: number | null;
 }): Promise<boolean> {
   try {
+    let planId = tenant.planId;
+    let aiSpendCapIdr = tenant.aiSpendCapIdr;
+    if (planId === undefined || aiSpendCapIdr === undefined) {
+      const existing = await queryD1One<{
+        planId?: string | null;
+        aiSpendCapIdr?: number | null;
+      }>("SELECT planId, aiSpendCapIdr FROM Tenant WHERE id = ?", [tenant.id]).catch(
+        () => undefined,
+      );
+      if (planId === undefined) planId = existing?.planId ?? null;
+      if (aiSpendCapIdr === undefined) aiSpendCapIdr = existing?.aiSpendCapIdr ?? null;
+    }
     const changes = await changesD1(
-      "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt, trialEndsAt) VALUES (?, ?, ?, ?, ?)",
-      [tenant.id, tenant.name, tenant.suspendedAt, tenant.activatedAt, tenant.trialEndsAt ?? null],
+      "INSERT OR REPLACE INTO Tenant (id, name, suspendedAt, activatedAt, trialEndsAt, planId, aiSpendCapIdr) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [
+        tenant.id,
+        tenant.name,
+        tenant.suspendedAt,
+        tenant.activatedAt,
+        tenant.trialEndsAt ?? null,
+        planId ?? null,
+        aiSpendCapIdr ?? null,
+      ],
     );
     return changes > 0;
   } catch (e) {

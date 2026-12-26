@@ -5,6 +5,9 @@ import { uuidv7 } from "@/lib/uuidv7";
 const PLATFORM_AI_CACHE_TTL_S = 3600;
 const MODEL_MAPPINGS_CACHE_KEY = "platform:ai:model_mappings";
 const PRICING_RULES_CACHE_KEY = "platform:ai:pricing_rules";
+const PRICING_NOTICE_VERSION_KEY = "platform:ai:pricing_notice_ver";
+const pricingNoticeCacheKey = (ver: string, tenantId: string) =>
+  `ai:pricing_notice:v${ver}:${tenantId}`;
 
 export interface LlmModelMapping {
   id: string;
@@ -401,13 +404,10 @@ export async function deleteTenantAiPricingRule(tenantId: string): Promise<boole
 
 export async function resolveEffectiveAiPricing(tenantId: string): Promise<EffectiveAiPricing> {
   try {
-    const rows = await query<AiPricingRule>(
-      'SELECT id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", notes, "createdAt", "updatedAt" ' +
-        'FROM "AiPricingRule" WHERE "tenantId" IS NULL OR "tenantId" = $1',
-      [tenantId],
-    );
-    const tenantRule = rows.find((r) => r.tenantId === tenantId);
-    const globalRule = rows.find((r) => r.tenantId === null);
+    // Reuse KV cache from listAiPricingRules() so hot-path AI calls, spendCap,
+    // /ai-usage, and ai-spend-sync never wake Neon on cache hit.
+    const { globalRule, tenantRules } = await listAiPricingRules();
+    const tenantRule = tenantRules.find((r) => r.tenantId === tenantId);
     const globalCap =
       globalRule?.monthlySpendCapIdr === 0
         ? null
@@ -439,7 +439,7 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
       };
     }
   } catch {
-    // Fallback to safe defaults if table is unavailable in tests
+    // Fallback to safe defaults if cache/table is unavailable in tests
   }
   return {
     source: "default",
@@ -513,6 +513,8 @@ async function insertPricingChangeLog(input: {
         input.nextJson,
       ],
     );
+    // Bump global notice cache version so tenants see new pricing changes immediately.
+    await kvPutRaw(PRICING_NOTICE_VERSION_KEY, String(Date.now()), 30 * 24 * 3600).catch(() => {});
   } catch (err) {
     console.error("[aiPricing] failed to log pricing change:", err);
   }
@@ -522,6 +524,18 @@ export async function getLatestPricingNoticeForTenant(
   tenantId: string,
 ): Promise<AiPricingNotice | null> {
   try {
+    const ver = (await kvGetRaw(PRICING_NOTICE_VERSION_KEY).catch(() => null)) ?? "0";
+    const cacheKey = pricingNoticeCacheKey(ver, tenantId);
+    const cached = await kvGetRaw(cacheKey).catch(() => null);
+    if (cached !== null) {
+      if (cached === "null") return null;
+      try {
+        return JSON.parse(cached) as AiPricingNotice;
+      } catch {
+        // Fall through to DB refresh on corrupt cache entry
+      }
+    }
+
     const [tenantRule, globalRule] = await Promise.all([
       queryOne<AiPricingRule>(
         'SELECT id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd" ' +
@@ -554,15 +568,21 @@ export async function getLatestPricingNoticeForTenant(
         'ORDER BY "createdAt" DESC LIMIT 1',
       [scopes, tenantId],
     );
-    if (!latest) return null;
+    if (!latest) {
+      await kvPutRaw(cacheKey, "null", PLATFORM_AI_CACHE_TTL_S).catch(() => {});
+      return null;
+    }
 
     const ack = await queryOne<{ lastAckChangeId: string }>(
       'SELECT "lastAckChangeId" FROM "AiPricingNoticeAck" WHERE "tenantId" = $1 LIMIT 1',
       [tenantId],
     );
-    if (ack?.lastAckChangeId === latest.id) return null;
+    if (ack?.lastAckChangeId === latest.id) {
+      await kvPutRaw(cacheKey, "null", PLATFORM_AI_CACHE_TTL_S).catch(() => {});
+      return null;
+    }
 
-    return {
+    const notice: AiPricingNotice = {
       changeId: latest.id,
       scope: latest.scope,
       summaryText: latest.summaryText,
@@ -571,6 +591,8 @@ export async function getLatestPricingNoticeForTenant(
           ? latest.createdAt.toISOString()
           : String(latest.createdAt),
     };
+    await kvPutRaw(cacheKey, JSON.stringify(notice), PLATFORM_AI_CACHE_TTL_S).catch(() => {});
+    return notice;
   } catch {
     return null;
   }
@@ -588,4 +610,6 @@ export async function acknowledgePricingNotice(
       '"ackByUserId" = EXCLUDED."ackByUserId", "ackAt" = NOW()',
     [tenantId, changeId, userId ?? null],
   );
+  const ver = (await kvGetRaw(PRICING_NOTICE_VERSION_KEY).catch(() => null)) ?? "0";
+  await kvPutRaw(pricingNoticeCacheKey(ver, tenantId), "null", PLATFORM_AI_CACHE_TTL_S).catch(() => {});
 }
