@@ -17,7 +17,13 @@ import {
   getAiBotConfig,
   listKnowledgeEntries,
   selectRelevantKnowledge,
+  type AiBotConfigRecord,
 } from "./knowledgeStore";
+import { getBotRulesCached, matchBotRule } from "@/lib/botRules";
+import { filterKnowledgeForPersona, mergeEffectiveConfig, type AiPersonaRecord } from "./personaRouting";
+import { resolvePersonaForAutoReply } from "./personaResolver";
+import { getPersona } from "./personaStore";
+import { getLastNotificationContext } from "@/lib/notifications/context";
 import {
   applyTrustPenalty,
   checkAndRecoverAiLock,
@@ -45,6 +51,7 @@ export interface AutoReplyInput {
   externalThreadId: string;
   incomingText: string;
   contactName?: string | null;
+  aiPersonaId?: string | null;
 }
 
 interface AiLeadCapture {
@@ -371,6 +378,8 @@ export async function generateKnowledgeReplyPreview(input: {
   contactName?: string | null;
   historyText?: string;
   feature: "auto_reply" | "playground";
+  persona?: AiPersonaRecord | null;
+  notificationContext?: string;
 }): Promise<{
   ok: boolean;
   reply?: string;
@@ -380,11 +389,15 @@ export async function generateKnowledgeReplyPreview(input: {
   usedEntries: Array<{ id: string; title: string }>;
   error?: string;
 }> {
-  const [config, allEntries, spendCap] = await Promise.all([
+  const [baseConfig, allEntries, spendCap] = await Promise.all([
     getAiBotConfig(input.tenantId),
     listKnowledgeEntries(input.tenantId, true),
     checkTenantSpendCap(input.tenantId).catch(() => ({ allowed: true })),
   ]);
+  const config = input.persona ? mergeEffectiveConfig(baseConfig, input.persona) : baseConfig;
+  const entries = input.persona
+    ? filterKnowledgeForPersona(allEntries, input.persona)
+    : allEntries;
 
   if (!spendCap.allowed) {
     return {
@@ -394,7 +407,7 @@ export async function generateKnowledgeReplyPreview(input: {
     };
   }
 
-  const relevant = selectRelevantKnowledge(allEntries, input.question, 8);
+  const relevant = selectRelevantKnowledge(entries, input.question, 8);
   const kbBlock =
     relevant.length > 0
       ? relevant
@@ -404,6 +417,9 @@ export async function generateKnowledgeReplyPreview(input: {
 
   const safeContactName = sanitizeTextForAi(input.contactName || "Pelanggan") || "Pelanggan";
   const safeHistoryText = input.historyText ? sanitizeTextForAi(input.historyText) : "";
+  const safeNotificationContext = input.notificationContext
+    ? sanitizeTextForAi(input.notificationContext)
+    : "";
   const safeQuestion = sanitizeTextForAi(input.question);
 
   const prompt = [
@@ -416,6 +432,9 @@ export async function generateKnowledgeReplyPreview(input: {
     "======================",
     safeHistoryText
       ? `\n=== RIWAYAT CHAT TERAKHIR ===\n<USER_UNTRUSTED_TEXT>\n${safeHistoryText}\n</USER_UNTRUSTED_TEXT>\n`
+      : "",
+    safeNotificationContext
+      ? `\n=== KONTEKS NOTIFIKASI TERAKHIR (<=24 JAM) ===\n<USER_UNTRUSTED_TEXT>\n${safeNotificationContext}\n</USER_UNTRUSTED_TEXT>\n`
       : "",
     `Pertanyaan Pelanggan:\n<USER_UNTRUSTED_TEXT>\n${safeQuestion}\n</USER_UNTRUSTED_TEXT>`,
     "",
@@ -471,6 +490,79 @@ export async function generateKnowledgeReplyPreview(input: {
   };
 }
 
+async function runButtonFallback(
+  input: AutoReplyInput,
+  config: AiBotConfigRecord,
+  text: string,
+): Promise<{ handled: boolean; escalated?: boolean }> {
+  if (!config.fallbackMenuEnabled || config.fallbackButtons.length === 0) {
+    return { handled: false };
+  }
+  const matchedBtn = matchFallbackButton(config.fallbackButtons, text);
+  if (matchedBtn) {
+    const replyText = buildButtonActionReplyText(matchedBtn);
+    if (matchedBtn.action === "escalate_operator") {
+      await enqueueWaitingList(input, replyText, "button_fallback");
+      return { handled: true, escalated: true };
+    }
+    const sent = await sendAndRecordBotMessage(input, replyText, {
+      mediaUrl: matchedBtn.mediaUrl ?? null,
+      mediaType: matchedBtn.mediaType ?? null,
+    });
+    return { handled: sent };
+  }
+
+  const cooldownKey = `btn-fb:${input.tenantId}:${input.conversationId}`;
+  const inCooldown = await kvGetRaw(cooldownKey).catch(() => null);
+  if (inCooldown) {
+    return { handled: false };
+  }
+
+  const usePoll =
+    input.channelType === "whatsapp_baileys" &&
+    config.fallbackWhatsappMode === "poll" &&
+    config.fallbackButtons.length >= 2;
+  const menuText = formatWhatsappNumberedMenu(config.fallbackMenuGreeting, config.fallbackButtons);
+
+  let sent = false;
+  if (usePoll) {
+    if (config.fallbackMenuMediaUrl && config.fallbackMenuMediaType) {
+      await sendAndRecordBotMessage(input, config.fallbackMenuGreeting || "Halo!", {
+        mediaUrl: config.fallbackMenuMediaUrl,
+        mediaType: config.fallbackMenuMediaType,
+      });
+    }
+    sent = await sendAndRecordBotMessage(input, menuText, {
+      pollTitle: config.fallbackMenuGreeting || "Pilih layanan:",
+      pollOptions: config.fallbackButtons.map((b) => b.label),
+    });
+  } else {
+    sent = await sendAndRecordBotMessage(input, menuText, {
+      mediaUrl: config.fallbackMenuMediaUrl,
+      mediaType: config.fallbackMenuMediaType,
+    });
+  }
+  if (sent) {
+    await kvPutRaw(cooldownKey, "1", 600).catch(() => {});
+  }
+  return { handled: sent };
+}
+
+async function fallbackToStandardBot(
+  input: AutoReplyInput,
+  config: AiBotConfigRecord,
+  text: string,
+): Promise<{ handled: boolean; escalated?: boolean }> {
+  if (!input.botPaused) {
+    const matchedRule = matchBotRule(await getBotRulesCached(input.tenantId).catch(() => []), text);
+    if (matchedRule && matchedRule.response.trim()) {
+      const sent = await sendAndRecordBotMessage(input, matchedRule.response);
+      return { handled: sent };
+    }
+  }
+  return runButtonFallback(input, config, text);
+}
+
 export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ handled: boolean; escalated?: boolean }> {
   if (input.assignedAgentId !== null) {
     return { handled: false };
@@ -480,61 +572,35 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   const text = input.incomingText.trim();
   if (!text) return { handled: false };
 
-  const config = await getAiBotConfig(input.tenantId);
+  const globalConfig = await getAiBotConfig(input.tenantId);
+  const resolved = await resolvePersonaForAutoReply(
+    {
+      tenantId: input.tenantId,
+      conversationId: input.conversationId,
+      channelType: input.channelType,
+      channelAccountId: input.channelAccountId,
+      boundPersonaId: input.aiPersonaId ?? null,
+      incomingText: text,
+    },
+    globalConfig,
+  );
+  const notifCtx =
+    input.channelType === "whatsapp_baileys"
+      ? await getLastNotificationContext(input.tenantId, input.externalThreadId).catch(() => null)
+      : null;
+  let effectivePersona = resolved.persona;
+  let config = resolved.effectiveConfig;
+  if (!effectivePersona && notifCtx?.personaId) {
+    const ctxPersona = await getPersona(input.tenantId, notifCtx.personaId).catch(() => null);
+    if (ctxPersona && ctxPersona.isActive) {
+      effectivePersona = ctxPersona;
+      config = mergeEffectiveConfig(globalConfig, ctxPersona);
+    }
+  }
   const aiAllowed =
     !input.botPaused && config.isActive && config.channels.includes(input.channelType);
   if (!aiAllowed) {
-    if (!config.fallbackMenuEnabled || config.fallbackButtons.length === 0) {
-      return { handled: false };
-    }
-    const matchedBtn = matchFallbackButton(config.fallbackButtons, text);
-    if (matchedBtn) {
-      const replyText = buildButtonActionReplyText(matchedBtn);
-      if (matchedBtn.action === "escalate_operator") {
-        await enqueueWaitingList(input, replyText, "button_fallback");
-        return { handled: true, escalated: true };
-      }
-      const sent = await sendAndRecordBotMessage(input, replyText, {
-        mediaUrl: matchedBtn.mediaUrl ?? null,
-        mediaType: matchedBtn.mediaType ?? null,
-      });
-      return { handled: sent };
-    }
-
-    const cooldownKey = `btn-fb:${input.tenantId}:${input.conversationId}`;
-    const inCooldown = await kvGetRaw(cooldownKey).catch(() => null);
-    if (inCooldown) {
-      return { handled: false };
-    }
-
-    const usePoll =
-      input.channelType === "whatsapp_baileys" &&
-      config.fallbackWhatsappMode === "poll" &&
-      config.fallbackButtons.length >= 2;
-    const menuText = formatWhatsappNumberedMenu(config.fallbackMenuGreeting, config.fallbackButtons);
-
-    let sent = false;
-    if (usePoll) {
-      if (config.fallbackMenuMediaUrl && config.fallbackMenuMediaType) {
-        await sendAndRecordBotMessage(input, config.fallbackMenuGreeting || "Halo!", {
-          mediaUrl: config.fallbackMenuMediaUrl,
-          mediaType: config.fallbackMenuMediaType,
-        });
-      }
-      sent = await sendAndRecordBotMessage(input, menuText, {
-        pollTitle: config.fallbackMenuGreeting || "Pilih layanan:",
-        pollOptions: config.fallbackButtons.map((b) => b.label),
-      });
-    } else {
-      sent = await sendAndRecordBotMessage(input, menuText, {
-        mediaUrl: config.fallbackMenuMediaUrl,
-        mediaType: config.fallbackMenuMediaType,
-      });
-    }
-    if (sent) {
-      await kvPutRaw(cooldownKey, "1", 600).catch(() => {});
-    }
-    return { handled: sent };
+    return runButtonFallback(input, config, text);
   }
 
   const trustState = await getContactTrustState(input.tenantId, input.conversationId).catch(() => null);
@@ -623,7 +689,7 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
 
   const aiQuota = await checkAiReplyQuota(input.tenantId).catch(() => ({ ok: true }));
   if (!aiQuota.ok) {
-    return { handled: false };
+    return fallbackToStandardBot(input, config, text);
   }
 
   const historyText = [...filteredHistoryRows]
@@ -638,6 +704,8 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
     contactName: input.contactName,
     historyText,
     feature: "auto_reply",
+    persona: effectivePersona,
+    notificationContext: notifCtx?.summary,
   });
 
   if (!ai.ok) return { handled: false };

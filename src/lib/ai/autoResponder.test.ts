@@ -7,6 +7,23 @@ import { getChannelAdapter } from "@/lib/channels/registry";
 import { insertMessageLog } from "@/lib/messageStore";
 import { query } from "@/lib/db";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
+import { resolvePersonaForAutoReply } from "./personaResolver";
+import { getPersona } from "./personaStore";
+import { getLastNotificationContext } from "@/lib/notifications/context";
+import { checkAiReplyQuota } from "@/lib/quota";
+import { getBotRulesCached } from "@/lib/botRules";
+
+vi.mock("@/lib/quota", () => ({
+  checkAiReplyQuota: vi.fn().mockResolvedValue({ ok: true, used: 0, max: 50 }),
+}));
+
+vi.mock("@/lib/botRules", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/botRules")>();
+  return {
+    ...actual,
+    getBotRulesCached: vi.fn().mockResolvedValue([]),
+  };
+});
 
 vi.mock("./knowledgeStore", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./knowledgeStore")>();
@@ -77,6 +94,21 @@ vi.mock("@/lib/tenantGate", () => ({
   assertTenantCanOperate: vi.fn().mockResolvedValue({ ok: true }),
 }));
 
+vi.mock("./personaResolver", () => ({
+  resolvePersonaForAutoReply: vi.fn(async (_input: unknown, config: unknown) => ({
+    persona: null,
+    effectiveConfig: config,
+  })),
+}));
+
+vi.mock("./personaStore", () => ({
+  getPersona: vi.fn().mockResolvedValue(null),
+}));
+
+vi.mock("@/lib/notifications/context", () => ({
+  getLastNotificationContext: vi.fn().mockResolvedValue(null),
+}));
+
 const baseInput = {
   tenantId: "t1",
   conversationId: "conv-1",
@@ -89,10 +121,19 @@ const baseInput = {
   externalThreadId: "vs-1",
   incomingText: "Bagaimana cara bayar?",
   contactName: "Budi",
+  aiPersonaId: null,
 };
 
 describe("maybeRunAiAutoReply", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(resolvePersonaForAutoReply).mockImplementation(async (_input, config) => ({
+      persona: null,
+      effectiveConfig: config,
+    }));
+    vi.mocked(getLastNotificationContext).mockResolvedValue(null);
+    vi.mocked(getPersona).mockResolvedValue(null);
+  });
 
   it("skips when conversation is assigned to an operator or botPaused with no button fallback", async () => {
     const r1 = await maybeRunAiAutoReply({ ...baseInput, assignedAgentId: "u1" });
@@ -710,6 +751,274 @@ describe("maybeRunAiAutoReply", () => {
     expect(callGeminiJson).toHaveBeenCalledWith(
       expect.objectContaining({
         prompt: expect.stringContaining("<USER_UNTRUSTED_TEXT>\nHalo, info paketnya dong\n</USER_UNTRUSTED_TEXT>"),
+      }),
+    );
+  });
+
+  it("falls back to BotRule keyword auto-reply when daily AI quota is exhausted", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValueOnce({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "Nisa",
+      systemPrompt: "Bantu pelanggan.",
+      escalationMessage: "Saya hubungkan.",
+      escalationKeywords: [],
+      channels: ["livechat"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu",
+    });
+    vi.mocked(checkAiReplyQuota).mockResolvedValueOnce({ ok: false, used: 50, max: 50 });
+    vi.mocked(getBotRulesCached).mockResolvedValueOnce([
+      {
+        id: "r-harga",
+        tenantId: "t1",
+        name: "Harga",
+        keyword: "harga",
+        matchType: "contains",
+        response: "Cek pricelist kami di pintasend.satupintudigital.co.id",
+        action: "reply",
+        teamId: null,
+        isActive: true,
+        createdAt: "2026-12-01T00:00:00Z",
+        updatedAt: "2026-12-01T00:00:00Z",
+      },
+    ]);
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-rule", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "livechat",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({
+      ...baseInput,
+      incomingText: "Kak tanya harga dong",
+    });
+
+    expect(res).toEqual({ handled: true });
+    expect(callGeminiJson).not.toHaveBeenCalled();
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        body: "Cek pricelist kami di pintasend.satupintudigital.co.id",
+      }),
+    );
+  });
+
+  it("falls back to non-LLM menu when daily AI quota is exhausted and no BotRule matches", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValueOnce({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "Nisa",
+      systemPrompt: "Bantu pelanggan.",
+      escalationMessage: "Saya hubungkan.",
+      escalationKeywords: [],
+      channels: ["livechat"],
+      fallbackMenuEnabled: true,
+      fallbackMenuGreeting: "Pilih menu layanan:",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [{ id: "b1", label: "Info Produk", action: "reply", replyText: "Ini detail produk" }],
+      fallbackWhatsappMode: "text_menu",
+    });
+    vi.mocked(checkAiReplyQuota).mockResolvedValueOnce({ ok: false, used: 50, max: 50 });
+    vi.mocked(getBotRulesCached).mockResolvedValueOnce([]);
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-fb", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "livechat",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({
+      ...baseInput,
+      incomingText: "halo min",
+    });
+
+    expect(res).toEqual({ handled: true });
+    expect(callGeminiJson).not.toHaveBeenCalled();
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        body: expect.stringContaining("Pilih menu layanan:"),
+      }),
+    );
+  });
+
+  it("injects notification context and uses notifCtx.personaId when no trigger keyword persona matched", async () => {
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      tenantId: "t1",
+      isActive: true,
+      personaName: "Nisa",
+      systemPrompt: "Bantu pelanggan.",
+      escalationMessage: "Saya hubungkan.",
+      escalationKeywords: [],
+      channels: ["whatsapp_baileys"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu",
+    });
+    vi.mocked(getLastNotificationContext).mockResolvedValueOnce({
+      templateId: "tpl-1",
+      templateSlug: "iot-alert",
+      summary: "Alert IoT Sensor-A DOWN",
+      personaId: "p-notif",
+      sentAt: "2026-12-26T00:00:00.000Z",
+    });
+    vi.mocked(getPersona).mockResolvedValueOnce({
+      id: "p-notif",
+      tenantId: "t1",
+      name: "IoT Responder",
+      systemPrompt: "Tangani alert IoT dengan cepat.",
+      escalationMessage: "Saya hubungkan ke teknisi.",
+      escalationKeywords: [],
+      triggerKeywords: [],
+      kbCategories: [],
+      kbEntryIds: [],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu",
+      isActive: true,
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+    });
+    vi.mocked(listKnowledgeEntries).mockResolvedValue([]);
+    vi.mocked(callGeminiJson).mockResolvedValue({
+      ok: true,
+      model: "gemini-3.5-flash-lite",
+      latencyMs: 100,
+      usage: { promptTokens: 100, candidatesTokens: 20, totalTokens: 120 },
+      data: { reply: "Tim sedang mengecek Sensor-A.", shouldEscalate: false, isOffTopic: false, leadCapture: null },
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-notif", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({
+      ...baseInput,
+      channelType: "whatsapp_baileys",
+      externalThreadId: "6281234567890@s.whatsapp.net",
+      incomingText: "Kenapa sensornya mati?",
+    });
+
+    expect(res).toEqual({ handled: true, escalated: false });
+    expect(getLastNotificationContext).toHaveBeenCalledWith("t1", "6281234567890@s.whatsapp.net");
+    expect(getPersona).toHaveBeenCalledWith("t1", "p-notif");
+    expect(callGeminiJson).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining("Persona: IoT Responder"),
+      }),
+    );
+    expect(callGeminiJson).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining(
+          "=== KONTEKS NOTIFIKASI TERAKHIR (<=24 JAM) ===\n<USER_UNTRUSTED_TEXT>\nAlert IoT Sensor-A DOWN\n</USER_UNTRUSTED_TEXT>",
+        ),
+      }),
+    );
+  });
+
+  it("does not override explicit trigger-keyword persona with notifCtx.personaId", async () => {
+    const baseCfg = {
+      tenantId: "t1",
+      isActive: true,
+      personaName: "Nisa",
+      systemPrompt: "Bantu pelanggan.",
+      escalationMessage: "Saya hubungkan.",
+      escalationKeywords: [],
+      channels: ["whatsapp_baileys"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu" as const,
+    };
+    const explicitPersona = {
+      id: "p-billing",
+      tenantId: "t1",
+      name: "Billing Specialist",
+      systemPrompt: "Fokus pertanyaan tagihan.",
+      escalationMessage: "Saya hubungkan ke finance.",
+      escalationKeywords: [],
+      triggerKeywords: ["tagihan"],
+      kbCategories: [],
+      kbEntryIds: [],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu" as const,
+      isActive: true,
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+    };
+    vi.mocked(getAiBotConfig).mockResolvedValue(baseCfg);
+    vi.mocked(resolvePersonaForAutoReply).mockResolvedValueOnce({
+      persona: explicitPersona,
+      effectiveConfig: {
+        ...baseCfg,
+        personaName: explicitPersona.name,
+        systemPrompt: explicitPersona.systemPrompt,
+      },
+    });
+    vi.mocked(getLastNotificationContext).mockResolvedValueOnce({
+      templateId: "tpl-1",
+      templateSlug: "iot-alert",
+      summary: "Alert IoT Sensor-A DOWN",
+      personaId: "p-notif",
+      sentAt: "2026-12-26T00:00:00.000Z",
+    });
+    vi.mocked(listKnowledgeEntries).mockResolvedValue([]);
+    vi.mocked(callGeminiJson).mockResolvedValue({
+      ok: true,
+      model: "gemini-3.5-flash-lite",
+      latencyMs: 100,
+      usage: { promptTokens: 100, candidatesTokens: 20, totalTokens: 120 },
+      data: { reply: "Ini detail tagihan Anda.", shouldEscalate: false, isOffTopic: false, leadCapture: null },
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-bill", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({
+      ...baseInput,
+      channelType: "whatsapp_baileys",
+      externalThreadId: "6281234567890@s.whatsapp.net",
+      incomingText: "Cek tagihan bulan ini",
+    });
+
+    expect(res).toEqual({ handled: true, escalated: false });
+    expect(getPersona).not.toHaveBeenCalled();
+    expect(callGeminiJson).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining("Persona: Billing Specialist"),
+      }),
+    );
+    expect(callGeminiJson).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining(
+          "=== KONTEKS NOTIFIKASI TERAKHIR (<=24 JAM) ===\n<USER_UNTRUSTED_TEXT>\nAlert IoT Sensor-A DOWN\n</USER_UNTRUSTED_TEXT>",
+        ),
       }),
     );
   });
