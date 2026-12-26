@@ -8,6 +8,12 @@ vi.mock("@/lib/cache/kv", () => ({
 
 vi.mock("@/lib/db", () => ({
   query: vi.fn(),
+  queryOne: vi.fn(),
+}));
+
+vi.mock("@/lib/d1Chat", () => ({
+  getChatD1: vi.fn(),
+  queryChatD1: vi.fn(),
 }));
 
 vi.mock("@/lib/cf", () => ({
@@ -16,7 +22,8 @@ vi.mock("@/lib/cf", () => ({
 
 import { kvDelete, kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { getOptionalBinding } from "@/lib/cf";
-import { query } from "@/lib/db";
+import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
+import { query, queryOne } from "@/lib/db";
 import {
   SUPPORTED_FX_BANKS,
   extractUsdSellRate,
@@ -28,6 +35,9 @@ const mockKvGetRaw = vi.mocked(kvGetRaw);
 const mockKvPutRaw = vi.mocked(kvPutRaw);
 const mockKvDelete = vi.mocked(kvDelete);
 const mockQuery = vi.mocked(query);
+const mockQueryOne = vi.mocked(queryOne);
+const mockGetChatD1 = vi.mocked(getChatD1);
+const mockQueryChatD1 = vi.mocked(queryChatD1);
 const mockGetOptionalBinding = vi.mocked(getOptionalBinding);
 
 describe("SUPPORTED_FX_BANKS", () => {
@@ -122,6 +132,9 @@ describe("getDailyFxRate", () => {
     mockKvPutRaw.mockResolvedValue(undefined);
     mockKvDelete.mockResolvedValue(undefined);
     mockQuery.mockResolvedValue([]);
+    mockQueryOne.mockResolvedValue(undefined);
+    mockGetChatD1.mockResolvedValue(null);
+    mockQueryChatD1.mockResolvedValue([]);
     mockGetOptionalBinding.mockResolvedValue(null);
   });
 
@@ -197,18 +210,21 @@ describe("getDailyFxRate", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("fetches API, updates DB, invalidates pricing cache, and caches FX rate", async () => {
+  it("fetches API, updates DB, saves raw JSON to Neon and D1, invalidates pricing cache, and caches FX rate", async () => {
+    const rawJson = JSON.stringify({
+      is_success: true,
+      data: {
+        rate: {
+          "e-rate": { USD: { sell: 16350 } },
+        },
+      },
+    });
+    mockGetChatD1.mockResolvedValue({} as never);
     fetchMock.mockResolvedValue({
       ok: true,
       status: 200,
-      json: async () => ({
-        is_success: true,
-        data: {
-          rate: {
-            "e-rate": { USD: { sell: 16350 } },
-          },
-        },
-      }),
+      text: async () => rawJson,
+      json: async () => JSON.parse(rawJson),
     });
 
     const result = await getDailyFxRate({ bankCode: "bri" });
@@ -220,8 +236,15 @@ describe("getDailyFxRate", () => {
         headers: { "x-api-co-id": "test-api-key" },
       }),
     );
-    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(mockQuery).toHaveBeenCalledTimes(2);
     expect(mockQuery.mock.calls[0]?.[0]).toContain('UPDATE "AiPricingRule"');
+    expect(mockQuery.mock.calls[1]?.[0]).toContain('INSERT INTO "AiFxRateRawLog"');
+    expect(mockQuery.mock.calls[1]?.[1]).toContain(rawJson);
+    expect(mockQueryChatD1).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO "AiFxRateRawLog"'),
+      expect.arrayContaining(["2026-12-27", "bri", rawJson]),
+      expect.anything(),
+    );
     expect(mockKvDelete).toHaveBeenCalledWith("platform:ai:pricing_rules");
     expect(mockKvPutRaw).toHaveBeenCalledWith(
       "platform:ai:fx_rate:2026-12-27:bri",

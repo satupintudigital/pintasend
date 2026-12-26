@@ -1,6 +1,8 @@
 import { kvDelete, kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { getOptionalBinding } from "@/lib/cf";
-import { query } from "@/lib/db";
+import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
+import { query, queryOne } from "@/lib/db";
+import { uuidv7 } from "@/lib/uuidv7";
 
 export const SUPPORTED_FX_BANKS = ["bca", "bri", "mandiri"] as const;
 export type FxBankCode = (typeof SUPPORTED_FX_BANKS)[number];
@@ -156,6 +158,46 @@ export async function getDailyFxRate(options?: GetDailyFxRateOptions): Promise<F
         source: "db",
       };
     }
+
+    // Extra DB guard against double-fetch when KV is cold or fallbackFetchedDate wasn't passed
+    try {
+      const existingRaw = await queryOne<{
+        usdSellRate: number | null;
+        rateType: string | null;
+        fetchedAt: string | Date | null;
+      }>(
+        'SELECT "usdSellRate", "rateType", "fetchedAt" FROM "AiFxRateRawLog" ' +
+          'WHERE "wibDate" = $1 AND "bankCode" = $2 AND "usdSellRate" IS NOT NULL LIMIT 1',
+        [todayWib, bankCode],
+      );
+      if (existingRaw && isValidSellRate(existingRaw.usdSellRate)) {
+        const fetchedAtIso =
+          existingRaw.fetchedAt instanceof Date
+            ? existingRaw.fetchedAt.toISOString()
+            : (existingRaw.fetchedAt ?? null);
+        await kvPutRaw(
+          cacheKey,
+          JSON.stringify({
+            rate: existingRaw.usdSellRate,
+            rateType: existingRaw.rateType ?? "e-rate",
+            bankCode,
+            fetchedDate: todayWib,
+            fetchedAt: fetchedAtIso ?? new Date().toISOString(),
+          }),
+          FX_CACHE_TTL_S,
+        );
+        return {
+          rate: existingRaw.usdSellRate,
+          rateType: existingRaw.rateType ?? null,
+          bankCode,
+          fetchedDate: todayWib,
+          fetchedAt: fetchedAtIso,
+          source: "db",
+        };
+      }
+    } catch {
+      // Best-effort guard; fall through to API fetch if table not yet migrated
+    }
   }
 
   const existingLock = await kvGetRaw(lockKey);
@@ -189,13 +231,20 @@ export async function getDailyFxRate(options?: GetDailyFxRateOptions): Promise<F
       return buildFallback(bankCode, options, `FX API returned HTTP ${response.status}`);
     }
 
-    const payload = (await response.json()) as unknown;
+    const rawText = await response.text();
+    let payload: unknown;
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      return buildFallback(bankCode, options, "Invalid FX API JSON payload");
+    }
     const extracted = extractUsdSellRate(payload);
     if (!extracted) {
       return buildFallback(bankCode, options, "Invalid FX API payload");
     }
 
     const fetchedAt = new Date().toISOString();
+    const rawId = uuidv7();
 
     await query(
       'UPDATE "AiPricingRule" ' +
@@ -203,6 +252,36 @@ export async function getDailyFxRate(options?: GetDailyFxRateOptions): Promise<F
         'WHERE "tenantId" IS NULL',
       [extracted.rate, extracted.rateType, bankCode, todayWib],
     );
+
+    // Save raw JSON response to Neon Postgres (best-effort)
+    await query(
+      'INSERT INTO "AiFxRateRawLog" (id, "wibDate", "bankCode", "rateType", "usdSellRate", "httpStatus", "rawResponseJson", "fetchedAt") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, NOW()) " +
+        'ON CONFLICT ("wibDate", "bankCode") DO UPDATE SET ' +
+        '"rateType" = EXCLUDED."rateType", "usdSellRate" = EXCLUDED."usdSellRate", ' +
+        '"httpStatus" = EXCLUDED."httpStatus", "rawResponseJson" = EXCLUDED."rawResponseJson", "fetchedAt" = NOW()',
+      [rawId, todayWib, bankCode, extracted.rateType, Math.round(extracted.rate), response.status, rawText],
+    ).catch((err) => {
+      console.error("[fxRate] failed to save raw log to Neon:", err);
+    });
+
+    // Save raw JSON response to D1 pintasend-chat (best-effort)
+    try {
+      const d1 = await getChatD1();
+      if (d1) {
+        await queryChatD1(
+          'INSERT INTO "AiFxRateRawLog" (id, "wibDate", "bankCode", "rateType", "usdSellRate", "httpStatus", "rawResponseJson", "fetchedAt") ' +
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) " +
+            'ON CONFLICT ("wibDate", "bankCode") DO UPDATE SET ' +
+            '"rateType" = excluded."rateType", "usdSellRate" = excluded."usdSellRate", ' +
+            '"httpStatus" = excluded."httpStatus", "rawResponseJson" = excluded."rawResponseJson", "fetchedAt" = excluded."fetchedAt"',
+          [rawId, todayWib, bankCode, extracted.rateType, Math.round(extracted.rate), response.status, rawText, fetchedAt],
+          d1,
+        );
+      }
+    } catch (err) {
+      console.error("[fxRate] failed to save raw log to D1:", err);
+    }
 
     await kvDelete(PRICING_RULES_CACHE_KEY);
 
