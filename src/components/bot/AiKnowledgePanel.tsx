@@ -24,6 +24,10 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { BotRulePanel } from "@/components/dashboard/BotRulePanel";
+import {
+  KnowledgeImportModal,
+  type KnowledgeImportQuota,
+} from "./KnowledgeImportModal";
 import type {
   FallbackButtonAction,
   FallbackButtonItem,
@@ -191,6 +195,8 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
   const [newKeywords, setNewKeywords] = useState("");
   const [newContent, setNewContent] = useState("");
   const [addingEntry, setAddingEntry] = useState(false);
+  const [kbQuota, setKbQuota] = useState<KnowledgeImportQuota | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
 
   // Playground
   const [testQuestion, setTestQuestion] = useState("");
@@ -220,6 +226,16 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         }
         if (kbRes?.ok && Array.isArray(kbRes.data)) {
           setEntries(kbRes.data);
+          if (
+            kbRes.quota &&
+            typeof kbRes.quota.used === "number" &&
+            (kbRes.quota.max === null || typeof kbRes.quota.max === "number")
+          ) {
+            setKbQuota({
+              used: kbRes.quota.used,
+              max: kbRes.quota.max,
+            });
+          }
         }
         if (leadsRes?.ok && Array.isArray(leadsRes.data)) {
           setLeads(leadsRes.data);
@@ -1158,13 +1174,23 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
             <div className="space-y-5 lg:col-span-7">
               {canManage && (
                 <form onSubmit={(e) => void addKnowledge(e)} className={`${sectionClass} space-y-3`}>
-                  <div>
-                    <h2 className="font-display text-base font-semibold tracking-tight text-fg">
-                      Tambah Pengetahuan Baru
-                    </h2>
-                    <p className="mt-1 text-xs text-fg-muted">
-                      Simpan FAQ, SOP, atau detail produk agar asisten AI menjawab lebih akurat.
-                    </p>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-base font-semibold tracking-tight text-fg">
+                        Tambah Pengetahuan Baru
+                      </h2>
+                      <p className="mt-1 text-xs text-fg-muted">
+                        Simpan FAQ, SOP, atau detail produk agar asisten AI menjawab lebih akurat.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowImportModal(true)}
+                      className={`${btnSecondary} shrink-0`}
+                    >
+                      <UploadSimple size={14} weight="bold" />
+                      Import Excel / CSV
+                    </button>
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <input
@@ -1227,6 +1253,9 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                     </h2>
                     <p className="mt-0.5 text-xs text-fg-muted">
                       {activeKbCount} aktif dari {entries.length} entri
+                      {kbQuota?.max !== null && kbQuota?.max !== undefined
+                        ? ` · ${kbQuota.used}/${kbQuota.max} kuota`
+                        : ""}
                     </p>
                   </div>
                   <BookOpen size={18} className="shrink-0 text-accent-bright" />
@@ -1488,6 +1517,21 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
 
         {tab === "rules" && <BotRulePanel initialRules={initialRules} />}
       </div>
+
+      <KnowledgeImportModal
+        open={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        existingTitles={entries.map((e) => e.title)}
+        quota={kbQuota}
+        onImported={(inserted, nextQuota) => {
+          if (inserted.length > 0) {
+            setEntries((prev) => [...inserted, ...prev]);
+            setErr("");
+            setMsg(`${inserted.length} entri Knowledge Base berhasil diimpor.`);
+          }
+          if (nextQuota) setKbQuota(nextQuota);
+        }}
+      />
     </div>
   );
 }

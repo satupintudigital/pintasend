@@ -14,8 +14,13 @@ import {
   SpinnerGap,
   Sparkle,
   Trash,
+  UploadSimple,
   WarningCircle,
 } from "@phosphor-icons/react";
+import {
+  KnowledgeImportModal,
+  type KnowledgeImportQuota,
+} from "./KnowledgeImportModal";
 
 export interface WizardConfig {
   isActive: boolean;
@@ -111,6 +116,8 @@ export function AiSetupWizard({
   const [kbContent, setKbContent] = useState("");
   const [addingKb, setAddingKb] = useState(false);
   const [kbError, setKbError] = useState("");
+  const [kbQuota, setKbQuota] = useState<KnowledgeImportQuota | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
 
   // Simulasi (langkah 4)
   const [testQuestion, setTestQuestion] = useState("");
@@ -663,17 +670,28 @@ export function AiSetupWizard({
       {/* Langkah 3 — Knowledge Base */}
       {step === 3 && (
         <div className="space-y-4 rounded-2xl border border-line bg-surface p-6">
-          <div className="flex items-start gap-2">
-            <BookOpen size={18} weight="fill" className="mt-0.5 text-accent-bright" />
-            <div>
-              <h3 className="font-display text-lg font-semibold text-fg">
-                Tambah Pengetahuan Singkat
-              </h3>
-              <p className="mt-1 text-xs text-fg-muted">
-                AI menjawab berdasarkan Knowledge Base. Tambahkan info penting seperti harga, paket,
-                jam buka, atau SOP. Anda bisa menambah lagi nanti.
-              </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2">
+              <BookOpen size={18} weight="fill" className="mt-0.5 text-accent-bright" />
+              <div>
+                <h3 className="font-display text-lg font-semibold text-fg">
+                  Tambah Pengetahuan Singkat
+                </h3>
+                <p className="mt-1 text-xs text-fg-muted">
+                  AI menjawab berdasarkan Knowledge Base. Tambahkan info penting seperti harga, paket,
+                  jam buka, atau SOP. Anda bisa menambah lagi nanti.
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              disabled={addingKb || saving}
+              onClick={() => setShowImportModal(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-line bg-ink-2 px-3.5 py-2 text-xs font-semibold text-fg transition hover:border-accent/50 hover:text-accent-bright disabled:opacity-50"
+            >
+              <UploadSimple size={14} weight="bold" />
+              Import Excel / CSV
+            </button>
           </div>
 
           <form onSubmit={(e) => void addKnowledge(e)} className="space-y-3 rounded-xl border border-line bg-ink-2 p-4">
@@ -952,6 +970,30 @@ export function AiSetupWizard({
           </div>
         </div>
       )}
+
+      <KnowledgeImportModal
+        open={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        existingTitles={entries.map((e) => e.title)}
+        quota={kbQuota}
+        onImported={(inserted, nextQuota) => {
+          if (inserted.length > 0) {
+            setEntries((prev) => [
+              ...inserted.map((item) => ({
+                id: item.id,
+                title: item.title,
+                category: item.category,
+                keywords: item.keywords,
+                content: item.content,
+                isActive: item.isActive,
+              })),
+              ...prev,
+            ]);
+            setMsg(`${inserted.length} entri Knowledge Base berhasil diimpor.`);
+          }
+          if (nextQuota) setKbQuota(nextQuota);
+        }}
+      />
     </div>
   );
 }
