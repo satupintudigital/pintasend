@@ -275,8 +275,8 @@ function CheckoutContent() {
 
   return (
     <Shell>
-      <Link href="/" className="mb-6 inline-flex items-center gap-2 text-sm text-fg-muted hover:text-fg">
-        <ArrowLeft size={15} weight="bold" /> Kembali ke beranda
+      <Link href="/langganan" className="mb-6 inline-flex items-center gap-2 text-sm text-fg-muted hover:text-fg">
+        <ArrowLeft size={15} weight="bold" /> Kembali ke Langganan
       </Link>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
