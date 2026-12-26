@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
   HardDrive,
   ListChecks,
+  PlugsConnected,
   Receipt,
   Cpu,
 } from "@phosphor-icons/react";
@@ -79,6 +80,7 @@ const memberAdminItems: MenuItem[] = [
 
 // Owner-only: kelola API key & webhook tenant.
 const ownerItems: MenuItem[] = [
+  { href: "/integrasi", label: "Integrasi", icon: PlugsConnected, group: "pengaturan" },
   { href: "/api-keys", label: "API Key", icon: Key, group: "pengaturan" },
   { href: "/webhook", label: "Webhook", icon: WebhooksLogo, group: "pengaturan" },
 ];
