@@ -1,6 +1,12 @@
+import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { canManageTenantMembers, parsePrincipal, unauthorized, forbidden, type SessionLike } from "@/lib/abac";
-import { removeTenantMember, updateTenantMemberRole } from "@/lib/tenantMembers";
+import { apiError, apiOk, parseJsonBody } from "@/lib/api/validate";
+import {
+  removeTenantMember,
+  updateTenantMemberProfile,
+  updateTenantMemberRole,
+} from "@/lib/tenantMembers";
 import { checkRateLimit, clientIp, rateLimitResponse } from "@/lib/rate-limit";
 import { recordAuditFromSession } from "@/lib/audit";
 
@@ -13,8 +19,36 @@ function requireMemberManager(session: SessionLike | null): Response | null {
   return null;
 }
 
-// Ubah role user (member ↔ tenant_admin) — tenant pemilik sesi.
-// Body: { role: "member" | "tenant_admin" }.
+const MANAGEABLE_ROLES = ["member", "supervisor", "tenant_admin"] as const;
+
+const patchMemberSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Nama wajib diisi")
+      .max(60, "Nama maksimal 60 karakter")
+      .optional(),
+    email: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(120, "Email maksimal 120 karakter")
+      .pipe(z.email("Email tidak valid"))
+      .optional(),
+    role: z
+      .enum(MANAGEABLE_ROLES, {
+        message: "Role tidak valid — hanya member, supervisor, atau tenant_admin.",
+      })
+      .optional(),
+  })
+  .refine(
+    (v) => v.name !== undefined || v.email !== undefined || v.role !== undefined,
+    { message: "Minimal satu field (name, email, atau role) wajib diisi." },
+  );
+
+// Ubah profil/role user — tenant pemilik sesi.
+// Body: { name?, email?, role? } (minimal satu field).
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   const denied = requireMemberManager(session);
@@ -25,28 +59,52 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);
 
   const { id } = await params;
-  const body = (await req.json().catch(() => null)) as { role?: unknown } | null;
-  const role = typeof body?.role === "string" ? body.role : "";
+  const parsed = await parseJsonBody(req, patchMemberSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const { name, email, role } = parsed.data;
+  const roleOnly = name === undefined && email === undefined && role !== undefined;
 
   try {
-    const result = await updateTenantMemberRole(id, p.tenantId, role);
+    if (roleOnly) {
+      const result = await updateTenantMemberRole(id, p.tenantId, role);
+      if (!result.ok) {
+        return apiError(result.status ?? 400, result.error ?? "Gagal mengubah role");
+      }
+      await recordAuditFromSession(session, {
+        tenantId: p.tenantId,
+        action: "user.role.update",
+        targetType: "user",
+        targetId: id,
+        meta: { role },
+      });
+      return apiOk({ ok: true, role, d1Ok: result.data?.d1Ok });
+    }
+
+    const result = await updateTenantMemberProfile(id, p.tenantId, { name, email, role });
     if (!result.ok) {
-      return Response.json(
-        { error: result.error ?? "Gagal mengubah role" },
-        { status: result.status ?? 400 },
-      );
+      return apiError(result.status ?? 400, result.error ?? "Gagal memperbarui profil user");
     }
     await recordAuditFromSession(session, {
       tenantId: p.tenantId,
-      action: "user.role.update",
+      action: "user.update",
       targetType: "user",
       targetId: id,
-      meta: { role },
+      meta: {
+        ...(name !== undefined ? { name } : {}),
+        ...(email !== undefined ? { email } : {}),
+        ...(role !== undefined ? { role } : {}),
+      },
     });
-    return Response.json({ ok: true, role, d1Ok: result.data?.d1Ok });
+    return apiOk({
+      ok: true,
+      ...(role !== undefined ? { role } : {}),
+      user: result.data?.user,
+      d1Ok: result.data?.d1Ok,
+    });
   } catch (e) {
     console.error("admin/users/[id] PATCH:", e);
-    return Response.json({ error: "Gagal mengubah role" }, { status: 500 });
+    return apiError(500, "Gagal memperbarui user");
   }
 }
 

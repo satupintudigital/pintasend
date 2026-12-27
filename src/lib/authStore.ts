@@ -459,6 +459,91 @@ export async function getUserInTenant(
   return rows[0];
 }
 
+// Hitung jumlah admin tenant (owner + tenant_admin) di Neon untuk anti-lockout.
+export async function countTenantAdmins(tenantId: string): Promise<number> {
+  const rows = await query<{ count: number | string }>(
+    `SELECT COUNT(*)::int AS count FROM "User" WHERE "tenantId" = $1 AND role IN ('owner', 'tenant_admin')`,
+    [tenantId],
+  );
+  return Number(rows[0]?.count ?? 0);
+}
+
+// Cari user berdasarkan email (case-insensitive) di Neon untuk deteksi duplikat.
+export async function findUserByEmail(
+  email: string,
+): Promise<{ id: string; tenantId: string; email: string } | undefined> {
+  const rows = await query<{ id: string; tenantId: string; email: string }>(
+    'SELECT id, "tenantId", email FROM "User" WHERE LOWER(email) = LOWER($1) LIMIT 1',
+    [email],
+  );
+  return rows[0];
+}
+
+export interface UpdateProfileResult {
+  updated: boolean;
+  d1Ok: boolean;
+  user?: AdminUserRow;
+}
+
+// Perbarui profil user (name/email/role) — write-through Neon → clone D1.
+// Scoped ke tenantId; tabel User Neon tidak punya kolom updatedAt.
+export async function updateUserProfile(
+  userId: string,
+  tenantId: string,
+  patch: { name?: string; email?: string; role?: string },
+): Promise<UpdateProfileResult> {
+  const neonSets: string[] = [];
+  const neonArgs: unknown[] = [];
+  const d1Sets: string[] = [];
+  const d1Args: unknown[] = [];
+
+  if (patch.name !== undefined) {
+    neonArgs.push(patch.name);
+    neonSets.push(`name = $${neonArgs.length}`);
+    d1Sets.push("name = ?");
+    d1Args.push(patch.name);
+  }
+  if (patch.email !== undefined) {
+    neonArgs.push(patch.email);
+    neonSets.push(`email = $${neonArgs.length}`);
+    d1Sets.push("email = ?");
+    d1Args.push(patch.email);
+  }
+  if (patch.role !== undefined) {
+    neonArgs.push(patch.role);
+    neonSets.push(`role = $${neonArgs.length}`);
+    d1Sets.push("role = ?");
+    d1Args.push(patch.role);
+  }
+
+  if (neonSets.length === 0) {
+    const existing = await getUserInTenant(userId, tenantId);
+    return existing ? { updated: true, d1Ok: true, user: existing } : { updated: false, d1Ok: false };
+  }
+
+  neonArgs.push(userId, tenantId);
+  const rows = await query<AdminUserRow>(
+    `UPDATE "User" SET ${neonSets.join(", ")} ` +
+      `WHERE id = $${neonArgs.length - 1} AND "tenantId" = $${neonArgs.length} ` +
+      'RETURNING id, "tenantId", email, name, role, "createdAt"',
+    neonArgs,
+  );
+  if (rows.length === 0) return { updated: false, d1Ok: false };
+
+  try {
+    d1Sets.push("updatedAt = ?");
+    d1Args.push(new Date().toISOString(), userId);
+    const changes = await changesD1(
+      `UPDATE User SET ${d1Sets.join(", ")} WHERE id = ?`,
+      d1Args,
+    );
+    return { updated: true, d1Ok: changes > 0, user: rows[0] };
+  } catch (e) {
+    console.error("authStore: update profile D1 gagal, D1 stale:", e);
+    return { updated: true, d1Ok: false, user: rows[0] };
+  }
+}
+
 export interface UpdateRoleResult {
   /** User ditemukan di tenant & role berhasil diubah di Neon. */
   updated: boolean;

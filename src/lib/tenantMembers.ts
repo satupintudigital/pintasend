@@ -14,11 +14,14 @@
 
 import bcrypt from "bcryptjs";
 import {
+  countTenantAdmins,
   createUser,
   deleteUser,
+  findUserByEmail,
   getUserInTenant,
   listUsersPaginated,
   updateUserPassword,
+  updateUserProfile,
   updateUserRole,
   type AdminUserRow,
 } from "@/lib/authStore";
@@ -112,6 +115,15 @@ export async function listTenantMembers(
   return listUsersPaginated({ tenantId, ...params });
 }
 
+function isDuplicateEmailError(e: unknown): boolean {
+  const message = (e instanceof Error ? e.message : String(e)).toLowerCase();
+  return (
+    message.includes("unique") ||
+    message.includes("duplicate") ||
+    message.includes("already exists")
+  );
+}
+
 // Ubah role member/tenant_admin. Target owner/platform_admin tidak bisa diubah
 // lewat jalur ini (owner dikelola via platform admin).
 export async function updateTenantMemberRole(
@@ -137,11 +149,101 @@ export async function updateTenantMemberRole(
   }
   if (user.role === role) return { ok: true, data: { d1Ok: true } };
 
+  if (user.role === "tenant_admin" && role !== "tenant_admin") {
+    const adminCount = await countTenantAdmins(tenantId);
+    if (adminCount <= 1) {
+      return {
+        ok: false,
+        status: 409,
+        error: "Tidak bisa menurunkan admin terakhir tenant.",
+      };
+    }
+  }
+
   const result = await updateUserRole(userId, tenantId, role);
   if (!result.updated) {
     return { ok: false, status: 404, error: "User tidak ditemukan di tenant ini." };
   }
   return { ok: true, data: { d1Ok: result.d1Ok } };
+}
+
+export interface UpdateMemberProfileInput {
+  name?: string;
+  email?: string;
+  role?: string;
+}
+
+// Ubah profil member/supervisor/tenant_admin (name/email/role) dengan guard
+// anti-lockout admin terakhir dan cek duplikasi email (409).
+export async function updateTenantMemberProfile(
+  userId: string,
+  tenantId: string,
+  input: UpdateMemberProfileInput,
+): Promise<ServiceResult<{ d1Ok: boolean; user: AdminUserRow }>> {
+  if (input.role !== undefined && !isMemberManageableRole(input.role)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Role tidak valid — hanya member, supervisor, atau tenant_admin yang bisa di-assign.",
+    };
+  }
+
+  const user = await getUserInTenant(userId, tenantId);
+  if (!user) return { ok: false, status: 404, error: "User tidak ditemukan di tenant ini." };
+  if (user.role === "owner" || user.role === "platform_admin") {
+    return {
+      ok: false,
+      status: 400,
+      error: "Owner/platform_admin dikelola lewat platform admin, bukan member management.",
+    };
+  }
+
+  if (input.role !== undefined && user.role === "tenant_admin" && input.role !== "tenant_admin") {
+    const adminCount = await countTenantAdmins(tenantId);
+    if (adminCount <= 1) {
+      return {
+        ok: false,
+        status: 409,
+        error: "Tidak bisa menurunkan admin terakhir tenant.",
+      };
+    }
+  }
+
+  const nextEmail = input.email !== undefined ? input.email.trim().toLowerCase() : undefined;
+  if (nextEmail !== undefined && nextEmail !== user.email.toLowerCase()) {
+    const existing = await findUserByEmail(nextEmail);
+    if (existing && existing.id !== userId) {
+      return {
+        ok: false,
+        status: 409,
+        error: "Email sudah digunakan oleh pengguna lain.",
+      };
+    }
+  }
+
+  const patch: { name?: string; email?: string; role?: string } = {};
+  if (input.name !== undefined && input.name !== user.name) patch.name = input.name;
+  if (nextEmail !== undefined && nextEmail !== user.email.toLowerCase()) patch.email = nextEmail;
+  if (input.role !== undefined && input.role !== user.role) patch.role = input.role;
+
+  if (Object.keys(patch).length === 0) {
+    return { ok: true, data: { d1Ok: true, user } };
+  }
+
+  try {
+    const result = await updateUserProfile(userId, tenantId, patch);
+    if (!result.updated || !result.user) {
+      return { ok: false, status: 404, error: "User tidak ditemukan di tenant ini." };
+    }
+    return { ok: true, data: { d1Ok: result.d1Ok, user: result.user } };
+  } catch (e) {
+    const isDuplicate = isDuplicateEmailError(e);
+    return {
+      ok: false,
+      status: isDuplicate ? 409 : 500,
+      error: isDuplicate ? "Email sudah digunakan oleh pengguna lain." : "Gagal memperbarui profil user",
+    };
+  }
 }
 
 // Hapus user dari tenant. Menolak: hapus diri sendiri, hapus owner/platform_admin.

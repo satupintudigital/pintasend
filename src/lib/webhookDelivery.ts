@@ -68,6 +68,160 @@ export interface WebhookDeliveryRow {
 }
 
 const DELIVERY_COLUMNS = `id, "tenantId", "webhookId", event, url, payload, signature, status, attempts, "nextAttemptAt", "lastError", "lastAttemptAt", "createdAt", "updatedAt"`;
+const DELIVERY_LOG_COLUMNS = `id, "tenantId", "webhookId", event, url, payload, status, attempts, "nextAttemptAt", "lastError", "lastAttemptAt", "createdAt", "updatedAt"`;
+
+export type PublicWebhookDeliveryRow = Omit<WebhookDeliveryRow, "signature">;
+
+export const WEBHOOK_DELIVERY_SORT_COLUMNS = {
+  createdAt: '"createdAt"',
+  updatedAt: '"updatedAt"',
+  lastAttemptAt: '"lastAttemptAt"',
+  nextAttemptAt: '"nextAttemptAt"',
+  status: "status",
+  event: "event",
+  attempts: "attempts",
+} as const;
+
+export type WebhookDeliverySortBy = keyof typeof WEBHOOK_DELIVERY_SORT_COLUMNS;
+
+export interface ListWebhookDeliveriesParams {
+  page?: number;
+  pageSize?: number;
+  status?: WebhookDeliveryStatus;
+  event?: string;
+  q?: string;
+  sortBy?: WebhookDeliverySortBy;
+  sortDir?: "asc" | "desc";
+}
+
+export interface ListWebhookDeliveriesResult {
+  items: PublicWebhookDeliveryRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+function escapeLike(value: string): string {
+  return value.replace(/[%_\\]/g, (m) => `\\${m}`);
+}
+
+/** Ambil daftar log delivery webhook milik tenant (paginated & filtered, D1-first fallback Neon). */
+export async function listWebhookDeliveriesForTenant(
+  tenantId: string,
+  params: ListWebhookDeliveriesParams = {},
+): Promise<ListWebhookDeliveriesResult> {
+  const page = Math.max(1, Math.floor(params.page ?? 1));
+  const pageSize = Math.min(100, Math.max(1, Math.floor(params.pageSize ?? 20)));
+  const offset = (page - 1) * pageSize;
+
+  const sortCol =
+    params.sortBy && params.sortBy in WEBHOOK_DELIVERY_SORT_COLUMNS
+      ? WEBHOOK_DELIVERY_SORT_COLUMNS[params.sortBy]
+      : WEBHOOK_DELIVERY_SORT_COLUMNS.createdAt;
+  const sortDir = params.sortDir === "asc" ? "ASC" : "DESC";
+
+  const status = params.status;
+  const event = params.event?.trim() || undefined;
+  const q = params.q?.trim() || undefined;
+
+  // D1 path (SQLite)
+  try {
+    const clauses: string[] = ['"tenantId" = ?'];
+    const args: unknown[] = [tenantId];
+    if (status) {
+      clauses.push("status = ?");
+      args.push(status);
+    }
+    if (event) {
+      clauses.push("event = ?");
+      args.push(event);
+    }
+    if (q) {
+      const like = `%${escapeLike(q)}%`;
+      clauses.push(`(event LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR COALESCE("lastError", '') LIKE ? ESCAPE '\\')`);
+      args.push(like, like, like);
+    }
+    const where = clauses.join(" AND ");
+    const [countRows, items] = await Promise.all([
+      queryD1<{ count: number | string }>(
+        `SELECT COUNT(*) AS count FROM "WebhookDelivery" WHERE ${where}`,
+        args,
+      ),
+      queryD1<PublicWebhookDeliveryRow>(
+        `SELECT ${DELIVERY_LOG_COLUMNS} FROM "WebhookDelivery" WHERE ${where} ` +
+          `ORDER BY ${sortCol} ${sortDir} LIMIT ? OFFSET ?`,
+        [...args, pageSize, offset],
+      ),
+    ]);
+    return {
+      items,
+      total: Number(countRows[0]?.count ?? 0),
+      page,
+      pageSize,
+    };
+  } catch {
+    // D1 tidak tersedia → jalur Neon lama.
+  }
+
+  // Neon fallback (PostgreSQL)
+  const clauses: string[] = ['"tenantId" = $1'];
+  const args: unknown[] = [tenantId];
+  if (status) {
+    args.push(status);
+    clauses.push(`status = $${args.length}`);
+  }
+  if (event) {
+    args.push(event);
+    clauses.push(`event = $${args.length}`);
+  }
+  if (q) {
+    const like = `%${escapeLike(q)}%`;
+    args.push(like);
+    clauses.push(
+      `(event ILIKE $${args.length} ESCAPE '\\' OR url ILIKE $${args.length} ESCAPE '\\' OR COALESCE("lastError", '') ILIKE $${args.length} ESCAPE '\\')`,
+    );
+  }
+  const where = clauses.join(" AND ");
+  const limitIdx = args.length + 1;
+  const offsetIdx = args.length + 2;
+  const [countRows, items] = await Promise.all([
+    query<{ count: number | string }>(
+      `SELECT COUNT(*)::int AS count FROM "WebhookDelivery" WHERE ${where}`,
+      args,
+    ),
+    query<PublicWebhookDeliveryRow>(
+      `SELECT ${DELIVERY_LOG_COLUMNS} FROM "WebhookDelivery" WHERE ${where} ` +
+        `ORDER BY ${sortCol} ${sortDir} LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      [...args, pageSize, offset],
+    ),
+  ]);
+  return {
+    items,
+    total: Number(countRows[0]?.count ?? 0),
+    page,
+    pageSize,
+  };
+}
+
+/** Ambil satu baris delivery webhook scoped ke tenantId (D1-first fallback Neon). */
+export async function getWebhookDeliveryForTenant(
+  id: string,
+  tenantId: string,
+): Promise<WebhookDeliveryRow | undefined> {
+  try {
+    return await queryD1One<WebhookDeliveryRow>(
+      `SELECT ${DELIVERY_COLUMNS} FROM "WebhookDelivery" WHERE id = ? AND "tenantId" = ?`,
+      [id, tenantId],
+    );
+  } catch {
+    // D1 tidak tersedia → jalur Neon lama.
+  }
+  const rows = await query<WebhookDeliveryRow>(
+    `SELECT ${DELIVERY_COLUMNS} FROM "WebhookDelivery" WHERE id = $1 AND "tenantId" = $2`,
+    [id, tenantId],
+  );
+  return rows[0];
+}
 
 /** Enqueue delivery baru (status pending, nextAttemptAt = now → siap dicoba). */
 export async function enqueueWebhookDelivery(input: WebhookDeliveryInput): Promise<string> {
