@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useForm, useWatch } from "react-hook-form";
+import { useForm, useWatch, type FieldErrors } from "react-hook-form";
 import { z } from "zod";
 import {
   Image as ImageIcon,
@@ -120,6 +120,21 @@ function splitCsv(s: string): string[] {
     .split(",")
     .map((x) => x.trim())
     .filter(Boolean);
+}
+
+function getButtonFieldError(
+  errors: FieldErrors<PersonaFormValues>,
+  idx: number,
+  field: "label" | "url" | "replyText",
+): string | undefined {
+  const flatKey = `fallbackButtons.${idx}.${field}` as keyof FieldErrors<PersonaFormValues>;
+  const flatErr = errors[flatKey] as { message?: string } | undefined;
+  if (typeof flatErr?.message === "string" && flatErr.message) return flatErr.message;
+  const list = errors.fallbackButtons;
+  const nested = Array.isArray(list)
+    ? (list[idx]?.[field] as { message?: string } | undefined)
+    : undefined;
+  return typeof nested?.message === "string" && nested.message ? nested.message : undefined;
 }
 
 const compactInputClass =
@@ -709,7 +724,15 @@ export function PersonaPanel({ canManage }: { canManage: boolean }) {
                   ) : null}
                 </div>
 
-                {fallbackButtons.map((btn, idx) => (
+                {fallbackButtons.map((btn, idx) => {
+                  const labelError = getButtonFieldError(form.formState.errors, idx, "label");
+                  const urlError = getButtonFieldError(form.formState.errors, idx, "url");
+                  const replyTextError = getButtonFieldError(
+                    form.formState.errors,
+                    idx,
+                    "replyText",
+                  );
+                  return (
                   <div
                     key={btn.id}
                     className="space-y-2 rounded-xl border border-line bg-surface p-3"
@@ -721,11 +744,22 @@ export function PersonaPanel({ canManage }: { canManage: boolean }) {
                       <input
                         type="text"
                         aria-label={`Label tombol persona ${idx + 1}`}
+                        aria-invalid={Boolean(labelError)}
                         disabled={!canManage}
                         value={btn.label}
-                        onChange={(e) => updateButtonAt(idx, { label: e.target.value })}
+                        onChange={(e) => {
+                          updateButtonAt(idx, { label: e.target.value });
+                          if (labelError) {
+                            form.clearErrors([
+                              `fallbackButtons.${idx}.label`,
+                              "fallbackButtons",
+                            ]);
+                          }
+                        }}
                         placeholder="Label tombol"
-                        className={`${compactInputClass} min-w-[140px] flex-1`}
+                        className={`${compactInputClass} min-w-[140px] flex-1 ${
+                          labelError ? "border-rose-400 focus:border-rose-500" : ""
+                        }`}
                       />
                       <select
                         aria-label={`Aksi tombol persona ${idx + 1}`}
@@ -758,30 +792,58 @@ export function PersonaPanel({ canManage }: { canManage: boolean }) {
                         <Trash size={14} aria-hidden="true" />
                       </button>
                     </div>
+                    {labelError ? (
+                      <p role="alert" className="text-xs font-medium text-rose-600">
+                        {labelError}
+                      </p>
+                    ) : null}
                     {btn.action === "open_url" ? (
-                      <input
-                        type="url"
-                        aria-label={`URL tombol persona ${idx + 1}`}
-                        disabled={!canManage}
-                        value={btn.url}
-                        onChange={(e) => updateButtonAt(idx, { url: e.target.value })}
-                        placeholder="https://..."
-                        className={`${compactInputClass} w-full`}
-                      />
+                      <>
+                        <input
+                          type="url"
+                          aria-label={`URL tombol persona ${idx + 1}`}
+                          aria-invalid={Boolean(urlError)}
+                          disabled={!canManage}
+                          value={btn.url}
+                          onChange={(e) => {
+                            updateButtonAt(idx, { url: e.target.value });
+                            if (urlError) {
+                              form.clearErrors(`fallbackButtons.${idx}.url`);
+                            }
+                          }}
+                          placeholder="https://..."
+                          className={`${compactInputClass} w-full ${
+                            urlError ? "border-rose-400 focus:border-rose-500" : ""
+                          }`}
+                        />
+                        {urlError ? (
+                          <p role="alert" className="text-xs font-medium text-rose-600">
+                            {urlError}
+                          </p>
+                        ) : null}
+                      </>
                     ) : null}
                     <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="text"
                         aria-label={`Isi balasan tombol persona ${idx + 1}`}
+                        aria-invalid={Boolean(replyTextError)}
                         disabled={!canManage}
                         value={btn.replyText}
-                        onChange={(e) => updateButtonAt(idx, { replyText: e.target.value })}
+                        onChange={(e) => {
+                          updateButtonAt(idx, { replyText: e.target.value });
+                          if (replyTextError) {
+                            form.clearErrors(`fallbackButtons.${idx}.replyText`);
+                          }
+                        }}
                         placeholder={
                           btn.action === "escalate_operator"
                             ? "Pesan konfirmasi antrean (opsional)"
                             : "Isi balasan saat tombol dipilih..."
                         }
-                        className={`${compactInputClass} min-w-[180px] flex-1`}
+                        className={`${compactInputClass} min-w-[180px] flex-1 ${
+                          replyTextError ? "border-rose-400 focus:border-rose-500" : ""
+                        }`}
                       />
                       {btn.action !== "escalate_operator" ? (
                         <label
@@ -811,6 +873,11 @@ export function PersonaPanel({ canManage }: { canManage: boolean }) {
                         </label>
                       ) : null}
                     </div>
+                    {replyTextError ? (
+                      <p role="alert" className="text-xs font-medium text-rose-600">
+                        {replyTextError}
+                      </p>
+                    ) : null}
                     {btn.mediaUrl ? (
                       <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-2 px-2.5 py-1 font-mono text-[10px] text-fg-muted">
                         <span className="truncate">
@@ -826,11 +893,12 @@ export function PersonaPanel({ canManage }: { canManage: boolean }) {
                       </div>
                     ) : null}
                   </div>
-                ))}
+                  );
+                })}
 
-                {buttonErrors?.message ? (
+                {buttonErrors?.root?.message || buttonErrors?.message ? (
                   <p role="alert" className="text-xs font-medium text-rose-600">
-                    {buttonErrors.message}
+                    {buttonErrors?.root?.message ?? buttonErrors?.message}
                   </p>
                 ) : null}
               </div>

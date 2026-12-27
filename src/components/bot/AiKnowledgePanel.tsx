@@ -921,19 +921,9 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         accessorKey: "title",
         header: ({ column }) => <DataTableColumnHeader column={column} title="Judul" />,
         meta: { exportHeader: "Judul" },
-        cell: ({ row }) => {
-          const item = row.original;
-          return (
-            <div className="max-w-xs space-y-1">
-              <p className="font-semibold text-fg">{item.title}</p>
-              {item.keywords ? (
-                <p className="truncate font-mono text-[10px] text-fg-faint" title={item.keywords}>
-                  Kata kunci: {item.keywords}
-                </p>
-              ) : null}
-            </div>
-          );
-        },
+        cell: ({ row }) => (
+          <p className="max-w-xs font-semibold text-fg">{row.original.title}</p>
+        ),
       },
       {
         id: "category",
@@ -941,6 +931,24 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         header: ({ column }) => <DataTableColumnHeader column={column} title="Kategori" />,
         meta: { exportHeader: "Kategori" },
         cell: ({ row }) => <Badge tone="neutral">{row.original.category}</Badge>,
+      },
+      {
+        id: "keywords",
+        accessorKey: "keywords",
+        header: "Kata Kunci",
+        enableSorting: false,
+        meta: { exportHeader: "Kata Kunci" },
+        cell: ({ row }) =>
+          row.original.keywords ? (
+            <span
+              className="block max-w-[180px] truncate font-mono text-[11px] text-fg-muted"
+              title={row.original.keywords}
+            >
+              {row.original.keywords}
+            </span>
+          ) : (
+            <span className="text-xs text-fg-faint">—</span>
+          ),
       },
       {
         id: "content",
@@ -1066,7 +1074,7 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
       },
       {
         id: "phone",
-        accessorKey: "phone",
+        accessorFn: (row) => [row.phone, row.email].filter(Boolean).join(" "),
         header: "No. HP / Email",
         meta: {
           exportHeader: "No. HP",
@@ -1084,7 +1092,7 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
       },
       {
         id: "company",
-        accessorKey: "company",
+        accessorFn: (row) => [row.company, row.need].filter(Boolean).join(" "),
         header: "Usaha / Kebutuhan",
         meta: {
           exportHeader: "Usaha / Kebutuhan",

@@ -38,6 +38,7 @@ export function DemoPersonaSwitcherCard({
   apiBasePath = "/api/bot/demo-persona",
   switchPath,
 }: DemoPersonaSwitcherCardProps) {
+  const isTenantSelfService = apiBasePath === "/api/bot/demo-persona";
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [canSwitch, setCanSwitch] = useState(true);
@@ -102,24 +103,26 @@ export function DemoPersonaSwitcherCard({
         integrations.includes("nalaniaga") || integrations.includes("generic_rest"),
       );
 
-      const connRes = await fetch("/api/bot/integrations/nalaniaga", { cache: "no-store" });
-      const connData = (await connRes.json().catch(() => null)) as {
-        provider?: "nalaniaga" | "generic_rest";
-        hasApiKey?: boolean;
-        apiKeyPrefix?: string | null;
-        config?: Partial<NalaniagaFormConfig>;
-        error?: string;
-      } | null;
-      if (!connRes.ok) {
-        notify.error(connData?.error ?? "Gagal memuat konfigurasi integrasi NalaNiaga.");
-      } else if (connData) {
-        if (connData.provider === "generic_rest" || connData.provider === "nalaniaga") {
-          setProvider(connData.provider);
-        }
-        setHasApiKey(Boolean(connData.hasApiKey));
-        setApiKeyPrefix(connData.apiKeyPrefix ?? null);
-        if (connData.config) {
-          setNalaniagaConfig((prev) => ({ ...prev, ...connData.config }));
+      if (isTenantSelfService) {
+        const connRes = await fetch("/api/bot/integrations/nalaniaga", { cache: "no-store" });
+        const connData = (await connRes.json().catch(() => null)) as {
+          provider?: "nalaniaga" | "generic_rest";
+          hasApiKey?: boolean;
+          apiKeyPrefix?: string | null;
+          config?: Partial<NalaniagaFormConfig>;
+          error?: string;
+        } | null;
+        if (!connRes.ok) {
+          notify.error(connData?.error ?? "Gagal memuat konfigurasi integrasi NalaNiaga.");
+        } else if (connData) {
+          if (connData.provider === "generic_rest" || connData.provider === "nalaniaga") {
+            setProvider(connData.provider);
+          }
+          setHasApiKey(Boolean(connData.hasApiKey));
+          setApiKeyPrefix(connData.apiKeyPrefix ?? null);
+          if (connData.config) {
+            setNalaniagaConfig((prev) => ({ ...prev, ...connData.config }));
+          }
         }
       }
     } catch (err) {
@@ -130,7 +133,7 @@ export function DemoPersonaSwitcherCard({
     } finally {
       setLoading(false);
     }
-  }, [apiBasePath]);
+  }, [apiBasePath, isTenantSelfService]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -140,6 +143,13 @@ export function DemoPersonaSwitcherCard({
   }, [load]);
 
   async function handleTestConnection() {
+    if (!isTenantSelfService) {
+      const msg =
+        "Pengujian koneksi NalaNiaga hanya tersedia dari halaman /bot tenant.";
+      setTestMessage({ ok: false, text: msg });
+      notify.info(msg);
+      return;
+    }
     setTestLoading(true);
     setTestMessage(null);
     try {
@@ -201,27 +211,29 @@ export function DemoPersonaSwitcherCard({
           attachToPersonaKeys: ["toko_online"],
         };
 
-        const connRes = await fetch("/api/bot/integrations/nalaniaga", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            provider,
-            isEnabled: enableNalaniaga,
-            ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
-            config: {
-              ...nalaniagaConfig,
-              attachToPersonaKeys: ["toko_online"],
-            },
-          }),
-        });
-        const connData = (await connRes.json().catch(() => ({}))) as {
-          ok?: boolean;
-          error?: string;
-        };
-        if (!connRes.ok || connData.ok === false) {
-          throw new Error(
-            connData.error ?? "Gagal menyimpan konfigurasi integrasi NalaNiaga.",
-          );
+        if (isTenantSelfService) {
+          const connRes = await fetch("/api/bot/integrations/nalaniaga", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              provider,
+              isEnabled: enableNalaniaga,
+              ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
+              config: {
+                ...nalaniagaConfig,
+                attachToPersonaKeys: ["toko_online"],
+              },
+            }),
+          });
+          const connData = (await connRes.json().catch(() => ({}))) as {
+            ok?: boolean;
+            error?: string;
+          };
+          if (!connRes.ok || connData.ok === false) {
+            throw new Error(
+              connData.error ?? "Gagal menyimpan konfigurasi integrasi NalaNiaga.",
+            );
+          }
         }
       }
 
@@ -441,15 +453,22 @@ export function DemoPersonaSwitcherCard({
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  loading={testLoading}
-                  onClick={() => void handleTestConnection()}
-                >
-                  <PlugsConnected size={14} weight="bold" aria-hidden="true" />
-                  {testLoading ? "Menguji…" : "Tes Koneksi"}
-                </Button>
+                {isTenantSelfService ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={testLoading}
+                    onClick={() => void handleTestConnection()}
+                  >
+                    <PlugsConnected size={14} weight="bold" aria-hidden="true" />
+                    {testLoading ? "Menguji…" : "Tes Koneksi"}
+                  </Button>
+                ) : (
+                  <p className="text-xs text-fg-muted">
+                    Pengujian dan penyimpanan langsung konektor NalaNiaga hanya tersedia dari
+                    halaman <span className="font-mono">/bot</span> milik tenant.
+                  </p>
+                )}
                 {testMessage ? (
                   <p
                     className={`flex items-center gap-1.5 text-xs ${
