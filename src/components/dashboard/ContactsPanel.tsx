@@ -1,16 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
 import {
-  ArrowClockwise,
-  CaretLeft,
-  CaretRight,
+  CaretDown,
   Check,
   CheckCircle,
   Copy,
   DownloadSimple,
+  Eye,
   FileCsv,
-  MagnifyingGlass,
   NotePencil,
   PencilSimple,
   Plus,
@@ -20,10 +20,26 @@ import {
   Trash,
   UploadSimple,
   UsersThree,
-  WarningCircle,
   WhatsappLogo,
   X,
 } from "@phosphor-icons/react";
+import { DataTable, type DataTableColumnDef } from "@/components/data-table";
+import {
+  FormDialog,
+  FormField,
+  FormInput,
+  FormSwitch,
+  FormTextarea,
+  zodResolver,
+} from "@/components/form";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Checkbox } from "@/components/ui/controls";
+import { Dialog, Drawer } from "@/components/ui/Dialog";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { formatDate, formatDateTime, formatNumber, formatPhoneId } from "@/lib/format";
+import { notify } from "@/lib/notify";
 import { displayPhoneFromChatId, isLidJid } from "@/lib/whatsappJid";
 
 export interface ContactView {
@@ -48,7 +64,15 @@ interface ContactTagSummary {
   memberCount: number;
 }
 
-const PAGE_SIZE = 20;
+type OptedOutFilter = "all" | "active" | "opted_out";
+type BulkContactAction = "opt_out" | "opt_in" | "delete" | "add_tag" | "remove_tag";
+
+const DEFAULT_PAGE_SIZE = 20;
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+const MAX_VISIBLE_TAGS = 10;
+const BULK_CHUNK_SIZE = 200;
+const EXPORT_PAGE_SIZE = 100;
+const EXPORT_MAX_PAGES = 100;
 
 const AVATAR_TONES = [
   "bg-emerald-50 text-emerald-700 border-emerald-200/80",
@@ -59,13 +83,7 @@ const AVATAR_TONES = [
   "bg-slate-100 text-slate-700 border-slate-200",
 ];
 
-const fieldClass =
-  "min-h-10 w-full rounded-xl border border-line bg-surface px-3.5 py-2 text-sm text-fg placeholder:text-fg-faint transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20";
-const btnPrimary =
-  "inline-flex min-h-10 items-center justify-center gap-2 rounded-full bg-accent px-4 py-2 text-sm font-semibold text-accent-ink transition hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-50";
-const btnGhost =
-  "inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-line bg-surface px-3.5 py-2 text-sm font-medium text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-50";
-const btnIcon =
+const iconBtnCls =
   "inline-flex h-8 w-8 items-center justify-center rounded-lg text-fg-faint transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-40";
 
 function parseTags(raw: string): string[] {
@@ -79,6 +97,72 @@ function parseTags(raw: string): string[] {
   );
 }
 
+const createContactSchema = z.object({
+  nomor: z
+    .string()
+    .trim()
+    .min(1, "Nomor WhatsApp wajib diisi.")
+    .max(60, "Nomor WhatsApp terlalu panjang.")
+    .refine(
+      (val) => val.replace(/\D/g, "").length >= 8,
+      "Masukkan nomor WhatsApp yang valid (mis. 081234567890).",
+    ),
+  name: z.string().trim().max(100, "Nama maksimal 100 karakter."),
+  tags: z
+    .string()
+    .max(300, "Tags terlalu panjang.")
+    .refine((val) => parseTags(val).length <= 10, "Maksimal 10 tag per kontak."),
+  notes: z.string().max(500, "Catatan maksimal 500 karakter."),
+});
+
+const editContactSchema = z.object({
+  name: z.string().trim().max(100, "Nama maksimal 100 karakter."),
+  tags: z
+    .string()
+    .max(300, "Tags terlalu panjang.")
+    .refine((val) => parseTags(val).length <= 10, "Maksimal 10 tag per kontak."),
+  notes: z.string().max(500, "Catatan maksimal 500 karakter."),
+  optedOut: z.boolean(),
+});
+
+const bulkTagSchema = z.object({
+  tag: z
+    .string()
+    .trim()
+    .min(1, "Nama tag wajib diisi.")
+    .max(60, "Tag maksimal 60 karakter."),
+});
+
+type CreateContactValues = z.infer<typeof createContactSchema>;
+type EditContactValues = z.infer<typeof editContactSchema>;
+type BulkTagValues = z.infer<typeof bulkTagSchema>;
+
+interface DeleteTarget {
+  mode: "single" | "bulk";
+  contactId?: string;
+  chatIds?: string[];
+  skippedCount?: number;
+  label: string;
+  clearSelection?: () => void;
+}
+
+interface BulkTagTarget {
+  rows: ContactView[];
+  clearSelection: () => void;
+}
+
+async function safeReadJson<T>(res: Response): Promise<Partial<T>> {
+  try {
+    const parsed: unknown = await res.json();
+    if (parsed && typeof parsed === "object") {
+      return parsed as Partial<T>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
 function cleanPhoneOf(contact: ContactView): string {
   return displayPhoneFromChatId(contact.chatId);
 }
@@ -87,26 +171,17 @@ function isLidContact(contact: ContactView): boolean {
   return isLidJid(contact.chatId);
 }
 
-function formatPhoneDisplay(digits: string): string {
+function formatContactPhone(contact: ContactView): string {
+  const digits = cleanPhoneOf(contact);
   if (!digits) return "";
-  if (digits.startsWith("62") && digits.length >= 10) {
-    const rest = digits.slice(2);
-    const p1 = rest.slice(0, 3);
-    const p2 = rest.slice(3, 7);
-    const p3 = rest.slice(7);
-    return `+62 ${p1}${p2 ? `-${p2}` : ""}${p3 ? `-${p3}` : ""}`;
-  }
-  return `+${digits}`;
+  return formatPhoneId(digits);
 }
 
-function formatShortDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "-";
-  return d.toLocaleDateString("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+function contactLabelOf(contact: ContactView): string {
+  const formattedPhone = formatContactPhone(contact);
+  if (contact.name?.trim()) return contact.name.trim();
+  if (formattedPhone) return formattedPhone;
+  return isLidContact(contact) ? "Kontak WhatsApp" : "Tanpa nomor";
 }
 
 function initialsOf(name: string | null, phone: string): string {
@@ -130,8 +205,11 @@ function avatarToneFor(seed: string): string {
 
 function tagsOf(contact: ContactView): string[] {
   try {
-    const p = typeof contact.tags === "string" ? JSON.parse(contact.tags) : contact.tags;
-    return Array.isArray(p) ? p.filter((t): t is string => typeof t === "string" && t.trim().length > 0) : [];
+    const parsed: unknown =
+      typeof contact.tags === "string" ? JSON.parse(contact.tags) : contact.tags;
+    return Array.isArray(parsed)
+      ? parsed.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+      : [];
   } catch {
     return [];
   }
@@ -155,387 +233,1050 @@ function downloadSampleContactsCsv() {
   URL.revokeObjectURL(url);
 }
 
+async function runBulkContactsRequest(
+  chatIds: string[],
+  action: BulkContactAction,
+  tag?: string,
+): Promise<number> {
+  const uniqueIds = Array.from(new Set(chatIds.map((id) => id.trim()).filter(Boolean)));
+  let totalAffected = 0;
+  for (let i = 0; i < uniqueIds.length; i += BULK_CHUNK_SIZE) {
+    const chunk = uniqueIds.slice(i, i + BULK_CHUNK_SIZE);
+    const res = await fetch("/api/campaigns/contacts/bulk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chatIds: chunk,
+        action,
+        ...(tag ? { tag } : {}),
+      }),
+    });
+    const data = await safeReadJson<{ ok?: boolean; affected?: number; error?: string }>(res);
+    if (!res.ok) {
+      throw new Error(data.error ?? "Gagal menjalankan aksi massal kontak.");
+    }
+    totalAffected += Number(data.affected ?? 0);
+  }
+  return totalAffected;
+}
+
+function TagOverflowDropdown({
+  tags,
+  selectedTag,
+  onSelectTag,
+}: {
+  tags: ContactTagSummary[];
+  selectedTag: string;
+  onSelectTag: (tag: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const selectedInOverflow = useMemo(
+    () => tags.some((t) => t.name === selectedTag),
+    [tags, selectedTag],
+  );
+
+  const filteredTags = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return tags;
+    return tags.filter((t) => t.name.toLowerCase().includes(q));
+  }, [tags, search]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    function handlePointerDown(event: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className="relative shrink-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => {
+          setOpen((prev) => !prev);
+          setSearch("");
+        }}
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
+          selectedInOverflow
+            ? "border-accent bg-accent/10 text-accent-bright"
+            : "border-line bg-surface text-fg-muted hover:bg-surface-2 hover:text-fg"
+        }`}
+      >
+        <span>
+          {selectedInOverflow ? selectedTag : `+${tags.length} lainnya`}
+        </span>
+        <CaretDown
+          size={12}
+          weight="bold"
+          className={`transition-transform ${open ? "rotate-180" : ""}`}
+          aria-hidden="true"
+        />
+      </button>
+
+      {open ? (
+        <div
+          role="menu"
+          aria-label="Tag lainnya"
+          className="absolute left-0 z-30 mt-2 w-60 rounded-2xl border border-line bg-surface p-2 shadow-lg"
+        >
+          {tags.length > 6 ? (
+            <div className="mb-1.5 px-1">
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari tag…"
+                aria-label="Cari tag lainnya"
+                className="h-8 w-full rounded-lg border border-line bg-ink-2 px-2.5 text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
+              />
+            </div>
+          ) : null}
+          <div className="max-h-60 space-y-0.5 overflow-y-auto">
+            {filteredTags.length === 0 ? (
+              <p className="px-2.5 py-3 text-center text-xs text-fg-faint">
+                Tag tidak ditemukan
+              </p>
+            ) : (
+              filteredTags.map((t) => {
+                const isSelected = selectedTag === t.name;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onSelectTag(isSelected ? "" : t.name);
+                      setOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                      isSelected
+                        ? "bg-accent/10 font-semibold text-accent-bright"
+                        : "text-fg hover:bg-surface-2"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {isSelected ? (
+                        <Check size={12} weight="bold" className="shrink-0" aria-hidden="true" />
+                      ) : null}
+                      <span className="truncate">{t.name}</span>
+                    </span>
+                    <span className="bk-tabular shrink-0 font-mono text-[10px] text-fg-faint">
+                      {formatNumber(t.memberCount)}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
   const [contacts, setContacts] = useState<ContactView[]>([]);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<ContactStats | null>(null);
   const [allTags, setAllTags] = useState<ContactTagSummary[]>([]);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [query, setQuery] = useState("");
-  const [debouncedQ, setDebouncedQ] = useState("");
   const [selectedTag, setSelectedTag] = useState("");
-  const [optedOutFilter, setOptedOutFilter] = useState<"all" | "active" | "opted_out">("all");
+  const [optedOutFilter, setOptedOutFilter] = useState<OptedOutFilter>("all");
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  // Bulk selection
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [loadError, setLoadError] = useState("");
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
 
-  // Form tambah tunggal
-  const [showAdd, setShowAdd] = useState(false);
-  const [nomor, setNomor] = useState("");
-  const [nama, setNama] = useState("");
-  const [tags, setTags] = useState("");
-  const [notes, setNotes] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  // Modal edit
+  // Dialogs & Drawers
+  const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<ContactView | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editTags, setEditTags] = useState("");
-  const [editNotes, setEditNotes] = useState("");
-  const [editOptedOut, setEditOptedOut] = useState(false);
-  const [updating, setUpdating] = useState(false);
+  const [detailContact, setDetailContact] = useState<ContactView | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [bulkTagTarget, setBulkTagTarget] = useState<BulkTagTarget | null>(null);
 
-  // Modal hapus konfirmasi (menggantikan window.confirm)
-  const [deletingTarget, setDeletingTarget] = useState<{ ids: string[]; label: string } | null>(null);
-  const [deleting, setDeleting] = useState(false);
-
-  // Import/Export CSV
+  // CSV Import Modal
   const fileRef = useRef<HTMLInputElement>(null);
-  const [showImportHint, setShowImportHint] = useState(false);
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [importError, setImportError] = useState("");
 
-  const loadStats = useCallback(async () => {
+  const contactsAbortRef = useRef<AbortController | null>(null);
+  const statsAbortRef = useRef<AbortController | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const addForm = useForm<CreateContactValues>({
+    resolver: zodResolver(createContactSchema),
+    defaultValues: { nomor: "", name: "", tags: "", notes: "" },
+  });
+
+  const editForm = useForm<EditContactValues>({
+    resolver: zodResolver(editContactSchema),
+    defaultValues: { name: "", tags: "", notes: "", optedOut: false },
+  });
+
+  const bulkTagForm = useForm<BulkTagValues>({
+    resolver: zodResolver(bulkTagSchema),
+    defaultValues: { tag: "" },
+  });
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const fetchStats = useCallback(async () => {
+    statsAbortRef.current?.abort();
+    const controller = new AbortController();
+    statsAbortRef.current = controller;
     try {
-      const res = await fetch("/api/campaigns/contacts?tab=stats");
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) return;
+      const res = await fetch("/api/campaigns/contacts?tab=stats", {
+        signal: controller.signal,
+      });
+      const data = await safeReadJson<{
+        ok?: boolean;
+        stats?: ContactStats;
+        tags?: ContactTagSummary[];
+        error?: string;
+      }>(res);
+      if (!res.ok || !data.ok) {
+        notify.error(data.error ?? "Gagal memuat ringkasan kontak");
+        return;
+      }
       if (data.stats) setStats(data.stats);
       if (Array.isArray(data.tags)) setAllTags(data.tags);
-    } catch {
-      /* best-effort stats refresh */
+    } catch (e) {
+      if ((e as Error)?.name === "AbortError") return;
+      notify.error("Gagal memuat ringkasan kontak");
     }
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
+  const fetchContacts = useCallback(async () => {
+    contactsAbortRef.current?.abort();
+    const controller = new AbortController();
+    contactsAbortRef.current = controller;
+    setLoadError("");
     try {
-      const p = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
-      if (debouncedQ) p.set("q", debouncedQ);
-      if (selectedTag) p.set("tag", selectedTag);
-      if (optedOutFilter === "active") p.set("optedOut", "false");
-      if (optedOutFilter === "opted_out") p.set("optedOut", "true");
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: String(pageSize),
+      });
+      const trimmedQ = query.trim();
+      if (trimmedQ) params.set("q", trimmedQ);
+      if (selectedTag) params.set("tag", selectedTag);
+      if (optedOutFilter === "active") params.set("optedOut", "false");
+      if (optedOutFilter === "opted_out") params.set("optedOut", "true");
 
-      const res = await fetch(`/api/campaigns/contacts?${p.toString()}`);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal memuat kontak");
-      setContacts(data.contacts ?? []);
-      setTotal(data.total ?? 0);
-      setSelectedIds(new Set());
+      const res = await fetch(`/api/campaigns/contacts?${params.toString()}`, {
+        signal: controller.signal,
+      });
+      const data = await safeReadJson<{
+        contacts?: ContactView[];
+        total?: number;
+        error?: string;
+      }>(res);
+      if (!res.ok) {
+        setLoadError(data.error ?? "Gagal memuat kontak");
+        setContacts([]);
+        setTotal(0);
+        return;
+      }
+      const nextContacts = data.contacts ?? [];
+      const nextTotal = Number(data.total ?? 0);
+      setContacts(nextContacts);
+      setTotal(nextTotal);
+      setLastUpdated(new Date());
+      const totalPagesNow = Math.max(1, Math.ceil(nextTotal / pageSize));
+      if (page > totalPagesNow) {
+        setPage(totalPagesNow);
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Gagal memuat kontak");
+      if ((e as Error)?.name === "AbortError") return;
+      setLoadError(e instanceof Error ? e.message : "Gagal memuat kontak");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  }, [page, debouncedQ, selectedTag, optedOutFilter]);
+  }, [page, pageSize, query, selectedTag, optedOutFilter]);
 
   useEffect(() => {
     const t = setTimeout(() => {
-      setDebouncedQ(query.trim());
+      void fetchContacts();
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      contactsAbortRef.current?.abort();
+    };
+  }, [fetchContacts, refreshKey]);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void fetchStats();
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      statsAbortRef.current?.abort();
+    };
+  }, [fetchStats, refreshKey]);
+
+  const triggerRefresh = useCallback((resetToFirstPage = false) => {
+    setLoadError("");
+    setLoading(true);
+    if (resetToFirstPage) {
       setPage(1);
-    }, 300);
-    return () => clearTimeout(t);
-  }, [query]);
+    }
+    setRefreshKey((k) => k + 1);
+  }, []);
 
-  useEffect(() => {
-    const t = setTimeout(() => void load(), 0);
-    return () => clearTimeout(t);
-  }, [load]);
-
-  useEffect(() => {
-    const t = setTimeout(() => void loadStats(), 0);
-    return () => clearTimeout(t);
-  }, [loadStats]);
-
-  // Tutup modal dengan Escape
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        if (editingContact && !updating) setEditingContact(null);
-        if (deletingTarget && !deleting) setDeletingTarget(null);
+  const handleSearchChange = useCallback(
+    (next: string) => {
+      if (next.trim() === query.trim() && page === 1) {
+        if (next !== query) setQuery(next);
+        return;
       }
-    }
-    if (editingContact || deletingTarget) {
-      window.addEventListener("keydown", onKeyDown);
-      return () => window.removeEventListener("keydown", onKeyDown);
-    }
-  }, [editingContact, updating, deletingTarget, deleting]);
-
-  // Auto-hide notice setelah 4 detik
-  useEffect(() => {
-    if (!notice) return;
-    const t = setTimeout(() => setNotice(""), 4000);
-    return () => clearTimeout(t);
-  }, [notice]);
-
-  async function refreshAll() {
-    await Promise.all([load(), loadStats()]);
-  }
-
-  async function copyPhone(id: string, digits: string) {
-    try {
-      await navigator.clipboard.writeText(digits);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
-    } catch {
-      setError("Tidak dapat menyalin nomor ke clipboard.");
-    }
-  }
-
-  async function addContact(e?: React.FormEvent) {
-    if (e) e.preventDefault();
-    if (!nomor.trim() || saving) return;
-    setSaving(true);
-    setError("");
-    try {
-      const res = await fetch("/api/campaigns/contacts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          nomor: nomor.trim(),
-          name: nama.trim() || undefined,
-          tags: parseTags(tags),
-          notes: notes.trim() || undefined,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal menyimpan kontak");
-      setShowAdd(false);
-      setNomor("");
-      setNama("");
-      setTags("");
-      setNotes("");
-      setNotice("Kontak berhasil ditambahkan.");
+      setLoading(true);
+      setQuery(next);
       setPage(1);
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menyimpan kontak");
-    } finally {
-      setSaving(false);
-    }
-  }
+    },
+    [query, page],
+  );
 
-  function openEdit(c: ContactView) {
-    setEditingContact(c);
-    setEditName(c.name ?? "");
-    setEditTags(tagsOf(c).join(", "));
-    setEditNotes(c.notes ?? "");
-    setEditOptedOut(c.optedOut);
-  }
+  const handlePageChange = useCallback(
+    (nextPage: number) => {
+      if (nextPage === page) return;
+      setLoading(true);
+      setPage(nextPage);
+    },
+    [page],
+  );
 
-  async function updateContact(e?: React.FormEvent) {
-    if (e) e.preventDefault();
-    if (!editingContact || updating) return;
-    setUpdating(true);
-    setError("");
-    try {
-      const res = await fetch(`/api/campaigns/contacts/${editingContact.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: editName.trim() || null,
-          tags: parseTags(editTags),
-          notes: editNotes.trim() || null,
-          optedOut: editOptedOut,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal mengupdate kontak");
-      setEditingContact(null);
-      setNotice("Perubahan kontak berhasil disimpan.");
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mengupdate kontak");
-    } finally {
-      setUpdating(false);
-    }
-  }
-
-  async function importCsv(file: File) {
-    setImporting(true);
-    setError("");
-    try {
-      const csv = await file.text();
-      const res = await fetch("/api/campaigns/contacts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ csv }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal mengimpor CSV");
-      setNotice(
-        `Impor selesai: ${data.inserted ?? 0} baru, ${data.updated ?? 0} diperbarui${
-          data.invalid ? `, ${data.invalid} baris dilewati` : ""
-        }.`,
-      );
-      setShowImportHint(false);
+  const handlePageSizeChange = useCallback(
+    (nextSize: number) => {
+      if (nextSize === pageSize && page === 1) return;
+      setLoading(true);
+      setPageSize(nextSize);
       setPage(1);
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mengimpor CSV");
-    } finally {
-      setImporting(false);
-      if (fileRef.current) fileRef.current.value = "";
-    }
-  }
+    },
+    [pageSize, page],
+  );
 
-  async function exportCsv() {
-    setExporting(true);
-    setError("");
-    try {
-      const p = new URLSearchParams({ page: "1", limit: "10000" });
-      if (debouncedQ) p.set("q", debouncedQ);
-      if (selectedTag) p.set("tag", selectedTag);
-      if (optedOutFilter === "active") p.set("optedOut", "false");
-      if (optedOutFilter === "opted_out") p.set("optedOut", "true");
+  const handleStatusFilterChange = useCallback(
+    (next: OptedOutFilter) => {
+      if (next === optedOutFilter && page === 1) return;
+      setLoading(true);
+      setOptedOutFilter(next);
+      setPage(1);
+    },
+    [optedOutFilter, page],
+  );
 
-      const res = await fetch(`/api/campaigns/contacts?${p.toString()}`);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal mengekspor kontak");
-      const list = (data.contacts ?? []) as ContactView[];
+  const handleTagFilterChange = useCallback(
+    (nextTag: string) => {
+      if (nextTag === selectedTag && page === 1) return;
+      setLoading(true);
+      setSelectedTag(nextTag);
+      setPage(1);
+    },
+    [selectedTag, page],
+  );
 
-      const rows = [["Nomor", "Nama", "Tags", "OptOut", "Catatan", "Dibuat"]];
-      for (const c of list) {
-        rows.push([
-          cleanPhoneOf(c),
-          c.name ?? "",
-          tagsOf(c).join(";"),
-          c.optedOut ? "Ya" : "Tidak",
-          c.notes ?? "",
-          c.createdAt,
-        ]);
-      }
-
-      const csvContent = `\uFEFF${rows
-        .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
-        .join("\r\n")}`;
-
-      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `kontak-pintasend-${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setNotice(`Berhasil mengekspor ${list.length} kontak ke CSV.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mengekspor kontak");
-    } finally {
-      setExporting(false);
-    }
-  }
-
-  async function toggleOptOut(c: ContactView) {
-    setError("");
-    try {
-      const res = await fetch(`/api/campaigns/contacts/${c.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ optedOut: !c.optedOut }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal mengubah status kontak");
-      setNotice(
-        !c.optedOut
-          ? "Kontak ditandai Opt-Out (tidak akan menerima broadcast)."
-          : "Kontak kembali diaktifkan.",
-      );
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mengubah status kontak");
-    }
-  }
-
-  async function applyBulkOptOut(optedOut: boolean) {
-    const ids = Array.from(selectedIds);
-    if (ids.length === 0 || bulkBusy) return;
-    setBulkBusy(true);
-    setError("");
-    const results = await Promise.allSettled(
-      ids.map(async (id) => {
-        const res = await fetch(`/api/campaigns/contacts/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ optedOut }),
-        });
-        if (!res.ok) throw new Error("fail");
-      }),
-    );
-    const ok = results.filter((r) => r.status === "fulfilled").length;
-    const failed = results.length - ok;
-    setBulkBusy(false);
-    if (ok > 0) {
-      setNotice(
-        `${ok} kontak berhasil ${optedOut ? "ditandai Opt-Out" : "diaktifkan"}${
-          failed > 0 ? ` (${failed} gagal)` : ""
-        }.`,
-      );
-    } else {
-      setError("Gagal memperbarui kontak terpilih.");
-    }
-    await refreshAll();
-  }
-
-  async function confirmDelete() {
-    if (!deletingTarget || deleting) return;
-    setDeleting(true);
-    setError("");
-    const results = await Promise.allSettled(
-      deletingTarget.ids.map(async (id) => {
-        const res = await fetch(`/api/campaigns/contacts/${id}`, { method: "DELETE" });
-        if (!res.ok) throw new Error("fail");
-      }),
-    );
-    const ok = results.filter((r) => r.status === "fulfilled").length;
-    const failed = results.length - ok;
-    setDeleting(false);
-    setDeletingTarget(null);
-    if (ok > 0) {
-      setNotice(`${ok} kontak berhasil dihapus${failed > 0 ? ` (${failed} gagal)` : ""}.`);
-    } else {
-      setError("Gagal menghapus kontak.");
-    }
-    await refreshAll();
-  }
-
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const hasFilters = Boolean(debouncedQ || selectedTag || optedOutFilter !== "all");
-  const allVisibleSelected =
-    contacts.length > 0 && contacts.every((c) => selectedIds.has(c.id));
-  const showingFrom = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
-  const showingTo = Math.min(total, page * PAGE_SIZE);
-  const topTags = useMemo(() => allTags.slice(0, 10), [allTags]);
-
-  function toggleSelectAll() {
-    if (allVisibleSelected) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(contacts.map((c) => c.id)));
-    }
-  }
-
-  function toggleSelectOne(id: string) {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
-  function resetFilters() {
+  const handleResetFilters = useCallback(() => {
+    if (!query && !selectedTag && optedOutFilter === "all" && page === 1) return;
+    setLoading(true);
     setQuery("");
-    setDebouncedQ("");
     setSelectedTag("");
     setOptedOutFilter("all");
     setPage(1);
-  }
+  }, [query, selectedTag, optedOutFilter, page]);
+
+  const handleCopyText = useCallback(async (key: string, value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      notify.success(`${label} disalin ke clipboard`);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1800);
+    } catch {
+      notify.error(`Tidak dapat menyalin ${label.toLowerCase()} ke clipboard.`);
+    }
+  }, []);
+
+  const openAddDialog = useCallback(() => {
+    addForm.reset({ nomor: "", name: "", tags: "", notes: "" });
+    setAddDialogOpen(true);
+  }, [addForm]);
+
+  const openEditDialog = useCallback(
+    (contact: ContactView) => {
+      setDetailContact(null);
+      editForm.reset({
+        name: contact.name ?? "",
+        tags: tagsOf(contact).join(", "),
+        notes: contact.notes ?? "",
+        optedOut: contact.optedOut,
+      });
+      setEditingContact(contact);
+    },
+    [editForm],
+  );
+
+  const handleCreateContact = useCallback(
+    async (values: CreateContactValues) => {
+      try {
+        const res = await fetch("/api/campaigns/contacts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            nomor: values.nomor.trim(),
+            name: values.name.trim() || undefined,
+            tags: parseTags(values.tags),
+            notes: values.notes.trim() || undefined,
+          }),
+        });
+        const data = await safeReadJson<{ error?: string }>(res);
+        if (!res.ok) {
+          const message = data.error ?? "Gagal menyimpan kontak.";
+          addForm.setError("nomor", { message });
+          notify.error(message);
+          return;
+        }
+        setAddDialogOpen(false);
+        addForm.reset({ nomor: "", name: "", tags: "", notes: "" });
+        notify.success("Kontak berhasil ditambahkan.");
+        triggerRefresh(true);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Gagal menyimpan kontak.";
+        notify.error(message);
+      }
+    },
+    [addForm, triggerRefresh],
+  );
+
+  const handleUpdateContact = useCallback(
+    async (values: EditContactValues) => {
+      if (!editingContact) return;
+      try {
+        const res = await fetch(`/api/campaigns/contacts/${editingContact.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: values.name.trim() || null,
+            tags: parseTags(values.tags),
+            notes: values.notes.trim() || null,
+            optedOut: values.optedOut,
+          }),
+        });
+        const data = await safeReadJson<{ error?: string }>(res);
+        if (!res.ok) {
+          const message = data.error ?? "Gagal mengupdate kontak.";
+          editForm.setError("name", { message });
+          notify.error(message);
+          return;
+        }
+        setEditingContact(null);
+        notify.success("Perubahan kontak berhasil disimpan.");
+        triggerRefresh(false);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Gagal mengupdate kontak.";
+        notify.error(message);
+      }
+    },
+    [editingContact, editForm, triggerRefresh],
+  );
+
+  const handleToggleOptOut = useCallback(
+    async (contact: ContactView) => {
+      if (togglingId) return;
+      setTogglingId(contact.id);
+      const nextOptedOut = !contact.optedOut;
+      try {
+        const res = await fetch(`/api/campaigns/contacts/${contact.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ optedOut: nextOptedOut }),
+        });
+        const data = await safeReadJson<{ error?: string }>(res);
+        if (!res.ok) {
+          notify.error(data.error ?? "Gagal mengubah status kontak.");
+          return;
+        }
+        setDetailContact((prev) =>
+          prev && prev.id === contact.id ? { ...prev, optedOut: nextOptedOut } : prev,
+        );
+        notify.success(
+          nextOptedOut
+            ? "Kontak ditandai Opt-Out (tidak akan menerima broadcast)."
+            : "Kontak kembali diaktifkan.",
+        );
+        triggerRefresh(false);
+      } catch (err) {
+        notify.error(err instanceof Error ? err.message : "Gagal mengubah status kontak.");
+      } finally {
+        setTogglingId(null);
+      }
+    },
+    [togglingId, triggerRefresh],
+  );
+
+  const handleBulkOptStatus = useCallback(
+    async (rows: ContactView[], action: "opt_in" | "opt_out", clearSelection: () => void) => {
+      if (bulkBusy || rows.length === 0) return;
+      const chatIds = rows
+        .map((r) => r.chatId?.trim() ?? "")
+        .filter((id) => id.length > 0);
+      const skipped = rows.length - chatIds.length;
+      if (chatIds.length === 0) {
+        notify.warning("Kontak terpilih tidak memiliki nomor WhatsApp yang valid.");
+        return;
+      }
+
+      setBulkBusy(true);
+      try {
+        const affected = await runBulkContactsRequest(chatIds, action);
+        const actionLabel = action === "opt_out" ? "ditandai Opt-Out" : "diaktifkan";
+        const skipNote =
+          skipped > 0 ? `${skipped} kontak tanpa nomor WhatsApp dilewati.` : undefined;
+        if (affected > 0) {
+          notify.success(`${formatNumber(affected)} kontak berhasil ${actionLabel}.`, skipNote);
+        } else {
+          notify.info(
+            `Tidak ada perubahan status untuk kontak terpilih.`,
+            skipNote,
+          );
+        }
+        clearSelection();
+        triggerRefresh(false);
+      } catch (err) {
+        notify.error(err instanceof Error ? err.message : "Gagal memperbarui kontak terpilih.");
+      } finally {
+        setBulkBusy(false);
+      }
+    },
+    [bulkBusy, triggerRefresh],
+  );
+
+  const openBulkTagDialog = useCallback(
+    (rows: ContactView[], clearSelection: () => void) => {
+      const hasValidChatId = rows.some((r) => Boolean(r.chatId?.trim()));
+      if (!hasValidChatId) {
+        notify.warning("Kontak terpilih tidak memiliki nomor WhatsApp yang valid.");
+        return;
+      }
+      bulkTagForm.reset({ tag: "" });
+      setBulkTagTarget({ rows, clearSelection });
+    },
+    [bulkTagForm],
+  );
+
+  const handleBulkAddTag = useCallback(
+    async (values: BulkTagValues) => {
+      if (!bulkTagTarget) return;
+      const cleanTag = values.tag.trim();
+      const chatIds = bulkTagTarget.rows
+        .map((r) => r.chatId?.trim() ?? "")
+        .filter((id) => id.length > 0);
+      const skipped = bulkTagTarget.rows.length - chatIds.length;
+      if (chatIds.length === 0) {
+        notify.warning("Kontak terpilih tidak memiliki nomor WhatsApp yang valid.");
+        setBulkTagTarget(null);
+        return;
+      }
+
+      try {
+        const affected = await runBulkContactsRequest(chatIds, "add_tag", cleanTag);
+        const skipNote =
+          skipped > 0 ? `${skipped} kontak tanpa nomor WhatsApp dilewati.` : undefined;
+        if (affected > 0) {
+          notify.success(
+            `Tag "${cleanTag}" ditambahkan ke ${formatNumber(affected)} kontak.`,
+            skipNote,
+          );
+        } else {
+          notify.info(
+            `Tidak ada kontak yang diubah (tag sudah ada atau batas 10 tag tercapai).`,
+            skipNote,
+          );
+        }
+        const clear = bulkTagTarget.clearSelection;
+        setBulkTagTarget(null);
+        clear();
+        triggerRefresh(false);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Gagal menambahkan tag.";
+        bulkTagForm.setError("tag", { message });
+        notify.error(message);
+      }
+    },
+    [bulkTagTarget, bulkTagForm, triggerRefresh],
+  );
+
+  const requestBulkDelete = useCallback((rows: ContactView[], clearSelection: () => void) => {
+    const chatIds = rows
+      .map((r) => r.chatId?.trim() ?? "")
+      .filter((id) => id.length > 0);
+    const skipped = rows.length - chatIds.length;
+    if (chatIds.length === 0) {
+      notify.warning("Kontak terpilih tidak memiliki nomor WhatsApp yang valid.");
+      return;
+    }
+    setDeleteTarget({
+      mode: "bulk",
+      chatIds,
+      skippedCount: skipped,
+      label:
+        skipped > 0
+          ? `${formatNumber(chatIds.length)} kontak terpilih (${skipped} tanpa nomor dilewati)`
+          : `${formatNumber(chatIds.length)} kontak terpilih`,
+      clearSelection,
+    });
+  }, []);
+
+  const requestSingleDelete = useCallback((contact: ContactView) => {
+    setDeleteTarget({
+      mode: "single",
+      contactId: contact.id,
+      label: contactLabelOf(contact),
+    });
+  }, []);
+
+  const handleConfirmDelete = useCallback(async () => {
+    if (!deleteTarget) return;
+
+    if (deleteTarget.mode === "single" && deleteTarget.contactId) {
+      const res = await fetch(`/api/campaigns/contacts/${deleteTarget.contactId}`, {
+        method: "DELETE",
+      });
+      const data = await safeReadJson<{ error?: string }>(res);
+      if (!res.ok) {
+        throw new Error(data.error ?? "Gagal menghapus kontak.");
+      }
+      if (detailContact?.id === deleteTarget.contactId) {
+        setDetailContact(null);
+      }
+      setDeleteTarget(null);
+      notify.success("Kontak berhasil dihapus.");
+      triggerRefresh(false);
+      return;
+    }
+
+    const chatIds = deleteTarget.chatIds ?? [];
+    const affected = await runBulkContactsRequest(chatIds, "delete");
+    const skipNote =
+      deleteTarget.skippedCount && deleteTarget.skippedCount > 0
+        ? `${deleteTarget.skippedCount} kontak tanpa nomor WhatsApp dilewati.`
+        : undefined;
+    const clear = deleteTarget.clearSelection;
+    setDeleteTarget(null);
+    if (detailContact?.chatId && chatIds.includes(detailContact.chatId)) {
+      setDetailContact(null);
+    }
+    if (clear) clear();
+    notify.success(`${formatNumber(affected)} kontak berhasil dihapus.`, skipNote);
+    triggerRefresh(false);
+  }, [deleteTarget, detailContact, triggerRefresh]);
+
+  const handleImportCsv = useCallback(
+    async (file: File) => {
+      setImporting(true);
+      setImportError("");
+      try {
+        const csv = await file.text();
+        const res = await fetch("/api/campaigns/contacts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ csv }),
+        });
+        const data = await safeReadJson<{
+          inserted?: number;
+          updated?: number;
+          invalid?: number;
+          error?: string;
+        }>(res);
+        if (!res.ok) {
+          const message = data.error ?? "Gagal mengimpor CSV.";
+          setImportError(message);
+          notify.error(message);
+          return;
+        }
+        const summary = `${data.inserted ?? 0} baru, ${data.updated ?? 0} diperbarui${
+          data.invalid ? `, ${data.invalid} baris dilewati` : ""
+        }.`;
+        notify.success("Impor CSV selesai", summary);
+        setImportDialogOpen(false);
+        setImportError("");
+        triggerRefresh(true);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Gagal mengimpor CSV.";
+        setImportError(message);
+        notify.error(message);
+      } finally {
+        setImporting(false);
+        if (fileRef.current) fileRef.current.value = "";
+      }
+    },
+    [triggerRefresh],
+  );
+
+  const handleExportAll = useCallback(async (): Promise<ContactView[]> => {
+    const collected: ContactView[] = [];
+    const trimmedQ = query.trim();
+    for (let currentPage = 1; currentPage <= EXPORT_MAX_PAGES; currentPage++) {
+      const params = new URLSearchParams({
+        page: String(currentPage),
+        limit: String(EXPORT_PAGE_SIZE),
+      });
+      if (trimmedQ) params.set("q", trimmedQ);
+      if (selectedTag) params.set("tag", selectedTag);
+      if (optedOutFilter === "active") params.set("optedOut", "false");
+      if (optedOutFilter === "opted_out") params.set("optedOut", "true");
+
+      const res = await fetch(`/api/campaigns/contacts?${params.toString()}`);
+      const data = await safeReadJson<{
+        contacts?: ContactView[];
+        total?: number;
+        error?: string;
+      }>(res);
+      if (!res.ok) {
+        throw new Error(data.error ?? "Gagal mengekspor semua kontak.");
+      }
+      const chunk = data.contacts ?? [];
+      collected.push(...chunk);
+      const expectedTotal = Number(data.total ?? collected.length);
+      if (chunk.length < EXPORT_PAGE_SIZE || collected.length >= expectedTotal) {
+        break;
+      }
+    }
+    return collected;
+  }, [query, selectedTag, optedOutFilter]);
+
+  const columns = useMemo<DataTableColumnDef<ContactView>[]>(
+    () => [
+      {
+        id: "name",
+        accessorKey: "name",
+        enableSorting: false,
+        header: "Kontak",
+        meta: {
+          sticky: true,
+          exportHeader: "Nama",
+          exportValue: (row) => row.name ?? "",
+          cellClassName: "min-w-[210px]",
+        },
+        cell: ({ row }) => {
+          const c = row.original;
+          const cleanPhone = cleanPhoneOf(c);
+          const labelName = contactLabelOf(c);
+          const tone = avatarToneFor(c.name || cleanPhone || c.id);
+          return (
+            <button
+              type="button"
+              onClick={() => setDetailContact(c)}
+              className="group flex min-w-0 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 rounded-lg"
+            >
+              <span
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${tone}`}
+                aria-hidden="true"
+              >
+                {initialsOf(c.name, cleanPhone)}
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate font-semibold text-fg transition-colors group-hover:text-accent-bright">
+                  {labelName}
+                </span>
+                {!c.name && isLidContact(c) && !cleanPhone ? (
+                  <span className="block truncate text-[11px] text-fg-faint">
+                    ID Privasi WA · nomor belum tersedia
+                  </span>
+                ) : null}
+              </span>
+            </button>
+          );
+        },
+      },
+      {
+        id: "nomor",
+        accessorFn: (row) => cleanPhoneOf(row),
+        enableSorting: false,
+        header: "Nomor WhatsApp",
+        meta: {
+          exportHeader: "Nomor",
+          exportValue: (row) => cleanPhoneOf(row),
+          cellClassName: "whitespace-nowrap",
+        },
+        cell: ({ row }) => {
+          const c = row.original;
+          const cleanPhone = cleanPhoneOf(c);
+          const formattedPhone = formatContactPhone(c);
+          if (!cleanPhone) {
+            return (
+              <span className="text-xs text-fg-faint">
+                {isLidContact(c) ? "ID Privasi WA" : "Tanpa nomor"}
+              </span>
+            );
+          }
+          const copyId = `phone:${c.id}`;
+          return (
+            <div className="inline-flex items-center gap-1.5 text-xs text-fg-muted">
+              <span className="bk-tabular font-mono">{formattedPhone}</span>
+              <button
+                type="button"
+                onClick={() => void handleCopyText(copyId, cleanPhone, "Nomor")}
+                aria-label={`Salin nomor ${formattedPhone}`}
+                title="Salin nomor"
+                className="rounded p-1 text-fg-faint transition hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              >
+                {copiedKey === copyId ? (
+                  <Check size={12} weight="bold" className="text-emerald-600" aria-hidden="true" />
+                ) : (
+                  <Copy size={12} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          );
+        },
+      },
+      {
+        id: "tags",
+        accessorFn: (row) => tagsOf(row).join(";"),
+        enableSorting: false,
+        header: "Tags",
+        meta: {
+          exportHeader: "Tags",
+          exportValue: (row) => tagsOf(row).join(";"),
+          cellClassName: "min-w-[140px]",
+        },
+        cell: ({ row }) => {
+          const tagList = tagsOf(row.original);
+          if (tagList.length === 0) {
+            return <span className="text-xs text-fg-faint">—</span>;
+          }
+          const visible = tagList.slice(0, 3);
+          const remaining = tagList.length - visible.length;
+          return (
+            <div className="flex flex-wrap items-center gap-1">
+              {visible.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => handleTagFilterChange(t)}
+                  className="rounded-full border border-line bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-fg-muted transition-colors hover:border-accent/40 hover:text-accent-bright"
+                >
+                  {t}
+                </button>
+              ))}
+              {remaining > 0 ? (
+                <span
+                  title={tagList.slice(3).join(", ")}
+                  className="rounded-full border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-fg-faint"
+                >
+                  +{remaining}
+                </span>
+              ) : null}
+            </div>
+          );
+        },
+      },
+      {
+        id: "notes",
+        accessorKey: "notes",
+        enableSorting: false,
+        header: "Catatan",
+        meta: {
+          exportHeader: "Catatan",
+          exportValue: (row) => row.notes ?? "",
+          cellClassName: "max-w-[200px]",
+        },
+        cell: ({ row }) => {
+          const note = row.original.notes;
+          if (!note) return <span className="text-xs text-fg-faint">—</span>;
+          return (
+            <p className="truncate text-xs text-fg-muted" title={note}>
+              {note}
+            </p>
+          );
+        },
+      },
+      {
+        id: "optedOut",
+        accessorKey: "optedOut",
+        enableSorting: false,
+        header: "Status",
+        meta: {
+          exportHeader: "Status",
+          exportValue: (row) => (row.optedOut ? "Opt-Out" : "Aktif"),
+          cellClassName: "whitespace-nowrap",
+        },
+        cell: ({ row }) => (
+          <Badge tone={row.original.optedOut ? "danger" : "success"}>
+            {row.original.optedOut ? "Opt-Out" : "Aktif"}
+          </Badge>
+        ),
+      },
+      {
+        id: "createdAt",
+        accessorKey: "createdAt",
+        enableSorting: false,
+        header: "Terdaftar",
+        meta: {
+          exportHeader: "Terdaftar",
+          exportValue: (row) => formatDate(row.createdAt),
+          cellClassName: "bk-tabular whitespace-nowrap text-xs text-fg-faint",
+        },
+        cell: ({ row }) => formatDate(row.original.createdAt),
+      },
+      {
+        id: "actions",
+        enableHiding: false,
+        enableSorting: false,
+        header: "Aksi",
+        meta: {
+          exportable: false,
+          align: "right",
+          cellClassName: "whitespace-nowrap",
+        },
+        cell: ({ row }) => {
+          const c = row.original;
+          const cleanPhone = cleanPhoneOf(c);
+          const labelName = contactLabelOf(c);
+          const busy = togglingId === c.id;
+          return (
+            <div className="inline-flex items-center justify-end gap-0.5">
+              <button
+                type="button"
+                onClick={() => setDetailContact(c)}
+                aria-label={`Lihat detail ${labelName}`}
+                title="Lihat detail"
+                className={iconBtnCls}
+              >
+                <Eye size={15} aria-hidden="true" />
+              </button>
+              {cleanPhone ? (
+                <a
+                  href={`https://wa.me/${cleanPhone}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Chat ${labelName} di WhatsApp`}
+                  title="Chat di WhatsApp"
+                  className={`${iconBtnCls} hover:text-emerald-600`}
+                >
+                  <WhatsappLogo size={15} weight="bold" aria-hidden="true" />
+                </a>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => openEditDialog(c)}
+                aria-label={`Edit ${labelName}`}
+                title="Edit kontak"
+                className={iconBtnCls}
+              >
+                <PencilSimple size={15} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleToggleOptOut(c)}
+                aria-label={c.optedOut ? `Aktifkan ${labelName}` : `Opt-out ${labelName}`}
+                title={c.optedOut ? "Aktifkan kontak" : "Tandai Opt-Out"}
+                className="rounded-lg px-2 py-1 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-50"
+              >
+                {c.optedOut ? "Aktifkan" : "Opt-out"}
+              </button>
+              <button
+                type="button"
+                onClick={() => requestSingleDelete(c)}
+                aria-label={`Hapus ${labelName}`}
+                title="Hapus kontak"
+                className={`${iconBtnCls} hover:bg-rose-50 hover:text-rose-600`}
+              >
+                <Trash size={15} aria-hidden="true" />
+              </button>
+            </div>
+          );
+        },
+      },
+    ],
+    [copiedKey, togglingId, handleCopyText, handleTagFilterChange, openEditDialog, handleToggleOptOut, requestSingleDelete],
+  );
+
+  const visibleTags = useMemo(() => allTags.slice(0, MAX_VISIBLE_TAGS), [allTags]);
+  const overflowTags = useMemo(() => allTags.slice(MAX_VISIBLE_TAGS), [allTags]);
+  const hasFilters = Boolean(query.trim() || selectedTag || optedOutFilter !== "all");
+
+  const statusFilterControls = (
+    <div
+      role="tablist"
+      aria-label="Filter status kontak"
+      className="inline-flex shrink-0 items-center rounded-full border border-line bg-surface p-0.5"
+    >
+      {(
+        [
+          { id: "all", label: "Semua", count: stats?.total },
+          { id: "active", label: "Aktif", count: stats?.active },
+          { id: "opted_out", label: "Opt-Out", count: stats?.optedOut },
+        ] as const
+      ).map((tab) => {
+        const active = optedOutFilter === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => handleStatusFilterChange(tab.id)}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+              active
+                ? "bg-accent text-accent-ink"
+                : "text-fg-muted hover:bg-surface-2 hover:text-fg"
+            }`}
+          >
+            <span>{tab.label}</span>
+            {typeof tab.count === "number" ? (
+              <span
+                className={`bk-tabular font-mono text-[11px] ${
+                  active ? "text-accent-ink/85" : "text-fg-faint"
+                }`}
+              >
+                {formatNumber(tab.count)}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const detailPhoneDigits = detailContact ? cleanPhoneOf(detailContact) : "";
+  const detailPhoneDisplay = detailContact ? formatContactPhone(detailContact) : "";
+  const detailTags = detailContact ? tagsOf(detailContact) : [];
 
   return (
     <div className="space-y-5">
@@ -552,1020 +1293,833 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className={btnGhost}
-            onClick={() => void refreshAll()}
-            disabled={loading}
-            aria-label="Muat ulang daftar kontak"
-          >
-            <ArrowClockwise size={15} className={loading ? "animate-spin" : ""} />
-            <span className="hidden sm:inline">Muat ulang</span>
-          </button>
-          <button
-            type="button"
-            className={btnGhost}
-            onClick={() => setShowImportHint((v) => !v)}
+          <Button
+            variant="outline"
+            size="md"
             disabled={importing}
-          >
-            <UploadSimple size={15} />
-            {importing ? "Mengimpor…" : "Impor CSV"}
-          </button>
-          <button
-            type="button"
-            className={btnGhost}
-            onClick={() => void exportCsv()}
-            disabled={exporting || loading || total === 0}
-          >
-            <DownloadSimple size={15} />
-            {exporting ? "Mengekspor…" : "Ekspor"}
-          </button>
-          <button
-            type="button"
-            className={btnPrimary}
             onClick={() => {
-              setShowAdd((v) => !v);
-              setShowImportHint(false);
+              setImportError("");
+              setImportDialogOpen(true);
             }}
           >
-            <Plus size={15} weight="bold" /> Tambah Kontak
-          </button>
+            <UploadSimple size={15} weight="bold" aria-hidden="true" />
+            {importing ? "Mengimpor…" : "Impor CSV"}
+          </Button>
+          <Button variant="primary" size="md" onClick={openAddDialog}>
+            <Plus size={15} weight="bold" aria-hidden="true" />
+            Tambah Kontak
+          </Button>
         </div>
       </header>
 
-      {/* Metrics Strip (hairline, matching dashboard language) */}
+      {/* Metrics Strip */}
       <section
         aria-label="Ringkasan kontak"
         className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line lg:grid-cols-4"
       >
         <button
           type="button"
-          onClick={() => {
-            setOptedOutFilter("all");
-            setPage(1);
-          }}
+          onClick={() => handleStatusFilterChange("all")}
           className="bg-surface p-4 text-left transition-colors hover:bg-surface-2/60 sm:p-5"
         >
           <div className="flex items-center gap-2 text-fg-faint">
-            <UsersThree size={15} className="text-accent-bright" />
+            <UsersThree size={15} className="text-accent-bright" aria-hidden="true" />
             <span className="text-[11px] font-semibold uppercase tracking-wide">Total Kontak</span>
           </div>
           <p className="bk-tabular mt-2.5 font-display text-2xl font-semibold tracking-tight text-fg">
-            {stats ? stats.total.toLocaleString("id-ID") : loading ? "—" : total.toLocaleString("id-ID")}
+            {stats ? formatNumber(stats.total) : loading ? "—" : formatNumber(total)}
           </p>
         </button>
 
         <button
           type="button"
-          onClick={() => {
-            setOptedOutFilter("active");
-            setPage(1);
-          }}
+          onClick={() => handleStatusFilterChange("active")}
           className="bg-surface p-4 text-left transition-colors hover:bg-surface-2/60 sm:p-5"
         >
           <div className="flex items-center gap-2 text-fg-faint">
-            <CheckCircle size={15} className="text-emerald-600" />
+            <CheckCircle size={15} className="text-emerald-600" aria-hidden="true" />
             <span className="text-[11px] font-semibold uppercase tracking-wide">Aktif</span>
           </div>
           <p className="bk-tabular mt-2.5 font-display text-2xl font-semibold tracking-tight text-fg">
-            {stats ? stats.active.toLocaleString("id-ID") : "—"}
+            {stats ? formatNumber(stats.active) : "—"}
           </p>
         </button>
 
         <button
           type="button"
-          onClick={() => {
-            setOptedOutFilter("opted_out");
-            setPage(1);
-          }}
+          onClick={() => handleStatusFilterChange("opted_out")}
           className="bg-surface p-4 text-left transition-colors hover:bg-surface-2/60 sm:p-5"
         >
           <div className="flex items-center gap-2 text-fg-faint">
-            <Prohibit size={15} className="text-rose-600" />
+            <Prohibit size={15} className="text-rose-600" aria-hidden="true" />
             <span className="text-[11px] font-semibold uppercase tracking-wide">Opt-Out</span>
           </div>
           <p className="bk-tabular mt-2.5 font-display text-2xl font-semibold tracking-tight text-fg">
-            {stats ? stats.optedOut.toLocaleString("id-ID") : "—"}
+            {stats ? formatNumber(stats.optedOut) : "—"}
           </p>
         </button>
 
         <div className="bg-surface p-4 sm:p-5">
           <div className="flex items-center gap-2 text-fg-faint">
-            <TagIcon size={15} className="text-sky-600" />
+            <TagIcon size={15} className="text-sky-600" aria-hidden="true" />
             <span className="text-[11px] font-semibold uppercase tracking-wide">Tag Unik</span>
           </div>
           <p className="bk-tabular mt-2.5 font-display text-2xl font-semibold tracking-tight text-fg">
-            {allTags.length.toLocaleString("id-ID")}
+            {formatNumber(allTags.length)}
           </p>
         </div>
       </section>
 
-      {/* Banners */}
-      {error && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
-        >
-          <span className="flex items-center gap-2">
-            <WarningCircle size={16} weight="fill" className="shrink-0" />
-            <span>{error}</span>
+      {/* Single ErrorBanner */}
+      {loadError ? <ErrorBanner message={loadError} onRetry={() => triggerRefresh(false)} /> : null}
+
+      {/* Tag Filter Strip with Overflow Popover (>10 tags) */}
+      {visibleTags.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-fg-faint">
+            <TagIcon size={12} aria-hidden="true" /> Tag:
           </span>
-          <button
-            type="button"
-            onClick={() => setError("")}
-            aria-label="Tutup pesan error"
-            className="rounded-lg p-1 text-rose-500 hover:bg-rose-100 hover:text-rose-700"
-          >
-            <X size={15} />
-          </button>
-        </div>
-      )}
-      {notice && !error && (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
-        >
-          <span className="flex items-center gap-2">
-            <CheckCircle size={16} weight="fill" className="shrink-0 text-emerald-600" />
-            <span>{notice}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setNotice("")}
-            aria-label="Tutup notifikasi"
-            className="rounded-lg p-1 text-emerald-600 hover:bg-emerald-100 hover:text-emerald-800"
-          >
-            <X size={15} />
-          </button>
-        </div>
-      )}
-
-      {/* Panel Impor CSV + Download Template */}
-      {showImportHint && (
-        <section className="rounded-2xl border border-line bg-surface p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent/25 bg-accent/10 text-accent-bright">
-                <FileCsv size={20} weight="fill" />
-              </span>
-              <div>
-                <h2 className="text-sm font-semibold text-fg">Impor Kontak dari CSV</h2>
-                <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
-                  Gunakan header <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[11px] text-fg">nomor</code>,{" "}
-                  <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[11px] text-fg">nama</code>, dan{" "}
-                  <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[11px] text-fg">tag</code> (pisahkan tag dengan <code className="font-mono">;</code>). Nomor duplikat otomatis diperbarui.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowImportHint(false)}
-              aria-label="Tutup panel impor CSV"
-              className="rounded-lg p-1.5 text-fg-faint hover:bg-surface-2 hover:text-fg"
-            >
-              <X size={16} />
-            </button>
-          </div>
-          <div className="mt-4 flex flex-wrap items-center gap-2.5">
-            <button type="button" className={btnGhost} onClick={downloadSampleContactsCsv}>
-              <DownloadSimple size={15} /> Unduh Contoh CSV
-            </button>
-            <label className={`${btnPrimary} cursor-pointer`}>
-              {importing ? <SpinnerGap size={15} className="animate-spin" /> : <UploadSimple size={15} weight="bold" />}
-              {importing ? "Mengimpor…" : "Pilih File CSV"}
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".csv,text/csv"
-                className="hidden"
-                disabled={importing}
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void importCsv(f);
-                }}
-              />
-            </label>
-          </div>
-        </section>
-      )}
-
-      {/* Panel Tambah Kontak Baru */}
-      {showAdd && (
-        <form onSubmit={(e) => void addContact(e)} className="rounded-2xl border border-line bg-surface p-5">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-fg">Tambah Kontak Baru</h2>
-            <button
-              type="button"
-              onClick={() => setShowAdd(false)}
-              aria-label="Tutup form tambah kontak"
-              className="rounded-lg p-1 text-fg-faint hover:bg-surface-2 hover:text-fg"
-            >
-              <X size={16} />
-            </button>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <label htmlFor="add-nomor" className="mb-1 block text-xs font-medium text-fg-muted">
-                Nomor WhatsApp *
-              </label>
-              <input
-                id="add-nomor"
-                required
-                className={fieldClass}
-                placeholder="081234567890"
-                value={nomor}
-                onChange={(e) => setNomor(e.target.value)}
-              />
-            </div>
-            <div>
-              <label htmlFor="add-nama" className="mb-1 block text-xs font-medium text-fg-muted">
-                Nama Kontak
-              </label>
-              <input
-                id="add-nama"
-                className={fieldClass}
-                placeholder="Opsional"
-                value={nama}
-                onChange={(e) => setNama(e.target.value)}
-              />
-            </div>
-            <div>
-              <label htmlFor="add-tags" className="mb-1 block text-xs font-medium text-fg-muted">
-                Tags
-              </label>
-              <input
-                id="add-tags"
-                className={fieldClass}
-                placeholder="vip, lead, pelanggan"
-                value={tags}
-                onChange={(e) => setTags(e.target.value)}
-              />
-            </div>
-            <div>
-              <label htmlFor="add-notes" className="mb-1 block text-xs font-medium text-fg-muted">
-                Catatan
-              </label>
-              <input
-                id="add-notes"
-                className={fieldClass}
-                placeholder="Opsional"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-              />
-            </div>
-          </div>
-          <div className="mt-4 flex justify-end gap-2">
-            <button type="button" className={btnGhost} onClick={() => setShowAdd(false)}>
-              Batal
-            </button>
-            <button type="submit" className={btnPrimary} disabled={saving || !nomor.trim()}>
-              {saving ? <SpinnerGap size={15} className="animate-spin" /> : <Plus size={15} weight="bold" />}
-              {saving ? "Menyimpan…" : "Simpan Kontak"}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Filter Toolbar */}
-      <div className="space-y-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="relative flex-1">
-            <MagnifyingGlass
-              size={16}
-              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-faint"
-            />
-            <input
-              type="search"
-              aria-label="Cari kontak"
-              className={`${fieldClass} rounded-full pl-10 pr-9`}
-              placeholder="Cari nama atau nomor WhatsApp…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {query && (
+          {visibleTags.map((t) => {
+            const isSelected = selectedTag === t.name;
+            return (
               <button
+                key={t.id}
                 type="button"
-                aria-label="Bersihkan pencarian"
-                onClick={() => setQuery("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-fg-faint hover:bg-surface-2 hover:text-fg"
+                onClick={() => handleTagFilterChange(isSelected ? "" : t.name)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  isSelected
+                    ? "border-accent bg-accent/10 text-accent-bright"
+                    : "border-line bg-surface text-fg-muted hover:bg-surface-2 hover:text-fg"
+                }`}
               >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-
-          <div
-            role="tablist"
-            aria-label="Filter status kontak"
-            className="inline-flex shrink-0 items-center rounded-full border border-line bg-surface p-1"
-          >
-            {(
-              [
-                { id: "all", label: "Semua", count: stats?.total },
-                { id: "active", label: "Aktif", count: stats?.active },
-                { id: "opted_out", label: "Opt-Out", count: stats?.optedOut },
-              ] as const
-            ).map((tab) => {
-              const active = optedOutFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => {
-                    setOptedOutFilter(tab.id);
-                    setPage(1);
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                    active
-                      ? "bg-accent text-accent-ink"
-                      : "text-fg-muted hover:bg-surface-2 hover:text-fg"
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  {typeof tab.count === "number" && (
-                    <span
-                      className={`bk-tabular font-mono text-[11px] ${
-                        active ? "text-accent-ink/85" : "text-fg-faint"
-                      }`}
-                    >
-                      {tab.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Tag Filter Chips */}
-        {topTags.length > 0 && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-fg-faint">
-              <TagIcon size={12} /> Tag:
-            </span>
-            {topTags.map((t) => {
-              const isSelected = selectedTag === t.name;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedTag(isSelected ? "" : t.name);
-                    setPage(1);
-                  }}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                    isSelected
-                      ? "border-accent bg-accent/10 text-accent-bright"
-                      : "border-line bg-surface text-fg-muted hover:bg-surface-2 hover:text-fg"
-                  }`}
-                >
-                  <span>{t.name}</span>
-                  <span className="bk-tabular font-mono text-[10px] text-fg-faint">
-                    {t.memberCount}
-                  </span>
-                </button>
-              );
-            })}
-            {selectedTag && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedTag("");
-                  setPage(1);
-                }}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-fg-faint hover:text-fg"
-              >
-                Reset <X size={12} />
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Bulk Action Bar */}
-      {selectedIds.size > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-accent/30 bg-emerald-50/70 px-4 py-3">
-          <p className="bk-tabular text-sm font-semibold text-emerald-900">
-            {selectedIds.size} kontak dipilih
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => void applyBulkOptOut(false)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-surface px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
-            >
-              <CheckCircle size={14} /> Aktifkan
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => void applyBulkOptOut(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-surface px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-50"
-            >
-              <Prohibit size={14} /> Opt-Out
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() =>
-                setDeletingTarget({
-                  ids: Array.from(selectedIds),
-                  label: `${selectedIds.size} kontak terpilih`,
-                })
-              }
-              className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 bg-surface px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-            >
-              <Trash size={14} /> Hapus
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => setSelectedIds(new Set())}
-              className="rounded-full px-2.5 py-1.5 text-xs font-medium text-emerald-800/80 hover:text-emerald-950"
-            >
-              Batal
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Main Content Container */}
-      <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-        {loading && contacts.length === 0 ? (
-          <div className="divide-y divide-line-soft p-2">
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <div key={idx} className="flex items-center gap-3 px-4 py-3.5">
-                <div className="h-4 w-4 animate-pulse rounded bg-surface-2" />
-                <div className="h-9 w-9 animate-pulse rounded-full bg-surface-2" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-3.5 w-40 animate-pulse rounded bg-surface-2" />
-                  <div className="h-3 w-28 animate-pulse rounded bg-surface-2" />
-                </div>
-                <div className="hidden h-5 w-16 animate-pulse rounded-full bg-surface-2 sm:block" />
-              </div>
-            ))}
-          </div>
-        ) : contacts.length === 0 ? (
-          <div className="flex flex-col items-center px-6 py-14 text-center">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-line bg-surface-2 text-fg-faint">
-              <UsersThree size={24} />
-            </span>
-            <p className="mt-4 text-sm font-semibold text-fg">
-              {hasFilters ? "Tidak ada kontak yang cocok" : "Belum ada kontak tersimpan"}
-            </p>
-            <p className="mt-1 max-w-[40ch] text-xs leading-relaxed text-fg-muted">
-              {hasFilters
-                ? "Coba ubah kata kunci pencarian, status, atau tag yang dipilih."
-                : "Tambahkan kontak secara manual, impor dari CSV, atau tunggu pesan masuk dari WhatsApp."}
-            </p>
-            <div className="mt-5 flex flex-wrap justify-center gap-2">
-              {hasFilters ? (
-                <button type="button" className={btnGhost} onClick={resetFilters}>
-                  Reset Filter
-                </button>
-              ) : (
-                <>
-                  <button type="button" className={btnGhost} onClick={() => setShowImportHint(true)}>
-                    <UploadSimple size={15} /> Impor CSV
-                  </button>
-                  <button type="button" className={btnPrimary} onClick={() => setShowAdd(true)}>
-                    <Plus size={15} weight="bold" /> Tambah Kontak
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        ) : (
-          <>
-            {/* Desktop Table */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-line bg-surface-2/70 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
-                  <tr>
-                    <th className="w-11 px-4 py-3">
-                      <input
-                        type="checkbox"
-                        checked={allVisibleSelected}
-                        onChange={toggleSelectAll}
-                        aria-label="Pilih semua kontak di halaman ini"
-                        className="h-4 w-4 rounded border-line text-accent focus:ring-accent/30"
-                      />
-                    </th>
-                    <th className="px-4 py-3">Kontak</th>
-                    <th className="px-4 py-3">Tags</th>
-                    <th className="px-4 py-3">Catatan</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Terdaftar</th>
-                    <th className="px-4 py-3 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line-soft">
-                  {contacts.map((c) => {
-                    const tagList = tagsOf(c);
-                    const cleanPhone = cleanPhoneOf(c);
-                    const formattedPhone = formatPhoneDisplay(cleanPhone);
-                    const isLid = isLidContact(c);
-                    const checked = selectedIds.has(c.id);
-                    const labelName = c.name || formattedPhone || (isLid ? "Kontak WhatsApp" : "Tanpa nomor");
-                    const tone = avatarToneFor(c.name || cleanPhone || c.id);
-
-                    return (
-                      <tr
-                        key={c.id}
-                        className={`transition-colors ${
-                          checked ? "bg-emerald-50/40" : "hover:bg-surface-2/40"
-                        }`}
-                      >
-                        <td className="px-4 py-3.5 align-middle">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleSelectOne(c.id)}
-                            aria-label={`Pilih ${labelName}`}
-                            className="h-4 w-4 rounded border-line text-accent focus:ring-accent/30"
-                          />
-                        </td>
-                        <td className="px-4 py-3.5 align-middle">
-                          <div className="flex items-center gap-3">
-                            <span
-                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${tone}`}
-                              aria-hidden="true"
-                            >
-                              {initialsOf(c.name, cleanPhone)}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="truncate font-semibold text-fg">{labelName}</div>
-                              <div className="mt-0.5 flex items-center gap-1.5 text-xs text-fg-faint">
-                                {cleanPhone ? (
-                                  <>
-                                    <span className="bk-tabular font-mono">{formattedPhone}</span>
-                                    <button
-                                      type="button"
-                                      onClick={() => void copyPhone(c.id, cleanPhone)}
-                                      aria-label={`Salin nomor ${formattedPhone}`}
-                                      title="Salin nomor"
-                                      className="rounded p-0.5 text-fg-faint transition hover:bg-surface-2 hover:text-fg"
-                                    >
-                                      {copiedId === c.id ? (
-                                        <Check size={12} weight="bold" className="text-emerald-600" />
-                                      ) : (
-                                        <Copy size={12} />
-                                      )}
-                                    </button>
-                                  </>
-                                ) : (
-                                  <span>
-                                    {isLid
-                                      ? "ID Privasi WA · nomor belum tersedia"
-                                      : "Tanpa nomor WhatsApp"}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5 align-middle">
-                          <div className="flex flex-wrap gap-1.5">
-                            {tagList.length > 0 ? (
-                              tagList.map((t) => (
-                                <button
-                                  key={t}
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedTag(t);
-                                    setPage(1);
-                                  }}
-                                  className="rounded-full border border-line bg-surface-2 px-2.5 py-0.5 text-[11px] font-medium text-fg-muted transition-colors hover:border-accent/40 hover:text-accent-bright"
-                                >
-                                  {t}
-                                </button>
-                              ))
-                            ) : (
-                              <span className="text-xs text-fg-faint">—</span>
-                            )}
-                          </div>
-                        </td>
-                        <td
-                          className="max-w-[210px] truncate px-4 py-3.5 align-middle text-xs text-fg-muted"
-                          title={c.notes ?? undefined}
-                        >
-                          {c.notes || <span className="text-fg-faint">—</span>}
-                        </td>
-                        <td className="px-4 py-3.5 align-middle">
-                          {c.optedOut ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
-                              Opt-Out
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                              Aktif
-                            </span>
-                          )}
-                        </td>
-                        <td className="bk-tabular whitespace-nowrap px-4 py-3.5 align-middle text-xs text-fg-faint">
-                          {formatShortDate(c.createdAt)}
-                        </td>
-                        <td className="px-4 py-3.5 text-right align-middle">
-                          <div className="inline-flex items-center justify-end gap-0.5">
-                            {cleanPhone && (
-                              <a
-                                href={`https://wa.me/${cleanPhone}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                aria-label={`Chat ${labelName} di WhatsApp`}
-                                title="Chat di WhatsApp"
-                                className={`${btnIcon} hover:text-emerald-600`}
-                              >
-                                <WhatsappLogo size={16} weight="bold" />
-                              </a>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => openEdit(c)}
-                              aria-label={`Edit ${labelName}`}
-                              title="Edit kontak"
-                              className={btnIcon}
-                            >
-                              <PencilSimple size={15} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void toggleOptOut(c)}
-                              aria-label={c.optedOut ? `Aktifkan ${labelName}` : `Opt-out ${labelName}`}
-                              title={c.optedOut ? "Aktifkan kontak" : "Tandai Opt-Out"}
-                              className="rounded-lg px-2 py-1 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
-                            >
-                              {c.optedOut ? "Aktifkan" : "Opt-out"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeletingTarget({ ids: [c.id], label: labelName })}
-                              aria-label={`Hapus ${labelName}`}
-                              title="Hapus kontak"
-                              className={`${btnIcon} hover:bg-rose-50 hover:text-rose-600`}
-                            >
-                              <Trash size={15} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile Card Stack */}
-            <div className="divide-y divide-line-soft md:hidden">
-              <div className="flex items-center justify-between bg-surface-2/60 px-4 py-2.5 text-xs text-fg-muted">
-                <label className="inline-flex items-center gap-2 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={allVisibleSelected}
-                    onChange={toggleSelectAll}
-                    className="h-4 w-4 rounded border-line text-accent focus:ring-accent/30"
-                  />
-                  Pilih semua ({contacts.length})
-                </label>
-                <span className="bk-tabular text-[11px] text-fg-faint">
-                  {showingFrom}–{showingTo} / {total}
+                <span>{t.name}</span>
+                <span className="bk-tabular font-mono text-[10px] text-fg-faint">
+                  {formatNumber(t.memberCount)}
                 </span>
-              </div>
-              {contacts.map((c) => {
-                const tagList = tagsOf(c);
-                const cleanPhone = cleanPhoneOf(c);
-                const formattedPhone = formatPhoneDisplay(cleanPhone);
-                const isLid = isLidContact(c);
-                const checked = selectedIds.has(c.id);
-                const labelName = c.name || formattedPhone || (isLid ? "Kontak WhatsApp" : "Tanpa nomor");
-                const tone = avatarToneFor(c.name || cleanPhone || c.id);
+              </button>
+            );
+          })}
+          {overflowTags.length > 0 ? (
+            <TagOverflowDropdown
+              tags={overflowTags}
+              selectedTag={selectedTag}
+              onSelectTag={handleTagFilterChange}
+            />
+          ) : null}
+          {selectedTag ? (
+            <button
+              type="button"
+              onClick={() => handleTagFilterChange("")}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-fg-faint hover:text-fg"
+            >
+              Reset tag <X size={12} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
-                return (
-                  <div
-                    key={c.id}
-                    className={`space-y-3 p-4 transition-colors ${checked ? "bg-emerald-50/40" : ""}`}
+      {/* Contacts Server DataTable */}
+      <DataTable<ContactView>
+        tableId="contacts"
+        mode="server"
+        data={contacts}
+        columns={columns}
+        getRowId={(row) => row.id}
+        exportFilename="kontak-pintasend"
+        exportSheetName="Kontak"
+        onExportAll={handleExportAll}
+        loading={loading}
+        onRefresh={() => triggerRefresh(false)}
+        lastUpdated={lastUpdated}
+        searchValue={query}
+        onSearchChange={handleSearchChange}
+        searchPlaceholder="Cari nama atau nomor WhatsApp…"
+        filterControls={statusFilterControls}
+        hasActiveFilters={hasFilters}
+        onResetFilters={handleResetFilters}
+        page={page}
+        pageSize={pageSize}
+        totalCount={total}
+        onPageChange={handlePageChange}
+        onPageSizeChange={handlePageSizeChange}
+        pageSizeOptions={PAGE_SIZE_OPTIONS}
+        emptyTitle="Belum ada kontak tersimpan"
+        emptyDescription="Tambahkan kontak secara manual, impor dari CSV, atau tunggu pesan masuk dari WhatsApp."
+        emptyAction={
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setImportError("");
+                setImportDialogOpen(true);
+              }}
+            >
+              <UploadSimple size={14} weight="bold" aria-hidden="true" />
+              Impor CSV
+            </Button>
+            <Button variant="primary" size="sm" onClick={openAddDialog}>
+              <Plus size={14} weight="bold" aria-hidden="true" />
+              Tambah Kontak
+            </Button>
+          </div>
+        }
+        bulkActions={({ selectedRows, clearSelection }) => (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={bulkBusy}
+              onClick={() => void handleBulkOptStatus(selectedRows, "opt_in", clearSelection)}
+            >
+              <CheckCircle size={14} weight="bold" className="text-emerald-600" aria-hidden="true" />
+              Aktifkan
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={bulkBusy}
+              onClick={() => void handleBulkOptStatus(selectedRows, "opt_out", clearSelection)}
+            >
+              <Prohibit size={14} weight="bold" className="text-amber-700" aria-hidden="true" />
+              Opt-out
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={bulkBusy}
+              onClick={() => openBulkTagDialog(selectedRows, clearSelection)}
+            >
+              <TagIcon size={14} weight="bold" className="text-sky-600" aria-hidden="true" />
+              Tambah Tag
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={bulkBusy}
+              onClick={() => requestBulkDelete(selectedRows, clearSelection)}
+              className="border-rose-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-800"
+            >
+              <Trash size={14} weight="bold" aria-hidden="true" />
+              Hapus
+            </Button>
+          </>
+        )}
+        renderMobileCard={(c, { selected, toggle }) => {
+          const tagList = tagsOf(c);
+          const cleanPhone = cleanPhoneOf(c);
+          const formattedPhone = formatContactPhone(c);
+          const isLid = isLidContact(c);
+          const labelName = contactLabelOf(c);
+          const tone = avatarToneFor(c.name || cleanPhone || c.id);
+          const copyId = `m-phone:${c.id}`;
+          const busy = togglingId === c.id;
+
+          return (
+            <div
+              className={`space-y-3 rounded-xl transition-colors ${
+                selected ? "bg-emerald-50/50 p-2 -m-2" : ""
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <Checkbox
+                    checked={selected}
+                    onChange={toggle}
+                    aria-label={`Pilih ${labelName}`}
+                    className="mt-2 shrink-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setDetailContact(c)}
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${tone}`}
+                    aria-label={`Lihat detail ${labelName}`}
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex min-w-0 items-start gap-2.5">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleSelectOne(c.id)}
-                          aria-label={`Pilih ${labelName}`}
-                          className="mt-2 h-4 w-4 shrink-0 rounded border-line text-accent focus:ring-accent/30"
-                        />
-                        <span
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${tone}`}
-                          aria-hidden="true"
-                        >
-                          {initialsOf(c.name, cleanPhone)}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-fg">{labelName}</p>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-fg-faint">
-                            {cleanPhone ? (
-                              <>
-                                <span className="bk-tabular font-mono">{formattedPhone}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => void copyPhone(c.id, cleanPhone)}
-                                  aria-label={`Salin nomor ${formattedPhone}`}
-                                  className="rounded p-0.5 hover:bg-surface-2 hover:text-fg"
-                                >
-                                  {copiedId === c.id ? (
-                                    <Check size={12} weight="bold" className="text-emerald-600" />
-                                  ) : (
-                                    <Copy size={12} />
-                                  )}
-                                </button>
-                              </>
+                    {initialsOf(c.name, cleanPhone)}
+                  </button>
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setDetailContact(c)}
+                      className="block max-w-full truncate text-left text-sm font-semibold text-fg hover:text-accent-bright"
+                    >
+                      {labelName}
+                    </button>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-fg-faint">
+                      {cleanPhone ? (
+                        <>
+                          <span className="bk-tabular font-mono">{formattedPhone}</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyText(copyId, cleanPhone, "Nomor")}
+                            aria-label={`Salin nomor ${formattedPhone}`}
+                            className="rounded p-0.5 hover:bg-surface-2 hover:text-fg"
+                          >
+                            {copiedKey === copyId ? (
+                              <Check size={12} weight="bold" className="text-emerald-600" aria-hidden="true" />
                             ) : (
-                              <span>
-                                {isLid ? "ID Privasi WA · belum tersedia" : "Tanpa nomor WhatsApp"}
-                              </span>
+                              <Copy size={12} aria-hidden="true" />
                             )}
-                          </div>
-                        </div>
-                      </div>
-                      {c.optedOut ? (
-                        <span className="shrink-0 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
-                          Opt-Out
-                        </span>
+                          </button>
+                        </>
                       ) : (
-                        <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                          Aktif
+                        <span>
+                          {isLid ? "ID Privasi WA · belum tersedia" : "Tanpa nomor WhatsApp"}
                         </span>
                       )}
                     </div>
-
-                    {(tagList.length > 0 || c.notes) && (
-                      <div className="space-y-1.5 pl-6">
-                        {tagList.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {tagList.map((t) => (
-                              <button
-                                key={t}
-                                type="button"
-                                onClick={() => {
-                                  setSelectedTag(t);
-                                  setPage(1);
-                                }}
-                                className="rounded-full border border-line bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-fg-muted"
-                              >
-                                {t}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        {c.notes && (
-                          <p className="flex items-start gap-1.5 text-xs text-fg-muted">
-                            <NotePencil size={13} className="mt-0.5 shrink-0 text-fg-faint" />
-                            <span className="line-clamp-2">{c.notes}</span>
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-between gap-2 pl-6 pt-1">
-                      <span className="bk-tabular text-[11px] text-fg-faint">
-                        {formatShortDate(c.createdAt)}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        {cleanPhone && (
-                          <a
-                            href={`https://wa.me/${cleanPhone}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            aria-label={`Chat ${labelName} di WhatsApp`}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700"
-                          >
-                            <WhatsappLogo size={14} weight="bold" /> Chat
-                          </a>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => openEdit(c)}
-                          aria-label={`Edit ${labelName}`}
-                          className={`${btnIcon} border border-line`}
-                        >
-                          <PencilSimple size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void toggleOptOut(c)}
-                          className="inline-flex h-8 items-center rounded-lg border border-line px-2 text-[11px] font-medium text-fg-muted"
-                        >
-                          {c.optedOut ? "Aktifkan" : "Opt-out"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingTarget({ ids: [c.id], label: labelName })}
-                          aria-label={`Hapus ${labelName}`}
-                          className={`${btnIcon} border border-line text-rose-600`}
-                        >
-                          <Trash size={14} />
-                        </button>
-                      </div>
-                    </div>
                   </div>
-                );
-              })}
+                </div>
+                <Badge tone={c.optedOut ? "danger" : "success"} className="shrink-0">
+                  {c.optedOut ? "Opt-Out" : "Aktif"}
+                </Badge>
+              </div>
+
+              {tagList.length > 0 || c.notes ? (
+                <div className="space-y-1.5 pl-6">
+                  {tagList.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {tagList.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => handleTagFilterChange(t)}
+                          className="rounded-full border border-line bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-fg-muted"
+                        >
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  {c.notes ? (
+                    <p className="flex items-start gap-1.5 text-xs text-fg-muted">
+                      <NotePencil size={13} className="mt-0.5 shrink-0 text-fg-faint" aria-hidden="true" />
+                      <span className="line-clamp-2">{c.notes}</span>
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pl-6 pt-1">
+                <span className="bk-tabular text-[11px] text-fg-faint">
+                  {formatDate(c.createdAt)}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setDetailContact(c)}
+                    aria-label={`Lihat detail ${labelName}`}
+                    className={`${iconBtnCls} border border-line`}
+                  >
+                    <Eye size={14} aria-hidden="true" />
+                  </button>
+                  {cleanPhone ? (
+                    <a
+                      href={`https://wa.me/${cleanPhone}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={`Chat ${labelName} di WhatsApp`}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700"
+                    >
+                      <WhatsappLogo size={14} weight="bold" aria-hidden="true" />
+                      Chat
+                    </a>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => openEditDialog(c)}
+                    aria-label={`Edit ${labelName}`}
+                    className={`${iconBtnCls} border border-line`}
+                  >
+                    <PencilSimple size={14} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleToggleOptOut(c)}
+                    className="inline-flex h-8 items-center rounded-lg border border-line px-2 text-[11px] font-medium text-fg-muted hover:bg-surface-2 disabled:opacity-50"
+                  >
+                    {c.optedOut ? "Aktifkan" : "Opt-out"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => requestSingleDelete(c)}
+                    aria-label={`Hapus ${labelName}`}
+                    className={`${iconBtnCls} border border-line text-rose-600 hover:bg-rose-50`}
+                  >
+                    <Trash size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        }}
+      />
+
+      {/* Contact Detail Drawer */}
+      <Drawer
+        open={Boolean(detailContact)}
+        onOpenChange={(open) => {
+          if (!open) setDetailContact(null);
+        }}
+        title={detailContact ? contactLabelOf(detailContact) : "Detail Kontak"}
+        description={
+          detailContact
+            ? detailPhoneDisplay ||
+              (isLidContact(detailContact)
+                ? "ID Privasi WA · nomor belum tersedia"
+                : "Tanpa nomor WhatsApp")
+            : undefined
+        }
+        footer={
+          detailContact ? (
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => requestSingleDelete(detailContact)}
+                className="border-rose-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+              >
+                <Trash size={14} weight="bold" aria-hidden="true" />
+                Hapus
+              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  loading={togglingId === detailContact.id}
+                  onClick={() => void handleToggleOptOut(detailContact)}
+                >
+                  {detailContact.optedOut ? "Aktifkan" : "Opt-out"}
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => openEditDialog(detailContact)}
+                >
+                  <PencilSimple size={14} weight="bold" aria-hidden="true" />
+                  Edit Kontak
+                </Button>
+              </div>
+            </div>
+          ) : null
+        }
+      >
+        {detailContact ? (
+          <div className="space-y-5">
+            {/* Identity Header */}
+            <div className="flex items-center gap-3.5 rounded-2xl border border-line bg-ink-2 p-4">
+              <span
+                className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-full border text-base font-semibold ${avatarToneFor(
+                  detailContact.name || detailPhoneDigits || detailContact.id,
+                )}`}
+                aria-hidden="true"
+              >
+                {initialsOf(detailContact.name, detailPhoneDigits)}
+              </span>
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="truncate font-display text-base font-semibold text-fg">
+                  {contactLabelOf(detailContact)}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={detailContact.optedOut ? "danger" : "success"}>
+                    {detailContact.optedOut ? "Opt-Out" : "Aktif"}
+                  </Badge>
+                  <span className="bk-tabular text-xs text-fg-faint">
+                    Terdaftar {formatDateTime(detailContact.createdAt)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Phone & WhatsApp Action */}
+            <section className="space-y-2">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-fg-faint">
+                Nomor WhatsApp
+              </h3>
+              {detailPhoneDigits ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3.5 py-2.5">
+                  <span className="bk-tabular font-mono text-sm font-medium text-fg">
+                    {detailPhoneDisplay}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        void handleCopyText(
+                          `drawer-phone:${detailContact.id}`,
+                          detailPhoneDigits,
+                          "Nomor",
+                        )
+                      }
+                    >
+                      {copiedKey === `drawer-phone:${detailContact.id}` ? (
+                        <Check size={13} weight="bold" className="text-emerald-600" aria-hidden="true" />
+                      ) : (
+                        <Copy size={13} aria-hidden="true" />
+                      )}
+                      Salin
+                    </Button>
+                    <a
+                      href={`https://wa.me/${detailPhoneDigits}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+                    >
+                      <WhatsappLogo size={14} weight="bold" aria-hidden="true" />
+                      Chat
+                    </a>
+                  </div>
+                </div>
+              ) : (
+                <p className="rounded-xl border border-line bg-surface px-3.5 py-2.5 text-xs text-fg-muted">
+                  {isLidContact(detailContact)
+                    ? "ID Privasi WA · nomor telepon belum tersedia."
+                    : "Kontak belum memiliki nomor WhatsApp."}
+                </p>
+              )}
+
+              {detailContact.chatId ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-line-soft bg-surface-2/60 px-3 py-2 text-xs">
+                  <span className="truncate font-mono text-fg-muted" title={detailContact.chatId}>
+                    {detailContact.chatId}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopyText(
+                        `drawer-jid:${detailContact.id}`,
+                        detailContact.chatId!,
+                        "Chat ID",
+                      )
+                    }
+                    aria-label="Salin Chat ID"
+                    className="shrink-0 rounded p-1 text-fg-faint hover:bg-surface hover:text-fg"
+                  >
+                    {copiedKey === `drawer-jid:${detailContact.id}` ? (
+                      <Check size={12} weight="bold" className="text-emerald-600" aria-hidden="true" />
+                    ) : (
+                      <Copy size={12} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              ) : null}
+            </section>
+
+            {/* Tags */}
+            <section className="space-y-2">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-fg-faint">
+                Tags
+              </h3>
+              {detailTags.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {detailTags.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => {
+                        handleTagFilterChange(t);
+                        setDetailContact(null);
+                      }}
+                      className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-xs font-medium text-fg-muted transition-colors hover:border-accent/40 hover:text-accent-bright"
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-fg-faint">Belum ada tag pada kontak ini.</p>
+              )}
+            </section>
+
+            {/* Notes */}
+            <section className="space-y-2">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-fg-faint">
+                Catatan Internal
+              </h3>
+              <div className="rounded-xl border border-line bg-surface px-3.5 py-3 text-sm leading-relaxed text-fg">
+                {detailContact.notes ? (
+                  <p className="whitespace-pre-wrap break-words">{detailContact.notes}</p>
+                ) : (
+                  <p className="text-xs text-fg-faint">Belum ada catatan internal.</p>
+                )}
+              </div>
+            </section>
+          </div>
+        ) : null}
+      </Drawer>
+
+      {/* Add Contact FormDialog */}
+      <FormDialog<CreateContactValues>
+        open={addDialogOpen}
+        onOpenChange={(open) => {
+          setAddDialogOpen(open);
+          if (!open) addForm.reset({ nomor: "", name: "", tags: "", notes: "" });
+        }}
+        form={addForm}
+        title="Tambah Kontak Baru"
+        description="Simpan kontak WhatsApp ke buku audiens campaign dan inbox."
+        submitLabel="Simpan Kontak"
+        onSubmit={handleCreateContact}
+      >
+        <FormField
+          name="nomor"
+          label="Nomor WhatsApp"
+          htmlFor="create-contact-nomor"
+          hint="Format 6281234567890 atau 081234567890."
+          required
+        >
+          <FormInput
+            id="create-contact-nomor"
+            name="nomor"
+            placeholder="081234567890"
+            autoComplete="tel"
+          />
+        </FormField>
+
+        <FormField name="name" label="Nama Kontak" htmlFor="create-contact-name">
+          <FormInput id="create-contact-name" name="name" placeholder="Opsional" />
+        </FormField>
+
+        <FormField
+          name="tags"
+          label="Tags"
+          htmlFor="create-contact-tags"
+          hint="Pisahkan dengan koma, titik koma, atau garis lurus (maks. 10 tag)."
+        >
+          <FormInput id="create-contact-tags" name="tags" placeholder="vip, lead, pelanggan" />
+        </FormField>
+
+        <FormField name="notes" label="Catatan Internal" htmlFor="create-contact-notes">
+          <FormTextarea
+            id="create-contact-notes"
+            name="notes"
+            placeholder="Catatan mengenai kontak ini (opsional)…"
+          />
+        </FormField>
+      </FormDialog>
+
+      {/* Edit Contact FormDialog */}
+      <FormDialog<EditContactValues>
+        open={Boolean(editingContact)}
+        onOpenChange={(open) => {
+          if (!open) setEditingContact(null);
+        }}
+        form={editForm}
+        title="Edit Kontak"
+        description={
+          editingContact
+            ? formatContactPhone(editingContact) ||
+              (isLidContact(editingContact)
+                ? "ID Privasi WA · nomor belum tersedia"
+                : "Tanpa nomor WhatsApp")
+            : undefined
+        }
+        submitLabel="Simpan Perubahan"
+        onSubmit={handleUpdateContact}
+      >
+        <FormField name="name" label="Nama Kontak" htmlFor="edit-contact-name">
+          <FormInput id="edit-contact-name" name="name" placeholder="Nama kontak" />
+        </FormField>
+
+        <FormField
+          name="tags"
+          label="Tags"
+          htmlFor="edit-contact-tags"
+          hint="Pisahkan dengan koma (maks. 10 tag)."
+        >
+          <FormInput id="edit-contact-tags" name="tags" placeholder="vip, pelanggan, jabodetabek" />
+        </FormField>
+
+        <FormField name="notes" label="Catatan Internal" htmlFor="edit-contact-notes">
+          <FormTextarea
+            id="edit-contact-notes"
+            name="notes"
+            placeholder="Catatan mengenai kontak ini…"
+          />
+        </FormField>
+
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2/60 px-3.5 py-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-fg">Tandai Opt-Out</p>
+            <p className="text-xs text-fg-muted">Kontak tidak akan menerima broadcast campaign.</p>
+          </div>
+          <FormSwitch name="optedOut" label="Tandai Opt-Out" />
+        </div>
+      </FormDialog>
+
+      {/* Bulk Add Tag FormDialog */}
+      <FormDialog<BulkTagValues>
+        open={Boolean(bulkTagTarget)}
+        onOpenChange={(open) => {
+          if (!open) setBulkTagTarget(null);
+        }}
+        form={bulkTagForm}
+        title="Tambah Tag Massal"
+        description={
+          bulkTagTarget
+            ? `Tambahkan tag ke ${formatNumber(bulkTagTarget.rows.length)} kontak terpilih.`
+            : undefined
+        }
+        submitLabel="Tambahkan Tag"
+        size="sm"
+        onSubmit={handleBulkAddTag}
+      >
+        <FormField
+          name="tag"
+          label="Nama Tag"
+          htmlFor="bulk-tag-input"
+          hint="Kontak yang sudah memiliki tag atau mencapai batas 10 tag akan dilewati."
+          required
+        >
+          <FormInput
+            id="bulk-tag-input"
+            name="tag"
+            placeholder="mis. vip atau promo-ramadan"
+            list="existing-contact-tags"
+          />
+        </FormField>
+        {allTags.length > 0 ? (
+          <>
+            <datalist id="existing-contact-tags">
+              {allTags.map((t) => (
+                <option key={t.id} value={t.name} />
+              ))}
+            </datalist>
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium text-fg-faint">Pilih tag yang sudah ada:</p>
+              <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+                {allTags.slice(0, 20).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() =>
+                      bulkTagForm.setValue("tag", t.name, {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                      })
+                    }
+                    className="rounded-full border border-line bg-surface-2 px-2.5 py-0.5 text-xs font-medium text-fg-muted transition-colors hover:border-accent/40 hover:text-accent-bright"
+                  >
+                    {t.name}
+                  </button>
+                ))}
+              </div>
             </div>
           </>
-        )}
+        ) : null}
+      </FormDialog>
 
-        {/* Pagination */}
-        {total > 0 && (
-          <div className="flex flex-col gap-3 border-t border-line px-4 py-3 text-xs text-fg-muted sm:flex-row sm:items-center sm:justify-between">
-            <span className="bk-tabular">
-              Menampilkan <strong className="font-semibold text-fg">{showingFrom}–{showingTo}</strong> dari{" "}
-              <strong className="font-semibold text-fg">{total.toLocaleString("id-ID")}</strong> kontak
+      {/* CSV Import Dialog */}
+      <Dialog
+        open={importDialogOpen}
+        onOpenChange={(open) => {
+          if (!importing) {
+            setImportDialogOpen(open);
+            if (!open) setImportError("");
+          }
+        }}
+        title="Impor Kontak dari CSV"
+        description="Unggah daftar kontak WhatsApp secara massal. Nomor duplikat otomatis diperbarui."
+        size="md"
+        preventClose={importing}
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <Button variant="outline" size="sm" onClick={downloadSampleContactsCsv}>
+              <DownloadSimple size={14} weight="bold" aria-hidden="true" />
+              Unduh Contoh CSV
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={importing}
+              onClick={() => setImportDialogOpen(false)}
+            >
+              Tutup
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 rounded-xl border border-line bg-ink-2 p-3.5">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent/25 bg-accent/10 text-accent-bright">
+              <FileCsv size={20} weight="fill" aria-hidden="true" />
             </span>
-            {totalPages > 1 && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className={btnGhost}
-                  disabled={page <= 1 || loading}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  <CaretLeft size={14} /> Sebelumnya
-                </button>
-                <span className="bk-tabular px-1 font-medium text-fg">
-                  {page} / {totalPages}
-                </span>
-                <button
-                  type="button"
-                  className={btnGhost}
-                  disabled={page >= totalPages || loading}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                >
-                  Berikutnya <CaretRight size={14} />
-                </button>
-              </div>
+            <p className="text-xs leading-relaxed text-fg-muted">
+              Gunakan header{" "}
+              <code className="rounded bg-surface px-1 py-0.5 font-mono text-[11px] text-fg">
+                nomor
+              </code>
+              ,{" "}
+              <code className="rounded bg-surface px-1 py-0.5 font-mono text-[11px] text-fg">
+                nama
+              </code>
+              , dan{" "}
+              <code className="rounded bg-surface px-1 py-0.5 font-mono text-[11px] text-fg">
+                tag
+              </code>{" "}
+              (pisahkan tag dengan <code className="font-mono">;</code>).
+            </p>
+          </div>
+
+          {importError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+            >
+              {importError}
+            </div>
+          ) : null}
+
+          <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-line bg-surface px-6 py-8 text-center transition-colors hover:border-accent/50 hover:bg-accent/5">
+            {importing ? (
+              <SpinnerGap size={26} className="animate-spin text-accent" aria-hidden="true" />
+            ) : (
+              <UploadSimple size={26} weight="bold" className="text-accent-bright" aria-hidden="true" />
             )}
-          </div>
-        )}
-      </div>
-
-      {/* Modal Edit Kontak */}
-      {editingContact && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
-          onClick={() => {
-            if (!updating) setEditingContact(null);
-          }}
-        >
-          <form
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-contact-title"
-            onSubmit={(e) => void updateContact(e)}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl border border-line bg-surface p-6 shadow-xl"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 id="edit-contact-title" className="font-display text-lg font-semibold text-fg">
-                  Edit Kontak
-                </h2>
-                <p className="bk-tabular mt-0.5 font-mono text-xs text-fg-faint">
-                  {formatPhoneDisplay(cleanPhoneOf(editingContact)) ||
-                    (isLidContact(editingContact)
-                      ? "ID Privasi WA · nomor belum tersedia"
-                      : "Tanpa nomor WhatsApp")}
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Tutup dialog edit"
-                onClick={() => setEditingContact(null)}
-                disabled={updating}
-                className="rounded-lg p-1.5 text-fg-faint hover:bg-surface-2 hover:text-fg"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="mt-5 space-y-4">
-              <div>
-                <label htmlFor="edit-name" className="mb-1 block text-xs font-medium text-fg-muted">
-                  Nama Kontak
-                </label>
-                <input
-                  id="edit-name"
-                  className={fieldClass}
-                  placeholder="Nama kontak"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-tags" className="mb-1 block text-xs font-medium text-fg-muted">
-                  Tags (pisahkan dengan koma)
-                </label>
-                <input
-                  id="edit-tags"
-                  className={fieldClass}
-                  placeholder="vip, pelanggan, jabodetabek"
-                  value={editTags}
-                  onChange={(e) => setEditTags(e.target.value)}
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-notes" className="mb-1 block text-xs font-medium text-fg-muted">
-                  Catatan Internal
-                </label>
-                <textarea
-                  id="edit-notes"
-                  className={`${fieldClass} min-h-[88px] resize-y py-2.5`}
-                  placeholder="Catatan mengenai kontak ini…"
-                  value={editNotes}
-                  onChange={(e) => setEditNotes(e.target.value)}
-                />
-              </div>
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-sm text-fg">
-                <input
-                  type="checkbox"
-                  checked={editOptedOut}
-                  onChange={(e) => setEditOptedOut(e.target.checked)}
-                  className="h-4 w-4 rounded border-line text-accent focus:ring-accent/30"
-                />
-                <span>Tandai Opt-Out (jangan kirim blast campaign)</span>
-              </label>
-            </div>
-
-            <div className="mt-6 flex justify-end gap-2">
-              <button
-                type="button"
-                className={btnGhost}
-                onClick={() => setEditingContact(null)}
-                disabled={updating}
-              >
-                Batal
-              </button>
-              <button type="submit" className={btnPrimary} disabled={updating}>
-                {updating && <SpinnerGap size={15} className="animate-spin" />}
-                {updating ? "Menyimpan…" : "Simpan Perubahan"}
-              </button>
-            </div>
-          </form>
+            <span className="text-sm font-semibold text-fg">
+              {importing ? "Mengimpor file CSV…" : "Pilih File CSV"}
+            </span>
+            <span className="text-xs text-fg-faint">Format .csv UTF-8 · maks. 10.000 baris</span>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              disabled={importing}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleImportCsv(file);
+              }}
+            />
+          </label>
         </div>
-      )}
+      </Dialog>
 
-      {/* Modal Konfirmasi Hapus */}
-      {deletingTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
-          onClick={() => {
-            if (!deleting) setDeletingTarget(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-contact-title"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-line bg-surface p-6 shadow-xl"
-          >
-            <div className="flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600">
-                <Trash size={18} weight="bold" />
-              </span>
-              <div>
-                <h2 id="delete-contact-title" className="font-display text-base font-semibold text-fg">
-                  Hapus kontak?
-                </h2>
-                <p className="mt-1 text-xs leading-relaxed text-fg-muted">
-                  Tindakan ini akan menghapus <strong className="text-fg">{deletingTarget.label}</strong> secara permanen dari buku kontak.
-                </p>
-              </div>
-            </div>
-            <div className="mt-6 flex justify-end gap-2">
-              <button
-                type="button"
-                className={btnGhost}
-                onClick={() => setDeletingTarget(null)}
-                disabled={deleting}
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => void confirmDelete()}
-                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-full bg-rose-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
-              >
-                {deleting && <SpinnerGap size={15} className="animate-spin" />}
-                {deleting ? "Menghapus…" : "Ya, Hapus"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Delete ConfirmDialog (Single & Bulk) */}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={deleteTarget?.mode === "bulk" ? "Hapus kontak terpilih?" : "Hapus kontak?"}
+        description={
+          deleteTarget ? (
+            <>
+              Tindakan ini akan menghapus{" "}
+              <strong className="text-fg">{deleteTarget.label}</strong> secara permanen dari buku
+              kontak.
+            </>
+          ) : (
+            "Kontak akan dihapus secara permanen."
+          )
+        }
+        confirmLabel="Ya, Hapus"
+        cancelLabel="Batal"
+        tone="danger"
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }
