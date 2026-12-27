@@ -356,6 +356,7 @@ export interface AiPricingRule {
   overrideOutputPer1MUsd: number | null;
   monthlySpendCapIdr?: number | null;
   defaultModelId?: string | null;
+  fallbackModelId?: string | null;
   fxRateMode?: "auto_bank" | "manual";
   fxBankCode?: "bca" | "bri" | "mandiri";
   fxBufferPercent?: number;
@@ -377,6 +378,7 @@ export interface EffectiveAiPricing {
   /** null = tanpa batas (explicitly set 0), >0 = batas bulanan dalam Rupiah */
   monthlySpendCapIdr?: number | null;
   defaultModelId?: string | null;
+  fallbackModelId?: string | null;
   fxRateMode?: "auto_bank" | "manual";
   fxBankCode?: "bca" | "bri" | "mandiri";
   fxBufferPercent?: number;
@@ -388,7 +390,7 @@ export interface EffectiveAiPricing {
 
 const PRICING_RULE_COLUMNS =
   'id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", ' +
-  '"monthlySpendCapIdr", "defaultModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", ' +
+  '"monthlySpendCapIdr", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", ' +
   '"baseUsdToIdrRate", "fxRateType", "fxFetchedDate", "fxFetchedAt", notes, "createdAt", "updatedAt"';
 
 const GLOBAL_PRICING_ID = "00000000-0000-7000-8000-000000000950";
@@ -407,7 +409,7 @@ export async function listAiPricingRules(): Promise<{
     const rows = await query<AiPricingRule>(
       'SELECT r.id, r."tenantId", t.name AS "tenantName", r."usdToIdrRate", r."markupPercent", ' +
         'r."overrideInputPer1MUsd", r."overrideOutputPer1MUsd", r."monthlySpendCapIdr", ' +
-        'r."defaultModelId", r."fxRateMode", r."fxBankCode", r."fxBufferPercent", ' +
+        'r."defaultModelId", r."fallbackModelId", r."fxRateMode", r."fxBankCode", r."fxBufferPercent", ' +
         'r."baseUsdToIdrRate", r."fxRateType", r."fxFetchedDate", r."fxFetchedAt", ' +
         'r.notes, r."createdAt", r."updatedAt" ' +
         'FROM "AiPricingRule" r ' +
@@ -424,6 +426,7 @@ export async function listAiPricingRules(): Promise<{
       overrideOutputPer1MUsd: null,
       monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
       defaultModelId: null,
+      fallbackModelId: null,
       fxRateMode: "auto_bank",
       fxBankCode: "bca",
       fxBufferPercent: 2,
@@ -452,6 +455,7 @@ export async function listAiPricingRules(): Promise<{
         overrideOutputPer1MUsd: null,
         monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
         defaultModelId: null,
+        fallbackModelId: null,
         fxRateMode: "auto_bank",
         fxBankCode: "bca",
         fxBufferPercent: 2,
@@ -476,6 +480,7 @@ export async function upsertAiPricingRule(input: {
   overrideOutputPer1MUsd?: number | null;
   monthlySpendCapIdr?: number | null;
   defaultModelId?: string | null;
+  fallbackModelId?: string | null;
   fxRateMode?: "auto_bank" | "manual";
   fxBankCode?: "bca" | "bri" | "mandiri";
   fxBufferPercent?: number;
@@ -498,6 +503,7 @@ export async function upsertAiPricingRule(input: {
         ? DEFAULT_MONTHLY_SPEND_CAP_IDR
         : null;
   const defaultModelId = input.defaultModelId?.trim() || null;
+  const fallbackModelId = input.fallbackModelId?.trim() || null;
   const fxRateMode: "auto_bank" | "manual" =
     input.fxRateMode === "manual" ? "manual" : "auto_bank";
   const fxBankCode: "bca" | "bri" | "mandiri" =
@@ -515,15 +521,15 @@ export async function upsertAiPricingRule(input: {
     ).catch(() => null);
     const saved =
       (await queryOne<AiPricingRule>(
-        'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "defaultModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
-          "VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW()) " +
+        'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
+          "VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW()) " +
           'ON CONFLICT (id) DO UPDATE SET "usdToIdrRate" = EXCLUDED."usdToIdrRate", "markupPercent" = EXCLUDED."markupPercent", ' +
           '"overrideInputPer1MUsd" = EXCLUDED."overrideInputPer1MUsd", "overrideOutputPer1MUsd" = EXCLUDED."overrideOutputPer1MUsd", ' +
-          '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "defaultModelId" = EXCLUDED."defaultModelId", ' +
+          '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "defaultModelId" = EXCLUDED."defaultModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", ' +
           '"fxRateMode" = EXCLUDED."fxRateMode", "fxBankCode" = EXCLUDED."fxBankCode", "fxBufferPercent" = EXCLUDED."fxBufferPercent", ' +
           'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
           `RETURNING ${PRICING_RULE_COLUMNS}`,
-        [GLOBAL_PRICING_ID, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, defaultModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
+        [GLOBAL_PRICING_ID, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, defaultModelId, fallbackModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
       )) ?? null;
     if (saved) {
       await kvDelete(PRICING_RULES_CACHE_KEY);
@@ -548,15 +554,15 @@ export async function upsertAiPricingRule(input: {
   ).catch(() => null);
   const savedTenant =
     (await queryOne<AiPricingRule>(
-      'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "defaultModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW()) " +
+      'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW()) " +
         'ON CONFLICT ("tenantId") DO UPDATE SET "usdToIdrRate" = EXCLUDED."usdToIdrRate", "markupPercent" = EXCLUDED."markupPercent", ' +
         '"overrideInputPer1MUsd" = EXCLUDED."overrideInputPer1MUsd", "overrideOutputPer1MUsd" = EXCLUDED."overrideOutputPer1MUsd", ' +
-        '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "defaultModelId" = EXCLUDED."defaultModelId", ' +
+        '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "defaultModelId" = EXCLUDED."defaultModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", ' +
         '"fxRateMode" = EXCLUDED."fxRateMode", "fxBankCode" = EXCLUDED."fxBankCode", "fxBufferPercent" = EXCLUDED."fxBufferPercent", ' +
         'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
         `RETURNING ${PRICING_RULE_COLUMNS}`,
-      [uuidv7(), input.tenantId, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, defaultModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
+      [uuidv7(), input.tenantId, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, defaultModelId, fallbackModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
     )) ?? null;
   if (savedTenant) {
     await kvDelete(PRICING_RULES_CACHE_KEY);
@@ -619,6 +625,7 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
         overrideOutputPer1MUsd: tenantRule.overrideOutputPer1MUsd,
         monthlySpendCapIdr: cap,
         defaultModelId: tenantRule.defaultModelId ?? globalRule?.defaultModelId ?? null,
+        fallbackModelId: tenantRule.fallbackModelId ?? globalRule?.fallbackModelId ?? null,
         fxRateMode: tenantRule.fxRateMode ?? globalRule?.fxRateMode ?? "auto_bank",
         fxBankCode: tenantRule.fxBankCode ?? globalRule?.fxBankCode ?? "bca",
         fxBufferPercent: tenantRule.fxBufferPercent ?? globalRule?.fxBufferPercent ?? 2,
@@ -637,6 +644,7 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
         overrideOutputPer1MUsd: globalRule.overrideOutputPer1MUsd,
         monthlySpendCapIdr: globalCap,
         defaultModelId: globalRule.defaultModelId ?? null,
+        fallbackModelId: globalRule.fallbackModelId ?? null,
         fxRateMode: globalRule.fxRateMode ?? "auto_bank",
         fxBankCode: globalRule.fxBankCode ?? "bca",
         fxBufferPercent: globalRule.fxBufferPercent ?? 2,

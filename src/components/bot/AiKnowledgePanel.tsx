@@ -50,6 +50,8 @@ interface AiConfigState {
   fallbackMenuMediaType: FallbackMediaType | null;
   fallbackButtons: FallbackButtonItem[];
   fallbackWhatsappMode: FallbackWhatsappMode;
+  primaryModelId: string | null;
+  fallbackModelId: string | null;
 }
 
 interface KnowledgeEntry {
@@ -186,7 +188,12 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
     fallbackMenuMediaType: null,
     fallbackButtons: [],
     fallbackWhatsappMode: "text_menu",
+    primaryModelId: null,
+    fallbackModelId: null,
   });
+  const [aiModels, setAiModels] = useState<
+    Array<{ id: string; displayName: string; isDefault: boolean }>
+  >([]);
   const [uploadingMediaTarget, setUploadingMediaTarget] = useState<string | null>(null);
   const [keywordsText, setKeywordsText] = useState("cs, admin, operator, manusia, komplain");
 
@@ -214,16 +221,26 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
       fetch("/api/bot/ai-config").then((r) => r.json()),
       fetch("/api/bot/knowledge").then((r) => r.json()),
       fetch("/api/inbox/leads").then((r) => r.json()),
+      fetch("/api/bot/ai-models")
+        .then((r) => r.json())
+        .catch(() => null),
     ])
-      .then(([cfgRes, kbRes, leadsRes]) => {
+      .then(([cfgRes, kbRes, leadsRes, modelsRes]) => {
         if (cfgRes?.ok && cfgRes.data) {
-          setConfig(cfgRes.data);
+          setConfig({
+            ...cfgRes.data,
+            primaryModelId: cfgRes.data.primaryModelId ?? null,
+            fallbackModelId: cfgRes.data.fallbackModelId ?? null,
+          });
           setKeywordsText((cfgRes.data.escalationKeywords ?? []).join(", "));
           if (typeof cfgRes.canManage === "boolean") setCanManage(cfgRes.canManage);
           if (typeof cfgRes.tenantName === "string" && cfgRes.tenantName) {
             setTenantName(cfgRes.tenantName);
             setGenBusinessName((prev) => prev || cfgRes.tenantName);
           }
+        }
+        if (modelsRes?.ok && Array.isArray(modelsRes.models)) {
+          setAiModels(modelsRes.models);
         }
         if (kbRes?.ok && Array.isArray(kbRes.data)) {
           setEntries(kbRes.data);
@@ -704,6 +721,90 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                 </div>
               </div>
             </section>
+
+            {/* Model Asisten AI */}
+            {aiModels.length > 0 && (() => {
+              const defaultModel = aiModels.find((m) => m.isDefault) ?? aiModels[0];
+              const effectivePrimaryId = config.primaryModelId || defaultModel?.id || "";
+              const fallbackCandidates = aiModels.filter((m) => m.id !== effectivePrimaryId);
+              return (
+                <section className={sectionClass}>
+                  <div>
+                    <h2 className="font-display text-lg font-semibold tracking-tight text-fg">
+                      Model Asisten AI
+                    </h2>
+                    <p className="mt-1 max-w-2xl text-xs leading-relaxed text-fg-muted">
+                      Pilih model utama dan model cadangan (fallback) untuk asisten chat dan
+                      seluruh generator AI.
+                    </p>
+                  </div>
+                  <div className="mt-5 grid gap-4 border-t border-line-soft pt-5 md:grid-cols-2">
+                    <div>
+                      <label htmlFor="ai-primary-model" className={labelClass}>
+                        Model Utama
+                      </label>
+                      <select
+                        id="ai-primary-model"
+                        disabled={!canManage}
+                        value={config.primaryModelId ?? ""}
+                        onChange={(e) => {
+                          const nextPrimary = e.target.value || null;
+                          const nextEffective = nextPrimary || defaultModel?.id || "";
+                          setConfig((p) => ({
+                            ...p,
+                            primaryModelId: nextPrimary,
+                            fallbackModelId:
+                              p.fallbackModelId === nextEffective ? null : p.fallbackModelId,
+                          }));
+                        }}
+                        className={inputClass}
+                      >
+                        <option value="">
+                          Ikuti Default Platform
+                          {defaultModel ? ` (${defaultModel.displayName})` : ""}
+                        </option>
+                        {aiModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.displayName}
+                            {m.isDefault ? " (Default)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {aiModels.length >= 2 && (
+                      <div>
+                        <label htmlFor="ai-fallback-model" className={labelClass}>
+                          Model Fallback (Cadangan)
+                        </label>
+                        <select
+                          id="ai-fallback-model"
+                          disabled={!canManage}
+                          value={config.fallbackModelId ?? ""}
+                          onChange={(e) =>
+                            setConfig((p) => ({
+                              ...p,
+                              fallbackModelId: e.target.value || null,
+                            }))
+                          }
+                          className={inputClass}
+                        >
+                          <option value="">Ikuti Default / Tanpa Fallback Khusus</option>
+                          {fallbackCandidates.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.displayName}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="mt-1.5 text-[11px] leading-relaxed text-fg-faint">
+                          Otomatis beralih ke model cadangan bila model utama mengalami gangguan,
+                          timeout, atau limit.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </section>
+              );
+            })()}
 
             {/* System Prompt & Generator */}
             <section className={sectionClass}>

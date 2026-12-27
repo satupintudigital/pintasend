@@ -1,3 +1,4 @@
+import { getAiBotConfig } from "./knowledgeStore";
 import {
   listAiFeatureModelRoutes,
   listAiPricingRules,
@@ -55,57 +56,75 @@ export async function resolveLlmTarget(
   }
 
   let primaryModel: LlmModelMapping | undefined;
-  let fallbackModel: LlmModelMapping | undefined;
+  let botConfig: { primaryModelId: string | null; fallbackModelId: string | null } | null = null;
+  let tenantRule: { defaultModelId?: string | null; fallbackModelId?: string | null } | undefined;
+  let route: { modelId: string; fallbackModelId: string | null } | undefined;
 
   // 1. Explicit modelId (if active)
   if (input.modelId) {
     primaryModel = byId.get(input.modelId);
   }
 
-  // 2. Tenant AiPricingRule.defaultModelId (if active)
-  if (!primaryModel && input.tenantId) {
-    const { tenantRules } = await listAiPricingRules();
-    const tenantRule = tenantRules.find((r) => r.tenantId === input.tenantId);
-    if (tenantRule?.defaultModelId) {
-      primaryModel = byId.get(tenantRule.defaultModelId);
+  // 2. Tenant AiBotConfig (from /bot)
+  if (input.tenantId) {
+    botConfig = await getAiBotConfig(input.tenantId).catch(() => null);
+    if (!primaryModel && botConfig?.primaryModelId) {
+      primaryModel = byId.get(botConfig.primaryModelId);
     }
   }
 
-  // 3. AiFeatureModelRoute for feature (if active)
+  // 3. Superadmin AiPricingRule for tenant
+  if (input.tenantId) {
+    const needTenantRule =
+      !primaryModel ||
+      !botConfig?.fallbackModelId ||
+      botConfig.fallbackModelId === primaryModel?.id ||
+      !byId.has(botConfig.fallbackModelId);
+    if (needTenantRule) {
+      const { tenantRules } = await listAiPricingRules();
+      tenantRule = tenantRules.find((r) => r.tenantId === input.tenantId);
+      if (!primaryModel && tenantRule?.defaultModelId) {
+        primaryModel = byId.get(tenantRule.defaultModelId);
+      }
+    }
+  }
+
+  // 4. Feature route
   if (input.feature) {
     const routes = await listAiFeatureModelRoutes();
-    const route = routes.find((r) => r.feature === input.feature);
-    if (route) {
-      if (!primaryModel && route.modelId) {
-        primaryModel = byId.get(route.modelId);
-      }
-      if (route.fallbackModelId) {
-        const candidateFallback = byId.get(route.fallbackModelId);
-        if (candidateFallback) {
-          fallbackModel = candidateFallback;
-        }
-      }
+    route = routes.find((r) => r.feature === input.feature);
+    if (!primaryModel && route?.modelId) {
+      primaryModel = byId.get(route.modelId);
     }
   }
 
-  // 4. Global isDefault && isActive
+  // 5. Global isDefault && isActive
   if (!primaryModel) {
     primaryModel = activeMappings.find((m) => m.isDefault);
   }
 
-  // 5. First active model (already ordered by createdAt ASC)
+  // 6. First active model (already ordered by createdAt ASC)
   if (!primaryModel) {
     primaryModel = activeMappings[0];
   }
 
   if (!primaryModel) return null;
 
-  const fallback =
-    fallbackModel && fallbackModel.id !== primaryModel.id ? toTarget(fallbackModel) : null;
+  const pickFallback = (id: string | null | undefined): LlmModelMapping | undefined => {
+    if (!id) return undefined;
+    const candidate = byId.get(id);
+    if (!candidate || candidate.id === primaryModel.id) return undefined;
+    return candidate;
+  };
+
+  const fallbackModel =
+    pickFallback(botConfig?.fallbackModelId) ??
+    pickFallback(tenantRule?.fallbackModelId) ??
+    pickFallback(route?.fallbackModelId);
 
   return {
     primary: toTarget(primaryModel),
-    fallback,
+    fallback: fallbackModel ? toTarget(fallbackModel) : null,
   };
 }
 

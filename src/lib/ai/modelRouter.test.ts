@@ -5,7 +5,12 @@ const mocks = vi.hoisted(() => ({
   listLlmModelMappings: vi.fn<() => Promise<LlmModelMapping[]>>(),
   listAiPricingRules: vi.fn<() => Promise<{ globalRule: AiPricingRule; tenantRules: AiPricingRule[] }>>(),
   listAiFeatureModelRoutes: vi.fn<() => Promise<AiFeatureRouteRecord[]>>(),
+  getAiBotConfig: vi.fn(),
   executeLlmTarget: vi.fn(),
+}));
+
+vi.mock("./knowledgeStore", () => ({
+  getAiBotConfig: mocks.getAiBotConfig,
 }));
 
 vi.mock("./modelAliases", () => ({
@@ -58,6 +63,11 @@ describe("modelRouter", () => {
     vi.clearAllMocks();
     mocks.listAiPricingRules.mockResolvedValue({ globalRule: emptyGlobalRule, tenantRules: [] });
     mocks.listAiFeatureModelRoutes.mockResolvedValue([]);
+    mocks.getAiBotConfig.mockResolvedValue({
+      tenantId: "t1",
+      primaryModelId: null,
+      fallbackModelId: null,
+    });
   });
 
   it("returns null and 503 error when no active models exist", async () => {
@@ -194,5 +204,71 @@ describe("modelRouter", () => {
     expect(res.ok).toBe(false);
     expect(res.statusCode).toBe(400);
     expect(mocks.executeLlmTarget).toHaveBeenCalledTimes(1);
+  });
+
+  it("prioritizes tenant AiBotConfig primary and fallback over AiPricingRule and AiFeatureModelRoute", async () => {
+    const mBotPrimary = makeModel({ id: "mBotP", realModel: "bot-primary" });
+    const mBotFallback = makeModel({ id: "mBotF", realModel: "bot-fallback" });
+    const mAdminPrimary = makeModel({ id: "mAdmP", realModel: "admin-primary" });
+    const mAdminFallback = makeModel({ id: "mAdmF", realModel: "admin-fallback" });
+    const mFeatPrimary = makeModel({ id: "mFeatP", realModel: "feat-primary" });
+    const mFeatFallback = makeModel({ id: "mFeatF", realModel: "feat-fallback" });
+    mocks.listLlmModelMappings.mockResolvedValue([
+      mBotPrimary, mBotFallback, mAdminPrimary, mAdminFallback, mFeatPrimary, mFeatFallback,
+    ]);
+    mocks.getAiBotConfig.mockResolvedValue({
+      tenantId: "t1",
+      primaryModelId: "mBotP",
+      fallbackModelId: "mBotF",
+    });
+    mocks.listAiPricingRules.mockResolvedValue({
+      globalRule: emptyGlobalRule,
+      tenantRules: [{ ...emptyGlobalRule, id: "r1", tenantId: "t1", defaultModelId: "mAdmP", fallbackModelId: "mAdmF" }],
+    });
+    mocks.listAiFeatureModelRoutes.mockResolvedValue([
+      { id: "fr1", feature: "auto_reply", modelId: "mFeatP", fallbackModelId: "mFeatF", updatedAt: "" },
+    ]);
+
+    const resolved = await resolveLlmTarget({ tenantId: "t1", feature: "auto_reply" });
+    expect(resolved?.primary.id).toBe("mBotP");
+    expect(resolved?.fallback?.id).toBe("mBotF");
+  });
+
+  it("cascades fallback from AiBotConfig -> AiPricingRule -> AiFeatureModelRoute and prevents self-fallback", async () => {
+    const m1 = makeModel({ id: "m1", realModel: "model-1" });
+    const m2 = makeModel({ id: "m2", realModel: "model-2" });
+    const m3 = makeModel({ id: "m3", realModel: "model-3" });
+    mocks.listLlmModelMappings.mockResolvedValue([m1, m2, m3]);
+
+    mocks.getAiBotConfig.mockResolvedValue({
+      tenantId: "t1",
+      primaryModelId: "m1",
+      fallbackModelId: "m1",
+    });
+    mocks.listAiPricingRules.mockResolvedValue({
+      globalRule: emptyGlobalRule,
+      tenantRules: [{ ...emptyGlobalRule, id: "r1", tenantId: "t1", defaultModelId: null, fallbackModelId: "m2" }],
+    });
+    mocks.listAiFeatureModelRoutes.mockResolvedValue([
+      { id: "fr1", feature: "auto_reply", modelId: "m3", fallbackModelId: "m3", updatedAt: "" },
+    ]);
+
+    const res1 = await resolveLlmTarget({ tenantId: "t1", feature: "auto_reply" });
+    expect(res1?.primary.id).toBe("m1");
+    expect(res1?.fallback?.id).toBe("m2");
+
+    mocks.getAiBotConfig.mockResolvedValue({
+      tenantId: "t1",
+      primaryModelId: "m1",
+      fallbackModelId: "deleted-id",
+    });
+    mocks.listAiPricingRules.mockResolvedValue({
+      globalRule: emptyGlobalRule,
+      tenantRules: [{ ...emptyGlobalRule, id: "r1", tenantId: "t1", defaultModelId: null, fallbackModelId: "m1" }],
+    });
+
+    const res2 = await resolveLlmTarget({ tenantId: "t1", feature: "auto_reply" });
+    expect(res2?.primary.id).toBe("m1");
+    expect(res2?.fallback?.id).toBe("m3");
   });
 });

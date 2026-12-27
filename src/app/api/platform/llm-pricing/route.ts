@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth";
 import {
   deleteTenantAiPricingRule,
   listAiPricingRules,
+  listLlmModelMappings,
   upsertAiPricingRule,
   type AiPricingRule,
 } from "@/lib/ai/modelAliases";
@@ -58,6 +59,7 @@ export async function PUT(req: Request) {
     overrideOutputPer1MUsd?: unknown;
     monthlySpendCapIdr?: unknown;
     defaultModelId?: unknown;
+    fallbackModelId?: unknown;
     fxRateMode?: unknown;
     fxBankCode?: unknown;
     fxBufferPercent?: unknown;
@@ -102,6 +104,28 @@ export async function PUT(req: Request) {
       ? body.defaultModelId.trim()
       : null;
 
+  const fallbackModelId =
+    tenantId && typeof body.fallbackModelId === "string" && body.fallbackModelId.trim()
+      ? body.fallbackModelId.trim()
+      : null;
+
+  if (defaultModelId || fallbackModelId) {
+    const mappings = await listLlmModelMappings();
+    const activeIds = new Set(mappings.filter((m) => m.isActive).map((m) => m.id));
+    if (defaultModelId && !activeIds.has(defaultModelId)) {
+      return Response.json({ error: "Model default tidak ditemukan atau tidak aktif." }, { status: 400 });
+    }
+    if (fallbackModelId && !activeIds.has(fallbackModelId)) {
+      return Response.json({ error: "Model fallback tidak ditemukan atau tidak aktif." }, { status: 400 });
+    }
+    if (defaultModelId && fallbackModelId && defaultModelId === fallbackModelId) {
+      return Response.json(
+        { error: "Model fallback tidak boleh sama dengan model default tenant." },
+        { status: 400 },
+      );
+    }
+  }
+
   const fxRateMode: "auto_bank" | "manual" =
     body.fxRateMode === "manual" ? "manual" : "auto_bank";
 
@@ -122,6 +146,7 @@ export async function PUT(req: Request) {
       overrideOutputPer1MUsd,
       monthlySpendCapIdr,
       defaultModelId,
+      fallbackModelId,
       fxRateMode,
       fxBankCode,
       fxBufferPercent,

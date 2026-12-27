@@ -22,6 +22,7 @@ type TenantDraft = {
   ovOut: string;
   spendCap: string;
   defaultModelId: string;
+  fallbackModelId: string;
   notes: string;
 };
 
@@ -34,6 +35,7 @@ function draftFromRule(rule: AiPricingRule | undefined): TenantDraft {
       ovOut: "",
       spendCap: "",
       defaultModelId: "",
+      fallbackModelId: "",
       notes: "",
     };
   }
@@ -44,6 +46,7 @@ function draftFromRule(rule: AiPricingRule | undefined): TenantDraft {
     ovOut: rule.overrideOutputPer1MUsd != null ? String(rule.overrideOutputPer1MUsd) : "",
     spendCap: rule.monthlySpendCapIdr != null ? String(rule.monthlySpendCapIdr) : "",
     defaultModelId: rule.defaultModelId ?? "",
+    fallbackModelId: rule.fallbackModelId ?? "",
     notes: rule.notes ?? "",
   };
 }
@@ -110,6 +113,7 @@ export function LlmTenantPricingCard({
           overrideOutputPer1MUsd: draft.ovOut.trim() ? Number(draft.ovOut) : null,
           monthlySpendCapIdr: draft.spendCap.trim() ? Number(draft.spendCap) : null,
           defaultModelId: draft.defaultModelId || null,
+          fallbackModelId: draft.fallbackModelId || null,
           notes: draft.notes,
         }),
       });
@@ -270,7 +274,15 @@ export function LlmTenantPricingCard({
           <Field label="Model Default Tenant">
             <select
               value={draft.defaultModelId}
-              onChange={(e) => patchDraft({ defaultModelId: e.target.value })}
+              onChange={(e) => {
+                const nextDefault = e.target.value;
+                patchDraft({
+                  defaultModelId: nextDefault,
+                  ...(draft.fallbackModelId && draft.fallbackModelId === nextDefault
+                    ? { fallbackModelId: "" }
+                    : {}),
+                });
+              }}
               className={selectCls}
             >
               <option value="">Ikuti Routing Global / Default</option>
@@ -281,6 +293,24 @@ export function LlmTenantPricingCard({
               ))}
             </select>
           </Field>
+          {activeModels.length >= 2 && (
+            <Field label="Model Fallback Tenant">
+              <select
+                value={draft.fallbackModelId}
+                onChange={(e) => patchDraft({ fallbackModelId: e.target.value })}
+                className={selectCls}
+              >
+                <option value="">Ikuti Routing Global / Tanpa Fallback</option>
+                {activeModels
+                  .filter((m) => m.id !== draft.defaultModelId)
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.displayName} ({m.provider} / {m.realModel})
+                    </option>
+                  ))}
+              </select>
+            </Field>
+          )}
 
           <Field label="Catatan" className="sm:col-span-2 lg:col-span-3">
             <input
@@ -343,6 +373,9 @@ export function LlmTenantPricingCard({
                       Model Default
                     </th>
                     <th scope="col" className="px-3 py-3">
+                      Model Fallback
+                    </th>
+                    <th scope="col" className="px-3 py-3">
                       Catatan
                     </th>
                     <th scope="col" className="px-4 py-3 text-right">
@@ -354,6 +387,9 @@ export function LlmTenantPricingCard({
                   {rules.map((tr) => {
                     const defaultModel = tr.defaultModelId
                       ? models.find((m) => m.id === tr.defaultModelId)
+                      : undefined;
+                    const fallbackModel = tr.fallbackModelId
+                      ? models.find((m) => m.id === tr.fallbackModelId)
                       : undefined;
                     const busy = busyResetId === tr.tenantId;
                     const confirming = resetConfirmId === tr.tenantId;
@@ -374,6 +410,9 @@ export function LlmTenantPricingCard({
                         </td>
                         <td className="px-3 py-3 text-fg-muted">
                           {defaultModel ? defaultModel.displayName : "Global"}
+                        </td>
+                        <td className="px-3 py-3 text-fg-muted">
+                          {fallbackModel ? fallbackModel.displayName : "Global"}
                         </td>
                         <td className="max-w-[200px] px-3 py-3 text-fg-muted">{tr.notes || "—"}</td>
                         <td className="whitespace-nowrap px-4 py-3 text-right">
@@ -419,6 +458,9 @@ export function LlmTenantPricingCard({
                 const defaultModel = tr.defaultModelId
                   ? models.find((m) => m.id === tr.defaultModelId)
                   : undefined;
+                const fallbackModel = tr.fallbackModelId
+                  ? models.find((m) => m.id === tr.fallbackModelId)
+                  : undefined;
                 const busy = busyResetId === tr.tenantId;
                 const confirming = resetConfirmId === tr.tenantId;
                 return (
@@ -458,12 +500,20 @@ export function LlmTenantPricingCard({
                           {spendCapLabel(tr.monthlySpendCapIdr)}
                         </dd>
                       </div>
-                      <div className="col-span-2">
+                      <div>
                         <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
                           Model Default
                         </dt>
                         <dd className="mt-0.5 text-fg-muted">
                           {defaultModel ? defaultModel.displayName : "Global"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+                          Model Fallback
+                        </dt>
+                        <dd className="mt-0.5 text-fg-muted">
+                          {fallbackModel ? fallbackModel.displayName : "Global"}
                         </dd>
                       </div>
                     </dl>

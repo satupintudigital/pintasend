@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth";
 import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
 import { sanitizeFallbackButtons } from "@/lib/ai/buttonFallback";
 import { getAiBotConfig, upsertAiBotConfig } from "@/lib/ai/knowledgeStore";
+import { listLlmModelMappings } from "@/lib/ai/modelAliases";
 import { queryOne } from "@/lib/db";
 
 export async function GET() {
@@ -50,6 +51,8 @@ export async function PUT(req: Request) {
     fallbackMenuMediaType?: unknown;
     fallbackButtons?: unknown;
     fallbackWhatsappMode?: unknown;
+    primaryModelId?: unknown;
+    fallbackModelId?: unknown;
   } | null;
 
   if (!raw || typeof raw !== "object") {
@@ -57,6 +60,43 @@ export async function PUT(req: Request) {
   }
 
   try {
+    const hasPrimary =
+      "primaryModelId" in raw && (raw.primaryModelId === null || typeof raw.primaryModelId === "string");
+    const hasFallback =
+      "fallbackModelId" in raw && (raw.fallbackModelId === null || typeof raw.fallbackModelId === "string");
+    const nextPrimaryInput = hasPrimary
+      ? typeof raw.primaryModelId === "string" && raw.primaryModelId.trim()
+        ? raw.primaryModelId.trim()
+        : null
+      : undefined;
+    const nextFallbackInput = hasFallback
+      ? typeof raw.fallbackModelId === "string" && raw.fallbackModelId.trim()
+        ? raw.fallbackModelId.trim()
+        : null
+      : undefined;
+
+    if (nextPrimaryInput !== undefined || nextFallbackInput !== undefined) {
+      const mappings = await listLlmModelMappings();
+      const activeIds = new Set(mappings.filter((m) => m.isActive).map((m) => m.id));
+      if (nextPrimaryInput && !activeIds.has(nextPrimaryInput)) {
+        return Response.json({ error: "Model utama tidak ditemukan atau tidak aktif." }, { status: 400 });
+      }
+      if (nextFallbackInput && !activeIds.has(nextFallbackInput)) {
+        return Response.json({ error: "Model fallback tidak ditemukan atau tidak aktif." }, { status: 400 });
+      }
+      const current = await getAiBotConfig(principal.tenantId);
+      const effectivePrimary =
+        nextPrimaryInput !== undefined ? nextPrimaryInput : current.primaryModelId;
+      const effectiveFallback =
+        nextFallbackInput !== undefined ? nextFallbackInput : current.fallbackModelId;
+      if (effectivePrimary && effectiveFallback && effectivePrimary === effectiveFallback) {
+        return Response.json(
+          { error: "Model fallback tidak boleh sama dengan model utama." },
+          { status: 400 },
+        );
+      }
+    }
+
     const updated = await upsertAiBotConfig(principal.tenantId, {
       ...(typeof raw.isActive === "boolean" ? { isActive: raw.isActive } : {}),
       ...(typeof raw.personaName === "string" ? { personaName: raw.personaName } : {}),
@@ -91,6 +131,8 @@ export async function PUT(req: Request) {
       ...(raw.fallbackWhatsappMode === "poll" || raw.fallbackWhatsappMode === "text_menu"
         ? { fallbackWhatsappMode: raw.fallbackWhatsappMode }
         : {}),
+      ...(nextPrimaryInput !== undefined ? { primaryModelId: nextPrimaryInput } : {}),
+      ...(nextFallbackInput !== undefined ? { fallbackModelId: nextFallbackInput } : {}),
     });
     return Response.json({ ok: true, data: updated });
   } catch (err) {

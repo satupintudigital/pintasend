@@ -849,6 +849,10 @@ model AiBotConfig {
   fallbackMenuMediaType  String?
   fallbackButtonsJson    String   @default("[]")
   fallbackWhatsappMode   String   @default("text_menu")
+  primaryModelId         String?
+  primaryModel           LlmModelMapping? @relation("BotPrimaryModel", fields: [primaryModelId], references: [id], onDelete: SetNull)
+  fallbackModelId        String?
+  fallbackModel          LlmModelMapping? @relation("BotFallbackModel", fields: [fallbackModelId], references: [id], onDelete: SetNull)
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt @default(now())
 }
@@ -939,6 +943,9 @@ model LlmModelMapping {
   defaultForRules        AiPricingRule[]       @relation("DefaultModel")
   primaryRoutes          AiFeatureModelRoute[] @relation("PrimaryRouteModel")
   fallbackRoutes         AiFeatureModelRoute[] @relation("FallbackRouteModel")
+  botPrimaryConfigs      AiBotConfig[]         @relation("BotPrimaryModel")
+  botFallbackConfigs     AiBotConfig[]         @relation("BotFallbackModel")
+  fallbackForRules       AiPricingRule[]       @relation("FallbackRuleModel")
 }
 
 model AiPricingRule {
@@ -947,6 +954,8 @@ model AiPricingRule {
   tenant                 Tenant?          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   defaultModelId         String?
   defaultModel           LlmModelMapping? @relation("DefaultModel", fields: [defaultModelId], references: [id], onDelete: SetNull)
+  fallbackModelId        String?
+  fallbackModel          LlmModelMapping? @relation("FallbackRuleModel", fields: [fallbackModelId], references: [id], onDelete: SetNull)
   usdToIdrRate           Int              @default(16000)
   fxRateMode             String           @default("auto_bank")
   fxBankCode             String           @default("bca")
