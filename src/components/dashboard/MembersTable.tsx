@@ -25,7 +25,6 @@ import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
-import { selectCls } from "@/components/ui/controls";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { notify } from "@/lib/notify";
 
@@ -156,9 +155,7 @@ export function MembersTable({ initial, currentUserId, currentRole }: Props) {
   const [members, setMembers] = useState<Member[]>(initial);
   const [loading, setLoading] = useState(initial.length === 0);
   const [error, setError] = useState<string | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(
-    initial.length > 0 ? new Date() : null,
-  );
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [roleFilter, setRoleFilter] = useState<"all" | Member["role"]>("all");
 
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -572,7 +569,7 @@ export function MembersTable({ initial, currentUserId, currentRole }: Props) {
             aria-label="Filter peran member"
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value as "all" | Member["role"])}
-            className={`${selectCls} h-9 w-auto min-w-[150px] py-1.5 text-xs sm:text-xs`}
+            className="h-9 min-w-[150px] rounded-xl border border-fg-faint/30 bg-ink-2 px-3 pr-8 text-xs text-fg transition-colors focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
           >
             {ROLE_FILTER_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
