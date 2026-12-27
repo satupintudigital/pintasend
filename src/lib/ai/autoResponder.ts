@@ -37,6 +37,7 @@ import {
   sanitizeTextForAi,
 } from "./inputGuard";
 import { checkTenantSpendCap } from "./spendCap";
+import { enqueueAiRetryJob, isRetryableAiStatus } from "./retryQueue";
 import { checkAiReplyQuota } from "@/lib/quota";
 import { DEMO_PLAN_ID } from "@/lib/demoTrial";
 import { getTenantConfig } from "@/lib/tenantConfig";
@@ -55,6 +56,7 @@ export interface AutoReplyInput {
   incomingText: string;
   contactName?: string | null;
   aiPersonaId?: string | null;
+  skipRetryEnqueue?: boolean;
 }
 
 interface AiLeadCapture {
@@ -391,6 +393,7 @@ export async function generateKnowledgeReplyPreview(input: {
   leadCapture?: AiLeadCapture | null;
   usedEntries: Array<{ id: string; title: string }>;
   error?: string;
+  statusCode?: number;
 }> {
   const [baseConfig, allEntries, spendCap] = await Promise.all([
     getAiBotConfig(input.tenantId),
@@ -482,6 +485,7 @@ export async function generateKnowledgeReplyPreview(input: {
       ok: false,
       usedEntries: relevant.map((e) => ({ id: e.id, title: e.title })),
       error: res.error ?? "Gagal mendapatkan respons AI",
+      statusCode: res.statusCode,
     };
   }
 
@@ -743,7 +747,21 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
     notificationContext: notifCtx?.summary,
   });
 
-  if (!ai.ok) return { handled: false };
+  if (!ai.ok) {
+    if (!input.skipRetryEnqueue && isRetryableAiStatus(ai.statusCode)) {
+      await enqueueAiRetryJob({
+        tenantId: input.tenantId,
+        conversationId: input.conversationId,
+        channelType: input.channelType,
+        externalThreadId: input.externalThreadId,
+        contactName: input.contactName ?? null,
+        incomingText: text,
+        lastStatusCode: ai.statusCode ?? null,
+        lastError: ai.error ?? null,
+      }).catch(() => {});
+    }
+    return { handled: false };
+  }
 
   let finalReply = ai.reply ?? "";
   if (ai.isOffTopic && trustState) {
