@@ -445,20 +445,25 @@ export function MessageHistoryPanel() {
     setRefreshKey((k) => k + 1);
   }, []);
 
-  const handleSearchChange = useCallback((next: string) => {
-    setLoading(true);
-    setQuery(next);
-    setPage(1);
-  }, []);
+  const handleSearchChange = useCallback(
+    (next: string) => {
+      if (next === query && page === 1) return;
+      setLoading(true);
+      setQuery(next);
+      setPage(1);
+    },
+    [query, page],
+  );
 
   const handleResetFilters = useCallback(() => {
+    if (!query && !direction && !status && !selectedDevice && page === 1) return;
     setLoading(true);
     setQuery("");
     setDirection("");
     setStatus("");
     setSelectedDevice("");
     setPage(1);
-  }, []);
+  }, [query, direction, status, selectedDevice, page]);
 
   const handleCopyText = useCallback(async (text: string, field: "id" | "json", label: string) => {
     try {
@@ -783,6 +788,7 @@ export function MessageHistoryPanel() {
             key={opt.value || "all"}
             type="button"
             onClick={() => {
+              if (opt.value === direction && page === 1) return;
               setLoading(true);
               setDirection(opt.value);
               setPage(1);
@@ -803,8 +809,10 @@ export function MessageHistoryPanel() {
         aria-label="Filter status pesan"
         value={status}
         onChange={(e) => {
+          const nextStatus = e.target.value as StatusFilter;
+          if (nextStatus === status && page === 1) return;
           setLoading(true);
-          setStatus(e.target.value as StatusFilter);
+          setStatus(nextStatus);
           setPage(1);
         }}
         className="h-9 rounded-full border border-line bg-surface px-3 text-xs font-medium text-fg transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
@@ -821,8 +829,10 @@ export function MessageHistoryPanel() {
         aria-label="Filter perangkat"
         value={selectedDevice}
         onChange={(e) => {
+          const nextDevice = e.target.value;
+          if (nextDevice === selectedDevice && page === 1) return;
           setLoading(true);
-          setSelectedDevice(e.target.value);
+          setSelectedDevice(nextDevice);
           setPage(1);
         }}
         className="h-9 rounded-full border border-line bg-surface px-3 text-xs font-medium text-fg transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
@@ -911,10 +921,12 @@ export function MessageHistoryPanel() {
         pageSize={pageSize}
         totalCount={total}
         onPageChange={(nextPage) => {
+          if (nextPage === page) return;
           setLoading(true);
           setPage(nextPage);
         }}
         onPageSizeChange={(nextSize) => {
+          if (nextSize === pageSize && page === 1) return;
           setLoading(true);
           setPageSize(nextSize);
           setPage(1);
