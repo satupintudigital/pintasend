@@ -1,18 +1,38 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { useForm, useWatch } from "react-hook-form";
+import { z } from "zod";
 import {
   ArrowLeft,
+  Check,
+  MagnifyingGlass,
   Plus,
-  Trash,
-  Warning,
   SpinnerGap,
-  UserCircle,
-  X,
   Tag,
-  ChatCircleText,
+  Trash,
+  UserCircle,
 } from "@phosphor-icons/react";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import {
+  FormDialog,
+  FormField,
+  FormInput,
+  zodResolver,
+} from "@/components/form";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { Input } from "@/components/ui/controls";
+import { normalizeChatId } from "@/lib/chat";
+import { formatDateTime, formatPhoneId } from "@/lib/format";
+import { notify } from "@/lib/notify";
 
 interface LabelInfo {
   id: string;
@@ -25,6 +45,53 @@ interface ChatEntry {
   addedAt: string;
 }
 
+interface PickerContact {
+  id: string;
+  chatId: string | null;
+  name: string | null;
+  optedOut: boolean;
+}
+
+const addChatSchema = z.object({
+  chatId: z
+    .string()
+    .trim()
+    .min(1, "Pilih kontak atau masukkan nomor / JID WhatsApp")
+    .max(100, "Chat ID terlalu panjang"),
+});
+
+type AddChatValues = z.infer<typeof addChatSchema>;
+
+const EMPTY_ADD_CHAT: AddChatValues = { chatId: "" };
+
+function chatTypeMeta(chatId: string): {
+  label: string;
+  tone: "info" | "neutral" | "accent";
+} {
+  if (chatId.endsWith("@g.us")) return { label: "Grup", tone: "info" };
+  if (chatId.endsWith("@lid")) return { label: "LID", tone: "neutral" };
+  return { label: "Personal", tone: "accent" };
+}
+
+function formatChatPrimary(chatId: string): string {
+  if (chatId.endsWith("@g.us")) {
+    return `Grup ${chatId.replace(/@g\.us$/i, "")}`;
+  }
+  return formatPhoneId(chatId);
+}
+
+async function readJson<T extends Record<string, unknown>>(
+  res: Response,
+): Promise<Partial<T> & { error?: string }> {
+  const text = await res.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text) as Partial<T> & { error?: string };
+  } catch {
+    return {};
+  }
+}
+
 export default function LabelDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -33,236 +100,513 @@ export default function LabelDetailPage() {
   const [label, setLabel] = useState<LabelInfo | null>(null);
   const [chats, setChats] = useState<ChatEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+
   const [addOpen, setAddOpen] = useState(false);
-  const [chatIdInput, setChatIdInput] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+
+  const [contactQuery, setContactQuery] = useState("");
+  const [contacts, setContacts] = useState<PickerContact[]>([]);
+  const [contactsLoading, setContactsLoading] = useState(false);
+  const [contactsError, setContactsError] = useState<string | null>(null);
+
+  const [removingChat, setRemovingChat] = useState<ChatEntry | null>(null);
+
+  const form = useForm<AddChatValues>({
+    resolver: zodResolver(addChatSchema),
+    defaultValues: EMPTY_ADD_CHAT,
+  });
+
+  const selectedChatId = useWatch({ control: form.control, name: "chatId" }) ?? "";
+
+  const existingChatIds = useMemo(
+    () => new Set(chats.map((c) => c.chatId)),
+    [chats],
+  );
 
   const loadLabel = useCallback(async () => {
     try {
       const res = await fetch(`/api/labels/${labelId}/chats`);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? `Gagal memuat label (${res.status})`);
-      setLabel(data.label);
-      setChats(data.chats ?? []);
-      setError("");
+      const data = await readJson<{ label: LabelInfo; chats: ChatEntry[] }>(res);
+      if (!res.ok) {
+        throw new Error(data.error ?? `Gagal memuat label (${res.status})`);
+      }
+      setLabel(data.label ?? null);
+      setChats(Array.isArray(data.chats) ? data.chats : []);
+      setError(null);
+      setLastUpdated(new Date());
     } catch (e) {
-      setError((e as Error).message);
+      const message =
+        e instanceof Error && e.message.trim()
+          ? e.message
+          : "Gagal memuat kontak label";
+      setError(message);
+      notify.error(message);
     } finally {
       setLoading(false);
     }
   }, [labelId]);
 
-  useEffect(() => { loadLabel(); }, [loadLabel]);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void loadLabel();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [loadLabel]);
 
-  async function handleAdd(e: React.FormEvent) {
-    e.preventDefault();
-    if (!chatIdInput.trim() || adding) return;
-    setAdding(true);
+  useEffect(() => {
+    if (!addOpen) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setContactsLoading(true);
+      setContactsError(null);
+      try {
+        const qs = new URLSearchParams({ limit: "20" });
+        if (contactQuery.trim()) qs.set("q", contactQuery.trim());
+        const res = await fetch(`/api/campaigns/contacts?${qs.toString()}`, {
+          signal: controller.signal,
+        });
+        const data = await readJson<{ contacts: PickerContact[] }>(res);
+        if (!res.ok) {
+          throw new Error(data.error ?? "Gagal memuat daftar kontak");
+        }
+        setContacts(
+          Array.isArray(data.contacts)
+            ? data.contacts.filter((c) => Boolean(c.chatId))
+            : [],
+        );
+      } catch (e) {
+        if ((e as Error).name === "AbortError") return;
+        const message =
+          e instanceof Error && e.message.trim()
+            ? e.message
+            : "Gagal memuat daftar kontak";
+        setContactsError(message);
+      } finally {
+        if (!controller.signal.aborted) {
+          setContactsLoading(false);
+        }
+      }
+    }, contactQuery.trim() ? 250 : 0);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [addOpen, contactQuery]);
+
+  const openAddDialog = useCallback(() => {
+    setAddError(null);
+    setContactQuery("");
+    setContactsError(null);
+    form.reset(EMPTY_ADD_CHAT);
+    setAddOpen(true);
+  }, [form]);
+
+  async function handleAddSubmit(values: AddChatValues) {
+    setAddError(null);
+    const trimmed = values.chatId.trim();
+    const resolvedChatId = normalizeChatId(trimmed) || trimmed;
+
     try {
       const res = await fetch(`/api/labels/${labelId}/chats`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chatId: chatIdInput.trim() }),
+        body: JSON.stringify({ chatId: resolvedChatId }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal menambah chat");
-      setAddOpen(false);
-      setChatIdInput("");
-      loadLabel();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setAdding(false);
-    }
-  }
-
-  async function handleRemove(chatId: string) {
-    if (!window.confirm(`Hapus ${chatId} dari label ini?`)) return;
-    try {
-      const res = await fetch(`/api/labels/${labelId}/chats/${encodeURIComponent(chatId)}`, {
-        method: "DELETE",
-      });
-      const data = await res.json().catch(() => ({}));
+      const data = await readJson<{ added: boolean; reason: string }>(res);
       if (!res.ok) {
-        throw new Error(data.error ?? "Gagal menghapus");
+        throw new Error(data.error ?? "Gagal menambah chat ke label");
       }
-      loadLabel();
+
+      form.reset(EMPTY_ADD_CHAT);
+      setAddOpen(false);
+      setContactQuery("");
+
+      if (data.added === false && data.reason === "already_added") {
+        notify.info("Chat ini sudah ada di label tersebut.");
+      } else {
+        notify.success("Chat berhasil ditambahkan ke label.");
+      }
+      await loadLabel();
     } catch (e) {
-      setError((e as Error).message);
+      const message =
+        e instanceof Error && e.message.trim()
+          ? e.message
+          : "Gagal menambah chat ke label";
+      setAddError(message);
+      notify.error(message);
     }
   }
 
-  function formatTime(iso: string): string {
-    try {
-      return new Date(iso).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
-    } catch { return iso; }
+  async function confirmRemove() {
+    if (!removingChat) return;
+    const target = removingChat;
+    const res = await fetch(
+      `/api/labels/${labelId}/chats/${encodeURIComponent(target.chatId)}`,
+      { method: "DELETE" },
+    );
+    const data = await readJson<Record<string, unknown>>(res);
+    if (!res.ok) {
+      throw new Error(data.error ?? "Gagal menghapus chat dari label");
+    }
+    setRemovingChat(null);
+    notify.success("Chat dihapus dari label.");
+    await loadLabel();
   }
+
+  const columns = useMemo<DataTableColumnDef<ChatEntry>[]>(
+    () => [
+      {
+        id: "chatId",
+        accessorKey: "chatId",
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Kontak / Chat" />
+        ),
+        meta: { exportHeader: "Chat ID" },
+        cell: ({ row }) => {
+          const chatId = row.original.chatId;
+          return (
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface-2 text-fg-muted">
+                <UserCircle size={18} />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate font-medium text-fg">
+                  {formatChatPrimary(chatId)}
+                </p>
+                <p className="truncate font-mono text-[11px] text-fg-faint">
+                  {chatId}
+                </p>
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: "type",
+        accessorFn: (row) => chatTypeMeta(row.chatId).label,
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Tipe" />
+        ),
+        meta: {
+          exportHeader: "Tipe",
+          exportValue: (row) => chatTypeMeta(row.chatId).label,
+        },
+        cell: ({ row }) => {
+          const meta = chatTypeMeta(row.original.chatId);
+          return <Badge tone={meta.tone}>{meta.label}</Badge>;
+        },
+      },
+      {
+        id: "addedAt",
+        accessorKey: "addedAt",
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Ditambahkan" />
+        ),
+        meta: {
+          exportHeader: "Ditambahkan",
+          exportValue: (row) => formatDateTime(row.addedAt),
+        },
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap text-xs text-fg-muted">
+            {formatDateTime(row.original.addedAt)}
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Aksi</span>,
+        enableSorting: false,
+        enableHiding: false,
+        enableGlobalFilter: false,
+        meta: {
+          exportable: false,
+          align: "right",
+          headerClassName: "w-20 text-right",
+          cellClassName: "whitespace-nowrap text-right",
+        },
+        cell: ({ row }) => {
+          const chat = row.original;
+          return (
+            <Button
+              variant="ghost"
+              size="icon"
+              title="Hapus dari label"
+              aria-label={`Hapus ${chat.chatId} dari label`}
+              onClick={() => setRemovingChat(chat)}
+              className="text-fg-faint hover:bg-rose-50 hover:text-rose-700"
+            >
+              <Trash size={15} />
+            </Button>
+          );
+        },
+      },
+    ],
+    [],
+  );
 
   return (
-    <div>
+    <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center gap-3">
-        <button
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label="Kembali ke daftar label"
           onClick={() => router.push("/labels")}
-          className="flex h-10 w-10 items-center justify-center rounded-xl text-fg-faint transition-colors hover:bg-surface-2 hover:text-fg"
         >
-          <ArrowLeft size={18} />
-        </button>
+          <ArrowLeft size={16} />
+        </Button>
+
         <div className="min-w-0 flex-1">
           {loading ? (
-            <div className="h-6 w-32 animate-pulse rounded bg-surface-2" />
+            <div className="h-7 w-40 animate-pulse rounded-lg bg-surface-2" />
           ) : label ? (
             <div className="flex items-center gap-3">
-              <div
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                style={{ backgroundColor: label.color + "20", color: label.color }}
+              <span
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-line"
+                style={{
+                  backgroundColor: `${label.color}1A`,
+                  color: label.color,
+                }}
               >
-                <Tag size={14} />
-              </div>
+                <Tag size={18} weight="duotone" />
+              </span>
               <div className="min-w-0">
-                <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Label</p>
-                <h1 className="font-display text-2xl font-semibold tracking-tight md:text-3xl">
+                <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-fg-faint">
+                  Label
+                </p>
+                <h1 className="truncate font-display text-2xl font-semibold tracking-tight text-fg md:text-3xl">
                   {label.name}
                 </h1>
               </div>
             </div>
-          ) : null}
+          ) : (
+            <h1 className="font-display text-2xl font-semibold tracking-tight text-fg">
+              Detail Label
+            </h1>
+          )}
         </div>
-        <button
-          onClick={() => setAddOpen(true)}
-          className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-accent-ink shadow-[0_0_28px_-10px_rgba(16,185,129,0.9)] transition-all hover:bg-accent-bright active:scale-[0.97]"
+
+        <Button
+          variant="primary"
+          size="md"
+          disabled={!label && !loading}
+          onClick={openAddDialog}
         >
-          <Plus size={16} weight="bold" />
+          <Plus size={15} weight="bold" />
           Tambah Chat
-        </button>
+        </Button>
       </div>
 
-      {error && (
-        <p className="mt-6 flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
-          <Warning size={16} className="mt-0.5 shrink-0" weight="fill" />
-          {error}
-        </p>
-      )}
-
-      {/* Chat list */}
-      <div className="mt-8">
-        {loading ? (
-          <div className="space-y-3">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="flex items-center gap-3 rounded-xl border border-line bg-surface p-4">
-                <div className="h-10 w-10 animate-pulse rounded-full bg-surface-2" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-3.5 w-32 animate-pulse rounded bg-surface-2" />
-                  <div className="h-2.5 w-20 animate-pulse rounded bg-line-soft" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : chats.length === 0 ? (
-          <div className="rounded-3xl border border-line bg-surface px-6 py-16 text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-accent/25 bg-accent/10 text-accent-bright">
-              <ChatCircleText size={28} />
-            </div>
-            <p className="mt-6 font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Belum ada chat</p>
-            <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight">Tambah chat ke label ini</h2>
-            <p className="mx-auto mt-2 max-w-sm text-sm text-fg-muted">
-              Masukkan JID WhatsApp (mis. 6281234567890@c.us) untuk menambahkan chat ke label.
-            </p>
-            <button
-              onClick={() => setAddOpen(true)}
-              className="mt-7 inline-flex h-11 items-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-accent-ink"
-            >
-              <Plus size={16} weight="bold" />
-              Tambah Chat
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            <p className="bk-tabular mb-3 font-mono text-xs text-fg-faint">
-              {chats.length} chat
-            </p>
-            {chats.map((chat) => (
-              <div
-                key={chat.chatId}
-                className="flex items-center gap-3 rounded-xl border border-line bg-surface p-4 transition-colors hover:border-accent/20"
-              >
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line-soft bg-surface-2 text-fg-muted">
+      {/* Labeled Chats DataTable */}
+      <DataTable
+        tableId="label-chats"
+        mode="client"
+        data={chats}
+        columns={columns}
+        getRowId={(row) => row.chatId}
+        exportFilename={label ? `label-${label.id}-chats` : "label-chats"}
+        exportSheetName={label?.name ?? "Chat Label"}
+        loading={loading}
+        error={error}
+        onRetry={() => void loadLabel()}
+        onRefresh={loadLabel}
+        lastUpdated={lastUpdated}
+        searchPlaceholder="Cari nomor atau JID chat…"
+        emptyTitle="Belum ada chat di label ini"
+        emptyDescription="Pilih kontak dari daftar atau masukkan nomor / JID WhatsApp untuk menambahkannya."
+        emptyAction={
+          <Button variant="primary" size="sm" onClick={openAddDialog}>
+            <Plus size={14} weight="bold" />
+            Tambah Chat
+          </Button>
+        }
+        renderMobileCard={(chat) => {
+          const meta = chatTypeMeta(chat.chatId);
+          return (
+            <div className="flex items-start justify-between gap-3 rounded-2xl border border-line bg-surface p-4">
+              <div className="flex min-w-0 items-start gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface-2 text-fg-muted">
                   <UserCircle size={18} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-mono text-sm text-fg">{chat.chatId}</p>
-                  <p className="font-mono text-xs text-fg-faint">
-                    Ditambahkan {formatTime(chat.addedAt)}
+                </span>
+                <div className="min-w-0 space-y-1">
+                  <p className="truncate font-semibold text-fg">
+                    {formatChatPrimary(chat.chatId)}
                   </p>
+                  <p className="truncate font-mono text-[11px] text-fg-faint">
+                    {chat.chatId}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <Badge tone={meta.tone}>{meta.label}</Badge>
+                    <span className="text-[11px] text-fg-muted">
+                      {formatDateTime(chat.addedAt)}
+                    </span>
+                  </div>
                 </div>
-                <button
-                  onClick={() => handleRemove(chat.chatId)}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-fg-faint transition-colors hover:bg-red-500/10 hover:text-red-400"
-                  aria-label={`Hapus ${chat.chatId}`}
-                >
-                  <Trash size={14} />
-                </button>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Add Chat Modal */}
-      {addOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
-          onClick={() => setAddOpen(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-3xl border border-line bg-surface p-6 shadow-[0_40px_120px_-40px_rgba(15,23,42,0.3)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between">
-              <div>
-                <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Tambah Chat</p>
-                <h2 className="mt-2 font-display text-xl font-semibold tracking-tight">
-                  Tambah ke {label?.name ?? "Label"}
-                </h2>
-                <p className="mt-1 text-sm text-fg-muted">
-                  Masukkan JID WhatsApp (mis. 6281234567890@c.us)
-                </p>
-              </div>
-              <button
-                onClick={() => setAddOpen(false)}
-                className="-m-2 flex h-11 w-11 items-center justify-center rounded-xl text-fg-faint hover:bg-surface-2 hover:text-fg"
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={`Hapus ${chat.chatId} dari label`}
+                onClick={() => setRemovingChat(chat)}
+                className="text-fg-faint hover:bg-rose-50 hover:text-rose-700"
               >
-                <X size={18} />
-              </button>
+                <Trash size={15} />
+              </Button>
             </div>
+          );
+        }}
+      />
 
-            <form onSubmit={handleAdd} className="mt-6 space-y-4">
-              <div>
-                <label htmlFor="chat-id" className="mb-1.5 block text-sm font-medium text-fg">
-                  Chat JID
-                </label>
-                <input
-                  id="chat-id"
-                  value={chatIdInput}
-                  onChange={(e) => setChatIdInput(e.target.value)}
-                  placeholder="6281234567890@c.us"
-                  required
-                  autoFocus
-                  className="min-h-12 w-full rounded-xl border border-line bg-ink-2 px-4 py-3 font-mono text-base text-fg placeholder:text-fg-faint transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={adding}
-                className="w-full rounded-full bg-accent px-5 py-3 text-sm font-semibold text-accent-ink shadow-[0_0_32px_-12px_rgba(16,185,129,0.9)] transition-all hover:bg-accent-bright active:scale-[0.99] disabled:opacity-50"
-              >
-                {adding ? "Menambahkan…" : "Tambah Chat"}
-              </button>
-            </form>
+      {/* Add Chat FormDialog with Contact Picker */}
+      <FormDialog
+        open={addOpen}
+        onOpenChange={(next) => {
+          setAddOpen(next);
+          if (!next) {
+            setAddError(null);
+            setContactQuery("");
+            form.reset(EMPTY_ADD_CHAT);
+          }
+        }}
+        form={form}
+        title={`Tambah ke ${label?.name ?? "Label"}`}
+        description="Pilih kontak dari daftar di bawah atau ketik nomor / JID WhatsApp secara manual."
+        size="md"
+        submitLabel="Tambah Chat"
+        onSubmit={handleAddSubmit}
+      >
+        {addError ? <ErrorBanner message={addError} /> : null}
+
+        {/* Contact Picker */}
+        <div className="space-y-2 rounded-xl border border-line bg-ink-2 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-fg-muted">
+              Pilih dari Kontak
+            </span>
+            {contactsLoading ? (
+              <span className="inline-flex items-center gap-1 text-[11px] text-fg-faint">
+                <SpinnerGap size={12} className="animate-spin text-accent" />
+                Memuat…
+              </span>
+            ) : null}
           </div>
+
+          <div className="relative">
+            <MagnifyingGlass
+              size={14}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-faint"
+            />
+            <Input
+              value={contactQuery}
+              onChange={(e) => setContactQuery(e.target.value)}
+              placeholder="Cari nama atau nomor kontak…"
+              className="bg-surface py-2 pl-9 text-xs sm:text-xs"
+            />
+          </div>
+
+          {contactsError ? (
+            <ErrorBanner message={contactsError} />
+          ) : !contactsLoading && contacts.length === 0 ? (
+            <p className="py-4 text-center text-xs text-fg-faint">
+              Kontak tidak ditemukan. Gunakan input manual di bawah.
+            </p>
+          ) : (
+            <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
+              {contacts.map((c) => {
+                const cid = c.chatId ?? "";
+                const alreadyAdded = existingChatIds.has(cid);
+                const isSelected = selectedChatId.trim() === cid;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    disabled={alreadyAdded}
+                    onClick={() => {
+                      form.setValue("chatId", cid, {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                      });
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                      alreadyAdded
+                        ? "cursor-not-allowed border-transparent bg-surface/60 opacity-60"
+                        : isSelected
+                          ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+                          : "border-transparent bg-surface hover:border-line hover:bg-surface-2"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-fg">
+                        {c.name?.trim() || formatPhoneId(cid)}
+                      </p>
+                      <p className="truncate font-mono text-[11px] text-fg-faint">
+                        {formatPhoneId(cid)}
+                        {c.name?.trim() ? ` · ${cid}` : ""}
+                      </p>
+                    </div>
+                    <div className="shrink-0">
+                      {alreadyAdded ? (
+                        <Badge tone="neutral">Sudah ada</Badge>
+                      ) : isSelected ? (
+                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-white">
+                          <Check size={12} weight="bold" />
+                        </span>
+                      ) : c.optedOut ? (
+                        <Badge tone="warning">Opt-out</Badge>
+                      ) : null}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
-      )}
+
+        {/* Manual fallback */}
+        <FormField
+          name="chatId"
+          label="Nomor WhatsApp / Chat JID (Manual)"
+          htmlFor="chat-id"
+          required
+          hint="Mendukung format 0812…, 62812…, atau JID lengkap seperti 6281234567890@c.us."
+        >
+          <FormInput
+            id="chat-id"
+            name="chatId"
+            placeholder="081234567890 atau 6281234567890@c.us"
+            className="font-mono"
+          />
+        </FormField>
+      </FormDialog>
+
+      {/* Remove Confirmation */}
+      <ConfirmDialog
+        open={removingChat !== null}
+        onOpenChange={(next) => {
+          if (!next) setRemovingChat(null);
+        }}
+        title="Hapus chat dari label?"
+        description={
+          removingChat ? (
+            <>
+              Hapus{" "}
+              <span className="font-mono font-semibold text-fg">
+                {formatChatPrimary(removingChat.chatId)}
+              </span>{" "}
+              dari label <span className="font-semibold text-fg">{label?.name ?? "ini"}</span>?
+            </>
+          ) : (
+            ""
+          )
+        }
+        confirmLabel="Hapus dari Label"
+        tone="danger"
+        onConfirm={confirmRemove}
+      />
     </div>
   );
 }

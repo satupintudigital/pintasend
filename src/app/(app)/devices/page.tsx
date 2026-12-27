@@ -1,27 +1,43 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
 import {
-  Plus,
-  Trash,
-  Power,
-  ArrowClockwise,
-  DeviceMobile,
-  CheckCircle,
-  Warning,
-  SpinnerGap,
-  Phone,
-  X,
-  MagnifyingGlass,
-  QrCode,
-  PaperPlaneTilt,
   Broadcast,
-  Info,
-  ShieldCheck,
+  CheckCircle,
+  DeviceMobile,
+  PaperPlaneTilt,
+  PencilSimple,
+  Phone,
+  Plus,
+  Power,
+  QrCode,
+  SpinnerGap,
+  Trash,
+  Warning,
 } from "@phosphor-icons/react";
-import { Spotlight } from "@/components/Spotlight";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import {
+  FormDialog,
+  FormField,
+  FormInput,
+  zodResolver,
+} from "@/components/form";
 import { QuickSendModal } from "@/components/dashboard/QuickSendModal";
 import { StatusComposerModal } from "@/components/status/StatusComposerModal";
+import { Badge, StatusBadge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Dialog } from "@/components/ui/Dialog";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { Select } from "@/components/ui/controls";
+import { formatDate, formatDateTime, formatPhoneId } from "@/lib/format";
+import { notify } from "@/lib/notify";
 
 interface Device {
   id: string;
@@ -44,10 +60,36 @@ interface RestrictionInfo {
   label: string;
 }
 
+type PairState =
+  | { phase: "qr"; device: Device; qr?: string }
+  | { phase: "done"; device: Device }
+  | { phase: "error"; message: string };
+
+type StatusFilter = "" | "ready" | "qr_ready" | "offline";
+
+const PAIR_TIMEOUT_MS = 180_000;
+const MAX_POLL_FAILURES = 3;
+
+const deviceLabelSchema = z.object({
+  label: z
+    .string()
+    .trim()
+    .min(1, "Label device wajib diisi")
+    .max(80, "Label maksimal 80 karakter"),
+});
+
+type DeviceLabelValues = z.infer<typeof deviceLabelSchema>;
+
+const EMPTY_DEVICE_LABEL: DeviceLabelValues = { label: "" };
+
 function restrictionInfo(raw: string | null): RestrictionInfo | null {
   if (!raw) return null;
   try {
-    const o = JSON.parse(raw) as { kind?: unknown; code?: unknown; expiresAt?: unknown };
+    const o = JSON.parse(raw) as {
+      kind?: unknown;
+      code?: unknown;
+      expiresAt?: unknown;
+    };
     if (!o || typeof o.kind !== "string" || !o.kind) return null;
     const kind = o.kind;
     const label =
@@ -69,98 +111,87 @@ function restrictionInfo(raw: string | null): RestrictionInfo | null {
   }
 }
 
-type AddState =
-  | { phase: "form" }
-  | { phase: "qr"; device: Device; qr?: string }
-  | { phase: "done"; device: Device }
-  | { phase: "error"; message: string };
-
-const PAIR_TIMEOUT_MS = 180_000;
-
-function statusInfo(status: string): { label: string; dot: string; badgeCls: string } {
+function deviceStatusBadgeProps(status: string): { value: string; label?: string } {
   switch (status) {
-    case "ready":
-      return {
-        label: "Tersambung",
-        dot: "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]",
-        badgeCls: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300",
-      };
-    case "qr_ready":
-      return {
-        label: "Menunggu Scan",
-        dot: "bg-amber-400 animate-pulse",
-        badgeCls: "border-amber-500/25 bg-amber-500/10 text-amber-300",
-      };
-    case "initializing":
-    case "authenticating":
-      return {
-        label: "Menghubungkan…",
-        dot: "bg-amber-400",
-        badgeCls: "border-amber-500/25 bg-amber-500/10 text-amber-300",
-      };
-    case "action_required":
-      return {
-        label: "Aksi Diperlukan",
-        dot: "bg-orange-500",
-        badgeCls: "border-orange-500/25 bg-orange-500/10 text-orange-300",
-      };
     case "failed":
-      return {
-        label: "Gagal",
-        dot: "bg-red-500",
-        badgeCls: "border-red-500/25 bg-red-500/10 text-red-300",
-      };
-    case "disconnected":
+      return { value: "error", label: "Gagal" };
+    case "action_required":
+      return { value: "restricted", label: "Aksi Diperlukan" };
+    case "authenticating":
+      return { value: "initializing", label: "Menghubungkan…" };
     default:
-      return {
-        label: "Terputus",
-        dot: "bg-zinc-500",
-        badgeCls: "border-line-soft bg-surface-2 text-fg-muted",
-      };
+      return { value: status };
   }
 }
 
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+function deviceStatusExportLabel(status: string): string {
+  switch (status) {
+    case "ready":
+      return "Terhubung";
+    case "qr_ready":
+      return "Menunggu QR";
+    case "initializing":
+      return "Inisialisasi";
+    case "authenticating":
+      return "Menghubungkan";
+    case "action_required":
+      return "Aksi Diperlukan";
+    case "failed":
+      return "Gagal";
+    case "disconnected":
+      return "Terputus";
+    default:
+      return status;
+  }
+}
+
+async function readJson<T extends Record<string, unknown>>(
+  res: Response,
+): Promise<Partial<T> & { error?: string }> {
+  const text = await res.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text) as Partial<T> & { error?: string };
+  } catch {
+    return {};
+  }
 }
 
 export default function DevicesPage() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(true);
-  const [pageError, setPageError] = useState("");
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("");
+  const [pageError, setPageError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("");
+
   const [addOpen, setAddOpen] = useState(false);
-  const [addState, setAddState] = useState<AddState>({ phase: "form" });
-  const [label, setLabel] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+
+  const [pairState, setPairState] = useState<PairState | null>(null);
+  const [pairPollWarning, setPairPollWarning] = useState<string | null>(null);
+
+  const [renamingDevice, setRenamingDevice] = useState<Device | null>(null);
+  const [renameError, setRenameError] = useState<string | null>(null);
+
+  const [logoutDevice, setLogoutDevice] = useState<Device | null>(null);
+  const [deletingDevice, setDeletingDevice] = useState<Device | null>(null);
+  const [startingDeviceId, setStartingDeviceId] = useState<string | null>(null);
+
   const [quickSendOpen, setQuickSendOpen] = useState(false);
   const [quickSendDevice, setQuickSendDevice] = useState<Device | null>(null);
   const [statusDevice, setStatusDevice] = useState<Device | null>(null);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
-  const loadDevices = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/devices");
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Gagal memuat device");
-      setDevices(data.devices ?? []);
-      setPageError("");
-    } catch (e) {
-      setPageError((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
 
-  useEffect(() => {
-    loadDevices();
-    return () => {
-      clearInterval(timerRef.current as NodeJS.Timeout);
-    };
-  }, [loadDevices]);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const addForm = useForm<DeviceLabelValues>({
+    resolver: zodResolver(deviceLabelSchema),
+    defaultValues: EMPTY_DEVICE_LABEL,
+  });
+
+  const renameForm = useForm<DeviceLabelValues>({
+    resolver: zodResolver(deviceLabelSchema),
+    defaultValues: EMPTY_DEVICE_LABEL,
+  });
 
   const stopPolling = useCallback(() => {
     if (timerRef.current) {
@@ -169,538 +200,953 @@ export default function DevicesPage() {
     }
   }, []);
 
+  const loadDevices = useCallback(async () => {
+    try {
+      const res = await fetch("/api/devices");
+      const data = await readJson<{ devices: Device[] }>(res);
+      if (!res.ok) {
+        throw new Error(data.error ?? "Gagal memuat daftar device");
+      }
+      setDevices(Array.isArray(data.devices) ? data.devices : []);
+      setPageError(null);
+      setLastUpdated(new Date());
+    } catch (e) {
+      const message =
+        e instanceof Error && e.message.trim()
+          ? e.message
+          : "Gagal memuat daftar device";
+      setPageError(message);
+      notify.error(message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void loadDevices();
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      stopPolling();
+    };
+  }, [loadDevices, stopPolling]);
+
   const pollPairing = useCallback(
     (deviceId: string) => {
       stopPolling();
+      setPairPollWarning(null);
       const startedAt = Date.now();
       let qrShown = false;
+      let consecutiveFailures = 0;
+
       timerRef.current = setInterval(async () => {
         try {
           const res = await fetch(`/api/devices/${deviceId}`);
-          const data = await res.json();
-          const status: string | undefined = data.device?.status;
+          const data = await readJson<{ device: Device }>(res);
+          if (!res.ok) {
+            throw new Error(data.error ?? "Gagal memeriksa status pairing");
+          }
+          consecutiveFailures = 0;
+          setPairPollWarning(null);
+
+          const device = data.device;
+          const status = device?.status;
 
           if ((status === "initializing" || status === "qr_ready") && !qrShown) {
             const qrRes = await fetch(`/api/devices/${deviceId}/qr`);
-            const qrData = await qrRes.json().catch(() => ({}));
+            const qrData = await readJson<{ qrCode: string }>(qrRes);
             if (qrRes.ok && qrData.qrCode) {
               qrShown = true;
-              setAddState((s) => (s.phase === "qr" ? { ...s, qr: qrData.qrCode } : s));
-              loadDevices();
+              setPairState((s) =>
+                s && s.phase === "qr" ? { ...s, qr: qrData.qrCode } : s,
+              );
+              void loadDevices();
+            } else if (!qrRes.ok && qrRes.status !== 404) {
+              setPairPollWarning(
+                qrData.error ?? "QR code belum tersedia, mencoba ulang…",
+              );
             }
-          } else if (status === "ready") {
+          } else if (status === "ready" && device) {
             stopPolling();
-            setAddState({ phase: "done", device: data.device });
-            loadDevices();
+            setPairState({ phase: "done", device });
+            notify.success(`Device "${device.label}" berhasil tersambung.`);
+            void loadDevices();
           } else if (status === "failed" || status === "action_required") {
             stopPolling();
-            // Tampilkan alasan nyata dari engine (mis. nomor QR berbeda) bila ada.
-            const reason = typeof data.device?.lastError === "string" ? data.device.lastError : null;
-            setAddState({
-              phase: "error",
-              message: reason ?? `Device berhenti dengan status "${status}". Coba mulai ulang.`,
-            });
-            loadDevices();
+            const reason =
+              typeof device?.lastError === "string" && device.lastError.trim()
+                ? device.lastError
+                : null;
+            const message =
+              reason ??
+              `Device berhenti dengan status "${status}". Coba mulai ulang.`;
+            setPairState({ phase: "error", message });
+            notify.error(message);
+            void loadDevices();
           } else if (Date.now() - startedAt > PAIR_TIMEOUT_MS) {
             stopPolling();
-            setAddState({ phase: "error", message: "Waktu pairing habis. Tutup lalu mulai ulang device." });
+            const message =
+              "Waktu pairing habis. Tutup dialog lalu mulai ulang device.";
+            setPairState({ phase: "error", message });
+            notify.warning(message);
           }
-        } catch {
-          // ignore transient error
+        } catch (err) {
+          consecutiveFailures += 1;
+          const msg =
+            err instanceof Error && err.message.trim()
+              ? err.message
+              : "Gagal memeriksa status pairing.";
+          if (consecutiveFailures >= MAX_POLL_FAILURES) {
+            stopPolling();
+            setPairState({ phase: "error", message: msg });
+            notify.error(msg);
+          } else {
+            setPairPollWarning(`${msg} Mencoba ulang…`);
+          }
         }
       }, 2500);
     },
     [loadDevices, stopPolling],
   );
 
-  const closeAdd = useCallback(() => {
+  const openAddDialog = useCallback(() => {
+    setAddError(null);
+    addForm.reset(EMPTY_DEVICE_LABEL);
+    setAddOpen(true);
+  }, [addForm]);
+
+  const closePairDialog = useCallback(() => {
     stopPolling();
-    setAddOpen(false);
-    setAddState({ phase: "form" });
-    setLabel("");
+    setPairState(null);
+    setPairPollWarning(null);
   }, [stopPolling]);
 
-  async function createDevice(e: React.FormEvent) {
-    e.preventDefault();
-    if (!label.trim() || submitting) return;
-    setSubmitting(true);
+  const openRenameDialog = useCallback(
+    (device: Device) => {
+      setRenameError(null);
+      setRenamingDevice(device);
+      renameForm.reset({ label: device.label });
+    },
+    [renameForm],
+  );
+
+  async function handleAddSubmit(values: DeviceLabelValues) {
+    setAddError(null);
     try {
       const res = await fetch("/api/devices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label: label.trim() }),
+        body: JSON.stringify({ label: values.label.trim() }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Gagal membuat device");
-
-      const device: Device = data.device;
-      const startRes = await fetch(`/api/devices/${device.id}/start`, { method: "POST" });
-      if (!startRes.ok) {
-        const startData = await startRes.json().catch(() => ({}));
-        throw new Error(startData.error ?? "Gagal memulai session");
+      const data = await readJson<{ device: Device }>(res);
+      if (!res.ok || !data.device) {
+        throw new Error(data.error ?? "Gagal membuat device");
       }
 
-      setAddState({ phase: "qr", device });
-      loadDevices();
-      pollPairing(device.id);
+      const createdDevice = data.device;
+      const startRes = await fetch(`/api/devices/${createdDevice.id}/start`, {
+        method: "POST",
+      });
+      const startData = await readJson<Record<string, unknown>>(startRes);
+
+      addForm.reset(EMPTY_DEVICE_LABEL);
+      setAddOpen(false);
+      await loadDevices();
+
+      if (!startRes.ok) {
+        const message =
+          startData.error ?? "Device dibuat, tetapi gagal memulai session.";
+        setPairState({ phase: "error", message });
+        notify.error(message);
+        return;
+      }
+
+      setPairState({ phase: "qr", device: createdDevice });
+      pollPairing(createdDevice.id);
     } catch (err) {
-      setAddState({ phase: "error", message: (err as Error).message });
-    } finally {
-      setSubmitting(false);
+      const message =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : "Gagal membuat device";
+      setAddError(message);
+      notify.error(message);
     }
   }
 
-  async function deviceAction(id: string, action: "start" | "logout") {
+  async function handleRenameSubmit(values: DeviceLabelValues) {
+    if (!renamingDevice) return;
+    setRenameError(null);
+
+    const nextLabel = values.label.trim();
+    if (nextLabel === renamingDevice.label) {
+      renameForm.reset(EMPTY_DEVICE_LABEL);
+      setRenamingDevice(null);
+      notify.info("Tidak ada perubahan pada label device.");
+      return;
+    }
+
     try {
-      await fetch(`/api/devices/${id}/${action}`, { method: "POST" });
-      loadDevices();
-    } catch {
-      /* noop */
+      const res = await fetch(`/api/devices/${renamingDevice.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: nextLabel }),
+      });
+      const data = await readJson<{ device: Device }>(res);
+      if (!res.ok) {
+        const message = data.error ?? "Gagal memperbarui label device";
+        renameForm.setError("label", { message });
+        throw new Error(message);
+      }
+
+      renameForm.reset(EMPTY_DEVICE_LABEL);
+      setRenamingDevice(null);
+      notify.success(`Label device diperbarui menjadi "${nextLabel}".`);
+      await loadDevices();
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : "Gagal memperbarui label device";
+      setRenameError(message);
+      notify.error(message);
     }
   }
 
-  async function deleteDevice(id: string, deviceLabel: string) {
-    if (!window.confirm(`Hapus device "${deviceLabel}"? Nomor WhatsApp akan ter-logout dari PintaSend.`)) return;
-    try {
-      await fetch(`/api/devices/${id}`, { method: "DELETE" });
-      loadDevices();
-    } catch {
-      /* noop */
+  const handleStartDevice = useCallback(
+    async (device: Device) => {
+      setStartingDeviceId(device.id);
+      try {
+        const res = await fetch(`/api/devices/${device.id}/start`, {
+          method: "POST",
+        });
+        const data = await readJson<Record<string, unknown>>(res);
+        if (!res.ok) {
+          throw new Error(data.error ?? "Gagal memulai session device");
+        }
+        notify.success(`Session "${device.label}" dimulai.`);
+        await loadDevices();
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : "Gagal memulai session device";
+        notify.error(message);
+      } finally {
+        setStartingDeviceId(null);
+      }
+    },
+    [loadDevices],
+  );
+
+  async function confirmLogoutDevice() {
+    if (!logoutDevice) return;
+    const target = logoutDevice;
+    const res = await fetch(`/api/devices/${target.id}/logout`, {
+      method: "POST",
+    });
+    const data = await readJson<Record<string, unknown>>(res);
+    if (!res.ok) {
+      throw new Error(data.error ?? "Gagal logout device");
     }
+    setLogoutDevice(null);
+    notify.success(`Device "${target.label}" berhasil di-logout.`);
+    await loadDevices();
   }
 
-  const readyCount = devices.filter((d) => d.status === "ready").length;
-  const qrCount = devices.filter((d) => d.status === "initializing" || d.status === "qr_ready").length;
+  async function confirmDeleteDevice() {
+    if (!deletingDevice) return;
+    const target = deletingDevice;
+    const res = await fetch(`/api/devices/${target.id}`, {
+      method: "DELETE",
+    });
+    const data = await readJson<Record<string, unknown>>(res);
+    if (!res.ok) {
+      throw new Error(data.error ?? "Gagal menghapus device");
+    }
+    setDeletingDevice(null);
+    notify.success(`Device "${target.label}" dihapus.`);
+    await loadDevices();
+  }
+
+  const readyCount = useMemo(
+    () => devices.filter((d) => d.status === "ready").length,
+    [devices],
+  );
+  const qrCount = useMemo(
+    () =>
+      devices.filter(
+        (d) => d.status === "initializing" || d.status === "qr_ready",
+      ).length,
+    [devices],
+  );
   const offlineCount = devices.length - readyCount - qrCount;
 
-  const filteredDevices = devices.filter((d) => {
-    const matchSearch =
-      !search.trim() ||
-      d.label.toLowerCase().includes(search.toLowerCase()) ||
-      (d.phone && d.phone.includes(search.trim()));
-    const matchStatus =
-      !statusFilter ||
-      (statusFilter === "ready" && d.status === "ready") ||
-      (statusFilter === "qr_ready" && (d.status === "initializing" || d.status === "qr_ready")) ||
-      (statusFilter === "offline" && d.status !== "ready" && d.status !== "initializing" && d.status !== "qr_ready");
-    return matchSearch && matchStatus;
-  });
+  const filteredDevices = useMemo(() => {
+    if (!statusFilter) return devices;
+    return devices.filter((d) => {
+      if (statusFilter === "ready") return d.status === "ready";
+      if (statusFilter === "qr_ready") {
+        return d.status === "initializing" || d.status === "qr_ready";
+      }
+      return (
+        d.status !== "ready" &&
+        d.status !== "initializing" &&
+        d.status !== "qr_ready"
+      );
+    });
+  }, [devices, statusFilter]);
+
+  const columns = useMemo<DataTableColumnDef<Device>[]>(
+    () => [
+      {
+        id: "label",
+        accessorKey: "label",
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Device" />
+        ),
+        meta: { exportHeader: "Label Device" },
+        cell: ({ row }) => {
+          const d = row.original;
+          const restriction = restrictionInfo(d.restriction);
+          return (
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-2 text-fg-muted">
+                  <DeviceMobile size={16} />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-fg">{d.label}</p>
+                  <p className="font-mono text-[11px] text-fg-faint">
+                    Session: {d.sessionId.slice(0, 10)}…
+                  </p>
+                </div>
+              </div>
+              {restriction ? (
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] text-rose-800">
+                  <Warning size={12} weight="fill" className="shrink-0" />
+                  <span className="font-medium">{restriction.label}</span>
+                  {restriction.expiresAt ? (
+                    <span className="font-mono text-[10px] text-rose-700">
+                      · s/d {formatDate(restriction.expiresAt)}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          );
+        },
+      },
+      {
+        id: "phone",
+        accessorFn: (row) => formatPhoneId(row.phone),
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Nomor WhatsApp" />
+        ),
+        meta: {
+          exportHeader: "Nomor WhatsApp",
+          exportValue: (row) => formatPhoneId(row.phone),
+        },
+        cell: ({ row }) =>
+          row.original.phone ? (
+            <span className="bk-tabular inline-flex items-center gap-1.5 font-mono text-xs text-fg">
+              <Phone size={13} className="shrink-0 text-emerald-600" />
+              {formatPhoneId(row.original.phone)}
+            </span>
+          ) : (
+            <span className="text-xs text-fg-faint">Belum terhubung</span>
+          ),
+      },
+      {
+        id: "status",
+        accessorKey: "status",
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Status" />
+        ),
+        meta: {
+          exportHeader: "Status",
+          exportValue: (row) => deviceStatusExportLabel(row.status),
+        },
+        cell: ({ row }) => {
+          const badgeProps = deviceStatusBadgeProps(row.original.status);
+          return (
+            <StatusBadge
+              domain="device"
+              value={badgeProps.value}
+              label={badgeProps.label}
+            />
+          );
+        },
+      },
+      {
+        id: "createdAt",
+        accessorKey: "createdAt",
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Terdaftar" />
+        ),
+        meta: {
+          exportHeader: "Terdaftar",
+          exportValue: (row) => formatDateTime(row.createdAt),
+        },
+        cell: ({ row }) => (
+          <span
+            className="whitespace-nowrap text-xs text-fg-muted"
+            title={formatDateTime(row.original.createdAt)}
+          >
+            {formatDateTime(row.original.createdAt)}
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Aksi</span>,
+        enableSorting: false,
+        enableHiding: false,
+        enableGlobalFilter: false,
+        meta: {
+          exportable: false,
+          align: "right",
+          headerClassName: "w-[260px] text-right",
+          cellClassName: "whitespace-nowrap text-right",
+        },
+        cell: ({ row }) => {
+          const d = row.original;
+          const isReady = d.status === "ready";
+          const isQrReady =
+            d.status === "initializing" || d.status === "qr_ready";
+          const isStarting = startingDeviceId === d.id;
+
+          return (
+            <div className="flex items-center justify-end gap-1">
+              {isReady ? (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setQuickSendDevice(d);
+                      setQuickSendOpen(true);
+                    }}
+                    title="Kirim Uji Coba"
+                  >
+                    <PaperPlaneTilt size={13} />
+                    <span className="hidden xl:inline">Uji Coba</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Kirim Status WhatsApp"
+                    aria-label={`Kirim status ${d.label}`}
+                    onClick={() => setStatusDevice(d)}
+                  >
+                    <Broadcast size={15} />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Logout dari WhatsApp"
+                    aria-label={`Logout ${d.label}`}
+                    onClick={() => setLogoutDevice(d)}
+                    className="hover:bg-amber-50 hover:text-amber-800"
+                  >
+                    <Power size={15} />
+                  </Button>
+                </>
+              ) : isQrReady ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setPairState({ phase: "qr", device: d });
+                    pollPairing(d.id);
+                  }}
+                  className="border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                >
+                  <QrCode size={13} weight="bold" />
+                  Scan QR
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={isStarting}
+                  onClick={() => void handleStartDevice(d)}
+                >
+                  {!isStarting ? <Power size={13} /> : null}
+                  Hubungkan
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="icon"
+                title="Ubah label device"
+                aria-label={`Ubah label ${d.label}`}
+                onClick={() => openRenameDialog(d)}
+              >
+                <PencilSimple size={15} />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                title="Hapus device"
+                aria-label={`Hapus ${d.label}`}
+                onClick={() => setDeletingDevice(d)}
+                className="text-fg-faint hover:bg-rose-50 hover:text-rose-700"
+              >
+                <Trash size={15} />
+              </Button>
+            </div>
+          );
+        },
+      },
+    ],
+    [handleStartDevice, openRenameDialog, pollPairing, startingDeviceId],
+  );
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-accent/20 bg-accent/10 text-accent-bright">
-              <DeviceMobile size={20} weight="bold" />
-            </span>
-            <div>
-              <h1 className="font-display text-2xl font-semibold tracking-tight text-fg md:text-3xl">
-                Device WhatsApp
-              </h1>
-              <p className="text-xs text-fg-muted">
-                Kelola multi-nomor WhatsApp aktif, status sinkronisasi, dan pairing QR.
-              </p>
-            </div>
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700">
+            <DeviceMobile size={20} weight="bold" />
+          </span>
+          <div>
+            <h1 className="font-display text-2xl font-semibold tracking-tight text-fg md:text-3xl">
+              Device WhatsApp
+            </h1>
+            <p className="text-xs text-fg-muted">
+              Kelola multi-nomor WhatsApp aktif, status sinkronisasi, dan pairing QR.
+            </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={loadDevices}
-            className="inline-flex h-9 items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 text-xs text-fg-muted transition-colors hover:text-fg hover:border-line-strong"
-          >
-            <ArrowClockwise size={14} className={loading ? "animate-spin text-accent" : ""} />
-            <span>Muat Ulang</span>
-          </button>
-          <button
-            onClick={() => {
-              setAddState({ phase: "form" });
-              setAddOpen(true);
-            }}
-            className="inline-flex h-9 items-center gap-2 rounded-xl bg-accent px-4 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-bright"
-          >
-            <Plus size={14} weight="bold" />
-            Tambah Device
-          </button>
-        </div>
+        <Button variant="primary" size="md" onClick={openAddDialog}>
+          <Plus size={15} weight="bold" />
+          Tambah Device
+        </Button>
       </div>
 
       {/* Telemetry Stats Bar */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-line bg-surface p-4">
           <p className="text-xs text-fg-muted">Total Device</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-fg">{devices.length}</p>
-        </div>
-        <div className="rounded-2xl border border-line bg-surface p-4">
-          <p className="text-xs text-emerald-400 flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
-            Tersambung
+          <p className="bk-tabular mt-1 font-mono text-2xl font-semibold text-fg">
+            {devices.length}
           </p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-fg">{readyCount}</p>
         </div>
         <div className="rounded-2xl border border-line bg-surface p-4">
-          <p className="text-xs text-amber-400 flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-amber-400" />
+          <p className="flex items-center gap-1.5 text-xs text-emerald-700">
+            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            Terhubung
+          </p>
+          <p className="bk-tabular mt-1 font-mono text-2xl font-semibold text-fg">
+            {readyCount}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-line bg-surface p-4">
+          <p className="flex items-center gap-1.5 text-xs text-amber-800">
+            <span className="h-2 w-2 rounded-full bg-amber-500" />
             Menunggu Scan
           </p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-fg">{qrCount}</p>
+          <p className="bk-tabular mt-1 font-mono text-2xl font-semibold text-fg">
+            {qrCount}
+          </p>
         </div>
         <div className="rounded-2xl border border-line bg-surface p-4">
-          <p className="text-xs text-fg-faint flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-zinc-500" />
+          <p className="flex items-center gap-1.5 text-xs text-fg-muted">
+            <span className="h-2 w-2 rounded-full bg-slate-400" />
             Terputus / Lainnya
           </p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-fg">{offlineCount}</p>
-        </div>
-      </div>
-
-      {/* Filter & Toolbar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 max-w-md">
-          <MagnifyingGlass
-            size={16}
-            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-faint"
-          />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="h-10 w-full rounded-xl border border-line bg-surface pl-10 pr-9 text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30"
-            placeholder="Cari label device atau nomor WhatsApp…"
-          />
-          {search && (
-            <button
-              onClick={() => setSearch("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-fg-faint hover:text-fg"
-            >
-              <X size={14} weight="bold" />
-            </button>
-          )}
-        </div>
-        <div className="flex h-10 items-center rounded-xl border border-line bg-surface p-1">
-          {[
-            { value: "", label: "Semua" },
-            { value: "ready", label: "Tersambung" },
-            { value: "qr_ready", label: "Scan QR" },
-            { value: "offline", label: "Terputus" },
-          ].map((f) => (
-            <button
-              key={f.value}
-              onClick={() => setStatusFilter(f.value)}
-              className={`h-full rounded-lg px-3 text-xs font-medium transition-colors ${
-                statusFilter === f.value ? "bg-accent text-accent-ink font-semibold" : "text-fg-muted hover:text-fg"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {pageError && (
-        <p className="flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-400">
-          <Warning size={16} className="mt-0.5 shrink-0" weight="fill" />
-          {pageError}
-        </p>
-      )}
-
-      {/* Device Grid */}
-      {loading ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="rounded-2xl border border-line bg-surface p-5 animate-pulse space-y-4">
-              <div className="flex justify-between items-center">
-                <div className="h-4 w-32 rounded bg-surface-2" />
-                <div className="h-5 w-20 rounded-full bg-surface-2" />
-              </div>
-              <div className="h-8 rounded-xl bg-surface-2" />
-              <div className="h-9 rounded-lg bg-surface-2" />
-            </div>
-          ))}
-        </div>
-      ) : filteredDevices.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-line bg-surface p-12 text-center">
-          <DeviceMobile size={36} className="mx-auto text-fg-faint" />
-          <p className="mt-3 text-sm font-medium text-fg">Tidak ada device yang cocok</p>
-          <p className="mt-1 text-xs text-fg-muted">
-            {search || statusFilter
-              ? "Coba ubah filter pencarian."
-              : "Belum ada device WhatsApp terhubung. Klik Tambah Device untuk mulai."}
+          <p className="bk-tabular mt-1 font-mono text-2xl font-semibold text-fg">
+            {offlineCount}
           </p>
         </div>
-      ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {filteredDevices.map((d) => {
-            const info = statusInfo(d.status);
-            const isReady = d.status === "ready";
-            const isQrReady = d.status === "initializing" || d.status === "qr_ready";
-            const restriction = restrictionInfo(d.restriction);
+      </div>
 
-            return (
-              <Spotlight
-                key={d.id}
-                className="group rounded-2xl border border-line bg-surface p-5 transition-all hover:border-accent/40 flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-line-soft bg-surface-2 text-fg">
-                        <DeviceMobile size={20} />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-fg text-sm">{d.label}</p>
-                        <p className="font-mono text-[11px] text-fg-faint">
-                          Session: {d.sessionId.slice(0, 10)}…
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${info.badgeCls}`}
-                    >
-                      <span className={`h-1.5 w-1.5 rounded-full ${info.dot}`} />
-                      {info.label}
-                    </span>
-                  </div>
-
-                  {restriction && (
-                    <div className="mt-3 flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/10 p-2.5 text-xs text-red-300">
-                      <Warning size={14} className="mt-0.5 shrink-0" weight="fill" />
-                      <div className="min-w-0">
-                        <p className="font-semibold">{restriction.label}</p>
-                        {restriction.expiresAt && (
-                          <p className="font-mono text-[10px] text-red-400/80">
-                            Hingga {formatDate(restriction.expiresAt)}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="mt-4">
-                    {isReady ? (
-                      <div className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 font-mono text-xs text-emerald-300">
-                        <Phone size={14} weight="bold" />
-                        <span className="font-medium">{d.phone ?? "Nomor WhatsApp aktif"}</span>
-                      </div>
-                    ) : isQrReady ? (
-                      <button
-                        onClick={() => {
-                          setAddState({ phase: "qr", device: d });
-                          setAddOpen(true);
-                          pollPairing(d.id);
-                        }}
-                        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 transition-colors"
-                      >
-                        <QrCode size={14} weight="bold" />
-                        Scan QR Sekarang
-                      </button>
-                    ) : (
-                      <div className="rounded-xl border border-line bg-surface-2/50 px-3 py-2 text-xs text-fg-faint">
-                        Terdaftar: {formatDate(d.createdAt)}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="mt-4 flex items-center gap-2 border-t border-line-soft pt-3">
-                  {isReady ? (
-                    <>
-                      <button
-                        onClick={() => {
-                          setQuickSendDevice(d);
-                          setQuickSendOpen(true);
-                        }}
-                        className="flex-1 inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface-2 px-2 text-xs font-medium text-fg hover:border-accent hover:text-accent-bright transition-colors"
-                      >
-                        <PaperPlaneTilt size={12} />
-                        Kirim Uji Coba
-                      </button>
-                      <button
-                        onClick={() => setStatusDevice(d)}
-                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-line bg-surface-2 px-2 text-xs font-medium text-fg hover:border-accent hover:text-accent-bright transition-colors"
-                        title="Kirim Status WhatsApp"
-                      >
-                        <Broadcast size={12} />
-                        Status
-                      </button>
-                      <button
-                        onClick={() => deviceAction(d.id, "logout")}
-                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-line bg-surface-2 px-2.5 text-xs text-fg-muted hover:border-red-500/30 hover:text-red-400 transition-colors"
-                        title="Logout dari nomor WhatsApp"
-                      >
-                        <Power size={12} />
-                        Logout
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      onClick={() => deviceAction(d.id, "start")}
-                      className="flex-1 inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-accent px-2 text-xs font-semibold text-accent-ink hover:bg-accent-bright transition-colors"
-                    >
-                      <Power size={12} />
-                      Mulai / Hubungkan
-                    </button>
-                  )}
-                  <button
-                    onClick={() => deleteDevice(d.id, d.label)}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface-2 text-fg-faint hover:border-red-500/30 hover:text-red-400 transition-colors"
-                    aria-label={`Hapus ${d.label}`}
-                    title="Hapus Device"
-                  >
-                    <Trash size={14} />
-                  </button>
-                </div>
-              </Spotlight>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Add Device Modal */}
-      {addOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          onClick={closeAdd}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-line bg-surface p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+      {/* DataTable */}
+      <DataTable
+        tableId="devices"
+        mode="client"
+        data={filteredDevices}
+        columns={columns}
+        getRowId={(row) => row.id}
+        exportFilename="devices"
+        exportSheetName="Device WhatsApp"
+        loading={loading}
+        error={pageError}
+        onRetry={() => void loadDevices()}
+        onRefresh={loadDevices}
+        lastUpdated={lastUpdated}
+        searchPlaceholder="Cari label device atau nomor WhatsApp…"
+        filterControls={
+          <Select
+            aria-label="Filter status device"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+            className="h-9 min-w-[155px] py-1.5 text-xs sm:text-xs"
           >
-            {addState.phase === "form" && (
-              <>
-                <div className="flex items-start justify-between border-b border-line-soft pb-3">
-                  <div>
-                    <h2 className="font-display text-lg font-semibold text-fg">Tambah Device</h2>
-                    <p className="text-xs text-fg-muted">Beri label pengenal untuk device ini.</p>
-                  </div>
-                  <button onClick={closeAdd} className="text-fg-faint hover:text-fg">
-                    <X size={18} />
-                  </button>
-                </div>
-                <form onSubmit={createDevice} className="mt-4 space-y-4">
-                  <div>
-                    <label htmlFor="device-label" className="block text-xs font-medium text-fg mb-1">
-                      Label Device
-                    </label>
-                    <input
-                      id="device-label"
-                      value={label}
-                      onChange={(e) => setLabel(e.target.value)}
-                      placeholder="mis. WhatsApp Kasir, CS 1, Marketing"
-                      maxLength={50}
-                      required
-                      autoFocus
-                      className="h-10 w-full rounded-xl border border-line bg-ink-2 px-3.5 text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="w-full h-10 rounded-xl bg-accent text-xs font-semibold text-accent-ink hover:bg-accent-bright transition-colors disabled:opacity-50"
-                  >
-                    {submitting ? "Memproses…" : "Lanjutkan ke Scan QR"}
-                  </button>
-                </form>
-              </>
-            )}
+            <option value="">Semua status</option>
+            <option value="ready">Terhubung</option>
+            <option value="qr_ready">Menunggu QR</option>
+            <option value="offline">Terputus / Lainnya</option>
+          </Select>
+        }
+        hasActiveFilters={Boolean(statusFilter)}
+        onResetFilters={() => setStatusFilter("")}
+        emptyTitle="Belum ada device yang cocok"
+        emptyDescription={
+          statusFilter
+            ? "Coba ubah filter status atau kata kunci pencarian."
+            : "Belum ada device WhatsApp terhubung. Klik Tambah Device untuk mulai."
+        }
+        emptyAction={
+          !statusFilter ? (
+            <Button variant="primary" size="sm" onClick={openAddDialog}>
+              <Plus size={14} weight="bold" />
+              Tambah Device
+            </Button>
+          ) : undefined
+        }
+        renderMobileCard={(d) => {
+          const badgeProps = deviceStatusBadgeProps(d.status);
+          const isReady = d.status === "ready";
+          const isQrReady =
+            d.status === "initializing" || d.status === "qr_ready";
+          const isStarting = startingDeviceId === d.id;
+          const restriction = restrictionInfo(d.restriction);
 
-            {addState.phase === "qr" && (
-              <>
-                <div className="flex items-start justify-between border-b border-line-soft pb-3">
-                  <div>
-                    <h2 className="font-display text-lg font-semibold text-fg">Scan QR WhatsApp</h2>
-                    <p className="text-xs text-fg-muted">
-                      Buka WA &gt; Menu &gt; Perangkat Tertaut &gt; Tautkan Perangkat.
-                    </p>
-                  </div>
-                  <button onClick={closeAdd} className="text-fg-faint hover:text-fg">
-                    <X size={18} />
-                  </button>
-                </div>
-
-                <div className="mt-6 flex justify-center">
-                  {addState.qr ? (
-                    <div className="rounded-2xl border border-line bg-white p-3 shadow-xl">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={addState.qr}
-                        alt="QR code WhatsApp"
-                        width={240}
-                        height={240}
-                        className="h-56 w-56 object-contain"
-                      />
-                    </div>
-                  ) : (
-                    <div className="flex h-56 w-56 flex-col items-center justify-center gap-3 rounded-2xl border border-line bg-ink-2 text-fg-faint">
-                      <SpinnerGap size={24} className="animate-spin text-accent" />
-                      <p className="text-xs">Menyiapkan QR Code…</p>
-                    </div>
-                  )}
-                </div>
-
-                {addState.device.phone && (
-                  <p className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-center text-[11px] text-amber-300">
-                    Device ini terikat ke nomor{" "}
-                    <span className="font-mono font-semibold">{addState.device.phone}</span>. Scan QR
-                    dengan nomor tersebut; nomor lain akan ditolak.
+          return (
+            <div className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-fg">{d.label}</p>
+                  <p className="font-mono text-[11px] text-fg-faint">
+                    Session: {d.sessionId.slice(0, 10)}…
                   </p>
-                )}
-
-                <p className="mt-4 text-center text-xs text-fg-faint">
-                  Status akan otomatis tersambung begitu QR dipindai.
-                </p>
-              </>
-            )}
-
-            {addState.phase === "done" && (
-              <div className="text-center py-4 space-y-3">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
-                  <CheckCircle size={24} weight="fill" />
                 </div>
-                <h2 className="font-display text-lg font-semibold text-fg">Device Tersambung!</h2>
-                <p className="text-xs text-fg-muted">
-                  Device <span className="font-semibold text-fg">{addState.device.label}</span> siap mengirim &amp; menerima pesan.
-                </p>
-                {addState.device.phone && (
-                  <p className="font-mono text-xs text-emerald-300">{addState.device.phone}</p>
-                )}
-                <button
-                  onClick={closeAdd}
-                  className="w-full h-10 rounded-xl bg-accent text-xs font-semibold text-accent-ink hover:bg-accent-bright transition-colors mt-4"
-                >
-                  Selesai
-                </button>
+                <StatusBadge
+                  domain="device"
+                  value={badgeProps.value}
+                  label={badgeProps.label}
+                />
               </div>
-            )}
 
-            {addState.phase === "error" && (
-              <div className="text-center py-4 space-y-3">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-red-500/25 bg-red-500/10 text-red-400">
-                  <Warning size={24} weight="fill" />
+              {restriction ? (
+                <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
+                  <Warning size={14} className="mt-0.5 shrink-0" weight="fill" />
+                  <div className="min-w-0">
+                    <p className="font-semibold">{restriction.label}</p>
+                    {restriction.expiresAt ? (
+                      <p className="font-mono text-[10px] text-rose-700">
+                        Hingga {formatDate(restriction.expiresAt)}
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
-                <h2 className="font-display text-lg font-semibold text-fg">Gagal Menghubungkan</h2>
-                <p className="text-xs text-fg-muted">{addState.message}</p>
-                <button
-                  onClick={closeAdd}
-                  className="w-full h-10 rounded-xl border border-line bg-surface-2 text-xs font-semibold text-fg hover:border-line-strong transition-colors mt-4"
-                >
-                  Tutup
-                </button>
+              ) : null}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
+                <span className="bk-tabular inline-flex items-center gap-1.5 font-mono text-fg">
+                  <Phone size={13} className="text-emerald-600" />
+                  {d.phone ? formatPhoneId(d.phone) : "Belum terhubung"}
+                </span>
+                <span>{formatDateTime(d.createdAt)}</span>
               </div>
-            )}
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-line-soft pt-3">
+                {isReady ? (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="flex-1"
+                      onClick={() => {
+                        setQuickSendDevice(d);
+                        setQuickSendOpen(true);
+                      }}
+                    >
+                      <PaperPlaneTilt size={13} />
+                      Uji Coba
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setStatusDevice(d)}
+                    >
+                      <Broadcast size={13} />
+                      Status
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Logout ${d.label}`}
+                      onClick={() => setLogoutDevice(d)}
+                      className="hover:bg-amber-50 hover:text-amber-800"
+                    >
+                      <Power size={15} />
+                    </Button>
+                  </>
+                ) : isQrReady ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="flex-1 border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                    onClick={() => {
+                      setPairState({ phase: "qr", device: d });
+                      pollPairing(d.id);
+                    }}
+                  >
+                    <QrCode size={13} weight="bold" />
+                    Scan QR Sekarang
+                  </Button>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    className="flex-1"
+                    loading={isStarting}
+                    onClick={() => void handleStartDevice(d)}
+                  >
+                    {!isStarting ? <Power size={13} /> : null}
+                    Mulai / Hubungkan
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Ubah label ${d.label}`}
+                  onClick={() => openRenameDialog(d)}
+                >
+                  <PencilSimple size={15} />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Hapus ${d.label}`}
+                  onClick={() => setDeletingDevice(d)}
+                  className="text-fg-faint hover:bg-rose-50 hover:text-rose-700"
+                >
+                  <Trash size={15} />
+                </Button>
+              </div>
+            </div>
+          );
+        }}
+      />
+
+      {/* Add Device FormDialog */}
+      <FormDialog
+        open={addOpen}
+        onOpenChange={(next) => {
+          setAddOpen(next);
+          if (!next) {
+            setAddError(null);
+            addForm.reset(EMPTY_DEVICE_LABEL);
+          }
+        }}
+        form={addForm}
+        title="Tambah Device"
+        description="Beri label pengenal untuk nomor WhatsApp ini."
+        size="sm"
+        submitLabel="Lanjutkan ke Scan QR"
+        onSubmit={handleAddSubmit}
+      >
+        {addError ? <ErrorBanner message={addError} /> : null}
+        <FormField
+          name="label"
+          label="Label Device"
+          htmlFor="add-device-label"
+          required
+          hint="Contoh: WhatsApp Kasir, CS 1, Marketing."
+        >
+          <FormInput
+            id="add-device-label"
+            name="label"
+            placeholder="mis. WhatsApp Kasir"
+            maxLength={80}
+            autoFocus
+          />
+        </FormField>
+      </FormDialog>
+
+      {/* Rename Device FormDialog */}
+      <FormDialog
+        open={renamingDevice !== null}
+        onOpenChange={(next) => {
+          if (!next) {
+            setRenamingDevice(null);
+            setRenameError(null);
+            renameForm.reset(EMPTY_DEVICE_LABEL);
+          }
+        }}
+        form={renameForm}
+        title="Ubah Label Device"
+        description={
+          renamingDevice
+            ? `Perbarui nama pengenal untuk session ${renamingDevice.sessionId.slice(0, 10)}….`
+            : undefined
+        }
+        size="sm"
+        submitLabel="Simpan Label"
+        onSubmit={handleRenameSubmit}
+      >
+        {renameError ? <ErrorBanner message={renameError} /> : null}
+        <FormField
+          name="label"
+          label="Label Device"
+          htmlFor="rename-device-label"
+          required
+        >
+          <FormInput
+            id="rename-device-label"
+            name="label"
+            placeholder="mis. CS Utama"
+            maxLength={80}
+            autoFocus
+          />
+        </FormField>
+      </FormDialog>
+
+      {/* QR Pairing / Done / Error Dialog */}
+      <Dialog
+        open={pairState !== null}
+        onOpenChange={(next) => {
+          if (!next) closePairDialog();
+        }}
+        title={
+          pairState?.phase === "qr"
+            ? "Scan QR WhatsApp"
+            : pairState?.phase === "done"
+              ? "Device Tersambung!"
+              : "Gagal Menghubungkan"
+        }
+        description={
+          pairState?.phase === "qr"
+            ? "Buka WA > Menu > Perangkat Tertaut > Tautkan Perangkat."
+            : undefined
+        }
+        size="sm"
+        footer={
+          pairState?.phase === "done" ? (
+            <Button variant="primary" size="sm" onClick={closePairDialog}>
+              Selesai
+            </Button>
+          ) : pairState?.phase === "error" ? (
+            <Button variant="outline" size="sm" onClick={closePairDialog}>
+              Tutup
+            </Button>
+          ) : (
+            <Button variant="outline" size="sm" onClick={closePairDialog}>
+              Tutup
+            </Button>
+          )
+        }
+      >
+        {pairState?.phase === "qr" ? (
+          <div className="space-y-4">
+            <div className="flex justify-center">
+              {pairState.qr ? (
+                <div className="rounded-2xl border border-line bg-white p-3 shadow-sm">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={pairState.qr}
+                    alt="QR code WhatsApp"
+                    width={240}
+                    height={240}
+                    className="h-56 w-56 object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="flex h-56 w-56 flex-col items-center justify-center gap-3 rounded-2xl border border-line bg-ink-2 text-fg-faint">
+                  <SpinnerGap size={24} className="animate-spin text-accent" />
+                  <p className="text-xs">Menyiapkan QR Code…</p>
+                </div>
+              )}
+            </div>
+
+            {pairState.device.phone ? (
+              <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-center text-xs text-amber-900">
+                Device ini terikat ke nomor{" "}
+                <span className="font-mono font-semibold">
+                  {formatPhoneId(pairState.device.phone)}
+                </span>
+                . Scan QR dengan nomor tersebut; nomor lain akan ditolak.
+              </p>
+            ) : null}
+
+            {pairPollWarning ? (
+              <div className="flex items-center justify-center gap-2">
+                <Badge tone="warning">{pairPollWarning}</Badge>
+              </div>
+            ) : null}
+
+            <p className="text-center text-xs text-fg-faint">
+              Status akan otomatis tersambung begitu QR dipindai.
+            </p>
           </div>
-        </div>
-      )}
+        ) : pairState?.phase === "done" ? (
+          <div className="space-y-3 py-4 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-200 bg-emerald-50 text-emerald-700">
+              <CheckCircle size={24} weight="fill" />
+            </div>
+            <p className="text-sm text-fg-muted">
+              Device{" "}
+              <span className="font-semibold text-fg">
+                {pairState.device.label}
+              </span>{" "}
+              siap mengirim &amp; menerima pesan.
+            </p>
+            {pairState.device.phone ? (
+              <p className="font-mono text-sm font-medium text-emerald-700">
+                {formatPhoneId(pairState.device.phone)}
+              </p>
+            ) : null}
+          </div>
+        ) : pairState?.phase === "error" ? (
+          <div className="space-y-3 py-4 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-200 bg-rose-50 text-rose-700">
+              <Warning size={24} weight="fill" />
+            </div>
+            <p className="text-sm text-fg-muted">{pairState.message}</p>
+          </div>
+        ) : null}
+      </Dialog>
+
+      {/* Logout Confirmation */}
+      <ConfirmDialog
+        open={logoutDevice !== null}
+        onOpenChange={(next) => {
+          if (!next) setLogoutDevice(null);
+        }}
+        title={`Logout device "${logoutDevice?.label ?? ""}"?`}
+        description="Nomor WhatsApp akan terputus dari PintaSend. Anda perlu scan QR ulang untuk menghubungkannya kembali."
+        confirmLabel="Logout"
+        tone="warning"
+        onConfirm={confirmLogoutDevice}
+      />
+
+      {/* Delete Confirmation */}
+      <ConfirmDialog
+        open={deletingDevice !== null}
+        onOpenChange={(next) => {
+          if (!next) setDeletingDevice(null);
+        }}
+        title={`Hapus device "${deletingDevice?.label ?? ""}"?`}
+        description="Nomor WhatsApp akan ter-logout dari PintaSend dan data device ini akan dihapus permanen."
+        confirmLabel="Hapus Device"
+        tone="danger"
+        onConfirm={confirmDeleteDevice}
+      />
 
       {/* Quick Send Test Modal */}
-      {quickSendOpen && quickSendDevice && (
+      {quickSendOpen && quickSendDevice ? (
         <QuickSendModal
           devices={devices.map((d) => ({
             id: d.id,
             label: d.label,
             phone: d.phone ?? null,
             status: d.status,
-            updatedAt: d.updatedAt ?? new Date().toISOString(),
+            updatedAt: d.updatedAt ?? d.createdAt,
           }))}
           isOpen={quickSendOpen}
           onClose={() => {
@@ -708,7 +1154,7 @@ export default function DevicesPage() {
             setQuickSendDevice(null);
           }}
         />
-      )}
+      ) : null}
 
       <StatusComposerModal
         open={statusDevice !== null}
