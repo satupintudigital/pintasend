@@ -347,3 +347,81 @@ export async function deleteContact(tenantId: string, contactId: string): Promis
   );
   return rows.length > 0;
 }
+
+export type BulkContactAction = "opt_out" | "opt_in" | "delete" | "add_tag" | "remove_tag";
+
+function parseTagList(raw: string | null): string[] {
+  try {
+    const parsed = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((t): t is string => typeof t === "string" && t.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Aksi massal pada kontak campaign (NEON ONLY — konsisten dengan CRUD Contact lain).
+ * Return jumlah baris yang benar-benar berubah/terhapus.
+ */
+export async function bulkUpdateContacts(
+  tenantId: string,
+  chatIds: string[],
+  action: BulkContactAction,
+  tag?: string,
+): Promise<number> {
+  const uniqueChatIds = Array.from(new Set(chatIds.map((c) => c.trim()).filter(Boolean)));
+  if (uniqueChatIds.length === 0) return 0;
+
+  if (action === "opt_out" || action === "opt_in") {
+    const optedOut = action === "opt_out";
+    const rows = await query<{ id: string }>(
+      'UPDATE "Contact" SET "optedOut" = $3, "updatedAt" = now() ' +
+        'WHERE "tenantId" = $1 AND "chatId" = ANY($2::text[]) RETURNING id',
+      [tenantId, uniqueChatIds, optedOut],
+    );
+    return rows.length;
+  }
+
+  if (action === "delete") {
+    const rows = await query<{ id: string }>(
+      'DELETE FROM "Contact" WHERE "tenantId" = $1 AND "chatId" = ANY($2::text[]) RETURNING id',
+      [tenantId, uniqueChatIds],
+    );
+    return rows.length;
+  }
+
+  const cleanTag = tag?.trim() ?? "";
+  if (!cleanTag) return 0;
+
+  const existing = await query<{ id: string; tags: string | null }>(
+    'SELECT id, tags FROM "Contact" WHERE "tenantId" = $1 AND "chatId" = ANY($2::text[])',
+    [tenantId, uniqueChatIds],
+  );
+  const updates: Array<{ id: string; tags: string[] }> = [];
+  for (const row of existing) {
+    const current = parseTagList(row.tags);
+    if (action === "add_tag") {
+      if (current.includes(cleanTag) || current.length >= MAX_TAGS_PER_CONTACT) continue;
+      updates.push({ id: row.id, tags: [...current, cleanTag] });
+    } else {
+      if (!current.includes(cleanTag)) continue;
+      updates.push({ id: row.id, tags: current.filter((t) => t !== cleanTag) });
+    }
+  }
+  if (updates.length === 0) return 0;
+
+  const values: unknown[] = [tenantId];
+  const tuples = updates.map((u) => {
+    const base = values.length;
+    values.push(u.id, JSON.stringify(u.tags));
+    return `($${base + 1}::text, $${base + 2}::text)`;
+  });
+  const rows = await query<{ id: string }>(
+    `UPDATE "Contact" AS c SET tags = v.tags, "updatedAt" = now() ` +
+      `FROM (VALUES ${tuples.join(", ")}) AS v(id, tags) ` +
+      `WHERE c."tenantId" = $1 AND c.id = v.id RETURNING c.id`,
+    values,
+  );
+  return rows.length;
+}

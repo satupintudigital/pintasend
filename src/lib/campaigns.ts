@@ -394,6 +394,201 @@ export async function cancelCampaign(id: string, ctx: CampaignContext): Promise<
   return { ok: true, status: 200, body: { ok: true, campaignId: id, status: "cancelled" } };
 }
 
+export interface UpdateCampaignDraftInput {
+  name?: string;
+  messageBody?: string;
+  mediaType?: string | null;
+  mediaUrl?: string | null;
+  filename?: string | null;
+  audienceTag?: string | null;
+  minDelaySec?: number;
+  maxDelaySec?: number;
+  scheduledAt?: string | null;
+}
+
+interface DraftEditableRow {
+  id: string;
+  tenantId: string;
+  status: CampaignStatus;
+  name: string;
+  messageBody: string;
+  mediaType: string | null;
+  mediaUrl: string | null;
+  filename: string | null;
+  audienceTag: string | null;
+  minDelaySec: number;
+  maxDelaySec: number;
+  scheduledAt: string | null;
+}
+
+/** Sunting campaign berstatus draft. Status selain draft ditolak 409. */
+export async function updateCampaignDraft(
+  id: string,
+  input: UpdateCampaignDraftInput,
+  ctx: CampaignContext,
+): Promise<CampaignResult> {
+  if (!(await tenantHasCampaignAddon(ctx.tenantId))) return gateResult();
+
+  const existing = await queryOne<DraftEditableRow>(
+    `SELECT id, "tenantId", status, name, "messageBody", "mediaType", "mediaUrl", filename,
+            "audienceTag", "minDelaySec", "maxDelaySec", "scheduledAt"
+     FROM "Campaign" WHERE id = $1 AND "tenantId" = $2`,
+    [id, ctx.tenantId],
+  );
+  if (!existing) return { ok: false, status: 404, error: "Campaign tidak ditemukan" };
+  if (existing.status !== "draft") {
+    return {
+      ok: false,
+      status: 409,
+      error: `Campaign status "${existing.status}" tidak dapat diubah`,
+    };
+  }
+
+  const nextName = input.name !== undefined ? input.name.trim() : existing.name;
+  if (!nextName) return { ok: false, status: 400, error: '"name" wajib diisi' };
+  if (nextName.length > MAX_NAME_LENGTH) {
+    return { ok: false, status: 400, error: `"name" maksimal ${MAX_NAME_LENGTH} karakter` };
+  }
+
+  const nextBody = input.messageBody !== undefined ? input.messageBody : existing.messageBody;
+  if (!nextBody.trim()) return { ok: false, status: 400, error: '"messageBody" wajib diisi' };
+  if (nextBody.length > MAX_BODY_LENGTH) {
+    return { ok: false, status: 400, error: `"messageBody" maksimal ${MAX_BODY_LENGTH} karakter` };
+  }
+
+  let nextMediaType = existing.mediaType;
+  let nextMediaUrl = existing.mediaUrl;
+  let nextFilename = existing.filename;
+  let clearMediaItems = false;
+
+  if (input.mediaType === null || input.mediaUrl === null) {
+    nextMediaType = null;
+    nextMediaUrl = null;
+    nextFilename = null;
+    clearMediaItems = true;
+  } else if (input.mediaType !== undefined || input.mediaUrl !== undefined) {
+    const resolved = resolveCampaignMedia({
+      mediaType: input.mediaType ?? existing.mediaType ?? undefined,
+      mediaUrl: input.mediaUrl ?? existing.mediaUrl ?? undefined,
+      filename: input.filename !== undefined ? input.filename : (existing.filename ?? undefined),
+    });
+    if (!resolved.ok) return { ok: false, status: 400, error: resolved.error };
+    if (resolved.value.mode === "single") {
+      nextMediaType = resolved.value.mediaType;
+      nextMediaUrl = resolved.value.mediaUrl;
+      nextFilename = resolved.value.filename;
+      clearMediaItems = true;
+    }
+  } else if (input.filename !== undefined) {
+    nextFilename = input.filename?.trim().slice(0, 200) || null;
+  }
+
+  const nextMinDelay =
+    input.minDelaySec !== undefined ? clampDelay(input.minDelaySec, existing.minDelaySec) : existing.minDelaySec;
+  const nextMaxDelay =
+    input.maxDelaySec !== undefined ? clampDelay(input.maxDelaySec, existing.maxDelaySec) : existing.maxDelaySec;
+  if (nextMaxDelay < nextMinDelay) {
+    return { ok: false, status: 400, error: '"maxDelaySec" harus ≥ "minDelaySec"' };
+  }
+
+  let nextScheduledAt: Date | string | null = existing.scheduledAt;
+  if (input.scheduledAt !== undefined) {
+    if (input.scheduledAt === null || !input.scheduledAt.trim()) {
+      nextScheduledAt = null;
+    } else {
+      const parsed = new Date(input.scheduledAt);
+      if (Number.isNaN(parsed.getTime())) {
+        return { ok: false, status: 400, error: '"scheduledAt" harus ISO timestamp valid' };
+      }
+      nextScheduledAt = parsed;
+    }
+  }
+
+  const nextAudienceTag =
+    input.audienceTag !== undefined ? input.audienceTag?.trim() || null : existing.audienceTag;
+
+  const updated = await queryOne<DraftEditableRow & { updatedAt: string }>(
+    `UPDATE "Campaign"
+     SET name = $3,
+         "messageBody" = $4,
+         "mediaType" = $5,
+         "mediaUrl" = $6,
+         filename = $7,
+         ${clearMediaItems ? '"mediaItemsJson" = NULL,' : ""}
+         "audienceTag" = $8,
+         "minDelaySec" = $9,
+         "maxDelaySec" = $10,
+         "scheduledAt" = $11,
+         "updatedAt" = now()
+     WHERE id = $1 AND "tenantId" = $2 AND status = 'draft'
+     RETURNING id, "tenantId", status, name, "messageBody", "mediaType", "mediaUrl", filename,
+               "audienceTag", "minDelaySec", "maxDelaySec", "scheduledAt", "updatedAt"`,
+    [
+      id,
+      ctx.tenantId,
+      nextName,
+      nextBody,
+      nextMediaType,
+      nextMediaUrl,
+      nextFilename,
+      nextAudienceTag,
+      nextMinDelay,
+      nextMaxDelay,
+      nextScheduledAt,
+    ],
+  );
+  if (!updated) {
+    return { ok: false, status: 409, error: "Campaign tidak lagi berstatus draft" };
+  }
+
+  logEvent("info", "campaign_updated", ctx.requestId, { tenantId: ctx.tenantId, campaignId: id });
+  return {
+    ok: true,
+    status: 200,
+    body: {
+      ok: true,
+      campaign: updated,
+      variables: extractTemplateVars(updated.messageBody),
+    },
+  };
+}
+
+/**
+ * Hapus campaign draft secara permanen atau batalkan (soft-cancel) campaign
+ * berstatus scheduled/running/paused. Status akhir ditolak 409.
+ */
+export async function deleteOrCancelCampaign(
+  id: string,
+  ctx: CampaignContext,
+): Promise<CampaignResult> {
+  const campaign = await loadCampaign(id, ctx.tenantId);
+  if (!campaign) return { ok: false, status: 404, error: "Campaign tidak ditemukan" };
+
+  if (campaign.status === "draft") {
+    const deleted = await query<{ id: string }>(
+      'DELETE FROM "Campaign" WHERE id = $1 AND "tenantId" = $2 AND status = \'draft\' RETURNING id',
+      [id, ctx.tenantId],
+    );
+    if (deleted.length === 0) {
+      return { ok: false, status: 409, error: "Campaign tidak lagi berstatus draft" };
+    }
+    logEvent("info", "campaign_deleted", ctx.requestId, { tenantId: ctx.tenantId, campaignId: id });
+    return { ok: true, status: 200, body: { ok: true, mode: "deleted" } };
+  }
+
+  if (
+    campaign.status === "scheduled" ||
+    campaign.status === "running" ||
+    campaign.status === "paused"
+  ) {
+    const cancelled = await cancelCampaign(id, ctx);
+    if (!cancelled.ok) return cancelled;
+    return { ok: true, status: 200, body: { ...cancelled.body, mode: "cancelled" } };
+  }
+
+  return { ok: false, status: 409, error: `Campaign sudah berakhir (${campaign.status})` };
+}
+
 // ── Baca ────────────────────────────────────────────────────────────────────
 
 export interface CampaignSummaryRow {
