@@ -19,6 +19,8 @@ import {
 } from "@phosphor-icons/react";
 import { Spotlight } from "@/components/Spotlight";
 import { RefreshButton } from "@/components/ui/RefreshButton";
+import { StatusBadge } from "@/components/ui/Badge";
+import { formatNumber, formatTimeWib } from "@/lib/format";
 import { MessageTrendChart } from "./MessageTrendChart";
 import { QuickSendModal } from "./QuickSendModal";
 import { DeveloperQuickstart } from "./DeveloperQuickstart";
@@ -82,8 +84,8 @@ export function DashboardOverview({
             </span>
           </div>
           <p className="bk-tabular mt-3 font-display text-2xl font-semibold text-fg">
-            {metrics.readyDevices}
-            <span className="text-sm font-normal text-fg-faint"> / {metrics.totalDevices} ready</span>
+            {formatNumber(metrics.readyDevices)}
+            <span className="text-sm font-normal text-fg-faint"> / {formatNumber(metrics.totalDevices)} ready</span>
           </p>
           <div className="mt-2 flex items-center gap-1.5 text-xs">
             <span
@@ -106,10 +108,10 @@ export function DashboardOverview({
             </span>
           </div>
           <p className="bk-tabular mt-3 font-display text-2xl font-semibold text-fg">
-            {metrics.todayMessages}
+            {formatNumber(metrics.todayMessages)}
           </p>
           <p className="mt-2 text-xs text-fg-faint">
-            {todayDiff >= 0 ? `+${todayDiff}` : todayDiff} vs kemarin ({metrics.yesterdayMessages})
+            {todayDiff >= 0 ? `+${formatNumber(todayDiff)}` : formatNumber(todayDiff)} vs kemarin ({formatNumber(metrics.yesterdayMessages)})
           </p>
         </Spotlight>
 
@@ -122,9 +124,9 @@ export function DashboardOverview({
             </span>
           </div>
           <p className="bk-tabular mt-3 font-display text-2xl font-semibold text-fg">
-            {metrics.monthMessages}
+            {formatNumber(metrics.monthMessages)}
             {metrics.maxMessagesPerMonth != null && (
-              <span className="text-xs font-normal text-fg-faint"> / {metrics.maxMessagesPerMonth}</span>
+              <span className="text-xs font-normal text-fg-faint"> / {formatNumber(metrics.maxMessagesPerMonth)}</span>
             )}
           </p>
           {metrics.maxMessagesPerMonth != null ? (
@@ -153,7 +155,7 @@ export function DashboardOverview({
             {metrics.planName}
           </p>
           <p className="mt-2 font-mono text-xs text-accent-bright">
-            {metrics.balance.toLocaleString("id-ID")} kredit
+            {formatNumber(metrics.balance)} kredit
           </p>
         </Spotlight>
 
@@ -166,7 +168,7 @@ export function DashboardOverview({
             </span>
           </div>
           <p className="bk-tabular mt-3 font-display text-2xl font-semibold text-fg">
-            {metrics.totalContacts}
+            {formatNumber(metrics.totalContacts)}
           </p>
           <Link href="/kontak" className="mt-2 block text-xs text-fg-faint hover:text-fg">
             Kelola buku kontak →
@@ -182,11 +184,11 @@ export function DashboardOverview({
             </span>
           </div>
           <p className="bk-tabular mt-3 font-display text-2xl font-semibold text-fg">
-            {metrics.activeBotRules}
+            {formatNumber(metrics.activeBotRules)}
             <span className="text-xs font-normal text-fg-faint"> bot rules</span>
           </p>
           <p className="mt-2 text-xs text-fg-faint">
-            {metrics.runningCampaigns > 0 ? `${metrics.runningCampaigns} campaign aktif` : "Tidak ada blast berjalan"}
+            {metrics.runningCampaigns > 0 ? `${formatNumber(metrics.runningCampaigns)} campaign aktif` : "Tidak ada blast berjalan"}
           </p>
         </Spotlight>
       </div>
@@ -256,26 +258,7 @@ export function DashboardOverview({
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${
-                        d.status === "ready"
-                          ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
-                          : d.status === "qr_ready"
-                          ? "bg-amber-50 text-amber-900 border border-amber-300"
-                          : "bg-red-500/10 text-red-400 border border-red-500/20"
-                      }`}
-                    >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          d.status === "ready"
-                            ? "bg-emerald-400"
-                            : d.status === "qr_ready"
-                            ? "bg-amber-400 animate-ping"
-                            : "bg-red-400"
-                        }`}
-                      />
-                      {d.status}
-                    </span>
+                    <StatusBadge domain="device" value={d.status} />
                     <Link
                       href="/devices"
                       className="rounded-lg p-1.5 text-fg-faint hover:bg-surface-2 hover:text-fg"
@@ -335,14 +318,6 @@ export function DashboardOverview({
                 const sender = isOut
                   ? m.senderName || (m.senderType === "bot" ? "Asisten AI" : m.senderType === "agent" ? "Agen" : null)
                   : null;
-                const statusLabel: Record<string, string> = {
-                  sent: "Terkirim",
-                  read: "Dibaca",
-                  delivered: "Diterima",
-                  received: "Masuk",
-                  failed: "Gagal",
-                  pending: "Menunggu",
-                };
                 return (
                   <div
                     key={m.id}
@@ -350,25 +325,21 @@ export function DashboardOverview({
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          className={`flex h-5 shrink-0 items-center justify-center rounded-md px-1.5 text-[10px] font-semibold ${
-                            isOut ? "bg-accent/10 text-accent-bright" : "bg-sky-400/10 text-sky-400"
-                          }`}
-                        >
-                          {isOut ? "OUT" : "IN"}
-                        </span>
+                        <StatusBadge
+                          domain="messageDirection"
+                          value={m.direction}
+                          className="shrink-0 px-2 py-0 text-[10px]"
+                        />
                         <p className="truncate text-xs font-semibold text-fg">{contact}</p>
                       </div>
                       <div className="flex shrink-0 items-center gap-2 text-[10px] text-fg-faint">
-                        <span className="rounded bg-surface-2 px-1.5 py-0.5 font-medium">
-                          {statusLabel[m.status] ?? m.status}
-                        </span>
-                        <span className="font-mono">
-                          {new Date(m.triggeredAt).toLocaleTimeString("id-ID", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
+                        <StatusBadge
+                          domain="messageStatus"
+                          value={m.status}
+                          label={m.status === "received" ? "Masuk" : undefined}
+                          className="px-2 py-0 text-[10px]"
+                        />
+                        <span className="font-mono">{formatTimeWib(m.triggeredAt)}</span>
                       </div>
                     </div>
                     <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-fg-faint">
