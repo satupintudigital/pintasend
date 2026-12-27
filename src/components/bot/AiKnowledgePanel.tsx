@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useForm, useWatch } from "react-hook-form";
+import { z } from "zod";
 import {
   ArrowUpRight,
   BookOpen,
@@ -12,6 +14,7 @@ import {
   Image as ImageIcon,
   Lightning,
   PaperPlaneTilt,
+  PencilSimple,
   Plus,
   Robot,
   SlidersHorizontal,
@@ -24,7 +27,24 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { BotRulePanel } from "@/components/dashboard/BotRulePanel";
-import { RefreshButton } from "@/components/ui/RefreshButton";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import {
+  FormDialog,
+  FormField,
+  FormInput,
+  FormSelect,
+  FormSwitch,
+  FormTextarea,
+  zodResolver,
+} from "@/components/form";
+import { Badge, StatusBadge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { notify } from "@/lib/notify";
 import {
   KnowledgeImportModal,
   type KnowledgeImportQuota,
@@ -72,9 +92,58 @@ interface MarketingLeadItem {
   email: string | null;
   company: string | null;
   need: string | null;
+  rawReply?: string;
   status: string;
   updatedAt: string;
 }
+
+const knowledgeFormSchema = z.object({
+  title: z.string().trim().min(1, "Judul wajib diisi").max(200, "Judul maksimal 200 karakter"),
+  category: z.string().trim().min(1, "Kategori wajib diisi").max(80, "Kategori maksimal 80 karakter"),
+  keywords: z.string().trim().max(500, "Kata kunci maksimal 500 karakter"),
+  content: z
+    .string()
+    .trim()
+    .min(1, "Konten wajib diisi")
+    .max(10000, "Konten maksimal 10.000 karakter"),
+  isActive: z.boolean(),
+});
+
+type KnowledgeFormValues = z.infer<typeof knowledgeFormSchema>;
+
+const EMPTY_KB_FORM: KnowledgeFormValues = {
+  title: "",
+  category: "Umum",
+  keywords: "",
+  content: "",
+  isActive: true,
+};
+
+const leadFormSchema = z.object({
+  name: z.string().trim().min(1, "Nama lead wajib diisi").max(120, "Nama maksimal 120 karakter"),
+  phone: z.string().trim().max(40, "Nomor telepon maksimal 40 karakter"),
+  email: z
+    .string()
+    .trim()
+    .max(160, "Email maksimal 160 karakter")
+    .refine((v) => v === "" || z.string().email().safeParse(v).success, "Format email tidak valid"),
+  company: z.string().trim().max(120, "Nama usaha maksimal 120 karakter"),
+  need: z.string().trim().max(500, "Kebutuhan maksimal 500 karakter"),
+  rawReply: z.string().trim().max(1000, "Catatan maksimal 1000 karakter"),
+  status: z.enum(["new", "contacted", "qualified", "closed"]),
+});
+
+type LeadFormValues = z.infer<typeof leadFormSchema>;
+
+const EMPTY_LEAD_FORM: LeadFormValues = {
+  name: "",
+  phone: "",
+  email: "",
+  company: "",
+  need: "",
+  rawReply: "",
+  status: "new",
+};
 
 const inputClass =
   "w-full rounded-xl border border-line bg-ink-2 px-3.5 py-2.5 text-sm text-fg transition-colors placeholder:text-fg-faint focus:border-accent focus:bg-surface focus:outline-none focus:ring-4 focus:ring-accent/10 disabled:cursor-not-allowed disabled:opacity-60";
@@ -95,6 +164,7 @@ const btnSecondary =
 function channelLabel(type: string): string {
   if (type === "whatsapp_baileys") return "WhatsApp";
   if (type === "livechat") return "Livechat";
+  if (type === "manual") return "Manual";
   return type;
 }
 
@@ -198,13 +268,36 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
   const [keywordsText, setKeywordsText] = useState("cs, admin, operator, manusia, komplain");
 
   const [entries, setEntries] = useState<KnowledgeEntry[]>([]);
-  const [newTitle, setNewTitle] = useState("");
-  const [newCategory, setNewCategory] = useState("Umum");
-  const [newKeywords, setNewKeywords] = useState("");
-  const [newContent, setNewContent] = useState("");
-  const [addingEntry, setAddingEntry] = useState(false);
   const [kbQuota, setKbQuota] = useState<KnowledgeImportQuota | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [kbError, setKbError] = useState<string | null>(null);
+  const [leadsError, setLeadsError] = useState<string | null>(null);
+  const [kbLastUpdated, setKbLastUpdated] = useState<Date | null>(null);
+  const [leadsLastUpdated, setLeadsLastUpdated] = useState<Date | null>(null);
+  const [refreshingKb, setRefreshingKb] = useState(false);
+  const [refreshingLeads, setRefreshingLeads] = useState(false);
+
+  const [kbDialogOpen, setKbDialogOpen] = useState(false);
+  const [editingKb, setEditingKb] = useState<KnowledgeEntry | null>(null);
+  const [deletingKb, setDeletingKb] = useState<KnowledgeEntry | null>(null);
+  const [togglingKbId, setTogglingKbId] = useState<string | null>(null);
+
+  const [leadDialogOpen, setLeadDialogOpen] = useState(false);
+  const [editingLead, setEditingLead] = useState<MarketingLeadItem | null>(null);
+  const [deletingLead, setDeletingLead] = useState<MarketingLeadItem | null>(null);
+  const [updatingLeadStatusId, setUpdatingLeadStatusId] = useState<string | null>(null);
+
+  const kbForm = useForm<KnowledgeFormValues>({
+    resolver: zodResolver(knowledgeFormSchema),
+    defaultValues: EMPTY_KB_FORM,
+  });
+
+  const leadForm = useForm<LeadFormValues>({
+    resolver: zodResolver(leadFormSchema),
+    defaultValues: EMPTY_LEAD_FORM,
+  });
+
+  const watchedKbActive = useWatch({ control: kbForm.control, name: "isActive" });
 
   // Playground
   const [testQuestion, setTestQuestion] = useState("");
@@ -216,57 +309,13 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
     usedEntries: Array<{ id: string; title: string }>;
   } | null>(null);
 
-  useEffect(() => {
-    Promise.all([
-      fetch("/api/bot/ai-config").then((r) => r.json()),
-      fetch("/api/bot/knowledge").then((r) => r.json()),
-      fetch("/api/inbox/leads").then((r) => r.json()),
-      fetch("/api/bot/ai-models")
-        .then((r) => r.json())
-        .catch(() => null),
-    ])
-      .then(([cfgRes, kbRes, leadsRes, modelsRes]) => {
-        if (cfgRes?.ok && cfgRes.data) {
-          setConfig({
-            ...cfgRes.data,
-            primaryModelId: cfgRes.data.primaryModelId ?? null,
-            fallbackModelId: cfgRes.data.fallbackModelId ?? null,
-          });
-          setKeywordsText((cfgRes.data.escalationKeywords ?? []).join(", "));
-          if (typeof cfgRes.canManage === "boolean") setCanManage(cfgRes.canManage);
-          if (typeof cfgRes.tenantName === "string" && cfgRes.tenantName) {
-            setTenantName(cfgRes.tenantName);
-            setGenBusinessName((prev) => prev || cfgRes.tenantName);
-          }
-        }
-        if (modelsRes?.ok && Array.isArray(modelsRes.models)) {
-          setAiModels(modelsRes.models);
-        }
-        if (kbRes?.ok && Array.isArray(kbRes.data)) {
-          setEntries(kbRes.data);
-          if (
-            kbRes.quota &&
-            typeof kbRes.quota.used === "number" &&
-            (kbRes.quota.max === null || typeof kbRes.quota.max === "number")
-          ) {
-            setKbQuota({
-              used: kbRes.quota.used,
-              max: kbRes.quota.max,
-            });
-          }
-        }
-        if (leadsRes?.ok && Array.isArray(leadsRes.data)) {
-          setLeads(leadsRes.data);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, []);
-
-  async function refreshKb() {
-    try {
-      const kbRes = await fetch("/api/bot/knowledge").then((r) => r.json());
-      if (kbRes?.ok && Array.isArray(kbRes.data)) {
+  const applyKbResponse = useCallback(
+    (kbRes: {
+      ok?: boolean;
+      data?: KnowledgeEntry[];
+      quota?: { used?: number; max?: number | null };
+    }) => {
+      if (kbRes.ok && Array.isArray(kbRes.data)) {
         setEntries(kbRes.data);
         if (
           kbRes.quota &&
@@ -278,18 +327,183 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
             max: kbRes.quota.max,
           });
         }
+        setKbLastUpdated(new Date());
       }
-    } catch {}
-  }
+    },
+    [],
+  );
 
-  async function refreshLeads() {
+  const loadInitialData = useCallback(async () => {
+    setLoading(true);
+    setErr("");
+    setKbError(null);
+    setLeadsError(null);
     try {
-      const leadsRes = await fetch("/api/inbox/leads").then((r) => r.json());
-      if (leadsRes?.ok && Array.isArray(leadsRes.data)) {
-        setLeads(leadsRes.data);
+      const [cfgResult, kbResult, leadsResult, modelsResult] = await Promise.allSettled([
+        fetch("/api/bot/ai-config").then(async (r) => ({
+          ok: r.ok,
+          status: r.status,
+          json: (await r.json().catch(() => ({}))) as {
+            ok?: boolean;
+            data?: AiConfigState;
+            canManage?: boolean;
+            tenantName?: string;
+            error?: string;
+          },
+        })),
+        fetch("/api/bot/knowledge").then(async (r) => ({
+          ok: r.ok,
+          status: r.status,
+          json: (await r.json().catch(() => ({}))) as {
+            ok?: boolean;
+            data?: KnowledgeEntry[];
+            quota?: { used?: number; max?: number | null };
+            error?: string;
+          },
+        })),
+        fetch("/api/inbox/leads").then(async (r) => ({
+          ok: r.ok,
+          status: r.status,
+          json: (await r.json().catch(() => ({}))) as {
+            ok?: boolean;
+            data?: MarketingLeadItem[];
+            error?: string;
+          },
+        })),
+        fetch("/api/bot/ai-models").then(async (r) => ({
+          ok: r.ok,
+          status: r.status,
+          json: (await r.json().catch(() => ({}))) as {
+            ok?: boolean;
+            models?: Array<{ id: string; displayName: string; isDefault: boolean }>;
+            error?: string;
+          },
+        })),
+      ]);
+
+      const loadErrors: string[] = [];
+
+      if (cfgResult.status === "fulfilled" && cfgResult.value.ok && cfgResult.value.json?.ok && cfgResult.value.json.data) {
+        const cfgJson = cfgResult.value.json;
+        const cfgData = cfgJson.data!;
+        setConfig({
+          ...cfgData,
+          primaryModelId: cfgData.primaryModelId ?? null,
+          fallbackModelId: cfgData.fallbackModelId ?? null,
+        });
+        setKeywordsText((cfgData.escalationKeywords ?? []).join(", "));
+        if (typeof cfgJson.canManage === "boolean") setCanManage(cfgJson.canManage);
+        if (typeof cfgJson.tenantName === "string" && cfgJson.tenantName) {
+          setTenantName(cfgJson.tenantName);
+          setGenBusinessName((prev) => prev || cfgJson.tenantName!);
+        }
+      } else {
+        const msgText =
+          cfgResult.status === "fulfilled"
+            ? cfgResult.value.json?.error ?? "Gagal memuat pengaturan AI."
+            : "Gagal memuat pengaturan AI.";
+        loadErrors.push(msgText);
       }
-    } catch {}
-  }
+
+      if (modelsResult.status === "fulfilled" && modelsResult.value.ok && modelsResult.value.json?.ok && Array.isArray(modelsResult.value.json.models)) {
+        setAiModels(modelsResult.value.json.models);
+      } else if (modelsResult.status === "rejected" || (modelsResult.status === "fulfilled" && !modelsResult.value.ok)) {
+        const modelErr =
+          modelsResult.status === "fulfilled"
+            ? modelsResult.value.json?.error ?? "Gagal memuat daftar model AI."
+            : "Gagal memuat daftar model AI.";
+        loadErrors.push(modelErr);
+      }
+
+      if (kbResult.status === "fulfilled" && kbResult.value.ok && kbResult.value.json?.ok) {
+        applyKbResponse(kbResult.value.json);
+      } else {
+        const msgText =
+          kbResult.status === "fulfilled"
+            ? kbResult.value.json?.error ?? "Gagal memuat Knowledge Base."
+            : "Gagal memuat Knowledge Base.";
+        setKbError(msgText);
+        loadErrors.push(msgText);
+      }
+
+      if (leadsResult.status === "fulfilled" && leadsResult.value.ok && leadsResult.value.json?.ok && Array.isArray(leadsResult.value.json.data)) {
+        setLeads(leadsResult.value.json.data);
+        setLeadsLastUpdated(new Date());
+      } else {
+        const msgText =
+          leadsResult.status === "fulfilled"
+            ? leadsResult.value.json?.error ?? "Gagal memuat daftar leads."
+            : "Gagal memuat daftar leads.";
+        setLeadsError(msgText);
+        if (!(leadsResult.status === "fulfilled" && leadsResult.value.status === 403)) {
+          loadErrors.push(msgText);
+        }
+      }
+
+      if (loadErrors.length > 0) {
+        const combined = loadErrors[0];
+        setErr(combined);
+        notify.error(combined, loadErrors.length > 1 ? loadErrors.slice(1).join(" · ") : undefined);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [applyKbResponse]);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void loadInitialData();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [loadInitialData]);
+
+  const refreshKb = useCallback(async () => {
+    setRefreshingKb(true);
+    setKbError(null);
+    try {
+      const res = await fetch("/api/bot/knowledge");
+      const kbRes = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        data?: KnowledgeEntry[];
+        quota?: { used?: number; max?: number | null };
+        error?: string;
+      };
+      if (!res.ok || !kbRes.ok) {
+        throw new Error(kbRes.error ?? "Gagal memuat ulang Knowledge Base.");
+      }
+      applyKbResponse(kbRes);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Gagal memuat ulang Knowledge Base.";
+      setKbError(message);
+      notify.error(message);
+    } finally {
+      setRefreshingKb(false);
+    }
+  }, [applyKbResponse]);
+
+  const refreshLeads = useCallback(async () => {
+    setRefreshingLeads(true);
+    setLeadsError(null);
+    try {
+      const res = await fetch("/api/inbox/leads");
+      const leadsRes = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        data?: MarketingLeadItem[];
+        error?: string;
+      };
+      if (!res.ok || !leadsRes.ok || !Array.isArray(leadsRes.data)) {
+        throw new Error(leadsRes.error ?? "Gagal memuat ulang daftar leads.");
+      }
+      setLeads(leadsRes.data);
+      setLeadsLastUpdated(new Date());
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Gagal memuat ulang daftar leads.";
+      setLeadsError(message);
+      notify.error(message);
+    } finally {
+      setRefreshingLeads(false);
+    }
+  }, []);
 
   async function saveConfig(e: React.FormEvent) {
     e.preventDefault();
@@ -309,11 +523,18 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
             .filter(Boolean),
         }),
       });
-      const json = await res.json();
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!res.ok || !json.ok) throw new Error(json.error ?? "Gagal menyimpan pengaturan AI");
-      setMsg("Pengaturan AI & Auto-Reply Tombol berhasil disimpan.");
+      const successText = "Pengaturan AI & Auto-Reply Tombol berhasil disimpan.";
+      setMsg(successText);
+      notify.success(successText);
     } catch (e: unknown) {
-      setErr(friendlyAiError(e instanceof Error ? e.message : "", "Gagal menyimpan pengaturan AI"));
+      const message = friendlyAiError(
+        e instanceof Error ? e.message : "",
+        "Gagal menyimpan pengaturan AI",
+      );
+      setErr(message);
+      notify.error(message);
     } finally {
       setSavingConfig(false);
     }
@@ -356,8 +577,11 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
           ),
         }));
       }
+      notify.success("Media berhasil diunggah.");
     } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : "Gagal mengunggah media");
+      const message = e instanceof Error ? e.message : "Gagal mengunggah media";
+      setErr(message);
+      notify.error(message);
     } finally {
       setUploadingMediaTarget(null);
     }
@@ -383,61 +607,272 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
           businessHours: genBusinessHours.trim(),
         }),
       });
-      const json = await res.json();
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        data?: { personaName?: string; systemPrompt?: string };
+      };
       if (!res.ok || !json.ok) {
         throw new Error(json.error ?? "Gagal membuat System Prompt dengan AI");
       }
       setConfig((p) => ({
         ...p,
-        personaName: typeof json.data?.personaName === "string" ? json.data.personaName : p.personaName,
-        systemPrompt: typeof json.data?.systemPrompt === "string" ? json.data.systemPrompt : p.systemPrompt,
+        personaName:
+          typeof json.data?.personaName === "string" ? json.data.personaName : p.personaName,
+        systemPrompt:
+          typeof json.data?.systemPrompt === "string" ? json.data.systemPrompt : p.systemPrompt,
       }));
       setShowGenerator(false);
-      setMsg(
-        "System Prompt berhasil dibuat AI. Periksa dan edit dulu bila perlu, lalu klik Simpan Pengaturan.",
-      );
+      const successText =
+        "System Prompt berhasil dibuat AI. Periksa dan edit dulu bila perlu, lalu klik Simpan Pengaturan.";
+      setMsg(successText);
+      notify.success("System Prompt berhasil dibuat AI.");
     } catch (e: unknown) {
-      setGenError(friendlyAiError(e instanceof Error ? e.message : "", "Gagal membuat System Prompt dengan AI"));
+      const message = friendlyAiError(
+        e instanceof Error ? e.message : "",
+        "Gagal membuat System Prompt dengan AI",
+      );
+      setGenError(message);
+      notify.error(message);
     } finally {
       setGeneratingPrompt(false);
     }
   }
 
-  async function addKnowledge(e: React.FormEvent) {
-    e.preventDefault();
-    if (!canManage || addingEntry) return;
-    setAddingEntry(true);
-    setErr("");
-    try {
-      const res = await fetch("/api/bot/knowledge", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: newTitle,
-          category: newCategory,
-          keywords: newKeywords,
-          content: newContent,
-        }),
+  const openCreateKb = useCallback(() => {
+    setEditingKb(null);
+    kbForm.reset(EMPTY_KB_FORM);
+    setKbDialogOpen(true);
+  }, [kbForm]);
+
+  const openEditKb = useCallback(
+    (item: KnowledgeEntry) => {
+      setEditingKb(item);
+      kbForm.reset({
+        title: item.title,
+        category: item.category || "Umum",
+        keywords: item.keywords ?? "",
+        content: item.content,
+        isActive: Boolean(item.isActive),
       });
-      const json = await res.json();
-      if (!res.ok || !json.ok) throw new Error(json.error ?? "Gagal menambah Knowledge Base");
-      setEntries((prev) => [json.data, ...prev]);
-      setNewTitle("");
-      setNewKeywords("");
-      setNewContent("");
-    } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : "Gagal menambah Knowledge Base");
-    } finally {
-      setAddingEntry(false);
+      setKbDialogOpen(true);
+    },
+    [kbForm],
+  );
+
+  async function submitKb(values: KnowledgeFormValues) {
+    try {
+      const url = editingKb ? `/api/bot/knowledge/${editingKb.id}` : "/api/bot/knowledge";
+      const method = editingKb ? "PATCH" : "POST";
+      const body = editingKb
+        ? {
+            title: values.title.trim(),
+            category: values.category.trim(),
+            keywords: values.keywords.trim(),
+            content: values.content.trim(),
+            isActive: values.isActive,
+          }
+        : {
+            title: values.title.trim(),
+            category: values.category.trim(),
+            keywords: values.keywords.trim(),
+            content: values.content.trim(),
+          };
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        data?: KnowledgeEntry;
+        error?: string;
+      };
+      if (!res.ok || !json.ok || !json.data) {
+        const msgText =
+          json.error ??
+          (editingKb ? "Gagal memperbarui Knowledge Base." : "Gagal menambah Knowledge Base.");
+        if (res.status === 409) {
+          kbForm.setError("title", { message: msgText });
+        }
+        notify.error(msgText);
+        return;
+      }
+
+      if (editingKb) {
+        setEntries((prev) => prev.map((item) => (item.id === editingKb.id ? json.data! : item)));
+        notify.success("Entri Knowledge Base diperbarui.");
+      } else {
+        setEntries((prev) => [json.data!, ...prev]);
+        setKbQuota((prev) => (prev ? { ...prev, used: prev.used + 1 } : prev));
+        notify.success("Entri Knowledge Base berhasil ditambahkan.");
+      }
+      setKbDialogOpen(false);
+      setEditingKb(null);
+      kbForm.reset(EMPTY_KB_FORM);
+    } catch (e) {
+      notify.error(e instanceof Error ? e.message : "Gagal menyimpan Knowledge Base.");
     }
   }
 
-  async function removeKnowledge(id: string) {
-    if (!canManage) return;
-    const res = await fetch(`/api/bot/knowledge?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    if (res.ok) {
-      setEntries((prev) => prev.filter((item) => item.id !== id));
+  const toggleKbActive = useCallback(async (item: KnowledgeEntry) => {
+    setTogglingKbId(item.id);
+    try {
+      const res = await fetch(`/api/bot/knowledge/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: !item.isActive }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        data?: KnowledgeEntry;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error ?? "Gagal mengubah status Knowledge Base.");
+      }
+      setEntries((prev) =>
+        prev.map((entry) =>
+          entry.id === item.id ? (json.data ?? { ...entry, isActive: !item.isActive }) : entry,
+        ),
+      );
+      notify.success(item.isActive ? "Entri dinonaktifkan." : "Entri diaktifkan.");
+    } catch (e) {
+      notify.error(e instanceof Error ? e.message : "Gagal mengubah status Knowledge Base.");
+    } finally {
+      setTogglingKbId(null);
     }
+  }, []);
+
+  async function confirmDeleteKb() {
+    if (!deletingKb) return;
+    const res = await fetch(`/api/bot/knowledge/${deletingKb.id}`, { method: "DELETE" });
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !json.ok) {
+      throw new Error(json.error ?? "Gagal menghapus Knowledge Base.");
+    }
+    setEntries((prev) => prev.filter((item) => item.id !== deletingKb.id));
+    setKbQuota((prev) => (prev ? { ...prev, used: Math.max(0, prev.used - 1) } : prev));
+    setDeletingKb(null);
+    notify.success("Entri Knowledge Base berhasil dihapus.");
+  }
+
+  const openCreateLead = useCallback(() => {
+    setEditingLead(null);
+    leadForm.reset(EMPTY_LEAD_FORM);
+    setLeadDialogOpen(true);
+  }, [leadForm]);
+
+  const openEditLead = useCallback(
+    (lead: MarketingLeadItem) => {
+      setEditingLead(lead);
+      leadForm.reset({
+        name: lead.name ?? "",
+        phone: lead.phone ?? "",
+        email: lead.email ?? "",
+        company: lead.company ?? "",
+        need: lead.need ?? "",
+        rawReply: lead.rawReply ?? "",
+        status:
+          lead.status === "contacted" || lead.status === "qualified" || lead.status === "closed"
+            ? lead.status
+            : "new",
+      });
+      setLeadDialogOpen(true);
+    },
+    [leadForm],
+  );
+
+  async function submitLead(values: LeadFormValues) {
+    if (!editingLead && !values.phone.trim()) {
+      leadForm.setError("phone", { message: "Nomor telepon wajib diisi" });
+      return;
+    }
+    try {
+      const url = editingLead ? `/api/inbox/leads/${editingLead.id}` : "/api/inbox/leads";
+      const method = editingLead ? "PATCH" : "POST";
+      const payload = {
+        name: values.name.trim(),
+        phone: values.phone.trim() || null,
+        email: values.email.trim() || null,
+        company: values.company.trim() || null,
+        need: values.need.trim() || null,
+        rawReply: values.rawReply.trim(),
+        status: values.status,
+      };
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        data?: MarketingLeadItem;
+        error?: string;
+      };
+      if (!res.ok || !json.ok || !json.data) {
+        notify.error(
+          json.error ?? (editingLead ? "Gagal memperbarui lead." : "Gagal menambahkan lead."),
+        );
+        return;
+      }
+      if (editingLead) {
+        setLeads((prev) => prev.map((item) => (item.id === editingLead.id ? json.data! : item)));
+        notify.success("Lead berhasil diperbarui.");
+      } else {
+        setLeads((prev) => [json.data!, ...prev]);
+        notify.success("Lead berhasil ditambahkan.");
+      }
+      setLeadDialogOpen(false);
+      setEditingLead(null);
+      leadForm.reset(EMPTY_LEAD_FORM);
+    } catch (e) {
+      notify.error(e instanceof Error ? e.message : "Gagal menyimpan data lead.");
+    }
+  }
+
+  const updateLeadStatus = useCallback(async (lead: MarketingLeadItem, nextStatus: string) => {
+    const previousStatus = lead.status;
+    setUpdatingLeadStatusId(lead.id);
+    setLeads((prev) => prev.map((x) => (x.id === lead.id ? { ...x, status: nextStatus } : x)));
+    try {
+      const res = await fetch(`/api/inbox/leads/${lead.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        data?: MarketingLeadItem;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error ?? "Gagal memperbarui status lead.");
+      }
+      if (json.data) {
+        setLeads((prev) => prev.map((x) => (x.id === lead.id ? json.data! : x)));
+      }
+      notify.success("Status lead diperbarui.");
+    } catch (e) {
+      setLeads((prev) =>
+        prev.map((x) => (x.id === lead.id ? { ...x, status: previousStatus } : x)),
+      );
+      notify.error(e instanceof Error ? e.message : "Gagal memperbarui status lead.");
+    } finally {
+      setUpdatingLeadStatusId(null);
+    }
+  }, []);
+
+  async function confirmDeleteLead() {
+    if (!deletingLead) return;
+    const res = await fetch(`/api/inbox/leads/${deletingLead.id}`, { method: "DELETE" });
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !json.ok) {
+      throw new Error(json.error ?? "Gagal menghapus lead.");
+    }
+    setLeads((prev) => prev.filter((item) => item.id !== deletingLead.id));
+    setDeletingLead(null);
+    notify.success("Lead berhasil dihapus.");
   }
 
   async function runPlayground(e: React.FormEvent) {
@@ -454,15 +889,299 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question }),
       });
-      const json = await res.json();
-      if (!res.ok || !json.ok) throw new Error(json.error ?? "Gagal menjalankan simulasi AI");
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        data?: {
+          reply: string;
+          shouldEscalate: boolean;
+          usedEntries: Array<{ id: string; title: string }>;
+        };
+      };
+      if (!res.ok || !json.ok || !json.data) {
+        throw new Error(json.error ?? "Gagal menjalankan simulasi AI");
+      }
       setTestResult(json.data);
     } catch (e: unknown) {
-      setErr(friendlyAiError(e instanceof Error ? e.message : "", "Gagal menjalankan simulasi AI"));
+      const message = friendlyAiError(
+        e instanceof Error ? e.message : "",
+        "Gagal menjalankan simulasi AI",
+      );
+      setErr(message);
+      notify.error(message);
     } finally {
       setTesting(false);
     }
   }
+
+  const kbColumns = useMemo<DataTableColumnDef<KnowledgeEntry>[]>(
+    () => [
+      {
+        id: "title",
+        accessorKey: "title",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Judul" />,
+        meta: { exportHeader: "Judul" },
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div className="max-w-xs space-y-1">
+              <p className="font-semibold text-fg">{item.title}</p>
+              {item.keywords ? (
+                <p className="truncate font-mono text-[10px] text-fg-faint" title={item.keywords}>
+                  Kata kunci: {item.keywords}
+                </p>
+              ) : null}
+            </div>
+          );
+        },
+      },
+      {
+        id: "category",
+        accessorKey: "category",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Kategori" />,
+        meta: { exportHeader: "Kategori" },
+        cell: ({ row }) => <Badge tone="neutral">{row.original.category}</Badge>,
+      },
+      {
+        id: "content",
+        accessorKey: "content",
+        header: "Isi Pengetahuan",
+        enableSorting: false,
+        meta: { exportHeader: "Isi Pengetahuan" },
+        cell: ({ row }) => (
+          <p
+            className="line-clamp-2 max-w-md whitespace-pre-wrap text-xs leading-relaxed text-fg-muted"
+            title={row.original.content}
+          >
+            {row.original.content}
+          </p>
+        ),
+      },
+      {
+        id: "isActive",
+        accessorKey: "isActive",
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Status" align="center" />
+        ),
+        meta: {
+          align: "center",
+          exportHeader: "Status",
+          exportValue: (row) => (row.isActive ? "Aktif" : "Nonaktif"),
+        },
+        cell: ({ row }) => {
+          const item = row.original;
+          const busy = togglingKbId === item.id;
+          if (!canManage) {
+            return (
+              <Badge tone={item.isActive ? "success" : "neutral"}>
+                {item.isActive ? "Aktif" : "Nonaktif"}
+              </Badge>
+            );
+          }
+          return (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void toggleKbActive(item)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                item.isActive
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                  : "border-line bg-surface-2 text-fg-muted hover:bg-line/70"
+              }`}
+              title="Klik untuk ubah status aktif/nonaktif"
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  item.isActive ? "bg-emerald-600" : "bg-fg-faint"
+                }`}
+              />
+              {item.isActive ? "Aktif" : "Nonaktif"}
+            </button>
+          );
+        },
+      },
+      {
+        id: "actions",
+        header: "Aksi",
+        enableSorting: false,
+        enableHiding: false,
+        meta: {
+          align: "right",
+          exportable: false,
+        },
+        cell: ({ row }) => {
+          if (!canManage) return null;
+          const item = row.original;
+          return (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => openEditKb(item)}
+                className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                aria-label={`Edit ${item.title}`}
+                title="Edit"
+              >
+                <PencilSimple size={15} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeletingKb(item)}
+                className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-rose-50 hover:text-rose-600"
+                aria-label={`Hapus ${item.title}`}
+                title="Hapus"
+              >
+                <Trash size={15} aria-hidden="true" />
+              </button>
+            </div>
+          );
+        },
+      },
+    ],
+    [canManage, openEditKb, toggleKbActive, togglingKbId],
+  );
+
+  const leadColumns = useMemo<DataTableColumnDef<MarketingLeadItem>[]>(
+    () => [
+      {
+        id: "name",
+        accessorKey: "name",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Nama" />,
+        meta: {
+          exportHeader: "Nama",
+          exportValue: (row) => row.name || "",
+        },
+        cell: ({ row }) => {
+          const lead = row.original;
+          return (
+            <div className="max-w-[200px] space-y-0.5">
+              <p className="font-semibold text-fg">{lead.name || "—"}</p>
+              {lead.rawReply ? (
+                <p className="line-clamp-1 text-[11px] text-fg-faint" title={lead.rawReply}>
+                  {lead.rawReply}
+                </p>
+              ) : null}
+            </div>
+          );
+        },
+      },
+      {
+        id: "phone",
+        accessorKey: "phone",
+        header: "No. HP / Email",
+        meta: {
+          exportHeader: "No. HP",
+          exportValue: (row) => [row.phone, row.email].filter(Boolean).join(" / "),
+        },
+        cell: ({ row }) => {
+          const lead = row.original;
+          return (
+            <div className="text-xs text-fg-muted">
+              <div>{lead.phone || "—"}</div>
+              {lead.email ? <div className="font-mono text-[11px]">{lead.email}</div> : null}
+            </div>
+          );
+        },
+      },
+      {
+        id: "company",
+        accessorKey: "company",
+        header: "Usaha / Kebutuhan",
+        meta: {
+          exportHeader: "Usaha / Kebutuhan",
+          exportValue: (row) => [row.company, row.need].filter(Boolean).join(" — "),
+        },
+        cell: ({ row }) => {
+          const lead = row.original;
+          return (
+            <div className="max-w-xs text-xs text-fg-muted">
+              <div className="font-medium text-fg">{lead.company || "—"}</div>
+              {lead.need ? <div className="line-clamp-2 text-[11px]">{lead.need}</div> : null}
+            </div>
+          );
+        },
+      },
+      {
+        id: "channelType",
+        accessorKey: "channelType",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Kanal" />,
+        meta: {
+          exportHeader: "Kanal",
+          exportValue: (row) => channelLabel(row.channelType),
+        },
+        cell: ({ row }) => <Badge tone="neutral">{channelLabel(row.original.channelType)}</Badge>,
+      },
+      {
+        id: "status",
+        accessorKey: "status",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />,
+        meta: {
+          exportHeader: "Status",
+          exportValue: (row) => LEAD_STATUS_LABEL[row.status] ?? row.status,
+        },
+        cell: ({ row }) => {
+          const lead = row.original;
+          return (
+            <div className="flex items-center gap-2">
+              <StatusBadge
+                domain="leadStatus"
+                value={lead.status}
+                label={LEAD_STATUS_LABEL[lead.status] ?? lead.status}
+              />
+              <select
+                aria-label={`Ubah status ${lead.name || "lead"}`}
+                disabled={updatingLeadStatusId === lead.id}
+                value={lead.status}
+                onChange={(e) => void updateLeadStatus(lead, e.target.value)}
+                className="rounded-lg border border-line bg-ink-2 px-2 py-1 text-[11px] font-medium text-fg transition-colors focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50"
+              >
+                {Object.entries(LEAD_STATUS_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          );
+        },
+      },
+      {
+        id: "actions",
+        header: "Aksi",
+        enableSorting: false,
+        enableHiding: false,
+        meta: {
+          align: "right",
+          exportable: false,
+        },
+        cell: ({ row }) => {
+          const lead = row.original;
+          return (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => openEditLead(lead)}
+                className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                aria-label={`Edit lead ${lead.name || lead.id}`}
+                title="Edit"
+              >
+                <PencilSimple size={15} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeletingLead(lead)}
+                className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-rose-50 hover:text-rose-600"
+                aria-label={`Hapus lead ${lead.name || lead.id}`}
+                title="Hapus"
+              >
+                <Trash size={15} aria-hidden="true" />
+              </button>
+            </div>
+          );
+        },
+      },
+    ],
+    [openEditLead, updateLeadStatus, updatingLeadStatusId],
+  );
 
   function toggleChannel(ch: string) {
     setConfig((prev) => {
@@ -1300,354 +2019,303 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         )}
 
         {tab === "kb" && (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-            <div className="space-y-5 lg:col-span-7">
-              {canManage && (
-                <form onSubmit={(e) => void addKnowledge(e)} className={`${sectionClass} space-y-3`}>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h2 className="font-display text-base font-semibold tracking-tight text-fg">
-                        Tambah Pengetahuan Baru
-                      </h2>
-                      <p className="mt-1 text-xs text-fg-muted">
-                        Simpan FAQ, SOP, atau detail produk agar asisten AI menjawab lebih akurat.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowImportModal(true)}
-                      className={`${btnSecondary} shrink-0`}
-                    >
-                      <UploadSimple size={14} weight="bold" />
-                      Import Excel / CSV
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <input
-                      type="text"
-                      aria-label="Judul pengetahuan"
-                      required
-                      value={newTitle}
-                      onChange={(e) => setNewTitle(e.target.value)}
-                      placeholder="Judul (mis. Harga Paket)"
-                      className={`${compactInputClass} w-full sm:col-span-2`}
-                    />
-                    <input
-                      type="text"
-                      aria-label="Kategori"
-                      value={newCategory}
-                      onChange={(e) => setNewCategory(e.target.value)}
-                      placeholder="Kategori"
-                      className={`${compactInputClass} w-full`}
-                    />
-                  </div>
-                  <input
-                    type="text"
-                    aria-label="Kata kunci"
-                    value={newKeywords}
-                    onChange={(e) => setNewKeywords(e.target.value)}
-                    placeholder="Kata kunci opsional (mis. harga, biaya, langganan)"
-                    className={`${compactInputClass} w-full`}
-                  />
-                  <textarea
-                    rows={4}
-                    aria-label="Isi pengetahuan"
-                    required
-                    value={newContent}
-                    onChange={(e) => setNewContent(e.target.value)}
-                    placeholder="Tulis informasi FAQ, SOP, atau detail produk..."
-                    className={`${compactInputClass} w-full resize-y leading-relaxed`}
-                  />
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={addingEntry}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {addingEntry ? (
-                        <SpinnerGap size={14} className="animate-spin" />
-                      ) : (
-                        <Plus size={14} weight="bold" />
-                      )}
-                      Tambah ke Knowledge Base
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-                <div className="flex items-center justify-between gap-3 border-b border-line-soft px-5 py-3.5">
-                  <div>
-                    <h2 className="font-display text-base font-semibold tracking-tight text-fg">
-                      Daftar Pengetahuan
-                    </h2>
-                    <p className="mt-0.5 text-xs text-fg-muted">
-                      {activeKbCount} aktif dari {entries.length} entri
-                      {kbQuota?.max !== null && kbQuota?.max !== undefined
-                        ? ` · ${kbQuota.used}/${kbQuota.max} kuota`
-                        : ""}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <RefreshButton size="sm" loading={loading} onRefresh={refreshKb} />
-                    <BookOpen size={18} className="shrink-0 text-accent-bright" />
-                  </div>
-                </div>
-                {entries.length === 0 ? (
-                  <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
-                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface-2 text-fg-faint">
-                      <BookOpen size={20} />
-                    </span>
-                    <p className="text-sm font-semibold text-fg">Belum ada Knowledge Base</p>
-                    <p className="max-w-[36ch] text-xs text-fg-muted">
-                      Tambahkan FAQ atau SOP bisnis agar asisten AI bisa menjawab dengan akurat.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="divide-y divide-line-soft">
-                    {entries.map((item) => (
-                      <div
-                        key={item.id}
-                        className="group flex items-start justify-between gap-3 px-5 py-4 transition-colors hover:bg-surface-2/40"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-full border border-line bg-surface-2 px-2.5 py-0.5 text-[10px] font-semibold text-fg-muted">
-                              {item.category}
-                            </span>
-                            <h3 className="text-sm font-semibold text-fg">{item.title}</h3>
-                            {!item.isActive && (
-                              <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold text-fg-faint">
-                                Nonaktif
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-xs leading-relaxed text-fg-muted">
-                            {item.content}
-                          </p>
-                          {item.keywords && (
-                            <p className="mt-2 font-mono text-[10px] text-fg-faint">
-                              Kata kunci: {item.keywords}
-                            </p>
-                          )}
-                        </div>
-                        {canManage && (
-                          <button
-                            type="button"
-                            onClick={() => void removeKnowledge(item.id)}
-                            className="shrink-0 rounded-lg p-1.5 text-fg-faint transition-colors hover:bg-rose-50 hover:text-rose-600"
-                            aria-label={`Hapus ${item.title}`}
-                          >
-                            <Trash size={15} />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-5">
+              <div>
+                <h2 className="font-display text-base font-semibold tracking-tight text-fg">
+                  Daftar Pengetahuan (Knowledge Base)
+                </h2>
+                <p className="mt-0.5 text-xs text-fg-muted">
+                  {activeKbCount} aktif dari {entries.length} entri
+                  {kbQuota?.max !== null && kbQuota?.max !== undefined
+                    ? ` · ${kbQuota.used}/${kbQuota.max} kuota`
+                    : ""}
+                </p>
               </div>
+              {canManage ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" size="sm" onClick={() => setShowImportModal(true)}>
+                    <UploadSimple size={14} weight="bold" aria-hidden="true" />
+                    Import Excel / CSV
+                  </Button>
+                  <Button variant="primary" size="sm" onClick={openCreateKb}>
+                    <Plus size={14} weight="bold" aria-hidden="true" />
+                    Tambah Pengetahuan
+                  </Button>
+                </div>
+              ) : null}
             </div>
 
-            {/* Playground */}
-            <div className="lg:sticky lg:top-6 lg:col-span-5">
-              <div className={`${sectionClass} space-y-4`}>
-                <div className="flex items-start gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent/25 bg-accent/10 text-accent-bright">
-                    <Lightning size={18} weight="fill" />
-                  </span>
-                  <div>
-                    <h2 className="font-display text-base font-semibold tracking-tight text-fg">
-                      Simulasi AI
-                    </h2>
-                    <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
-                      Uji bagaimana asisten AI menjawab pertanyaan pelanggan berdasarkan Knowledge
-                      Base Anda.
-                    </p>
-                  </div>
-                </div>
-
-                <form onSubmit={(e) => void runPlayground(e)} className="flex gap-2">
-                  <input
-                    type="text"
-                    aria-label="Pertanyaan simulasi"
-                    value={testQuestion}
-                    onChange={(e) => setTestQuestion(e.target.value)}
-                    placeholder="Tanya sesuatu seperti pelanggan..."
-                    className={`${compactInputClass} min-w-0 flex-1`}
-                  />
-                  <button
-                    type="submit"
-                    disabled={!testQuestion.trim() || testing}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {testing ? (
-                      <SpinnerGap size={14} className="animate-spin" />
-                    ) : (
-                      <PaperPlaneTilt size={14} weight="fill" />
-                    )}
-                    Uji
-                  </button>
-                </form>
-
-                {testing && (
-                  <div className="flex items-center gap-2.5 rounded-2xl border border-line bg-ink-2 px-4 py-3 text-xs text-fg-muted">
-                    <SpinnerGap size={15} className="animate-spin text-accent-bright" />
-                    Asisten AI sedang menyusun jawaban...
-                  </div>
-                )}
-
-                {testResult && (
-                  <div className="space-y-3 rounded-2xl border border-line bg-ink-2 p-4">
-                    {lastTestQuestion && (
-                      <p className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-xs font-medium leading-relaxed text-accent-ink">
-                        {lastTestQuestion}
-                      </p>
-                    )}
-                    <div className="flex gap-2.5">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface text-accent-bright">
-                        <Robot size={15} weight="fill" />
-                      </span>
-                      <div className="min-w-0 flex-1 space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-fg-muted">
-                            {config.personaName || "Asisten AI"}
-                          </span>
-                          {testResult.shouldEscalate && (
-                            <span className="rounded-full border border-amber-300/60 bg-amber-50 px-2.5 py-0.5 text-[10px] font-semibold text-amber-700">
-                              Eskalasi ke operator
-                            </span>
-                          )}
-                        </div>
-                        <p className="whitespace-pre-wrap rounded-2xl rounded-tl-md border border-line bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-fg">
-                          {testResult.reply}
-                        </p>
-                        {testResult.usedEntries.length > 0 && (
-                          <div className="border-t border-line-soft pt-2.5">
-                            <p className="text-[10px] font-semibold uppercase tracking-wide text-fg-faint">
-                              Referensi Knowledge Base
-                            </p>
-                            <div className="mt-1.5 flex flex-wrap gap-1.5">
-                              {testResult.usedEntries.map((u) => (
-                                <span
-                                  key={u.id}
-                                  className="rounded-full border border-line bg-surface px-2.5 py-0.5 text-[10px] font-medium text-fg-muted"
-                                >
-                                  {u.title}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
+            <DataTable
+              tableId="bot-knowledge"
+              mode="client"
+              data={entries}
+              columns={kbColumns}
+              getRowId={(row) => row.id}
+              exportFilename="knowledge-base"
+              exportSheetName="Knowledge Base"
+              loading={loading || refreshingKb}
+              error={kbError}
+              onRetry={() => void refreshKb()}
+              onRefresh={refreshKb}
+              lastUpdated={kbLastUpdated}
+              searchPlaceholder="Cari judul, kategori, kata kunci, atau isi..."
+              emptyTitle="Belum ada Knowledge Base"
+              emptyDescription="Tambahkan FAQ atau SOP bisnis agar asisten AI bisa menjawab dengan akurat."
+              emptyAction={
+                canManage ? (
+                  <Button variant="outline" size="sm" onClick={openCreateKb}>
+                    <Plus size={14} weight="bold" aria-hidden="true" />
+                    Tambah Pengetahuan
+                  </Button>
+                ) : undefined
+              }
+              renderMobileCard={(item) => (
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-fg">{item.title}</p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <Badge tone="neutral">{item.category}</Badge>
+                        <Badge tone={item.isActive ? "success" : "neutral"}>
+                          {item.isActive ? "Aktif" : "Nonaktif"}
+                        </Badge>
                       </div>
                     </div>
                   </div>
-                )}
-
-                {!testResult && !testing && (
-                  <div className="rounded-2xl border border-dashed border-line px-4 py-8 text-center">
-                    <ChatCircleDots size={22} className="mx-auto text-fg-faint" />
-                    <p className="mt-2 text-xs leading-relaxed text-fg-muted">
-                      Tulis pertanyaan seperti yang dikirim pelanggan. Hasilnya meniru balasan
-                      asisten AI dengan Knowledge Base saat ini.
+                  <p className="line-clamp-3 whitespace-pre-wrap text-xs leading-relaxed text-fg-muted">
+                    {item.content}
+                  </p>
+                  {item.keywords ? (
+                    <p className="font-mono text-[10px] text-fg-faint">
+                      Kata kunci: {item.keywords}
                     </p>
+                  ) : null}
+                  {canManage ? (
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={togglingKbId === item.id}
+                        onClick={() => void toggleKbActive(item)}
+                      >
+                        {item.isActive ? "Nonaktifkan" : "Aktifkan"}
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => openEditKb(item)}>
+                        <PencilSimple size={13} aria-hidden="true" />
+                        Edit
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => setDeletingKb(item)}>
+                        <Trash size={13} className="text-rose-600" aria-hidden="true" />
+                        <span className="text-rose-600">Hapus</span>
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            />
+
+            {/* Playground */}
+            <div className={`${sectionClass} space-y-4`}>
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+                <div className="space-y-4 lg:col-span-5">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent/25 bg-accent/10 text-accent-bright">
+                      <Lightning size={18} weight="fill" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h2 className="font-display text-base font-semibold tracking-tight text-fg">
+                        Simulasi AI
+                      </h2>
+                      <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
+                        Uji bagaimana asisten AI menjawab pertanyaan pelanggan berdasarkan Knowledge
+                        Base Anda.
+                      </p>
+                    </div>
                   </div>
-                )}
+
+                  <form onSubmit={(e) => void runPlayground(e)} className="flex gap-2">
+                    <input
+                      type="text"
+                      aria-label="Pertanyaan simulasi"
+                      value={testQuestion}
+                      onChange={(e) => setTestQuestion(e.target.value)}
+                      placeholder="Tanya sesuatu seperti pelanggan..."
+                      className={`${compactInputClass} min-w-0 flex-1`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={!testQuestion.trim() || testing}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {testing ? (
+                        <SpinnerGap size={14} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <PaperPlaneTilt size={14} weight="fill" aria-hidden="true" />
+                      )}
+                      Uji
+                    </button>
+                  </form>
+                </div>
+
+                <div className="lg:col-span-7">
+                  {testing ? (
+                    <div className="flex items-center gap-2.5 rounded-2xl border border-line bg-ink-2 px-4 py-3 text-xs text-fg-muted">
+                      <SpinnerGap size={15} className="animate-spin text-accent-bright" aria-hidden="true" />
+                      Asisten AI sedang menyusun jawaban...
+                    </div>
+                  ) : testResult ? (
+                    <div className="space-y-3 rounded-2xl border border-line bg-ink-2 p-4">
+                      {lastTestQuestion ? (
+                        <p className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-xs font-medium leading-relaxed text-accent-ink">
+                          {lastTestQuestion}
+                        </p>
+                      ) : null}
+                      <div className="flex gap-2.5">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface text-accent-bright">
+                          <Robot size={15} weight="fill" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-fg-muted">
+                              {config.personaName || "Asisten AI"}
+                            </span>
+                            {testResult.shouldEscalate ? (
+                              <Badge tone="warning">Eskalasi ke operator</Badge>
+                            ) : null}
+                          </div>
+                          <p className="whitespace-pre-wrap rounded-2xl rounded-tl-md border border-line bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-fg">
+                            {testResult.reply}
+                          </p>
+                          {testResult.usedEntries.length > 0 ? (
+                            <div className="border-t border-line-soft pt-2.5">
+                              <p className="text-[10px] font-semibold uppercase tracking-wide text-fg-faint">
+                                Referensi Knowledge Base
+                              </p>
+                              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                {testResult.usedEntries.map((u) => (
+                                  <span
+                                    key={u.id}
+                                    className="rounded-full border border-line bg-surface px-2.5 py-0.5 text-[10px] font-medium text-fg-muted"
+                                  >
+                                    {u.title}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-dashed border-line px-4 py-8 text-center">
+                      <ChatCircleDots size={22} className="mx-auto text-fg-faint" aria-hidden="true" />
+                      <p className="mt-2 text-xs leading-relaxed text-fg-muted">
+                        Tulis pertanyaan seperti yang dikirim pelanggan. Hasilnya meniru balasan
+                        asisten AI dengan Knowledge Base saat ini.
+                      </p>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>
         )}
 
         {tab === "leads" && (
-          <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line-soft px-5 py-4">
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-line bg-surface p-5">
               <div>
                 <h2 className="font-display text-base font-semibold tracking-tight text-fg">
-                  Calon Pelanggan
+                  Calon Pelanggan (Leads Marketing)
                 </h2>
-                <p className="mt-1 text-xs text-fg-muted">
+                <p className="mt-0.5 text-xs text-fg-muted">
                   Data calon pelanggan yang otomatis tersimpan saat pelanggan mengisi format
-                  penawaran marketing.
+                  penawaran marketing atau ditambahkan manual.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <RefreshButton size="sm" loading={loading} onRefresh={refreshLeads} />
                 <a href="/api/inbox/export?type=leads" className={btnSecondary}>
-                  <DownloadSimple size={14} /> Export CSV
+                  <DownloadSimple size={14} aria-hidden="true" /> Export CSV Server
                 </a>
+                <Button variant="primary" size="sm" onClick={openCreateLead}>
+                  <Plus size={14} weight="bold" aria-hidden="true" />
+                  Tambah Lead
+                </Button>
               </div>
             </div>
-            {leads.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface-2 text-fg-faint">
-                  <UsersFour size={20} />
-                </span>
-                <p className="text-sm font-semibold text-fg">Belum ada leads masuk</p>
-                <p className="max-w-[42ch] text-xs text-fg-muted">
-                  Saat pelanggan tertarik dengan harga atau paket, AI akan mengirimkan form dan
-                  menyimpannya di sini.
-                </p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-line bg-ink-2 text-[10px] font-semibold uppercase tracking-wide text-fg-faint">
-                    <tr>
-                      <th className="px-4 py-3">Nama</th>
-                      <th className="px-4 py-3">No. HP / Email</th>
-                      <th className="px-4 py-3">Usaha / Kebutuhan</th>
-                      <th className="px-4 py-3">Kanal</th>
-                      <th className="px-4 py-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line-soft">
-                    {leads.map((l) => (
-                      <tr key={l.id} className="transition-colors hover:bg-surface-2/50">
-                        <td className="px-4 py-3 font-semibold text-fg">{l.name || "—"}</td>
-                        <td className="px-4 py-3 text-fg-muted">
-                          <div>{l.phone || "—"}</div>
-                          {l.email && (
-                            <div className="font-mono text-[11px]">{l.email}</div>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-fg-muted">
-                          <div className="font-medium text-fg">{l.company || "—"}</div>
-                          {l.need && <div className="text-[11px]">{l.need}</div>}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="rounded-full border border-line bg-surface-2 px-2.5 py-0.5 text-[10px] font-semibold text-fg-muted">
-                            {channelLabel(l.channelType)}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <select
-                            aria-label="Status lead"
-                            value={l.status}
-                            onChange={async (e) => {
-                              const next = e.target.value;
-                              setLeads((prev) =>
-                                prev.map((x) => (x.id === l.id ? { ...x, status: next } : x)),
-                              );
-                              await fetch("/api/inbox/leads", {
-                                method: "PATCH",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({ id: l.id, status: next }),
-                              });
-                            }}
-                            className="rounded-xl border border-line bg-ink-2 px-2.5 py-1.5 text-xs font-medium text-fg transition-colors focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/10"
-                          >
-                            {Object.entries(LEAD_STATUS_LABEL).map(([value, label]) => (
-                              <option key={value} value={value}>
-                                {label}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+
+            <DataTable
+              tableId="bot-leads"
+              mode="client"
+              data={leads}
+              columns={leadColumns}
+              getRowId={(row) => row.id}
+              exportFilename="leads-marketing"
+              exportSheetName="Leads"
+              loading={loading || refreshingLeads}
+              error={leadsError}
+              onRetry={() => void refreshLeads()}
+              onRefresh={refreshLeads}
+              lastUpdated={leadsLastUpdated}
+              searchPlaceholder="Cari nama, telepon, email, usaha, atau kebutuhan..."
+              emptyTitle="Belum ada leads masuk"
+              emptyDescription="Saat pelanggan tertarik dengan harga atau paket, AI akan mengirimkan form dan menyimpannya di sini."
+              emptyAction={
+                <Button variant="outline" size="sm" onClick={openCreateLead}>
+                  <Plus size={14} weight="bold" aria-hidden="true" />
+                  Tambah Lead Manual
+                </Button>
+              }
+              renderMobileCard={(lead) => (
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-fg">{lead.name || "—"}</p>
+                      <p className="text-xs text-fg-muted">
+                        {lead.phone || "—"}
+                        {lead.email ? ` · ${lead.email}` : ""}
+                      </p>
+                    </div>
+                    <Badge tone="neutral">{channelLabel(lead.channelType)}</Badge>
+                  </div>
+                  {(lead.company || lead.need) ? (
+                    <div className="text-xs text-fg-muted">
+                      {lead.company ? <span className="font-medium text-fg">{lead.company}</span> : null}
+                      {lead.need ? <p className="mt-0.5 line-clamp-2">{lead.need}</p> : null}
+                    </div>
+                  ) : null}
+                  {lead.rawReply ? (
+                    <p className="line-clamp-2 text-[11px] text-fg-faint">{lead.rawReply}</p>
+                  ) : null}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <select
+                      aria-label={`Ubah status ${lead.name || "lead"}`}
+                      disabled={updatingLeadStatusId === lead.id}
+                      value={lead.status}
+                      onChange={(e) => void updateLeadStatus(lead, e.target.value)}
+                      className="rounded-lg border border-line bg-ink-2 px-2.5 py-1.5 text-xs font-medium text-fg focus:border-accent focus:outline-none"
+                    >
+                      {Object.entries(LEAD_STATUS_LABEL).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center gap-1.5">
+                      <Button variant="outline" size="sm" onClick={() => openEditLead(lead)}>
+                        <PencilSimple size={13} aria-hidden="true" />
+                        Edit
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => setDeletingLead(lead)}>
+                        <Trash size={13} className="text-rose-600" aria-hidden="true" />
+                        <span className="text-rose-600">Hapus</span>
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            />
           </div>
         )}
 
@@ -1663,10 +2331,173 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
           if (inserted.length > 0) {
             setEntries((prev) => [...inserted, ...prev]);
             setErr("");
-            setMsg(`${inserted.length} entri Knowledge Base berhasil diimpor.`);
+            const msgText = `${inserted.length} entri Knowledge Base berhasil diimpor.`;
+            setMsg(msgText);
+            notify.success(msgText);
           }
           if (nextQuota) setKbQuota(nextQuota);
         }}
+      />
+
+      <FormDialog
+        open={kbDialogOpen}
+        onOpenChange={(open) => {
+          setKbDialogOpen(open);
+          if (!open) setEditingKb(null);
+        }}
+        form={kbForm}
+        title={editingKb ? "Edit Pengetahuan" : "Tambah Pengetahuan Baru"}
+        description="Simpan FAQ, SOP, atau detail produk agar asisten AI menjawab lebih akurat."
+        size="lg"
+        submitLabel={editingKb ? "Simpan Perubahan" : "Tambah"}
+        onSubmit={submitKb}
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <FormField
+            name="title"
+            label="Judul"
+            required
+            htmlFor="kb-form-title"
+            className="sm:col-span-2"
+          >
+            <FormInput id="kb-form-title" name="title" placeholder="Contoh: Harga Paket" />
+          </FormField>
+          <FormField name="category" label="Kategori" required htmlFor="kb-form-category">
+            <FormInput id="kb-form-category" name="category" placeholder="Umum" />
+          </FormField>
+        </div>
+
+        <FormField
+          name="keywords"
+          label="Kata Kunci"
+          htmlFor="kb-form-keywords"
+          hint="Opsional, pisahkan dengan koma (mis. harga, biaya, langganan)."
+        >
+          <FormInput
+            id="kb-form-keywords"
+            name="keywords"
+            placeholder="harga, biaya, langganan"
+          />
+        </FormField>
+
+        <FormField name="content" label="Isi Pengetahuan" required htmlFor="kb-form-content">
+          <FormTextarea
+            id="kb-form-content"
+            name="content"
+            rows={5}
+            placeholder="Tulis informasi FAQ, SOP, atau detail produk..."
+          />
+        </FormField>
+
+        {editingKb ? (
+          <div className="flex items-center gap-3 pt-1">
+            <FormSwitch name="isActive" label="Aktifkan entri pengetahuan" size="sm" />
+            <span className="text-sm font-medium text-fg">
+              {watchedKbActive ? "Entri aktif" : "Entri nonaktif"}
+            </span>
+          </div>
+        ) : null}
+      </FormDialog>
+
+      <ConfirmDialog
+        open={Boolean(deletingKb)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingKb(null);
+        }}
+        title="Hapus entri Knowledge Base?"
+        description={
+          deletingKb
+            ? `Entri "${deletingKb.title}" akan dihapus permanen dari Knowledge Base.`
+            : ""
+        }
+        confirmLabel="Hapus Entri"
+        tone="danger"
+        onConfirm={confirmDeleteKb}
+      />
+
+      <FormDialog
+        open={leadDialogOpen}
+        onOpenChange={(open) => {
+          setLeadDialogOpen(open);
+          if (!open) setEditingLead(null);
+        }}
+        form={leadForm}
+        title={editingLead ? "Edit Lead" : "Tambah Lead Baru"}
+        description="Catat atau perbarui informasi calon pelanggan marketing."
+        size="lg"
+        submitLabel={editingLead ? "Simpan Perubahan" : "Tambah Lead"}
+        onSubmit={submitLead}
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <FormField name="name" label="Nama Lengkap" required htmlFor="lead-form-name">
+            <FormInput id="lead-form-name" name="name" placeholder="Contoh: Budi Santoso" />
+          </FormField>
+          <FormField
+            name="phone"
+            label="No. HP / WhatsApp"
+            required={!editingLead}
+            htmlFor="lead-form-phone"
+          >
+            <FormInput id="lead-form-phone" name="phone" placeholder="081234567890" />
+          </FormField>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <FormField name="email" label="Email" htmlFor="lead-form-email">
+            <FormInput id="lead-form-email" name="email" type="email" placeholder="nama@usaha.com" />
+          </FormField>
+          <FormField name="company" label="Nama Usaha" htmlFor="lead-form-company">
+            <FormInput id="lead-form-company" name="company" placeholder="Contoh: Toko Kopi Nusantara" />
+          </FormField>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <FormField name="need" label="Kebutuhan" htmlFor="lead-form-need">
+            <FormInput id="lead-form-need" name="need" placeholder="Paket Bisnis, demo, dsb." />
+          </FormField>
+          <FormField name="status" label="Status" htmlFor="lead-form-status">
+            <FormSelect
+              id="lead-form-status"
+              name="status"
+              options={[
+                { value: "new", label: "Baru" },
+                { value: "contacted", label: "Dihubungi" },
+                { value: "qualified", label: "Potensial" },
+                { value: "closed", label: "Selesai" },
+              ]}
+            />
+          </FormField>
+        </div>
+
+        <FormField
+          name="rawReply"
+          label="Catatan / Balasan Asli"
+          htmlFor="lead-form-raw-reply"
+          hint="Opsional, catatan tindak lanjut atau isi pesan asli dari pelanggan."
+        >
+          <FormTextarea
+            id="lead-form-raw-reply"
+            name="rawReply"
+            rows={3}
+            placeholder="Catatan singkat mengenai lead ini..."
+          />
+        </FormField>
+      </FormDialog>
+
+      <ConfirmDialog
+        open={Boolean(deletingLead)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingLead(null);
+        }}
+        title="Hapus lead?"
+        description={
+          deletingLead
+            ? `Data lead "${deletingLead.name || deletingLead.phone || deletingLead.id}" akan dihapus permanen.`
+            : ""
+        }
+        confirmLabel="Hapus Lead"
+        tone="danger"
+        onConfirm={confirmDeleteLead}
       />
     </div>
   );
