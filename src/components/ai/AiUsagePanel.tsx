@@ -23,8 +23,9 @@ import { Drawer } from "@/components/ui/Dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { RefreshButton } from "@/components/ui/RefreshButton";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { formatDate, formatDateTime, formatNumber, formatRupiah, formatUsd } from "@/lib/format";
+import { formatDate, formatDateTime, formatNumber, formatRupiah, formatTimeWib, formatUsd } from "@/lib/format";
 import { notify } from "@/lib/notify";
+import { getStatusMeta } from "@/lib/statusMeta";
 
 interface AiUsageLogItem {
   id: string;
@@ -271,7 +272,7 @@ export function AiUsagePanel({
 
   const handleSearchChange = useCallback((next: string) => {
     setUsageLoading(true);
-    setUsageSearch(next.trim());
+    setUsageSearch(next);
     setUsagePage(1);
   }, []);
 
@@ -288,6 +289,7 @@ export function AiUsagePanel({
 
   const handleSaveSpendCap = useCallback(
     async (values: SpendCapFormValues) => {
+      if (spendCapResetting) return;
       const trimmed = values.monthlySpendCapIdr.trim();
       const nextCap = trimmed ? Math.round(Number(trimmed)) : null;
 
@@ -331,7 +333,7 @@ export function AiUsagePanel({
         notify.error(message);
       }
     },
-    [spendCapForm],
+    [spendCapForm, spendCapResetting],
   );
 
   const handleResetSpendCap = useCallback(async () => {
@@ -708,7 +710,7 @@ export function AiUsagePanel({
         enableSorting: false,
         meta: {
           exportHeader: "Status",
-          exportValue: (row) => row.status,
+          exportValue: (row) => getStatusMeta("aiStatus", row.status).label,
         },
         header: "Status",
         cell: ({ row }) => (
@@ -1058,11 +1060,7 @@ export function AiUsagePanel({
                   </span>
                   <span className="font-mono">
                     {usage.spendCap.updatedAt
-                      ? `Sync ${new Date(usage.spendCap.updatedAt).toLocaleTimeString("id-ID", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          timeZone: "Asia/Jakarta",
-                        })} WIB`
+                      ? `Sync ${formatTimeWib(usage.spendCap.updatedAt)} WIB`
                       : "Menunggu sync"}
                   </span>
                 </div>
@@ -1359,8 +1357,6 @@ export function AiUsagePanel({
           exportSheetName="Ringkasan Fitur"
           searchPlaceholder="Cari fitur atau model..."
           loading={usageLoading && !usage}
-          error={!usage && loadError ? loadError : null}
-          onRetry={handleRefresh}
           onRefresh={handleRefresh}
           pageSizeOptions={[10, 20, 50]}
           emptyTitle="Belum ada pemakaian AI"
@@ -1425,8 +1421,6 @@ export function AiUsagePanel({
           exportFilename="log-pemanggilan-ai"
           exportSheetName="Log AI"
           loading={usageLoading}
-          error={loadError || null}
-          onRetry={handleRefresh}
           onRefresh={handleRefresh}
           searchValue={usageSearch}
           onSearchChange={handleSearchChange}
@@ -1507,7 +1501,10 @@ export function AiUsagePanel({
       {effectiveCanViewCost && !isDemo && usage?.spendCap && (
         <FormDialog<SpendCapFormValues>
           open={spendCapDialogOpen}
-          onOpenChange={setSpendCapDialogOpen}
+          onOpenChange={(next) => {
+            if (!next && spendCapResetting) return;
+            setSpendCapDialogOpen(next);
+          }}
           form={spendCapForm}
           title="Atur Spend Cap Bulanan"
           description={
@@ -1537,6 +1534,7 @@ export function AiUsagePanel({
               max={usage.spendCap.platformCapIdr ?? undefined}
               step={10000}
               placeholder="Contoh: 250000"
+              disabled={spendCapResetting}
               className="bk-tabular font-mono"
             />
           </FormField>
