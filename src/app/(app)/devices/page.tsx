@@ -70,6 +70,14 @@ type StatusFilter = "" | "ready" | "qr_ready" | "offline";
 const PAIR_TIMEOUT_MS = 180_000;
 const MAX_POLL_FAILURES = 3;
 
+const addDeviceLabelSchema = z.object({
+  label: z
+    .string()
+    .trim()
+    .min(1, "Label device wajib diisi")
+    .max(50, "Label maksimal 50 karakter"),
+});
+
 const deviceLabelSchema = z.object({
   label: z
     .string()
@@ -182,9 +190,10 @@ export default function DevicesPage() {
   const [statusDevice, setStatusDevice] = useState<Device | null>(null);
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollGenRef = useRef(0);
 
   const addForm = useForm<DeviceLabelValues>({
-    resolver: zodResolver(deviceLabelSchema),
+    resolver: zodResolver(addDeviceLabelSchema),
     defaultValues: EMPTY_DEVICE_LABEL,
   });
 
@@ -194,6 +203,7 @@ export default function DevicesPage() {
   });
 
   const stopPolling = useCallback(() => {
+    pollGenRef.current += 1;
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -235,15 +245,18 @@ export default function DevicesPage() {
   const pollPairing = useCallback(
     (deviceId: string) => {
       stopPolling();
+      const gen = pollGenRef.current;
       setPairPollWarning(null);
       const startedAt = Date.now();
       let qrShown = false;
       let consecutiveFailures = 0;
 
       timerRef.current = setInterval(async () => {
+        if (pollGenRef.current !== gen) return;
         try {
           const res = await fetch(`/api/devices/${deviceId}`);
           const data = await readJson<{ device: Device }>(res);
+          if (pollGenRef.current !== gen) return;
           if (!res.ok) {
             throw new Error(data.error ?? "Gagal memeriksa status pairing");
           }
@@ -256,6 +269,7 @@ export default function DevicesPage() {
           if ((status === "initializing" || status === "qr_ready") && !qrShown) {
             const qrRes = await fetch(`/api/devices/${deviceId}/qr`);
             const qrData = await readJson<{ qrCode: string }>(qrRes);
+            if (pollGenRef.current !== gen) return;
             if (qrRes.ok && qrData.qrCode) {
               qrShown = true;
               setPairState((s) =>
@@ -292,6 +306,7 @@ export default function DevicesPage() {
             notify.warning(message);
           }
         } catch (err) {
+          if (pollGenRef.current !== gen) return;
           consecutiveFailures += 1;
           const msg =
             err instanceof Error && err.message.trim()
@@ -539,7 +554,7 @@ export default function DevicesPage() {
       },
       {
         id: "phone",
-        accessorFn: (row) => formatPhoneId(row.phone),
+        accessorKey: "phone",
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title="Nomor WhatsApp" />
         ),
@@ -963,7 +978,7 @@ export default function DevicesPage() {
             id="add-device-label"
             name="label"
             placeholder="mis. WhatsApp Kasir"
-            maxLength={80}
+            maxLength={50}
             autoFocus
           />
         </FormField>

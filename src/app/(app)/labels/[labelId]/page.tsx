@@ -503,6 +503,9 @@ export default function LabelDetailPage() {
             <Input
               value={contactQuery}
               onChange={(e) => setContactQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.preventDefault();
+              }}
               placeholder="Cari nama atau nomor kontak…"
               className="bg-surface py-2 pl-9 text-xs sm:text-xs"
             />
