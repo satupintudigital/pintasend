@@ -56,7 +56,7 @@ export async function resolveLlmTarget(
   }
 
   let primaryModel: LlmModelMapping | undefined;
-  let botConfig: { primaryModelId: string | null; fallbackModelId: string | null } | null = null;
+  let botConfig: { primaryModelId?: string | null; fallbackModelId?: string | null } | null = null;
   let tenantRule: { defaultModelId?: string | null; fallbackModelId?: string | null } | undefined;
   let route: { modelId: string; fallbackModelId: string | null } | undefined;
 
