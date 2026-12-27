@@ -1,11 +1,36 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowClockwise, DownloadSimple, SpinnerGap } from "@phosphor-icons/react";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import { Badge, StatusBadge } from "@/components/ui/Badge";
+import { Checkbox } from "@/components/ui/controls";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { RefreshButton } from "@/components/ui/RefreshButton";
-import { formatSlaRemaining } from "@/lib/inbox/slaMath";
+import { formatNumber, formatTimeWib } from "@/lib/format";
 import { attributionSourceLabel } from "@/lib/inbox/attribution";
+import { formatSlaRemaining } from "@/lib/inbox/slaMath";
+import { notify } from "@/lib/notify";
+import { getStatusMeta, type BadgeTone } from "@/lib/statusMeta";
 import { ChatAuditPanel } from "./ChatAuditPanel";
+
+interface AgentPerformanceRow {
+  agentId: string;
+  name: string;
+  conversations: number;
+  resolved: number;
+  avgFrtSec: number | null;
+  avgOperatorSec: number | null;
+  avgResolutionSec: number | null;
+  slaCompliancePct: number | null;
+  csatAvg: number | null;
+  csatCount: number;
+}
 
 interface AnalyticsData {
   rangeDays: number;
@@ -22,18 +47,7 @@ interface AnalyticsData {
   csatCount: number;
   channels: Array<{ type: string; count: number }>;
   attribution: Array<{ source: string; count: number }>;
-  agents: Array<{
-    agentId: string;
-    name: string;
-    conversations: number;
-    resolved: number;
-    avgFrtSec: number | null;
-    avgOperatorSec: number | null;
-    avgResolutionSec: number | null;
-    slaCompliancePct: number | null;
-    csatAvg: number | null;
-    csatCount: number;
-  }>;
+  agents: AgentPerformanceRow[];
 }
 
 interface MonitorQueueItem {
@@ -89,23 +103,22 @@ function fmtDuration(sec: number | null | undefined): string {
   return formatSlaRemaining(sec);
 }
 
-function channelLabel(type: string): string {
-  if (type === "whatsapp_baileys" || type === "whatsapp_cloud" || type === "whatsapp") return "WhatsApp";
-  if (type === "livechat") return "Livechat";
-  return type;
+function slaTone(state: string | undefined): BadgeTone {
+  if (state === "breached") return "danger";
+  if (state === "warning") return "warning";
+  if (state === "on_track") return "success";
+  return "neutral";
 }
 
-function slaBadge(state: string | undefined): string {
-  if (state === "breached") return "bg-rose-500/10 text-rose-600 border-rose-200";
-  if (state === "warning") return "bg-amber-500/10 text-amber-700 border-amber-200";
-  if (state === "on_track") return "bg-emerald-500/10 text-emerald-700 border-emerald-200";
-  return "bg-surface-2 text-fg-muted border-line";
+function contactDisplayName(q: MonitorQueueItem): string {
+  return q.contactName || q.contactChatId || q.id.slice(0, 8);
 }
 
 export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolean }) {
   const [tab, setTab] = useState<"overview" | "monitor" | "audit">("overview");
   const [days, setDays] = useState(30);
   const [data, setData] = useState<AnalyticsData | null>(null);
+  const [analyticsUpdatedAt, setAnalyticsUpdatedAt] = useState<Date | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -123,10 +136,15 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
         error?: string;
         data?: AnalyticsData;
       };
-      if (!res.ok || !json.ok || !json.data) throw new Error(json.error ?? "Gagal memuat analitik");
+      if (!res.ok || !json.ok || !json.data) {
+        throw new Error(json.error ?? "Gagal memuat analitik");
+      }
       setData(json.data);
+      setAnalyticsUpdatedAt(new Date());
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Gagal memuat analitik");
+      const msg = e instanceof Error ? e.message : "Gagal memuat analitik";
+      setError(msg);
+      notify.error("Gagal memuat analitik", msg);
     } finally {
       setLoading(false);
     }
@@ -142,10 +160,14 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
         error?: string;
         data?: MonitorData;
       };
-      if (!res.ok || !json.ok || !json.data) throw new Error(json.error ?? "Gagal memuat live monitor");
+      if (!res.ok || !json.ok || !json.data) {
+        throw new Error(json.error ?? "Gagal memuat live monitor");
+      }
       setMonitor(json.data);
     } catch (e) {
-      setMonitorError(e instanceof Error ? e.message : "Gagal memuat live monitor");
+      const msg = e instanceof Error ? e.message : "Gagal memuat live monitor";
+      setMonitorError(msg);
+      if (!silent) notify.error("Gagal memuat live monitor", msg);
     } finally {
       if (!silent) setMonitorLoading(false);
     }
@@ -169,12 +191,249 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
     };
   }, [tab, loadMonitor]);
 
+  const agentColumns = useMemo<DataTableColumnDef<AgentPerformanceRow>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        meta: { exportHeader: "Agen", sticky: true },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Agen" />,
+        cell: ({ row }) => <span className="font-medium text-fg">{row.original.name}</span>,
+      },
+      {
+        accessorKey: "conversations",
+        meta: { exportHeader: "Percakapan", numeric: true, align: "right" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Percakapan" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {formatNumber(row.original.conversations)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "resolved",
+        meta: { exportHeader: "Selesai", numeric: true, align: "right" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Selesai" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {formatNumber(row.original.resolved)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "avgFrtSec",
+        meta: {
+          exportHeader: "Resp AI",
+          exportValue: (r) => fmtDuration(r.avgFrtSec),
+          numeric: true,
+          align: "right",
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Resp AI" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {fmtDuration(row.original.avgFrtSec)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "avgOperatorSec",
+        meta: {
+          exportHeader: "Operator",
+          exportValue: (r) => fmtDuration(r.avgOperatorSec),
+          numeric: true,
+          align: "right",
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Operator" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {fmtDuration(row.original.avgOperatorSec)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "avgResolutionSec",
+        meta: {
+          exportHeader: "Total Selesai",
+          exportValue: (r) => fmtDuration(r.avgResolutionSec),
+          numeric: true,
+          align: "right",
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Total Selesai" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {fmtDuration(row.original.avgResolutionSec)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "slaCompliancePct",
+        meta: {
+          exportHeader: "SLA %",
+          exportValue: (r) => (r.slaCompliancePct === null ? "—" : `${r.slaCompliancePct}%`),
+          numeric: true,
+          align: "right",
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="SLA %" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {row.original.slaCompliancePct === null ? "—" : `${row.original.slaCompliancePct}%`}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "csatAvg",
+        meta: {
+          exportHeader: "CSAT",
+          exportValue: (r) =>
+            r.csatAvg === null ? "—" : `${r.csatAvg.toFixed(2)} (${r.csatCount})`,
+          numeric: true,
+          align: "right",
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="CSAT" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {row.original.csatAvg === null
+              ? "—"
+              : `${row.original.csatAvg.toFixed(2)} (${formatNumber(row.original.csatCount)})`}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const queueColumns = useMemo<DataTableColumnDef<MonitorQueueItem>[]>(
+    () => [
+      {
+        id: "contact",
+        accessorFn: (row) => contactDisplayName(row),
+        meta: { exportHeader: "Kontak", sticky: true },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Kontak" />,
+        cell: ({ row }) => (
+          <span className="font-medium text-fg">{contactDisplayName(row.original)}</span>
+        ),
+      },
+      {
+        accessorKey: "channelType",
+        meta: {
+          exportHeader: "Kanal",
+          exportValue: (r) => getStatusMeta("channelType", r.channelType).label,
+        },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Kanal" />,
+        cell: ({ row }) => <StatusBadge domain="channelType" value={row.original.channelType} />,
+      },
+      {
+        accessorKey: "status",
+        meta: {
+          exportHeader: "Status",
+          exportValue: (r) => getStatusMeta("conversation", r.status).label,
+        },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />,
+        cell: ({ row }) => <StatusBadge domain="conversation" value={row.original.status} />,
+      },
+      {
+        id: "assignedAgentName",
+        accessorFn: (row) => row.assignedAgentName ?? "Belum di-assign",
+        meta: { exportHeader: "Agen" },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Agen" />,
+        cell: ({ row }) => (
+          <span className="text-xs text-fg-muted">
+            {row.original.assignedAgentName || "—"}
+          </span>
+        ),
+      },
+      {
+        id: "waiting",
+        accessorFn: (row) => (row.waiting ? 1 : 0),
+        meta: {
+          exportHeader: "Menunggu",
+          exportValue: (r) => (r.waiting ? "Antre" : "-"),
+        },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Menunggu" />,
+        cell: ({ row }) =>
+          row.original.waiting ? (
+            <StatusBadge domain="waitingQueue" value="waiting" label="Antre" />
+          ) : (
+            <span className="text-xs text-fg-faint">—</span>
+          ),
+      },
+      {
+        id: "sla",
+        accessorFn: (row) => row.sla?.percent ?? -1,
+        meta: {
+          exportHeader: "SLA Aktif",
+          exportValue: (r) =>
+            r.sla
+              ? `${r.sla.label} · ${r.sla.state === "breached" ? "BREACH" : `sisa ${formatSlaRemaining(r.sla.remainingSec)}`}`
+              : "-",
+        },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="SLA Aktif" />,
+        cell: ({ row }) => {
+          const sla = row.original.sla;
+          if (!sla) return <span className="text-xs text-fg-faint">—</span>;
+          return (
+            <Badge tone={slaTone(sla.state)}>
+              {sla.label} ·{" "}
+              {sla.state === "breached"
+                ? "BREACH"
+                : `sisa ${formatSlaRemaining(sla.remainingSec)}`}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "lastMessagePreview",
+        accessorFn: (row) => row.lastMessagePreview || "",
+        meta: { exportHeader: "Pesan Terakhir", cellClassName: "max-w-[260px]" },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Pesan Terakhir" />,
+        cell: ({ row }) => (
+          <p
+            className="truncate text-xs text-fg-muted"
+            title={row.original.lastMessagePreview}
+          >
+            {row.original.lastMessagePreview || "—"}
+          </p>
+        ),
+      },
+    ],
+    [],
+  );
+
   const kpis = data
     ? [
-        { label: "Total Percakapan", value: String(data.totalConversations), sub: `${data.resolvedCount} selesai` },
-        { label: "Respons AI", value: fmtDuration(data.avgFrtSec), sub: `${data.respondedCount} dijawab · target ${data.policy.firstResponseTargetMin} menit` },
-        { label: "Penanganan Operator", value: fmtDuration(data.avgOperatorSec), sub: `${data.operatorHandledCount} ditangani · target ${data.policy.resolutionTargetMin} menit` },
-        { label: "Total Sampai Selesai", value: fmtDuration(data.avgResolutionSec), sub: "Dari chat pertama hingga selesai" },
+        {
+          label: "Total Percakapan",
+          value: formatNumber(data.totalConversations),
+          sub: `${formatNumber(data.resolvedCount)} selesai`,
+        },
+        {
+          label: "Respons AI",
+          value: fmtDuration(data.avgFrtSec),
+          sub: `${formatNumber(data.respondedCount)} dijawab · target ${formatNumber(data.policy.firstResponseTargetMin)} menit`,
+        },
+        {
+          label: "Penanganan Operator",
+          value: fmtDuration(data.avgOperatorSec),
+          sub: `${formatNumber(data.operatorHandledCount)} ditangani · target ${formatNumber(data.policy.resolutionTargetMin)} menit`,
+        },
+        {
+          label: "Total Sampai Selesai",
+          value: fmtDuration(data.avgResolutionSec),
+          sub: "Dari chat pertama hingga selesai",
+        },
         {
           label: "SLA Compliance",
           value: data.slaCompliancePct === null ? "—" : `${data.slaCompliancePct}%`,
@@ -183,7 +442,7 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
         {
           label: "Skor CSAT",
           value: data.csatAvg === null ? "—" : `${data.csatAvg.toFixed(2)} / 5`,
-          sub: `${data.csatCount} penilaian`,
+          sub: `${formatNumber(data.csatCount)} penilaian`,
         },
       ]
     : [];
@@ -239,10 +498,10 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
             </a>
             <RefreshButton size="sm" loading={loading} onRefresh={() => load(days)} />
           </div>
-        ) : (
+        ) : tab === "monitor" ? (
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-fg-muted">
-              {monitor ? `Diperbarui ${new Date(monitor.generatedAt).toLocaleTimeString("id-ID")} · auto 10 dtk` : ""}
+              {monitor ? `Diperbarui ${formatTimeWib(monitor.generatedAt)} WIB · auto 10 dtk` : ""}
             </span>
             <button
               type="button"
@@ -258,114 +517,182 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
               Muat ulang
             </button>
           </div>
-        )}
+        ) : null}
       </div>
 
       {tab === "overview" && (
         <>
-          {error && <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
+          {error && <ErrorBanner message={error} onRetry={() => void load(days)} />}
+
+          {!data && loading && (
+            <div className="flex items-center justify-center gap-2 py-12 text-xs text-fg-muted">
+              <SpinnerGap size={16} className="animate-spin text-accent" /> Memuat analitik...
+            </div>
+          )}
 
           {data && (
             <>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
                 {kpis.map((k) => (
                   <div key={k.label} className="rounded-2xl border border-line bg-surface p-4">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-fg-faint">{k.label}</p>
-                    <p className="mt-2 font-display text-2xl font-semibold text-fg">{k.value}</p>
+                    <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-fg-faint">
+                      {k.label}
+                    </p>
+                    <p className="mt-2 font-display text-2xl font-semibold text-fg bk-tabular">
+                      {k.value}
+                    </p>
                     <p className="mt-1 text-[11px] text-fg-muted">{k.sub}</p>
                   </div>
                 ))}
               </div>
 
-              <div className="grid gap-4 lg:grid-cols-[1fr_2fr]">
-                <div className="rounded-2xl border border-line bg-surface p-4">
-                  <p className="text-sm font-semibold text-fg">Volume per Channel</p>
-                  {data.channels.length === 0 ? (
-                    <p className="mt-3 text-xs text-fg-muted">Belum ada percakapan pada periode ini.</p>
-                  ) : (
-                    <div className="mt-3 space-y-2">
-                      {data.channels.map((c) => {
-                        const pct = data.totalConversations > 0 ? Math.round((c.count / data.totalConversations) * 100) : 0;
+              <div className="rounded-2xl border border-line bg-surface p-4">
+                <p className="text-sm font-semibold text-fg">Volume per Channel</p>
+                {data.channels.length === 0 ? (
+                  <EmptyState
+                    className="mt-3"
+                    title="Belum ada volume channel"
+                    description="Belum ada percakapan pada periode ini."
+                  />
+                ) : (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {data.channels.map((c) => {
+                      const pct =
+                        data.totalConversations > 0
+                          ? Math.round((c.count / data.totalConversations) * 100)
+                          : 0;
+                      return (
+                        <div key={c.type} className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-xs text-fg-muted">
+                            <StatusBadge domain="channelType" value={c.type} />
+                            <span className="font-mono bk-tabular">
+                              {formatNumber(c.count)} ({pct}%)
+                            </span>
+                          </div>
+                          <div className="h-2 overflow-hidden rounded-full bg-surface-2">
+                            <div
+                              className="h-full rounded-full bg-accent"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {(data.attribution ?? []).length > 0 && (
+                  <div className="mt-4 border-t border-line-soft pt-3">
+                    <p className="text-sm font-semibold text-fg">Sumber Percakapan</p>
+                    <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {(data.attribution ?? []).map((a) => {
+                        const pct =
+                          data.totalConversations > 0
+                            ? Math.round((a.count / data.totalConversations) * 100)
+                            : 0;
                         return (
-                          <div key={c.type}>
+                          <div key={a.source} className="space-y-1">
                             <div className="flex items-center justify-between text-xs text-fg-muted">
-                              <span>{channelLabel(c.type)}</span>
-                              <span className="font-mono">{c.count} ({pct}%)</span>
+                              <span>{attributionSourceLabel(a.source)}</span>
+                              <span className="font-mono bk-tabular">
+                                {formatNumber(a.count)} ({pct}%)
+                              </span>
                             </div>
-                            <div className="mt-1 h-2 overflow-hidden rounded-full bg-surface-2">
-                              <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
+                            <div className="h-2 overflow-hidden rounded-full bg-surface-2">
+                              <div
+                                className="h-full rounded-full bg-indigo-500"
+                                style={{ width: `${pct}%` }}
+                              />
                             </div>
                           </div>
                         );
                       })}
                     </div>
-                  )}
-                  {(data.attribution ?? []).length > 0 && (
-                    <div className="mt-4 border-t border-line-soft pt-3">
-                      <p className="text-sm font-semibold text-fg">Sumber Percakapan</p>
-                      <div className="mt-2 space-y-2">
-                        {(data.attribution ?? []).map((a) => {
-                          const pct = data.totalConversations > 0 ? Math.round((a.count / data.totalConversations) * 100) : 0;
-                          return (
-                            <div key={a.source}>
-                              <div className="flex items-center justify-between text-xs text-fg-muted">
-                                <span>{attributionSourceLabel(a.source)}</span>
-                                <span className="font-mono">{a.count} ({pct}%)</span>
-                              </div>
-                              <div className="mt-1 h-2 overflow-hidden rounded-full bg-surface-2">
-                                <div className="h-full rounded-full bg-indigo-500" style={{ width: `${pct}%` }} />
-                              </div>
-                            </div>
-                          );
-                        })}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-3">
+                <p className="text-sm font-semibold text-fg">Leaderboard Performa Agen</p>
+                <DataTable<AgentPerformanceRow>
+                  tableId="analytics-agents"
+                  mode="client"
+                  data={data.agents}
+                  columns={agentColumns}
+                  getRowId={(r) => r.agentId}
+                  exportFilename={`performa-agen-${days}h`}
+                  exportSheetName="Performa Agen"
+                  loading={loading}
+                  error={error || null}
+                  onRetry={() => void load(days)}
+                  onRefresh={() => load(days)}
+                  lastUpdated={analyticsUpdatedAt}
+                  searchPlaceholder="Cari nama agen..."
+                  pageSizeOptions={[10, 20, 50, 100]}
+                  emptyTitle="Belum ada data agen"
+                  emptyDescription="Belum ada data performa agen pada periode ini."
+                  renderMobileCard={(a, meta) => (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <Checkbox
+                            checked={meta.selected}
+                            onChange={meta.toggle}
+                            aria-label={`Pilih agen ${a.name}`}
+                          />
+                          <p className="truncate text-sm font-semibold text-fg">{a.name}</p>
+                        </div>
+                        <span className="font-mono text-xs text-fg-muted bk-tabular">
+                          SLA {a.slaCompliancePct === null ? "—" : `${a.slaCompliancePct}%`}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-[11px] text-fg-muted">
+                        <div>
+                          <span className="block text-[10px] uppercase text-fg-faint">Chat</span>
+                          <span className="font-mono text-fg bk-tabular">
+                            {formatNumber(a.conversations)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] uppercase text-fg-faint">Selesai</span>
+                          <span className="font-mono text-fg bk-tabular">
+                            {formatNumber(a.resolved)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] uppercase text-fg-faint">CSAT</span>
+                          <span className="font-mono text-fg bk-tabular">
+                            {a.csatAvg === null
+                              ? "—"
+                              : `${a.csatAvg.toFixed(2)} (${formatNumber(a.csatCount)})`}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] uppercase text-fg-faint">Resp AI</span>
+                          <span className="font-mono text-fg">{fmtDuration(a.avgFrtSec)}</span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] uppercase text-fg-faint">
+                            Operator
+                          </span>
+                          <span className="font-mono text-fg">
+                            {fmtDuration(a.avgOperatorSec)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] uppercase text-fg-faint">Total</span>
+                          <span className="font-mono text-fg">
+                            {fmtDuration(a.avgResolutionSec)}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   )}
-                </div>
-
-                <div className="overflow-x-auto rounded-2xl border border-line bg-surface p-4">
-                  <p className="text-sm font-semibold text-fg">Leaderboard Performa Agen</p>
-                  {data.agents.length === 0 ? (
-                    <p className="mt-3 text-xs text-fg-muted">Belum ada data agen pada periode ini.</p>
-                  ) : (
-                    <table className="mt-3 w-full min-w-[560px] text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-line text-[10px] uppercase tracking-wider text-fg-faint">
-                          <th className="py-2 pr-2">Agen</th>
-                          <th className="py-2 pr-2">Percakapan</th>
-                          <th className="py-2 pr-2">Selesai</th>
-                          <th className="py-2 pr-2">Resp AI</th>
-                          <th className="py-2 pr-2">Operator</th>
-                          <th className="py-2 pr-2">Total Selesai</th>
-                          <th className="py-2 pr-2">SLA %</th>
-                          <th className="py-2">CSAT</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {data.agents.map((a) => (
-                          <tr key={a.agentId} className="border-b border-line-soft last:border-0">
-                            <td className="py-2 pr-2 font-medium text-fg">{a.name}</td>
-                            <td className="py-2 pr-2 font-mono text-fg-muted">{a.conversations}</td>
-                            <td className="py-2 pr-2 font-mono text-fg-muted">{a.resolved}</td>
-                            <td className="py-2 pr-2 font-mono text-fg-muted">{fmtDuration(a.avgFrtSec)}</td>
-                            <td className="py-2 pr-2 font-mono text-fg-muted">{fmtDuration(a.avgOperatorSec)}</td>
-                            <td className="py-2 pr-2 font-mono text-fg-muted">{fmtDuration(a.avgResolutionSec)}</td>
-                            <td className="py-2 pr-2 font-mono text-fg-muted">
-                              {a.slaCompliancePct === null ? "—" : `${a.slaCompliancePct}%`}
-                            </td>
-                            <td className="py-2 font-mono text-fg-muted">
-                              {a.csatAvg === null ? "—" : `${a.csatAvg.toFixed(2)} (${a.csatCount})`}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
+                />
               </div>
+
               <p className="text-[11px] text-fg-faint">
-                Data berasal dari database analitik (Neon) yang disinkronkan dari kanal chat setiap 2 jam. Aktivitas
-                sangat baru bisa belum tampil.
+                Data berasal dari database analitik (Neon) yang disinkronkan dari kanal chat setiap
+                2 jam. Aktivitas sangat baru bisa belum tampil.
               </p>
             </>
           )}
@@ -377,7 +704,7 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
       {tab === "monitor" && (
         <>
           {monitorError && (
-            <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{monitorError}</p>
+            <ErrorBanner message={monitorError} onRetry={() => void loadMonitor(false)} />
           )}
           {!monitor && monitorLoading && (
             <div className="flex items-center justify-center gap-2 py-12 text-xs text-fg-muted">
@@ -386,18 +713,22 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
           )}
           {monitor && (
             <>
-              <div className="grid gap-3 grid-cols-2 lg:grid-cols-6">
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
                 {[
-                  { label: "Percakapan Aktif", value: monitor.counts.active },
-                  { label: "Menunggu Agen", value: monitor.counts.waiting },
-                  { label: "Berisiko SLA", value: monitor.counts.slaRisk },
-                  { label: "Agen Online", value: monitor.counts.agentsOnline },
-                  { label: "Agen Sibuk", value: monitor.counts.agentsBusy },
-                  { label: "Agen Offline", value: monitor.counts.agentsOffline },
+                  { label: "Percakapan Aktif", value: formatNumber(monitor.counts.active) },
+                  { label: "Menunggu Agen", value: formatNumber(monitor.counts.waiting) },
+                  { label: "Berisiko SLA", value: formatNumber(monitor.counts.slaRisk) },
+                  { label: "Agen Online", value: formatNumber(monitor.counts.agentsOnline) },
+                  { label: "Agen Sibuk", value: formatNumber(monitor.counts.agentsBusy) },
+                  { label: "Agen Offline", value: formatNumber(monitor.counts.agentsOffline) },
                 ].map((k) => (
                   <div key={k.label} className="rounded-2xl border border-line bg-surface p-4">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-fg-faint">{k.label}</p>
-                    <p className="mt-2 font-display text-2xl font-semibold text-fg">{k.value}</p>
+                    <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-fg-faint">
+                      {k.label}
+                    </p>
+                    <p className="mt-2 font-display text-2xl font-semibold text-fg bk-tabular">
+                      {k.value}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -406,35 +737,33 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
                 <div className="rounded-2xl border border-line bg-surface p-4">
                   <p className="text-sm font-semibold text-fg">Status Agen</p>
                   {monitor.agents.length === 0 ? (
-                    <p className="mt-3 text-xs text-fg-muted">Belum ada agen.</p>
+                    <EmptyState
+                      className="mt-3"
+                      title="Belum ada agen"
+                      description="Tambahkan agen di menu tim untuk memantau ketersediaan."
+                    />
                   ) : (
                     <div className="mt-3 space-y-2">
                       {monitor.agents.map((a) => (
                         <div
                           key={a.userId}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-line-soft px-3 py-2"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line-soft px-3 py-2"
                         >
                           <div className="min-w-0">
-                            <p className="truncate text-xs font-medium text-fg">{a.name || a.email}</p>
-                            <p className="text-[11px] text-fg-muted">
-                              {a.role} · {a.availability}
+                            <p className="truncate text-xs font-medium text-fg">
+                              {a.name || a.email}
                             </p>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <StatusBadge domain="agentRole" value={a.role} />
+                              <StatusBadge domain="agentAvailability" value={a.availability} />
+                            </div>
                           </div>
                           <div className="flex items-center gap-2">
-                            <span className="font-mono text-[11px] text-fg-muted">
-                              {a.activeCount}/{a.maxConcurrentChats} chat
+                            <span className="font-mono text-[11px] text-fg-muted bk-tabular">
+                              {formatNumber(a.activeCount)}/{formatNumber(a.maxConcurrentChats)}{" "}
+                              chat
                             </span>
-                            <span
-                              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
-                                a.status === "online"
-                                  ? "border-emerald-200 bg-emerald-500/10 text-emerald-700"
-                                  : a.status === "busy"
-                                    ? "border-amber-200 bg-amber-500/10 text-amber-700"
-                                    : "border-line bg-surface-2 text-fg-muted"
-                              }`}
-                            >
-                              {a.status}
-                            </span>
+                            <StatusBadge domain="agentAvailability" value={a.status} />
                           </div>
                         </div>
                       ))}
@@ -444,32 +773,36 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
 
                 <div className="rounded-2xl border border-line bg-surface p-4">
                   <p className="text-sm font-semibold text-fg">
-                    Berisiko SLA ({monitor.slaRisk.length})
+                    Berisiko SLA ({formatNumber(monitor.slaRisk.length)})
                   </p>
                   {monitor.slaRisk.length === 0 ? (
-                    <p className="mt-3 text-xs text-fg-muted">
-                      Tidak ada percakapan aktif yang mendekati atau melewati target SLA.
-                    </p>
+                    <EmptyState
+                      className="mt-3"
+                      title="Tidak ada risiko SLA"
+                      description="Tidak ada percakapan aktif yang mendekati atau melewati target SLA."
+                    />
                   ) : (
                     <div className="mt-3 space-y-2">
                       {monitor.slaRisk.map((q) => (
                         <div
                           key={q.id}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-line-soft px-3 py-2"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line-soft px-3 py-2"
                         >
                           <div className="min-w-0">
                             <p className="truncate text-xs font-medium text-fg">
-                              {q.contactName || q.contactChatId || q.id.slice(0, 8)}
+                              {contactDisplayName(q)}
                             </p>
-                            <p className="text-[11px] text-fg-muted">
-                              {channelLabel(q.channelType)} · {q.assignedAgentName || "Belum di-assign"}
-                            </p>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-fg-muted">
+                              <StatusBadge domain="channelType" value={q.channelType} />
+                              <span>{q.assignedAgentName || "Belum di-assign"}</span>
+                            </div>
                           </div>
-                          <span
-                            className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${slaBadge(q.sla?.state)}`}
-                          >
-                            {q.sla?.label ?? "SLA"} · {q.sla?.state === "breached" ? "BREACH" : `${q.sla?.percent ?? 0}%`}
-                          </span>
+                          <Badge tone={slaTone(q.sla?.state)}>
+                            {q.sla?.label ?? "SLA"} ·{" "}
+                            {q.sla?.state === "breached"
+                              ? "BREACH"
+                              : `${q.sla?.percent ?? 0}%`}
+                          </Badge>
                         </div>
                       ))}
                     </div>
@@ -477,71 +810,75 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
                 </div>
               </div>
 
-              <div className="overflow-x-auto rounded-2xl border border-line bg-surface p-4">
+              <div className="space-y-3">
                 <p className="text-sm font-semibold text-fg">
-                  Antrean Aktif ({monitor.queue.length})
+                  Antrean Aktif ({formatNumber(monitor.queue.length)})
                 </p>
-                {monitor.queue.length === 0 ? (
-                  <p className="mt-3 text-xs text-fg-muted">Tidak ada percakapan aktif.</p>
-                ) : (
-                  <table className="mt-3 w-full min-w-[760px] text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-line text-[10px] uppercase tracking-wider text-fg-faint">
-                        <th className="py-2 pr-2">Kontak</th>
-                        <th className="py-2 pr-2">Kanal</th>
-                        <th className="py-2 pr-2">Status</th>
-                        <th className="py-2 pr-2">Agen</th>
-                        <th className="py-2 pr-2">Menunggu</th>
-                        <th className="py-2 pr-2">SLA Aktif</th>
-                        <th className="py-2">Pesan Terakhir</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {monitor.queue.map((q) => (
-                        <tr key={q.id} className="border-b border-line-soft last:border-0">
-                          <td className="py-2 pr-2 font-medium text-fg">
-                            {q.contactName || q.contactChatId || q.id.slice(0, 8)}
-                          </td>
-                          <td className="py-2 pr-2 text-fg-muted">{channelLabel(q.channelType)}</td>
-                          <td className="py-2 pr-2">
-                            <span className="rounded-full bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-fg-muted">
-                              {q.status}
-                            </span>
-                          </td>
-                          <td className="py-2 pr-2 text-fg-muted">{q.assignedAgentName || "—"}</td>
-                          <td className="py-2 pr-2">
-                            {q.waiting ? (
-                              <span className="rounded-full border border-amber-200 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
-                                Antre
-                              </span>
-                            ) : (
-                              <span className="text-fg-faint">—</span>
-                            )}
-                          </td>
-                          <td className="py-2 pr-2">
-                            {q.sla ? (
-                              <span
-                                className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${slaBadge(q.sla.state)}`}
-                              >
-                                {q.sla.label} · {q.sla.state === "breached" ? "BREACH" : `sisa ${formatSlaRemaining(q.sla.remainingSec)}`}
-                              </span>
-                            ) : (
-                              <span className="text-fg-faint">—</span>
-                            )}
-                          </td>
-                          <td className="max-w-[280px] truncate py-2 text-fg-muted" title={q.lastMessagePreview}>
-                            {q.lastMessagePreview || "—"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
+                <DataTable<MonitorQueueItem>
+                  tableId="analytics-queues"
+                  mode="client"
+                  data={monitor.queue}
+                  columns={queueColumns}
+                  getRowId={(r) => r.id}
+                  exportFilename="antrean-aktif"
+                  exportSheetName="Antrean Aktif"
+                  loading={monitorLoading && !monitor}
+                  error={monitorError || null}
+                  onRetry={() => void loadMonitor(false)}
+                  onRefresh={() => loadMonitor(false)}
+                  lastUpdated={monitor.generatedAt}
+                  searchPlaceholder="Cari kontak, agen, atau pesan..."
+                  pageSizeOptions={[10, 20, 50, 100]}
+                  emptyTitle="Tidak ada percakapan aktif"
+                  emptyDescription="Saat ini belum ada percakapan di antrean aktif."
+                  renderMobileCard={(q, meta) => (
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <Checkbox
+                            checked={meta.selected}
+                            onChange={meta.toggle}
+                            aria-label={`Pilih antrean ${contactDisplayName(q)}`}
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-fg">
+                              {contactDisplayName(q)}
+                            </p>
+                            <p className="truncate text-[11px] text-fg-muted">
+                              {q.assignedAgentName || "Belum di-assign"}
+                            </p>
+                          </div>
+                        </div>
+                        <StatusBadge domain="conversation" value={q.status} />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <StatusBadge domain="channelType" value={q.channelType} />
+                        {q.waiting && (
+                          <StatusBadge domain="waitingQueue" value="waiting" label="Antre" />
+                        )}
+                        {q.sla && (
+                          <Badge tone={slaTone(q.sla.state)}>
+                            {q.sla.label} ·{" "}
+                            {q.sla.state === "breached"
+                              ? "BREACH"
+                              : `sisa ${formatSlaRemaining(q.sla.remainingSec)}`}
+                          </Badge>
+                        )}
+                      </div>
+                      {q.lastMessagePreview && (
+                        <p className="line-clamp-2 text-xs text-fg-muted">
+                          {q.lastMessagePreview}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                />
               </div>
 
               <p className="text-[11px] text-fg-faint">
-                Live Monitor membaca data dari Neon yang disinkronkan dari D1 setiap 2 jam; status agen (availability)
-                dan antrean dapat tertinggal hingga siklus sinkronisasi berikutnya.
+                Live Monitor membaca data dari Neon yang disinkronkan dari D1 setiap 2 jam; status
+                agen (availability) dan antrean dapat tertinggal hingga siklus sinkronisasi
+                berikutnya.
               </p>
             </>
           )}
