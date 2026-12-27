@@ -71,6 +71,10 @@ async function runAiSpendSync(env) {
   return runPostJob(env, "/api/internal/ai-spend/sync", "ai-spend/sync");
 }
 
+async function runAiRetry(env) {
+  return runPostJob(env, "/api/internal/ai-retry/process", "ai-retry/process");
+}
+
 async function runStorageCleanup(env) {
   return runPostJob(env, "/api/internal/storage/cleanup", "storage/cleanup");
 }
@@ -111,13 +115,15 @@ const worker = {
       const deviceSync = await runDeviceNeonFlush(env);
       const creditSync = await runCreditFlush(env);
       const aiSpendSync = await runAiSpendSync(env);
+      const aiRetry = await runAiRetry(env);
       return Response.json({
-        ok: poll.ok && cleanup.ok && deviceSync.ok && creditSync.ok && aiSpendSync.ok,
+        ok: poll.ok && cleanup.ok && deviceSync.ok && creditSync.ok && aiSpendSync.ok && aiRetry.ok,
         poll,
         cleanup,
         deviceSync,
         creditSync,
         aiSpendSync,
+        aiRetry,
       });
     } catch (e) {
       console.error("maintenance: unexpected", e);
@@ -163,7 +169,14 @@ const worker = {
       runAiSpendSync,
       "ai-spend-sync",
     );
-    return { poll, device, credit, aiSpend };
+    const aiRetry = await runSignaledJob(
+      env,
+      kv,
+      WORK_KEYS.aiRetry,
+      runAiRetry,
+      "ai-retry",
+    );
+    return { poll, device, credit, aiSpend, aiRetry };
   },
 };
 

@@ -1,5 +1,6 @@
 import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { uuidv7 } from "@/lib/uuidv7";
+import { markWorkSignal } from "@/lib/workSignal";
 import { getAiBotConfig } from "./knowledgeStore";
 import { RETRYABLE_HTTP_STATUSES } from "./providers/types";
 
@@ -54,7 +55,8 @@ export async function enqueueAiRetryJob(input: {
   if (!db) return null;
 
   const now = new Date();
-  const scheduledAt = new Date(now.getTime() + (input.delayMs ?? AI_RETRY_DELAY_MS)).toISOString();
+  const scheduledAtMs = now.getTime() + (input.delayMs ?? AI_RETRY_DELAY_MS);
+  const scheduledAt = new Date(scheduledAtMs).toISOString();
   const nowIso = now.toISOString();
   const id = uuidv7();
 
@@ -81,6 +83,8 @@ export async function enqueueAiRetryJob(input: {
       nowIso,
     ],
   );
+
+  await markWorkSignal("ai-retry", scheduledAtMs).catch(() => {});
 
   return { id, scheduledAt };
 }

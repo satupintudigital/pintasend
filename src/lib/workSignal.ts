@@ -19,6 +19,7 @@ export const WORK_KEYS = {
   creditSync: "work:credit-sync",
   deviceSync: "work:device-sync",
   aiSpendSync: "work:ai-spend-sync",
+  aiRetry: "work:ai-retry",
 } as const;
 
 export type WorkSignalName =
@@ -27,7 +28,8 @@ export type WorkSignalName =
   | "poll-dispatch"
   | "credit-sync"
   | "device-sync"
-  | "ai-spend-sync";
+  | "ai-spend-sync"
+  | "ai-retry";
 
 const MIN_TTL_SECONDS = 60;
 const MAX_TTL_SECONDS = 365 * 24 * 3600;

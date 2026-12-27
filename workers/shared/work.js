@@ -35,6 +35,7 @@ export const WORK_KEYS = {
   creditSync: "work:credit-sync",
   deviceSync: "work:device-sync",
   aiSpendSync: "work:ai-spend-sync",
+  aiRetry: "work:ai-retry",
 };
 
 /** Batas minimum expirationTtl KV Cloudflare. */

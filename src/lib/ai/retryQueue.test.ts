@@ -20,6 +20,10 @@ vi.mock("./knowledgeStore", () => ({
   getAiBotConfig: mocks.getAiBotConfig,
 }));
 
+vi.mock("@/lib/workSignal", () => ({
+  markWorkSignal: vi.fn().mockResolvedValue(undefined),
+}));
+
 import {
   AI_RETRY_DELAY_MS,
   enqueueAiRetryJob,
