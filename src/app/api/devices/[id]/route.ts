@@ -1,5 +1,7 @@
+import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { forbidden, hasPermission, parsePrincipal } from "@/lib/abac";
+import { apiError, apiOk, parseJsonBody } from "@/lib/api/validate";
 import { query } from "@/lib/db";
 import { queryD1 } from "@/lib/d1";
 import { describeSessionFailure, gateway, GatewayError, publicGatewayError } from "@/lib/gateway";
@@ -9,6 +11,7 @@ import {
   ensureDeviceWebhookEvents,
   getDeviceForTenant,
   gatewayRestrictionToJson,
+  type DeviceRow,
 } from "@/lib/devices";
 import { checkRateLimit, clientIp, rateLimitResponse } from "@/lib/rate-limit";
 import {
@@ -87,6 +90,67 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       return Response.json({ error: publicGatewayError(e, "devices status") }, { status: 502 });
     }
     return Response.json({ error: "Gagal mengambil status device" }, { status: 500 });
+  }
+}
+
+const patchDeviceSchema = z.object({
+  label: z
+    .string()
+    .trim()
+    .min(1, "Label wajib diisi")
+    .max(80, "Label maksimal 80 karakter"),
+});
+
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const session = await auth();
+  const tenantId = session?.user?.tenantId;
+  if (!tenantId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const principal = parsePrincipal(session);
+  if (!principal || !hasPermission(principal, "devices:manage")) {
+    return forbidden("Hanya Admin Tenant atau Owner yang dapat mengubah device");
+  }
+
+  const gate = await assertTenantCanOperate(tenantId);
+  if (!gate.ok) {
+    return Response.json({ error: gate.error }, { status: 403 });
+  }
+
+  const rl = await checkRateLimit(`device-mutate:${tenantId}:${clientIp(req)}`, 20, 60_000);
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);
+
+  const { id } = await params;
+  const parsed = await parseJsonBody(req, patchDeviceSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const device = await getDeviceForTenant(id, tenantId);
+  if (!device) return apiError(404, "Device tidak ditemukan");
+
+  try {
+    const now = new Date().toISOString();
+    const updatedRows = await query<DeviceRow>(
+      'UPDATE "Device" SET label = $1, "updatedAt" = $2 WHERE id = $3 AND "tenantId" = $4 ' +
+        'RETURNING id, "tenantId", label, "sessionId", "webhookId", phone, restriction, status, backend, "createdAt", "updatedAt"',
+      [parsed.data.label, now, id, tenantId],
+    );
+    if (updatedRows.length === 0) return apiError(404, "Device tidak ditemukan");
+    const updated = updatedRows[0];
+
+    await cloneDeviceToD1(updated).catch((e) =>
+      console.error("devices: clone D1 gagal:", e),
+    );
+    await deleteCachedDevice(tenantId, id);
+    await deleteCachedDeviceList(tenantId);
+    await recordAuditFromSession(session, {
+      tenantId,
+      action: "device.update",
+      targetType: "device",
+      targetId: id,
+      meta: { previousLabel: device.label, label: parsed.data.label },
+    });
+    return apiOk({ ok: true, device: updated });
+  } catch (e) {
+    console.error("devices PATCH:", e);
+    return apiError(500, "Gagal memperbarui device");
   }
 }
 

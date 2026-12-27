@@ -298,9 +298,69 @@ export async function createKnowledgeEntry(input: {
   return row;
 }
 
-export async function deleteKnowledgeEntry(tenantId: string, id: string): Promise<void> {
-  await query('DELETE FROM "KnowledgeEntry" WHERE id = $1 AND "tenantId" = $2', [id, tenantId]);
+export class DuplicateKnowledgeTitleError extends Error {
+  constructor(title: string) {
+    super(`Judul "${title}" sudah ada di Knowledge Base.`);
+    this.name = "DuplicateKnowledgeTitleError";
+  }
+}
+
+export interface UpdateKnowledgeEntryInput {
+  title?: string;
+  category?: string;
+  content?: string;
+  keywords?: string;
+  isActive?: boolean;
+}
+
+export async function updateKnowledgeEntry(
+  tenantId: string,
+  id: string,
+  input: UpdateKnowledgeEntryInput,
+): Promise<KnowledgeEntryRecord | null> {
+  const existing = await queryOne<KnowledgeEntryRecord>(
+    'SELECT id, "tenantId", title, category, content, keywords, "isActive", "createdBy", "createdAt", "updatedAt" ' +
+      'FROM "KnowledgeEntry" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
+    [id, tenantId],
+  );
+  if (!existing) return null;
+
+  const nextTitle = input.title !== undefined ? input.title.trim() : existing.title;
+  const nextCategory =
+    input.category !== undefined ? input.category.trim() || "Umum" : existing.category;
+  const nextContent = input.content !== undefined ? input.content.trim() : existing.content;
+  const nextKeywords = input.keywords !== undefined ? input.keywords.trim() : existing.keywords;
+  const nextIsActive = input.isActive !== undefined ? input.isActive : existing.isActive;
+
+  if (input.title !== undefined) {
+    const dup = await queryOne<{ id: string }>(
+      'SELECT id FROM "KnowledgeEntry" ' +
+        'WHERE "tenantId" = $1 AND id <> $2 AND LOWER(TRIM(title)) = LOWER(TRIM($3)) LIMIT 1',
+      [tenantId, id, nextTitle],
+    );
+    if (dup) throw new DuplicateKnowledgeTitleError(nextTitle);
+  }
+
+  const row = await queryOne<KnowledgeEntryRecord>(
+    'UPDATE "KnowledgeEntry" ' +
+      'SET title = $1, category = $2, content = $3, keywords = $4, "isActive" = $5, "updatedAt" = NOW() ' +
+      'WHERE id = $6 AND "tenantId" = $7 ' +
+      'RETURNING id, "tenantId", title, category, content, keywords, "isActive", "createdBy", "createdAt", "updatedAt"',
+    [nextTitle, nextCategory, nextContent, nextKeywords, nextIsActive, id, tenantId],
+  );
+  if (!row) return null;
   await kvDelete(aiKbActiveCacheKey(tenantId));
+  return row;
+}
+
+export async function deleteKnowledgeEntry(tenantId: string, id: string): Promise<boolean> {
+  const rows = await query<{ id: string }>(
+    'DELETE FROM "KnowledgeEntry" WHERE id = $1 AND "tenantId" = $2 RETURNING id',
+    [id, tenantId],
+  );
+  if (rows.length === 0) return false;
+  await kvDelete(aiKbActiveCacheKey(tenantId));
+  return true;
 }
 
 export interface KnowledgeImportWarning {

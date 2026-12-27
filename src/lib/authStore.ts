@@ -275,6 +275,36 @@ export async function listApiKeys(tenantId: string): Promise<PublicApiKeyRow[]> 
   return rows.map(toPublic);
 }
 
+export interface RenameApiKeyResult {
+  /** Key ditemukan & label berhasil diperbarui di Neon (source of truth). */
+  updated: boolean;
+  /** Clone label ke D1 sukses (false → D1 masih pakai label lama). */
+  d1Ok: boolean;
+}
+
+// Ubah label API key — Neon source of truth → clone D1.
+export async function renameApiKey(
+  id: string,
+  tenantId: string,
+  label: string,
+): Promise<RenameApiKeyResult> {
+  const rows = await query<{ id: string }>(
+    'UPDATE "ApiKey" SET label = $1 WHERE id = $2 AND "tenantId" = $3 RETURNING id',
+    [label, id, tenantId],
+  );
+  if (rows.length === 0) return { updated: false, d1Ok: false };
+  try {
+    const changes = await changesD1("UPDATE ApiKey SET label = ? WHERE id = ?", [
+      label,
+      id,
+    ]);
+    return { updated: true, d1Ok: changes > 0 };
+  } catch (e) {
+    console.error("authStore: rename ApiKey D1 gagal, D1 stale:", e);
+    return { updated: true, d1Ok: false };
+  }
+}
+
 export interface RevokeApiKeyResult {
   /** Key ditemukan & dicabut di Neon (source of truth). */
   revoked: boolean;
