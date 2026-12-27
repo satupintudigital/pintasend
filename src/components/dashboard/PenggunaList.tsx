@@ -206,7 +206,7 @@ export function PenggunaList() {
       </div>
 
       {loadError && (
-        <p className="mt-4 flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-400">
+        <p className="mt-4 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">
           <Warning size={16} className="mt-0.5 shrink-0" weight="fill" />
           {loadError}
         </p>

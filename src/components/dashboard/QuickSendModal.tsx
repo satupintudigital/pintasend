@@ -88,7 +88,7 @@ export function QuickSendModal({
         )}
 
         {readyDevices.length === 0 ? (
-          <div className="mt-6 rounded-xl border border-amber-500/25 bg-amber-500/10 p-4 text-center text-xs text-amber-300">
+          <div className="mt-6 rounded-xl border border-amber-300 bg-amber-50 p-4 text-center text-xs text-amber-900">
             Tidak ada perangkat WhatsApp dengan status <span className="font-semibold">ready</span>. Hubungkan
             perangkat di menu Device terlebih dahulu.
           </div>

@@ -812,7 +812,7 @@ export function SubscriptionDashboard() {
                     {expiredLocal ? <StatusBadge status="expired" /> : <StatusBadge status={o.status} />}
                     {o.status === "pending" && !expiredLocal && (
                       <Link
-                        href="/checkout?kind=renewal"
+                        href={`/checkout?orderId=${encodeURIComponent(o.id)}`}
                         className="shrink-0 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-bright"
                       >
                         Bayar Sekarang

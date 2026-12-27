@@ -53,6 +53,25 @@ export async function listTenants(params: {
   return { tenants: tenantRows, total: Number(countRows[0]?.count ?? 0) };
 }
 
+export async function getTenantStatusCounts(): Promise<{
+  total: number;
+  active: number;
+  suspended: number;
+}> {
+  const rows = await query<{ total: number; active: number; suspended: number }>(
+    `SELECT COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE "suspendedAt" IS NULL)::int AS active,
+            COUNT(*) FILTER (WHERE "suspendedAt" IS NOT NULL)::int AS suspended
+     FROM "Tenant"`,
+  );
+  const r = rows[0];
+  return {
+    total: Number(r?.total ?? 0),
+    active: Number(r?.active ?? 0),
+    suspended: Number(r?.suspended ?? 0),
+  };
+}
+
 export interface TenantDetailRow {
   id: string;
   name: string;

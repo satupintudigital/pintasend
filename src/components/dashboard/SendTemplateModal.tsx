@@ -206,7 +206,7 @@ export function SendTemplateModal({
                       Memuat device…
                     </div>
                   ) : devices.length === 0 ? (
-                    <p className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm text-amber-400">
+                    <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                       Belum ada device tersambung. Hubungkan device dulu di halaman Device.
                     </p>
                   ) : (
@@ -249,7 +249,7 @@ export function SendTemplateModal({
                       Memuat template…
                     </div>
                   ) : templates.length === 0 ? (
-                    <p className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm text-amber-400">
+                    <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                       Device ini belum punya template. Hubungi admin untuk menyiapkannya.
                     </p>
                   ) : (
@@ -288,7 +288,7 @@ export function SendTemplateModal({
                       <p className="mt-2 text-xs text-fg-faint">{selectedTemplate.footer}</p>
                     )}
                     {selectedTemplate.syncStatus && selectedTemplate.syncStatus !== "synced" && (
-                      <p className="mt-3 rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+                      <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                         Template belum siap di device ini ({selectedTemplate.syncStatus}). Sinkronisasi akan dicoba otomatis; pesan akan memakai fallback bila tersedia.
                       </p>
                     )}

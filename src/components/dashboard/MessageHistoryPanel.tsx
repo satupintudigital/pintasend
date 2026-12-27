@@ -79,7 +79,7 @@ const KIND_STYLE: Record<
   },
   audio: {
     icon: MusicNote,
-    box: "border-amber-500/25 bg-amber-500/10 text-amber-400",
+    box: "border-amber-300 bg-amber-50 text-amber-800",
     dot: "bg-amber-400",
   },
   document: {
@@ -421,7 +421,7 @@ export function MessageHistoryPanel() {
         </div>
 
         {loadError && (
-          <p className="mt-4 flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 text-xs text-amber-400">
+          <p className="mt-4 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
             <Warning size={16} className="mt-0.5 shrink-0" weight="fill" />
             {loadError}
           </p>
@@ -511,7 +511,7 @@ export function MessageHistoryPanel() {
                           </span>
                         )}
                         {delaySec !== null && delaySec >= 1 && (
-                          <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-400">
+                          <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[10px] text-amber-900">
                             delay {delaySec.toFixed(1)}s
                           </span>
                         )}

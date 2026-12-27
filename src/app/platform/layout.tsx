@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { PlatformSidebar } from "@/components/platform/PlatformSidebar";
@@ -44,7 +45,7 @@ export default async function PlatformLayout({
               </div>
 
               <div className="mt-4 space-y-1.5">
-                <a
+                <Link
                   href="/platform/profile"
                   className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-fg-muted transition-all hover:bg-line/50 hover:text-fg hover:shadow-sm"
                 >
@@ -52,7 +53,7 @@ export default async function PlatformLayout({
                     <path strokeLinecap="round" strokeLinejoin="round" d="M230.91,172A8,8,0,0,1,228,182.91l-96,56a8,8,0,0,1-8.06,0l-96-56A8,8,0,0,1,36,169.09l92,53.65,92-53.65A8,8,0,0,1,230.91,172ZM220,121.09l-92,53.65L36,121.09A8,8,0,0,0,28,134.91l96,56a8,8,0,0,0,8.06,0l96-56A8,8,0,1,0,220,121.09ZM24,80a8,8,0,0,1,4-6.91l96-56a8,8,0,0,1,8.06,0l96,56a8,8,0,0,1,0,13.82l-96,56a8,8,0,0,1-8.06,0l-96-56A8,8,0,0,1,24,80Zm23.88,0L128,126.74,208.12,80,128,33.26Z" />
                   </svg>
                   Profil & Keamanan
-                </a>
+                </Link>
                 <div className="mt-1">
                   <SignOutButton />
                 </div>
@@ -66,7 +67,7 @@ export default async function PlatformLayout({
           <div className="flex items-center justify-between">
             <span className="font-display text-base font-semibold text-fg">Panel Platform</span>
             <div className="flex items-center gap-2">
-              <a
+              <Link
                 href="/platform/profile"
                 className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-fg-muted transition-colors hover:bg-line/50 hover:text-fg"
               >
@@ -74,7 +75,7 @@ export default async function PlatformLayout({
                   <path strokeLinecap="round" strokeLinejoin="round" d="M230.91,172A8,8,0,0,1,228,182.91l-96,56a8,8,0,0,1-8.06,0l-96-56A8,8,0,0,1,36,169.09l92,53.65,92-53.65A8,8,0,0,1,230.91,172Z" />
                 </svg>
                 Profil
-              </a>
+              </Link>
               <div className="h-6 w-px bg-line" />
               <SignOutButton compact />
             </div>

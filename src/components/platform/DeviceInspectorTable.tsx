@@ -110,7 +110,7 @@ export function DeviceInspectorTable({
           </div>
           <button
             type="submit"
-            className="rounded-lg bg-surface-2 px-4 py-2 text-sm font-medium text-fg hover:bg-surface-3 transition-colors"
+            className="rounded-lg bg-surface-2 px-4 py-2 text-sm font-medium text-fg hover:bg-surface-2/80 transition-colors"
           >
             Cari
           </button>
@@ -183,7 +183,7 @@ export function DeviceInspectorTable({
                               ? "bg-emerald-500/10 text-emerald-700 border border-emerald-500/20"
                               : isPairing
                               ? "bg-amber-500/10 text-amber-700 border border-amber-500/20"
-                              : "bg-surface-3 text-fg-muted border border-surface-2"
+                              : "bg-surface-2 text-fg-muted border border-line"
                           }`}
                         >
                           {isReady ? <CheckCircle size={12} /> : isPairing ? <Warning size={12} /> : <XCircle size={12} />}

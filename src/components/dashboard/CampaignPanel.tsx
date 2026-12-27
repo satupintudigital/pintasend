@@ -61,7 +61,7 @@ const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
   draft: { label: "Draft", cls: "border-line bg-surface-2 text-fg-muted" },
   scheduled: { label: "Terjadwal", cls: "border-sky-500/25 bg-sky-500/10 text-sky-300" },
   running: { label: "Berjalan", cls: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300" },
-  paused: { label: "Jeda", cls: "border-amber-500/25 bg-amber-500/10 text-amber-300" },
+  paused: { label: "Jeda", cls: "border-amber-300 bg-amber-50 text-amber-900" },
   completed: { label: "Selesai", cls: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300" },
   failed: { label: "Gagal", cls: "border-red-500/25 bg-red-500/10 text-red-300" },
   cancelled: { label: "Dibatalkan", cls: "border-line bg-surface-2 text-fg-faint" },
@@ -339,7 +339,7 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
       </header>
 
       {!addonActive && (
-        <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           Modul Campaign belum aktif untuk tenant ini. Hubungi admin platform untuk mengaktifkan addon.
         </div>
       )}
@@ -484,7 +484,7 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
                     </ul>
                   )}
                   {albumItems.length > 0 && albumItems.length < 2 && (
-                    <p className="text-[11px] text-amber-400">Album butuh minimal 2 file.</p>
+                    <p className="text-[11px] text-amber-800">Album butuh minimal 2 file.</p>
                   )}
                 </div>
               ) : (
@@ -578,7 +578,7 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
                       <>
                         <p className="whitespace-pre-wrap text-sm text-fg-muted">{detail.messageBody}</p>
                         {detail.failReason && (
-                          <p className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+                          <p className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                             {detail.failReason}
                           </p>
                         )}

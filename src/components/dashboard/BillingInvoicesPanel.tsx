@@ -228,8 +228,8 @@ export function BillingInvoicesPanel({
 
       {/* Ringkasan Tagihan */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-5">
-          <div className="flex items-center justify-between text-xs text-amber-300">
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5">
+          <div className="flex items-center justify-between text-xs font-medium text-amber-900">
             <span>Belum Dibayar</span>
             <Clock size={16} weight="duotone" />
           </div>
@@ -399,7 +399,7 @@ export function BillingInvoicesPanel({
                           <CheckCircle size={12} weight="fill" /> Lunas
                         </span>
                       ) : item.status === "unpaid" ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
                           <Clock size={12} weight="fill" /> Belum Dibayar
                         </span>
                       ) : (

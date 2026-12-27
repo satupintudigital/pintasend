@@ -118,7 +118,7 @@ export function OrdersTable({ initial }: Props) {
           <RefreshButton size="sm" />
           <a
             href="/api/platform/orders/export"
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-raised px-3 py-1.5 text-xs font-semibold text-fg transition-all hover:border-accent hover:text-emerald-700 active:scale-[0.97]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition-all hover:border-accent hover:text-emerald-700 active:scale-[0.97]"
           >
             <DownloadSimple size={14} weight="bold" />
             Export CSV

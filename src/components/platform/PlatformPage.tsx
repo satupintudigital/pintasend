@@ -1,4 +1,5 @@
 import { ReactNode } from "react";
+import Link from "next/link";
 import { ArrowRight } from "@phosphor-icons/react/ssr";
 
 interface Props {
@@ -24,13 +25,13 @@ export function PlatformPage({ title, description, action, children }: Props) {
             )}
           </div>
           {action && (
-            <a
+            <Link
               href={action.href}
               className="shrink-0 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink shadow-lg shadow-accent/20 transition-all hover:bg-accent-bright hover:shadow-xl hover:shadow-accent/30 hover:-translate-y-0.5"
             >
               {action.label}
               <ArrowRight size={14} className="ml-1.5 inline" />
-            </a>
+            </Link>
           )}
         </div>
       </div>

@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { InvoicesTable } from "@/components/platform/InvoicesTable";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 
 export default function PlatformInvoices() {
   return (
@@ -19,7 +21,9 @@ export default function PlatformInvoices() {
       </div>
 
       <div className="mt-8">
-        <InvoicesTable />
+        <Suspense fallback={<TableSkeleton />}>
+          <InvoicesTable />
+        </Suspense>
       </div>
     </div>
   );

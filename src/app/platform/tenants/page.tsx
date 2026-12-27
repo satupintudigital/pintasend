@@ -1,6 +1,8 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { Plus } from "@phosphor-icons/react/ssr";
 import { TenantTable } from "@/components/platform/TenantTable";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 
 export default function PlatformTenants() {
   return (
@@ -27,7 +29,9 @@ export default function PlatformTenants() {
       </div>
 
       <div className="mt-8">
-        <TenantTable />
+        <Suspense fallback={<TableSkeleton />}>
+          <TenantTable />
+        </Suspense>
       </div>
     </div>
   );

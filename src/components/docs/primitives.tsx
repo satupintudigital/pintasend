@@ -236,7 +236,7 @@ export function Callout({
 }) {
   const cls =
     type === "warning"
-      ? "border-amber-500/20 bg-amber-500/5 text-amber-300"
+      ? "border-amber-300 bg-amber-50 text-amber-900"
       : "border-accent/20 bg-accent/5 text-fg-muted";
   const Icon = type === "warning" ? Warning : Info;
   return (

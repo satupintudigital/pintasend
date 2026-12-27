@@ -1,23 +1,21 @@
 import Link from "next/link";
 import { ArrowRight, ChartLineUp, Stack, UsersThree } from "@phosphor-icons/react/ssr";
-import { getPlatformMetrics, listTenants } from "@/lib/platform";
+import { getPlatformMetrics, getTenantStatusCounts } from "@/lib/platform";
 import { Spotlight } from "@/components/Spotlight";
 import { RefreshButton } from "@/components/ui/RefreshButton";
 export const dynamic = 'force-dynamic';
 
 export default async function PlatformHome() {
-  const [metrics, tenantPage] = await Promise.all([
+  const [metrics, tenantCounts] = await Promise.all([
     getPlatformMetrics(),
-    listTenants({ limit: 100 }),
+    getTenantStatusCounts(),
   ]);
-  const tenants = tenantPage.tenants;
   const totalDevices = metrics.deviceStatus.reduce((s, d) => s + d.count, 0);
   const totalMessages = metrics.messagesPerDay.reduce((s, d) => s + d.count, 0);
-  const active = tenants.filter((t) => !t.suspendedAt).length;
-  const suspended = tenants.length - active;
+  const { total, active, suspended } = tenantCounts;
 
   const stats = [
-    { label: "Total tenant", value: tenants.length },
+    { label: "Total tenant", value: total },
     { label: "Tenant aktif", value: active },
     { label: "Suspended", value: suspended },
     { label: "Total device", value: totalDevices },

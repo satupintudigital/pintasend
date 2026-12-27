@@ -56,7 +56,7 @@ const FIELDS: {
     label: "Harga per pesan prepaid (Rp)",
     desc: "Tarif potong saldo per pesan terkirim (Espresso).",
     type: "number",
-    placeholder: "400",
+    placeholder: "600",
   },
   {
     key: "credit_min_topup_rp",

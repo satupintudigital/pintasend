@@ -161,7 +161,7 @@ export function DashboardOverview({
         <Spotlight className="rounded-2xl border border-line bg-surface p-5 transition-all hover:border-accent/30">
           <div className="flex items-center justify-between text-fg-muted">
             <span className="text-xs font-medium">Total Kontak</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/10 text-amber-400">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-300 bg-amber-50 text-amber-800">
               <Users size={16} />
             </span>
           </div>
@@ -241,7 +241,7 @@ export function DashboardOverview({
                         d.status === "ready"
                           ? "bg-emerald-500/10 text-emerald-400"
                           : d.status === "qr_ready"
-                          ? "bg-amber-500/10 text-amber-400"
+                          ? "border border-amber-300 bg-amber-50 text-amber-800"
                           : "bg-red-500/10 text-red-400"
                       }`}
                     >
@@ -261,7 +261,7 @@ export function DashboardOverview({
                         d.status === "ready"
                           ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
                           : d.status === "qr_ready"
-                          ? "bg-amber-500/10 text-amber-400 border border-amber-500/20"
+                          ? "bg-amber-50 text-amber-900 border border-amber-300"
                           : "bg-red-500/10 text-red-400 border border-red-500/20"
                       }`}
                     >

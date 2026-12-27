@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { AuditTable } from "@/components/platform/AuditTable";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 
 export default function PlatformAudit() {
   return (
@@ -19,7 +21,9 @@ export default function PlatformAudit() {
       </div>
 
       <div className="mt-8">
-        <AuditTable />
+        <Suspense fallback={<TableSkeleton />}>
+          <AuditTable />
+        </Suspense>
       </div>
     </div>
   );
