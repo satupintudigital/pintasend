@@ -308,11 +308,18 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
       void load();
       void fetch("/api/devices")
         .then(async (r) => {
-          const d = (await r.json().catch(() => ({}))) as { devices?: DeviceLite[] };
-          if (!r.ok) return;
+          const d = (await r.json().catch(() => ({}))) as {
+            devices?: DeviceLite[];
+            error?: string;
+          };
+          if (!r.ok) {
+            throw new Error(d.error ?? "Gagal memuat daftar device");
+          }
           setDevices((d.devices ?? []).filter((x) => x.status === "ready"));
         })
-        .catch(() => undefined);
+        .catch((err) => {
+          notify.error(err instanceof Error ? err.message : "Gagal memuat daftar device");
+        });
     }, 0);
     return () => clearTimeout(t);
   }, [load]);
@@ -445,27 +452,34 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
       return;
     }
 
-    const res = await fetch(`/api/campaigns/${editingTarget.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    if (!res.ok) {
-      const msg = data.error ?? "Gagal memperbarui draf campaign";
-      notify.error(msg);
-      throw new Error(msg);
-    }
+    try {
+      const res = await fetch(`/api/campaigns/${editingTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        const msg = data.error ?? "Gagal memperbarui draf campaign";
+        notify.error(msg);
+        editForm.setError("root.serverError", { type: "server", message: msg });
+        return;
+      }
 
-    notify.success(`Draf "${values.name.trim()}" diperbarui`);
-    setEditOpen(false);
-    const editedId = editingTarget.id;
-    setEditingTarget(null);
-    setEditingDetail(null);
-    editForm.reset(DEFAULT_EDIT_VALUES);
-    await load();
-    if (detailId === editedId) {
-      void fetchDetail(editedId, false);
+      notify.success(`Draf "${values.name.trim()}" diperbarui`);
+      setEditOpen(false);
+      const editedId = editingTarget.id;
+      setEditingTarget(null);
+      setEditingDetail(null);
+      editForm.reset(DEFAULT_EDIT_VALUES);
+      await load();
+      if (detailId === editedId) {
+        void fetchDetail(editedId, false);
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Gagal memperbarui draf campaign";
+      notify.error(msg);
+      editForm.setError("root.serverError", { type: "server", message: msg });
     }
   }
 
@@ -692,7 +706,8 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
   const campaignColumns = useMemo<DataTableColumnDef<CampaignView>[]>(
     () => [
       {
-        accessorKey: "name",
+        id: "name",
+        accessorFn: (row) => `${row.name} ${row.deviceLabel ?? ""}`.trim(),
         header: ({ column }) => <DataTableColumnHeader column={column} title="Campaign" />,
         meta: { exportHeader: "Nama Campaign", exportValue: (r) => r.name },
         cell: ({ row }) => {
