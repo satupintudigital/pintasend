@@ -66,4 +66,14 @@ describe("DELETE /api/admin/api-keys/[id] — audit apikey.revoke", () => {
       expect.objectContaining({ action: "apikey.revoke", tenantId: "t1", targetId: "k1" }),
     );
   });
+
+  it("404 & audit tidak dicatat saat revokeApiKey mengembalikan revoked: false", async () => {
+    mockedAuth.mockResolvedValue(ownerSession as never);
+    mockedRevoke.mockResolvedValue({ revoked: false, d1Ok: false });
+    const res = await DELETE(new Request("http://x/api/admin/api-keys/missing", { method: "DELETE" }), {
+      params: Promise.resolve({ id: "missing" }),
+    });
+    expect(res.status).toBe(404);
+    expect(mockedAudit).not.toHaveBeenCalled();
+  });
 });

@@ -70,17 +70,17 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 
   const { id } = await params;
   try {
-    const ok = await revokeApiKey(id, tenantId);
-    if (!ok) return Response.json({ error: "API key tidak ditemukan" }, { status: 404 });
+    const result = await revokeApiKey(id, tenantId);
+    if (!result.revoked) return apiError(404, "API key tidak ditemukan");
     await recordAuditFromSession(session, {
       tenantId,
       action: "apikey.revoke",
       targetType: "apikey",
       targetId: id,
     });
-    return Response.json({ ok: true });
+    return apiOk({ ok: true });
   } catch (e) {
     console.error("admin/api-keys DELETE:", e);
-    return Response.json({ error: "Gagal mencabut API key" }, { status: 500 });
+    return apiError(500, "Gagal mencabut API key");
   }
 }
