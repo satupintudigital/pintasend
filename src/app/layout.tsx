@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Space_Grotesk, Manrope, JetBrains_Mono } from "next/font/google";
 import { Suspense } from "react";
 import { PostHogProvider, PostHogPageView } from "@/components/PostHogProvider";
+import { Toaster } from "@/components/ui/Toaster";
 import "./globals.css";
 
 const spaceGrotesk = Space_Grotesk({
@@ -81,6 +82,7 @@ export default function RootLayout({
             </a>
             <div aria-hidden className="bk-grain" />
             {children}
+            <Toaster />
           </PostHogProvider>
         </Suspense>
       </body>
