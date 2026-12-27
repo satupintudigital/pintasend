@@ -58,15 +58,13 @@ export async function enqueueAiRetryJob(input: {
   const nowIso = now.toISOString();
   const id = uuidv7();
 
-  await db
-    .prepare(
-      'INSERT INTO "AiRetryJob" (' +
-        '"id", "tenantId", "conversationId", "channelType", "externalThreadId", "deviceId", "contactName", ' +
-        '"incomingText", "triggerMessageCreatedAt", "lastStatusCode", "lastError", "status", "retryCount", ' +
-        '"scheduledAt", "createdAt", "updatedAt"' +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)",
-    )
-    .bind(
+  await queryChatD1(
+    'INSERT INTO "AiRetryJob" (' +
+      '"id", "tenantId", "conversationId", "channelType", "externalThreadId", "deviceId", "contactName", ' +
+      '"incomingText", "triggerMessageCreatedAt", "lastStatusCode", "lastError", "status", "retryCount", ' +
+      '"scheduledAt", "createdAt", "updatedAt"' +
+      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)",
+    [
       id,
       input.tenantId,
       input.conversationId,
@@ -81,8 +79,8 @@ export async function enqueueAiRetryJob(input: {
       scheduledAt,
       nowIso,
       nowIso,
-    )
-    .run();
+    ],
+  );
 
   return { id, scheduledAt };
 }
@@ -93,14 +91,10 @@ async function updateJobStatus(
   retryCount: number,
   lastError?: string | null,
 ): Promise<void> {
-  const db = await getChatD1();
-  if (!db) return;
-  await db
-    .prepare(
-      'UPDATE "AiRetryJob" SET "status" = ?, "retryCount" = ?, "lastError" = COALESCE(?, "lastError"), "updatedAt" = ? WHERE "id" = ?',
-    )
-    .bind(status, retryCount, lastError ?? null, new Date().toISOString(), id)
-    .run();
+  await queryChatD1(
+    'UPDATE "AiRetryJob" SET "status" = ?, "retryCount" = ?, "lastError" = COALESCE(?, "lastError"), "updatedAt" = ? WHERE "id" = ?',
+    [status, retryCount, lastError ?? null, new Date().toISOString(), id],
+  );
 }
 
 export interface ProcessAiRetrySummary {
@@ -189,8 +183,8 @@ export async function processDueAiRetryJobs(
           if (!conv || conv.assignedAgentId || conv.botPaused || conv.status === "closed") {
             return { handled: false };
           }
-          const { tryAutoReply } = await import("./autoResponder");
-          return tryAutoReply({
+          const { maybeRunAiAutoReply } = await import("./autoResponder");
+          return maybeRunAiAutoReply({
             tenantId: j.tenantId,
             conversationId: j.conversationId,
             assignedAgentId: conv.assignedAgentId,

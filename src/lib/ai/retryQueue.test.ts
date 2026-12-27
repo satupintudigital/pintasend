@@ -79,7 +79,7 @@ describe("retryQueue", () => {
     const diff = new Date(res!.scheduledAt).getTime() - before;
     expect(diff).toBeGreaterThanOrEqual(AI_RETRY_DELAY_MS - 1000);
     expect(diff).toBeLessThanOrEqual(AI_RETRY_DELAY_MS + 5000);
-    expect(mocks.run).toHaveBeenCalledTimes(1);
+    expect(mocks.queryChatD1).toHaveBeenCalledTimes(1);
   });
 
   it("cancels job when user sent a newer incoming message", async () => {
