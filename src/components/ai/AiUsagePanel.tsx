@@ -1,15 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
 import {
   ArrowRight,
   ArrowsClockwise,
-  CheckCircle,
   Info,
-  WarningCircle,
 } from "@phosphor-icons/react";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import { FormDialog } from "@/components/form/FormDialog";
+import { FormField, FormInput } from "@/components/form/FormFields";
+import { zodResolver } from "@/components/form/zodResolver";
+import { StatusBadge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Drawer } from "@/components/ui/Dialog";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { RefreshButton } from "@/components/ui/RefreshButton";
+import { Tooltip } from "@/components/ui/Tooltip";
+import { formatDate, formatDateTime, formatNumber, formatRupiah, formatUsd } from "@/lib/format";
+import { notify } from "@/lib/notify";
 
 interface AiUsageLogItem {
   id: string;
@@ -31,6 +46,27 @@ interface AiUsageLogItem {
   estimatedCostIdr?: number;
 }
 
+interface AiFeatureBreakdownRow {
+  feature: string;
+  model: string;
+  calls: number;
+  promptTokens: number;
+  candidatesTokens: number;
+  totalTokens: number;
+  estimatedCostUsd?: number;
+  estimatedCostIdr?: number;
+}
+
+interface AiDailyBreakdownRow {
+  date: string;
+  calls: number;
+  promptTokens: number;
+  candidatesTokens: number;
+  totalTokens: number;
+  estimatedCostUsd?: number;
+  estimatedCostIdr?: number;
+}
+
 interface AiUsageSummary {
   canViewCost?: boolean;
   accountContext?: {
@@ -48,25 +84,8 @@ interface AiUsageSummary {
   totalTokens: number;
   estimatedCostUsd: number | null;
   estimatedCostIdr: number | null;
-  byFeature: Array<{
-    feature: string;
-    model: string;
-    calls: number;
-    promptTokens: number;
-    candidatesTokens: number;
-    totalTokens: number;
-    estimatedCostUsd?: number;
-    estimatedCostIdr?: number;
-  }>;
-  dailyBreakdown?: Array<{
-    date: string;
-    calls: number;
-    promptTokens: number;
-    candidatesTokens: number;
-    totalTokens: number;
-    estimatedCostUsd?: number;
-    estimatedCostIdr?: number;
-  }>;
+  byFeature: AiFeatureBreakdownRow[];
+  dailyBreakdown?: AiDailyBreakdownRow[];
   pagination?: {
     page: number;
     pageSize: number;
@@ -92,6 +111,12 @@ interface AiUsageSummary {
     updatedAt?: string | null;
   } | null;
 }
+
+interface SpendCapFormValues {
+  monthlySpendCapIdr: string;
+}
+
+const MIN_TENANT_CAP_IDR = 10_000;
 
 const FEATURE_LABELS: Record<string, string> = {
   auto_reply: "Auto-Reply",
@@ -125,8 +150,37 @@ function getFeatureDescription(feature: string): string | null {
   return FEATURE_DESCRIPTIONS[feature] ?? null;
 }
 
-function formatRupiah(amount: number): string {
-  return `Rp ${Math.round(amount).toLocaleString("id-ID")}`;
+function formatDailyBreakdownDate(dateStr: string): string {
+  const isoCandidate = /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
+    ? `${dateStr}T00:00:00+07:00`
+    : dateStr;
+  const formatted = formatDate(isoCandidate);
+  return formatted === "-" ? dateStr : formatted;
+}
+
+function createSpendCapSchema(platformCapIdr: number | null | undefined) {
+  return z.object({
+    monthlySpendCapIdr: z
+      .string()
+      .trim()
+      .superRefine((val, ctx) => {
+        if (val === "") return;
+        const num = Math.round(Number(val));
+        if (!Number.isFinite(num) || num < MIN_TENANT_CAP_IDR) {
+          ctx.addIssue({
+            code: "custom",
+            message: `Minimal ${formatRupiah(MIN_TENANT_CAP_IDR)} (atau kosongkan untuk ikut default platform).`,
+          });
+          return;
+        }
+        if (platformCapIdr != null && platformCapIdr > 0 && num > platformCapIdr) {
+          ctx.addIssue({
+            code: "custom",
+            message: `Tidak boleh melebihi batas maksimal platform (${formatRupiah(platformCapIdr)}).`,
+          });
+        }
+      }),
+  });
 }
 
 export function AiUsagePanel({
@@ -145,7 +199,6 @@ export function AiUsagePanel({
   const [usageEndDate, setUsageEndDate] = useState(todayWib);
   const [usageFeature, setUsageFeature] = useState("all");
   const [usageStatus, setUsageStatus] = useState<"all" | "success" | "error">("all");
-  const [usageSearchInput, setUsageSearchInput] = useState("");
   const [usageSearch, setUsageSearch] = useState("");
   const [usagePage, setUsagePage] = useState(1);
   const [usagePageSize, setUsagePageSize] = useState(20);
@@ -154,11 +207,9 @@ export function AiUsagePanel({
   const [loadError, setLoadError] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
   const [ackPricingLoading, setAckPricingLoading] = useState(false);
-  const [editingSpendCap, setEditingSpendCap] = useState(false);
-  const [spendCapInput, setSpendCapInput] = useState("");
-  const [spendCapSaving, setSpendCapSaving] = useState(false);
-  const [spendCapError, setSpendCapError] = useState("");
-  const [spendCapMsg, setSpendCapMsg] = useState("");
+  const [spendCapDialogOpen, setSpendCapDialogOpen] = useState(false);
+  const [spendCapResetting, setSpendCapResetting] = useState(false);
+  const [selectedLog, setSelectedLog] = useState<AiUsageLogItem | null>(null);
 
   const effectiveCanViewCost = canViewCost && (usage?.canViewCost ?? canViewCost);
   const isDemo = Boolean(usage?.accountContext?.isDemo);
@@ -179,10 +230,22 @@ export function AiUsagePanel({
       }).format(new Date(usage.accountContext.trialEndsAt))
     : null;
 
+  const platformCapIdr = usage?.spendCap?.platformCapIdr ?? null;
+  const spendCapSchema = useMemo(
+    () => createSpendCapSchema(platformCapIdr),
+    [platformCapIdr],
+  );
+  const spendCapForm = useForm<SpendCapFormValues>({
+    resolver: zodResolver(spendCapSchema),
+    defaultValues: { monthlySpendCapIdr: "" },
+  });
+
   const hasActiveFilter =
     usagePeriod !== "monthly" ||
     usageDate !== todayWib ||
     usageMonth !== todayWib.slice(0, 7) ||
+    usageStartDate !== todayWib ||
+    usageEndDate !== todayWib ||
     usageFeature !== "all" ||
     usageStatus !== "all" ||
     usageSearch !== "";
@@ -196,7 +259,6 @@ export function AiUsagePanel({
     setUsageEndDate(todayWib);
     setUsageFeature("all");
     setUsageStatus("all");
-    setUsageSearchInput("");
     setUsageSearch("");
     setUsagePage(1);
   }, [todayWib]);
@@ -206,6 +268,132 @@ export function AiUsagePanel({
     setUsageLoading(true);
     setReloadNonce((n) => n + 1);
   }, []);
+
+  const handleSearchChange = useCallback((next: string) => {
+    setUsageLoading(true);
+    setUsageSearch(next.trim());
+    setUsagePage(1);
+  }, []);
+
+  const openSpendCapDialog = () => {
+    const initialCap =
+      usage?.spendCap?.tenantCapIdr != null
+        ? String(usage.spendCap.tenantCapIdr)
+        : usage?.spendCap?.capIdr != null
+          ? String(usage.spendCap.capIdr)
+          : "500000";
+    spendCapForm.reset({ monthlySpendCapIdr: initialCap });
+    setSpendCapDialogOpen(true);
+  };
+
+  const handleSaveSpendCap = useCallback(
+    async (values: SpendCapFormValues) => {
+      const trimmed = values.monthlySpendCapIdr.trim();
+      const nextCap = trimmed ? Math.round(Number(trimmed)) : null;
+
+      try {
+        const res = await fetch("/api/bot/ai-usage/spend-cap", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ monthlySpendCapIdr: nextCap }),
+        });
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          data?: AiUsageSummary["spendCap"];
+        } | null;
+
+        if (!res.ok || !json?.ok || !json.data) {
+          const message = json?.error ?? "Gagal menyimpan Spend Cap bulanan.";
+          spendCapForm.setError("monthlySpendCapIdr", { message });
+          notify.error(message);
+          return;
+        }
+
+        setUsage((prev) => (prev ? { ...prev, spendCap: json.data } : prev));
+        spendCapForm.reset({
+          monthlySpendCapIdr:
+            json.data.tenantCapIdr != null
+              ? String(json.data.tenantCapIdr)
+              : json.data.capIdr != null
+                ? String(json.data.capIdr)
+                : "",
+        });
+        notify.success(
+          nextCap === null
+            ? "Spend Cap dikembalikan ke default platform."
+            : "Spend Cap bulanan berhasil diperbarui.",
+        );
+        setSpendCapDialogOpen(false);
+      } catch {
+        const message = "Gagal menghubungi server saat menyimpan Spend Cap.";
+        spendCapForm.setError("monthlySpendCapIdr", { message });
+        notify.error(message);
+      }
+    },
+    [spendCapForm],
+  );
+
+  const handleResetSpendCap = useCallback(async () => {
+    setSpendCapResetting(true);
+    try {
+      const res = await fetch("/api/bot/ai-usage/spend-cap", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ monthlySpendCapIdr: null }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        data?: AiUsageSummary["spendCap"];
+      } | null;
+
+      if (!res.ok || !json?.ok || !json.data) {
+        notify.error(json?.error ?? "Gagal mereset Spend Cap ke default platform.");
+        return;
+      }
+
+      setUsage((prev) => (prev ? { ...prev, spendCap: json.data } : prev));
+      spendCapForm.reset({
+        monthlySpendCapIdr: json.data.capIdr != null ? String(json.data.capIdr) : "",
+      });
+      notify.success("Spend Cap dikembalikan ke default platform.");
+      setSpendCapDialogOpen(false);
+    } catch {
+      notify.error("Gagal menghubungi server saat mereset Spend Cap.");
+    } finally {
+      setSpendCapResetting(false);
+    }
+  }, [spendCapForm]);
+
+  const handleAckPricing = useCallback(async () => {
+    const changeId = usage?.pricingNotice?.changeId;
+    if (!changeId) return;
+    setAckPricingLoading(true);
+    try {
+      const res = await fetch("/api/bot/ai-usage/ack-pricing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ changeId }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+      } | null;
+
+      if (!res.ok || !json?.ok) {
+        notify.error(json?.error ?? "Gagal menyimpan konfirmasi penyesuaian tarif AI.");
+        return;
+      }
+
+      setUsage((prev) => (prev ? { ...prev, pricingNotice: null } : prev));
+      notify.success("Konfirmasi penyesuaian tarif tersimpan.");
+    } catch {
+      notify.error("Gagal menghubungi server saat menyimpan konfirmasi tarif.");
+    } finally {
+      setAckPricingLoading(false);
+    }
+  }, [usage?.pricingNotice?.changeId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -222,12 +410,14 @@ export function AiUsagePanel({
       pageSize: String(usagePageSize),
     });
     fetch(`/api/bot/ai-usage?${qs.toString()}`)
-      .then((r) =>
-        r.json().then((json) => ({
-          ok: r.ok,
-          json: json as { ok?: boolean; error?: string; data?: AiUsageSummary },
-        })),
-      )
+      .then(async (r) => {
+        const json = (await r.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          data?: AiUsageSummary;
+        } | null;
+        return { ok: r.ok, json };
+      })
       .then(({ ok, json }) => {
         if (cancelled) return;
         if (!ok || !json?.ok || !json.data) {
@@ -264,6 +454,409 @@ export function AiUsagePanel({
     usagePageSize,
     reloadNonce,
   ]);
+
+  const featureColumns = useMemo<DataTableColumnDef<AiFeatureBreakdownRow>[]>(() => {
+    const cols: DataTableColumnDef<AiFeatureBreakdownRow>[] = [
+      {
+        accessorKey: "feature",
+        meta: {
+          exportHeader: "Fitur",
+          exportValue: (row) => formatFeatureLabel(row.feature),
+          cellClassName: "hover:z-30 focus-within:z-30",
+        },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Fitur" />,
+        cell: ({ row }) => {
+          const feature = row.original.feature;
+          const label = formatFeatureLabel(feature);
+          const desc = getFeatureDescription(feature);
+          return (
+            <span className="inline-flex items-center gap-1.5">
+              <StatusBadge domain="aiFeature" value={feature} label={label} />
+              {desc ? (
+                <Tooltip content={desc} side="right">
+                  <span
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Penjelasan ${label}: ${desc}`}
+                    title={desc}
+                    className="inline-flex cursor-help items-center rounded-full p-0.5 text-fg-faint outline-none transition hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/35"
+                  >
+                    <Info size={13} weight="bold" aria-hidden="true" />
+                  </span>
+                </Tooltip>
+              ) : null}
+            </span>
+          );
+        },
+      },
+      {
+        accessorKey: "model",
+        meta: { exportHeader: "Model" },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Model" />,
+        cell: ({ row }) => (
+          <span className="font-mono text-[11px] text-fg-muted">{row.original.model}</span>
+        ),
+      },
+      {
+        accessorKey: "calls",
+        meta: { numeric: true, align: "right", exportHeader: "Calls" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Calls" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {formatNumber(row.original.calls)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "promptTokens",
+        meta: { numeric: true, align: "right", exportHeader: "Token In" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Token In" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {formatNumber(row.original.promptTokens)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "candidatesTokens",
+        meta: { numeric: true, align: "right", exportHeader: "Token Out" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Token Out" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {formatNumber(row.original.candidatesTokens)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "totalTokens",
+        meta: { numeric: true, align: "right", exportHeader: "Total Token" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Total Token" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-semibold text-fg">
+            {formatNumber(row.original.totalTokens)}
+          </span>
+        ),
+      },
+    ];
+
+    if (effectiveCanViewCost) {
+      cols.push({
+        accessorKey: "estimatedCostIdr",
+        meta: {
+          numeric: true,
+          align: "right",
+          exportHeader: isDemo ? "Ref. Biaya (Rp)" : "Est. Biaya (Rp)",
+          exportValue: (row) => Math.round(row.estimatedCostIdr ?? 0),
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader
+            column={column}
+            title={isDemo ? "Ref. Biaya" : "Est. Biaya"}
+            align="right"
+          />
+        ),
+        cell: ({ row }) => (
+          <div className="whitespace-nowrap font-mono">
+            <div className="text-xs font-medium text-fg">
+              {formatRupiah(row.original.estimatedCostIdr ?? 0)}
+            </div>
+            <div className="text-[10px] text-fg-faint">
+              {formatUsd(row.original.estimatedCostUsd ?? 0, 4)}
+            </div>
+          </div>
+        ),
+      });
+    }
+
+    return cols;
+  }, [effectiveCanViewCost, isDemo]);
+
+  const dailyColumns = useMemo<DataTableColumnDef<AiDailyBreakdownRow>[]>(() => {
+    const cols: DataTableColumnDef<AiDailyBreakdownRow>[] = [
+      {
+        accessorKey: "date",
+        meta: {
+          exportHeader: "Tanggal",
+          exportValue: (row) => row.date,
+        },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Tanggal" />,
+        cell: ({ row }) => (
+          <div className="whitespace-nowrap" title={row.original.date}>
+            <div className="text-xs font-medium text-fg">
+              {formatDailyBreakdownDate(row.original.date)}
+            </div>
+            <div className="font-mono text-[10px] text-fg-faint">{row.original.date}</div>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "calls",
+        meta: { numeric: true, align: "right", exportHeader: "Calls" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Calls" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {formatNumber(row.original.calls)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "promptTokens",
+        meta: { numeric: true, align: "right", exportHeader: "Token In" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Token In" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {formatNumber(row.original.promptTokens)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "candidatesTokens",
+        meta: { numeric: true, align: "right", exportHeader: "Token Out" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Token Out" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">
+            {formatNumber(row.original.candidatesTokens)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "totalTokens",
+        meta: { numeric: true, align: "right", exportHeader: "Total Token" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Total Token" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-semibold text-fg">
+            {formatNumber(row.original.totalTokens)}
+          </span>
+        ),
+      },
+    ];
+
+    if (effectiveCanViewCost) {
+      cols.push({
+        accessorKey: "estimatedCostIdr",
+        meta: {
+          numeric: true,
+          align: "right",
+          exportHeader: isDemo ? "Ref. Biaya (Rp)" : "Est. Biaya (Rp)",
+          exportValue: (row) => Math.round(row.estimatedCostIdr ?? 0),
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader
+            column={column}
+            title={isDemo ? "Ref. Biaya" : "Est. Biaya"}
+            align="right"
+          />
+        ),
+        cell: ({ row }) => (
+          <div className="whitespace-nowrap font-mono">
+            <div className="text-xs font-medium text-fg">
+              {formatRupiah(row.original.estimatedCostIdr ?? 0)}
+            </div>
+            <div className="text-[10px] text-fg-faint">
+              {formatUsd(row.original.estimatedCostUsd ?? 0, 4)}
+            </div>
+          </div>
+        ),
+      });
+    }
+
+    return cols;
+  }, [effectiveCanViewCost, isDemo]);
+
+  const logColumns = useMemo<DataTableColumnDef<AiUsageLogItem>[]>(() => {
+    const cols: DataTableColumnDef<AiUsageLogItem>[] = [
+      {
+        accessorKey: "createdAt",
+        enableSorting: false,
+        meta: {
+          exportHeader: "Waktu",
+          exportValue: (row) => formatDateTime(row.createdAt),
+        },
+        header: "Waktu",
+        cell: ({ row }) => {
+          const log = row.original;
+          return (
+            <button
+              type="button"
+              onClick={() => setSelectedLog(log)}
+              className="block w-full whitespace-nowrap text-left font-mono text-[11px] focus-visible:outline-none focus-visible:underline"
+            >
+              <div className="text-fg">{formatDateTime(log.createdAt)}</div>
+              <div className="mt-0.5 text-fg-faint">{formatNumber(log.latencyMs)} ms</div>
+            </button>
+          );
+        },
+      },
+      {
+        accessorKey: "status",
+        enableSorting: false,
+        meta: {
+          exportHeader: "Status",
+          exportValue: (row) => row.status,
+        },
+        header: "Status",
+        cell: ({ row }) => (
+          <button
+            type="button"
+            onClick={() => setSelectedLog(row.original)}
+            className="inline-flex focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35 rounded-full"
+          >
+            <StatusBadge domain="aiStatus" value={row.original.status} />
+          </button>
+        ),
+      },
+      {
+        accessorKey: "feature",
+        enableSorting: false,
+        meta: {
+          exportHeader: "Fitur",
+          exportValue: (row) => formatFeatureLabel(row.feature),
+        },
+        header: "Fitur / Subjek",
+        cell: ({ row }) => {
+          const log = row.original;
+          return (
+            <button
+              type="button"
+              onClick={() => setSelectedLog(log)}
+              className="block w-full text-left focus-visible:outline-none"
+            >
+              <StatusBadge
+                domain="aiFeature"
+                value={log.feature}
+                label={formatFeatureLabel(log.feature)}
+              />
+              <div className="mt-1 truncate text-[11px] text-fg-muted">
+                {log.contactName || log.userName || "—"}
+              </div>
+            </button>
+          );
+        },
+      },
+      {
+        id: "preview",
+        enableSorting: false,
+        meta: {
+          exportHeader: "Pesan Masuk & Balasan AI",
+          exportValue: (row) => {
+            const parts: string[] = [];
+            if (row.inputPreview) parts.push(`In: ${row.inputPreview}`);
+            if (row.outputPreview) parts.push(`Out: ${row.outputPreview}`);
+            if (parts.length === 0 && row.errorMessage) parts.push(row.errorMessage);
+            return parts.join(" | ");
+          },
+          cellClassName: "max-w-md",
+        },
+        header: "Pesan Masuk & Balasan AI",
+        cell: ({ row }) => {
+          const log = row.original;
+          return (
+            <button
+              type="button"
+              onClick={() => setSelectedLog(log)}
+              className="block w-full max-w-md text-left focus-visible:outline-none"
+            >
+              {log.inputPreview ? (
+                <p className="line-clamp-2 text-[11px] leading-relaxed text-fg">
+                  <span className="font-semibold text-fg-muted">In:</span> {log.inputPreview}
+                </p>
+              ) : null}
+              {log.outputPreview ? (
+                <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-fg-muted">
+                  <span className="font-semibold text-emerald-700">Out:</span>{" "}
+                  {log.outputPreview}
+                </p>
+              ) : null}
+              {!log.inputPreview && !log.outputPreview ? (
+                <span className="text-[11px] text-fg-faint">{log.errorMessage || "—"}</span>
+              ) : null}
+            </button>
+          );
+        },
+      },
+      {
+        accessorKey: "promptTokens",
+        enableSorting: false,
+        meta: { numeric: true, align: "right", exportHeader: "Token In" },
+        header: "Token In",
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap font-mono text-xs text-fg-muted">
+            {formatNumber(row.original.promptTokens)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "candidatesTokens",
+        enableSorting: false,
+        meta: { numeric: true, align: "right", exportHeader: "Token Out" },
+        header: "Token Out",
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap font-mono text-xs text-fg-muted">
+            {formatNumber(row.original.candidatesTokens)}
+          </span>
+        ),
+      },
+    ];
+
+    if (effectiveCanViewCost) {
+      cols.push({
+        accessorKey: "estimatedCostIdr",
+        enableSorting: false,
+        meta: {
+          numeric: true,
+          align: "right",
+          exportHeader: isDemo ? "Ref. Biaya (Rp)" : "Est. Biaya (Rp)",
+          exportValue: (row) => Math.round(row.estimatedCostIdr ?? 0),
+        },
+        header: isDemo ? "Ref. Biaya" : "Est. Biaya",
+        cell: ({ row }) => (
+          <div className="whitespace-nowrap font-mono">
+            <div className="text-xs font-medium text-fg">
+              {formatRupiah(row.original.estimatedCostIdr ?? 0)}
+            </div>
+            <div className="text-[10px] text-fg-faint">
+              {formatUsd(row.original.estimatedCostUsd ?? 0, 5)}
+            </div>
+          </div>
+        ),
+      });
+    }
+
+    cols.push({
+      id: "actions",
+      enableHiding: false,
+      enableSorting: false,
+      meta: { exportable: false, align: "right" },
+      header: "Aksi",
+      cell: ({ row }) => (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setSelectedLog(row.original)}
+        >
+          Detail
+        </Button>
+      ),
+    });
+
+    return cols;
+  }, [effectiveCanViewCost, isDemo]);
 
   if (initialLoading) {
     return (
@@ -319,25 +912,7 @@ export function AiUsagePanel({
         </div>
       )}
 
-      {loadError && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900"
-        >
-          <div className="flex items-center gap-2">
-            <WarningCircle size={18} weight="fill" className="shrink-0 text-rose-600" />
-            <span>{loadError}</span>
-          </div>
-          <button
-            type="button"
-            onClick={handleRefresh}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 transition hover:bg-rose-100"
-          >
-            <ArrowsClockwise size={13} weight="bold" />
-            Coba lagi
-          </button>
-        </div>
-      )}
+      {loadError && <ErrorBanner message={loadError} onRetry={handleRefresh} />}
 
       {/* Notifikasi penyesuaian tarif — hanya untuk tenant berbayar */}
       {effectiveCanViewCost && !isDemo && usage?.pricingNotice && (
@@ -348,11 +923,7 @@ export function AiUsagePanel({
                 Penyesuaian Tarif Layanan AI
               </span>
               <span className="rounded-full border border-amber-200 bg-amber-100 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-900">
-                {new Date(usage.pricingNotice.createdAt).toLocaleDateString("id-ID", {
-                  day: "2-digit",
-                  month: "short",
-                  year: "numeric",
-                })}
+                {formatDate(usage.pricingNotice.createdAt)}
               </span>
             </div>
             <p className="text-xs text-amber-900">{usage.pricingNotice.summaryText}</p>
@@ -360,30 +931,15 @@ export function AiUsagePanel({
               Pemakaian dan tagihan yang sudah tercatat sebelumnya tetap terkunci pada tarif saat itu dan tidak berubah.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={ackPricingLoading}
-            onClick={async () => {
-              const changeId = usage.pricingNotice?.changeId;
-              if (!changeId) return;
-              setAckPricingLoading(true);
-              try {
-                const res = await fetch("/api/bot/ai-usage/ack-pricing", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ changeId }),
-                });
-                if (res.ok) {
-                  setUsage((prev) => (prev ? { ...prev, pricingNotice: null } : prev));
-                }
-              } finally {
-                setAckPricingLoading(false);
-              }
-            }}
-            className="shrink-0 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 disabled:opacity-50"
+          <Button
+            variant="outline"
+            size="sm"
+            loading={ackPricingLoading}
+            onClick={() => void handleAckPricing()}
+            className="shrink-0 border-amber-300 bg-white text-amber-950 hover:bg-amber-100"
           >
-            {ackPricingLoading ? "Menyimpan..." : "Saya Mengerti"}
-          </button>
+            Saya Mengerti
+          </Button>
         </div>
       )}
 
@@ -401,7 +957,7 @@ export function AiUsagePanel({
                 </h2>
                 {dailyQuota && (
                   <p className="bk-tabular font-mono text-sm font-semibold text-fg">
-                    {dailyQuota.used.toLocaleString("id-ID")} / {dailyQuota.max.toLocaleString("id-ID")}
+                    {formatNumber(dailyQuota.used)} / {formatNumber(dailyQuota.max)}
                     <span className="ml-2 text-xs font-normal text-fg-faint">
                       ({dailyPercent}%)
                     </span>
@@ -435,7 +991,7 @@ export function AiUsagePanel({
                   <>
                     Tersisa{" "}
                     <strong className="bk-tabular font-semibold text-fg">
-                      {dailyRemaining.toLocaleString("id-ID")} balasan AI
+                      {formatNumber(dailyRemaining)} balasan AI
                     </strong>{" "}
                     hari ini (reset otomatis 00:00 WIB). Setelah tercapai, sistem beralih ke bot keyword &amp; menu non-AI tanpa batas chat bulanan.
                   </>
@@ -505,6 +1061,7 @@ export function AiUsagePanel({
                       ? `Sync ${new Date(usage.spendCap.updatedAt).toLocaleTimeString("id-ID", {
                           hour: "2-digit",
                           minute: "2-digit",
+                          timeZone: "Asia/Jakarta",
                         })} WIB`
                       : "Menunggu sync"}
                   </span>
@@ -544,7 +1101,7 @@ export function AiUsagePanel({
               </p>
               <p className="mt-1.5 font-mono text-[11px] text-fg-faint">
                 {usage.spendCap.updatedAt
-                  ? `Terakhir diperbarui: ${new Date(usage.spendCap.updatedAt).toLocaleString("id-ID")}`
+                  ? `Terakhir diperbarui: ${formatDateTime(usage.spendCap.updatedAt)}`
                   : "Menunggu sinkronisasi cron"}
               </p>
             </div>
@@ -555,24 +1112,9 @@ export function AiUsagePanel({
                 </span>
               )}
               {effectiveCanViewCost && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSpendCapError("");
-                    setSpendCapMsg("");
-                    setSpendCapInput(
-                      usage.spendCap?.tenantCapIdr != null
-                        ? String(usage.spendCap.tenantCapIdr)
-                        : usage.spendCap?.capIdr != null
-                          ? String(usage.spendCap.capIdr)
-                          : "500000",
-                    );
-                    setEditingSpendCap((v) => !v);
-                  }}
-                  className="rounded-xl border border-line bg-white px-3 py-1.5 text-xs font-semibold text-fg transition hover:border-accent-bright"
-                >
-                  {editingSpendCap ? "Tutup" : "Atur Spend Cap"}
-                </button>
+                <Button variant="outline" size="sm" onClick={openSpendCapDialog}>
+                  Atur Spend Cap
+                </Button>
               )}
             </div>
           </div>
@@ -590,111 +1132,6 @@ export function AiUsagePanel({
               />
             </div>
           )}
-
-          {effectiveCanViewCost && editingSpendCap && (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setSpendCapError("");
-                setSpendCapMsg("");
-                setSpendCapSaving(true);
-                try {
-                  const res = await fetch("/api/bot/ai-usage/spend-cap", {
-                    method: "PUT",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      monthlySpendCapIdr: spendCapInput.trim() ? Number(spendCapInput) : null,
-                    }),
-                  });
-                  const json = (await res.json()) as {
-                    ok?: boolean;
-                    error?: string;
-                    data?: AiUsageSummary["spendCap"];
-                  };
-                  if (!res.ok || !json.ok || !json.data) {
-                    setSpendCapError(json.error ?? "Gagal menyimpan Spend Cap");
-                    return;
-                  }
-                  setUsage((prev) => (prev ? { ...prev, spendCap: json.data } : prev));
-                  setSpendCapMsg("Spend Cap bulanan berhasil diperbarui.");
-                  setEditingSpendCap(false);
-                } catch {
-                  setSpendCapError("Gagal menghubungi server");
-                } finally {
-                  setSpendCapSaving(false);
-                }
-              }}
-              className="mt-4 flex flex-wrap items-end gap-2 border-t border-line pt-4"
-            >
-              <div>
-                <label
-                  htmlFor="spend-cap-input"
-                  className="mb-1 block text-xs font-medium text-fg-muted"
-                >
-                  Batas Spend Cap Bulanan (Rp)
-                  {usage.spendCap.platformCapIdr != null &&
-                    ` · Maks. Platform ${formatRupiah(usage.spendCap.platformCapIdr)}`}
-                </label>
-                <input
-                  id="spend-cap-input"
-                  type="number"
-                  min={10000}
-                  max={usage.spendCap.platformCapIdr ?? undefined}
-                  step={10000}
-                  value={spendCapInput}
-                  onChange={(e) => setSpendCapInput(e.target.value)}
-                  placeholder="Contoh: 250000"
-                  className="w-56 rounded-xl border border-line bg-white px-3 py-2 font-mono text-xs text-fg focus:border-accent-bright focus:outline-none"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={spendCapSaving}
-                className="rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-50"
-              >
-                {spendCapSaving ? "Menyimpan..." : "Simpan"}
-              </button>
-              {usage.spendCap.tenantCapIdr != null && (
-                <button
-                  type="button"
-                  disabled={spendCapSaving}
-                  onClick={async () => {
-                    setSpendCapError("");
-                    setSpendCapMsg("");
-                    setSpendCapSaving(true);
-                    try {
-                      const res = await fetch("/api/bot/ai-usage/spend-cap", {
-                        method: "PUT",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ monthlySpendCapIdr: null }),
-                      });
-                      const json = (await res.json()) as {
-                        ok?: boolean;
-                        data?: AiUsageSummary["spendCap"];
-                      };
-                      if (res.ok && json.ok && json.data) {
-                        setUsage((prev) => (prev ? { ...prev, spendCap: json.data } : prev));
-                        setSpendCapMsg("Spend Cap dikembalikan ke default platform.");
-                        setEditingSpendCap(false);
-                      }
-                    } finally {
-                      setSpendCapSaving(false);
-                    }
-                  }}
-                  className="rounded-xl border border-line bg-white px-3 py-2 text-xs font-medium text-fg-muted transition hover:text-fg"
-                >
-                  Reset ke Default
-                </button>
-              )}
-              {spendCapError && <p className="w-full text-xs text-rose-700">{spendCapError}</p>}
-            </form>
-          )}
-          {spendCapMsg && (
-            <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-              <CheckCircle size={14} weight="fill" />
-              {spendCapMsg}
-            </p>
-          )}
         </div>
       )}
 
@@ -707,21 +1144,21 @@ export function AiUsagePanel({
         <div className="rounded-2xl border border-line bg-surface p-4">
           <p className="text-xs font-medium text-fg-muted">Total Panggilan AI</p>
           <p className="bk-tabular mt-1.5 font-display text-2xl font-bold tracking-tight text-fg">
-            {(usage?.totalCalls ?? 0).toLocaleString("id-ID")}
+            {formatNumber(usage?.totalCalls ?? 0)}
           </p>
         </div>
         <div className="rounded-2xl border border-line bg-surface p-4">
           <p className="text-xs font-medium text-fg-muted">Total Token</p>
           <p className="bk-tabular mt-1.5 font-display text-2xl font-bold tracking-tight text-fg">
-            {(usage?.totalTokens ?? 0).toLocaleString("id-ID")}
+            {formatNumber(usage?.totalTokens ?? 0)}
           </p>
         </div>
         <div className="rounded-2xl border border-line bg-surface p-4">
           <p className="text-xs font-medium text-fg-muted">Token In / Out</p>
           <p className="bk-tabular mt-2 font-display text-lg font-bold tracking-tight text-fg">
-            {(usage?.totalPromptTokens ?? 0).toLocaleString("id-ID")}
+            {formatNumber(usage?.totalPromptTokens ?? 0)}
             <span className="mx-1.5 font-normal text-fg-faint">/</span>
-            {(usage?.totalCandidatesTokens ?? 0).toLocaleString("id-ID")}
+            {formatNumber(usage?.totalCandidatesTokens ?? 0)}
           </p>
         </div>
         {effectiveCanViewCost && (
@@ -739,7 +1176,7 @@ export function AiUsagePanel({
               {formatRupiah(usage?.estimatedCostIdr ?? 0)}
             </p>
             <p className="bk-tabular mt-0.5 font-mono text-[11px] text-fg-faint">
-              ${(usage?.estimatedCostUsd ?? 0).toFixed(4)}
+              {formatUsd(usage?.estimatedCostUsd ?? 0, 4)}
               {isDemo ? " · Gratis selama demo" : ""}
             </p>
           </div>
@@ -871,39 +1308,10 @@ export function AiUsagePanel({
               <option value="error">Error</option>
             </select>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setUsageLoading(true);
-                setUsageSearch(usageSearchInput.trim());
-                setUsagePage(1);
-              }}
-              className="flex items-center gap-1.5"
-            >
-              <input
-                type="text"
-                aria-label="Cari pesan atau kontak"
-                value={usageSearchInput}
-                onChange={(e) => setUsageSearchInput(e.target.value)}
-                placeholder="Cari pesan / kontak..."
-                className="w-44 rounded-xl border border-line bg-ink-2 px-3 py-1.5 text-xs text-fg placeholder:text-fg-faint focus:border-accent-bright focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="rounded-xl border border-line bg-white px-3 py-1.5 text-xs font-semibold text-fg transition hover:border-accent-bright"
-              >
-                Cari
-              </button>
-            </form>
-
             {hasActiveFilter && (
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="rounded-xl border border-line px-2.5 py-1.5 text-xs font-medium text-fg-muted transition hover:text-fg"
-              >
+              <Button variant="outline" size="sm" onClick={resetFilters}>
                 Reset
-              </button>
+              </Button>
             )}
 
             <RefreshButton size="sm" loading={usageLoading} onRefresh={handleRefresh} />
@@ -935,308 +1343,350 @@ export function AiUsagePanel({
               }`}
             >
               {isDemo ? "Ref. " : "Total Est. "}
-              {formatRupiah(usage?.estimatedCostIdr ?? 0)} ($
-              {(usage?.estimatedCostUsd ?? 0).toFixed(4)})
+              {formatRupiah(usage?.estimatedCostIdr ?? 0)} (
+              {formatUsd(usage?.estimatedCostUsd ?? 0, 4)})
             </span>
           )}
         </div>
 
-        {!usage || usage.byFeature.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-line bg-ink-2 p-6 text-center text-xs text-fg-muted">
-            Belum ada pemakaian AI pada periode ini.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-line bg-ink-2 text-[11px] font-semibold text-fg-muted">
-                <tr>
-                  <th className="px-3 py-2.5">Fitur</th>
-                  <th className="px-3 py-2.5">Model</th>
-                  <th className="px-3 py-2.5 text-right">Calls</th>
-                  <th className="px-3 py-2.5 text-right">Token In</th>
-                  <th className="px-3 py-2.5 text-right">Token Out</th>
-                  <th className="px-3 py-2.5 text-right">Total Token</th>
-                  {effectiveCanViewCost && (
-                    <th className="px-3 py-2.5 text-right">
-                      {isDemo ? "Ref. Biaya" : "Est. Biaya"}
-                    </th>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line-soft">
-                {usage.byFeature.map((row) => (
-                  <tr key={`${row.feature}-${row.model}`} className="transition hover:bg-ink-2">
-                    <td className="px-3 py-2.5 font-medium text-fg">
-                      {(() => {
-                        const label = formatFeatureLabel(row.feature);
-                        const desc = getFeatureDescription(row.feature);
-                        if (!desc) return label;
-                        return (
-                          <span className="inline-flex items-center gap-1.5">
-                            <span>{label}</span>
-                            <span
-                              tabIndex={0}
-                              role="button"
-                              aria-label={`Penjelasan ${label}: ${desc}`}
-                              title={desc}
-                              className="group/tip relative inline-flex cursor-help items-center text-fg-faint outline-none transition hover:text-fg focus-visible:text-fg"
-                            >
-                              <Info size={13} weight="bold" aria-hidden="true" />
-                              <span
-                                role="tooltip"
-                                className="pointer-events-none absolute left-full top-1/2 z-30 ml-2 w-60 -translate-y-1/2 rounded-lg border border-line bg-surface px-2.5 py-2 text-[11px] font-normal leading-relaxed text-fg-muted opacity-0 shadow-lg transition-opacity duration-150 group-hover/tip:opacity-100 group-focus-visible/tip:opacity-100 sm:w-64"
-                              >
-                                {desc}
-                              </span>
-                            </span>
-                          </span>
-                        );
-                      })()}
-                    </td>
-                    <td className="px-3 py-2.5 font-mono text-[11px] text-fg-muted">{row.model}</td>
-                    <td className="bk-tabular px-3 py-2.5 text-right font-mono text-fg-muted">
-                      {row.calls.toLocaleString("id-ID")}
-                    </td>
-                    <td className="bk-tabular px-3 py-2.5 text-right font-mono text-fg-muted">
-                      {row.promptTokens.toLocaleString("id-ID")}
-                    </td>
-                    <td className="bk-tabular px-3 py-2.5 text-right font-mono text-fg-muted">
-                      {row.candidatesTokens.toLocaleString("id-ID")}
-                    </td>
-                    <td className="bk-tabular px-3 py-2.5 text-right font-mono font-semibold text-fg">
-                      {row.totalTokens.toLocaleString("id-ID")}
-                    </td>
-                    {effectiveCanViewCost && (
-                      <td className="bk-tabular px-3 py-2.5 text-right font-mono text-fg-muted">
-                        {formatRupiah(row.estimatedCostIdr ?? 0)}
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <DataTable<AiFeatureBreakdownRow>
+          tableId="ai-usage-summary"
+          mode="client"
+          data={usage?.byFeature ?? []}
+          columns={featureColumns}
+          getRowId={(row) => `${row.feature}-${row.model}`}
+          exportFilename="ringkasan-pemakaian-ai"
+          exportSheetName="Ringkasan Fitur"
+          searchPlaceholder="Cari fitur atau model..."
+          loading={usageLoading && !usage}
+          error={!usage && loadError ? loadError : null}
+          onRetry={handleRefresh}
+          onRefresh={handleRefresh}
+          pageSizeOptions={[10, 20, 50]}
+          emptyTitle="Belum ada pemakaian AI"
+          emptyDescription="Belum ada pemakaian AI pada periode ini."
+        />
       </div>
 
       {/* Rekap Harian */}
       {usage?.dailyBreakdown && usage.dailyBreakdown.length > 0 && (
         <div className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
-          <h2 className="font-display text-base font-semibold text-fg">
-            Rekap Pemakaian Harian
-          </h2>
-          <p className="mb-4 mt-0.5 text-xs text-fg-muted">
-            Rincian pemakaian AI per hari pada periode terpilih.
-          </p>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-line bg-ink-2 text-[11px] font-semibold text-fg-muted">
-                <tr>
-                  <th className="px-3 py-2.5">Tanggal</th>
-                  <th className="px-3 py-2.5 text-right">Calls</th>
-                  <th className="px-3 py-2.5 text-right">Token In</th>
-                  <th className="px-3 py-2.5 text-right">Token Out</th>
-                  <th className="px-3 py-2.5 text-right">Total Token</th>
-                  {effectiveCanViewCost && (
-                    <th className="px-3 py-2.5 text-right">
-                      {isDemo ? "Ref. Biaya" : "Est. Biaya"}
-                    </th>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line-soft">
-                {usage.dailyBreakdown.map((d) => (
-                  <tr key={d.date} className="transition hover:bg-ink-2">
-                    <td className="px-3 py-2.5 font-mono text-[11px] font-medium text-fg">
-                      {d.date}
-                    </td>
-                    <td className="bk-tabular px-3 py-2.5 text-right font-mono text-fg-muted">
-                      {d.calls.toLocaleString("id-ID")}
-                    </td>
-                    <td className="bk-tabular px-3 py-2.5 text-right font-mono text-fg-muted">
-                      {d.promptTokens.toLocaleString("id-ID")}
-                    </td>
-                    <td className="bk-tabular px-3 py-2.5 text-right font-mono text-fg-muted">
-                      {d.candidatesTokens.toLocaleString("id-ID")}
-                    </td>
-                    <td className="bk-tabular px-3 py-2.5 text-right font-mono font-semibold text-fg">
-                      {d.totalTokens.toLocaleString("id-ID")}
-                    </td>
-                    {effectiveCanViewCost && (
-                      <td className="bk-tabular px-3 py-2.5 text-right font-mono text-fg-muted">
-                        {formatRupiah(d.estimatedCostIdr ?? 0)}
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="mb-4">
+            <h2 className="font-display text-base font-semibold text-fg">
+              Rekap Pemakaian Harian
+            </h2>
+            <p className="mt-0.5 text-xs text-fg-muted">
+              Rincian pemakaian AI per hari pada periode terpilih.
+            </p>
           </div>
+
+          <DataTable<AiDailyBreakdownRow>
+            tableId="ai-usage-daily"
+            mode="client"
+            data={usage.dailyBreakdown}
+            columns={dailyColumns}
+            getRowId={(row) => row.date}
+            exportFilename="rekap-harian-ai"
+            exportSheetName="Rekap Harian"
+            searchPlaceholder="Cari tanggal..."
+            onRefresh={handleRefresh}
+            pageSizeOptions={[10, 20, 50]}
+            emptyTitle="Belum ada rekap harian"
+            emptyDescription="Rincian harian akan muncul ketika ada pemakaian AI."
+          />
         </div>
       )}
 
-      {/* Histori Log & Pagination */}
+      {/* Log Pemanggilan AI Terbaru */}
       <div className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-base font-semibold text-fg">
-              Histori Pesan &amp; Pemanggilan AI
+              Log Pemanggilan AI Terbaru
             </h2>
             <p className="mt-0.5 text-xs text-fg-muted">
-              Cuplikan pesan masuk, balasan AI, dan rincian token in/out sesuai filter aktif.
+              Cuplikan pesan masuk, balasan AI, dan rincian token in/out. Klik baris atau tombol Detail untuk melihat isi lengkap.
             </p>
           </div>
           {usageLoading && (
             <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-fg-faint">
-              <ArrowsClockwise size={12} className="animate-spin" />
+              <ArrowsClockwise size={12} className="animate-spin" aria-hidden="true" />
               Memuat...
             </span>
           )}
         </div>
-        {!usage?.recentLogs || usage.recentLogs.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-line bg-ink-2 p-8 text-center text-xs text-fg-muted">
-            Belum ada histori pesan AI yang cocok dengan filter saat ini.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-line bg-ink-2 text-[11px] font-semibold text-fg-muted">
-                <tr>
-                  <th className="px-3 py-2.5">Waktu</th>
-                  <th className="px-3 py-2.5">Fitur / Subjek</th>
-                  <th className="px-3 py-2.5">Pesan Masuk &amp; Balasan AI</th>
-                  <th className="px-3 py-2.5 text-right">Token In</th>
-                  <th className="px-3 py-2.5 text-right">Token Out</th>
-                  {effectiveCanViewCost && (
-                    <th className="px-3 py-2.5 text-right">
-                      {isDemo ? "Ref. Biaya" : "Est. Biaya"}
-                    </th>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line-soft">
-                {usage.recentLogs.map((log) => (
-                  <tr key={log.id} className="align-top transition hover:bg-ink-2">
-                    <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-fg-faint">
-                      <div>{new Date(log.createdAt).toLocaleString("id-ID")}</div>
-                      <div
-                        className={`mt-0.5 font-medium ${
-                          log.status === "error" ? "text-rose-700" : "text-emerald-700"
-                        }`}
-                      >
-                        {log.status === "error" ? "Error" : "Berhasil"} · {log.latencyMs}ms
-                      </div>
-                    </td>
-                    <td className="px-3 py-3">
-                      <div className="font-medium text-fg">{formatFeatureLabel(log.feature)}</div>
-                      <div className="mt-0.5 text-[11px] text-fg-muted">
-                        {log.contactName || log.userName || "—"}
-                      </div>
-                    </td>
-                    <td className="max-w-md px-3 py-3">
-                      {log.inputPreview && (
-                        <p className="line-clamp-2 text-[11px] leading-relaxed text-fg">
-                          <span className="font-semibold text-fg-muted">In:</span> {log.inputPreview}
-                        </p>
-                      )}
-                      {log.outputPreview && (
-                        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-fg-muted">
-                          <span className="font-semibold text-emerald-700">Out:</span>{" "}
-                          {log.outputPreview}
-                        </p>
-                      )}
-                      {!log.inputPreview && !log.outputPreview && (
-                        <span className="text-[11px] text-fg-faint">{log.errorMessage || "—"}</span>
-                      )}
-                    </td>
-                    <td className="bk-tabular whitespace-nowrap px-3 py-3 text-right font-mono text-fg-muted">
-                      {log.promptTokens.toLocaleString("id-ID")}
-                    </td>
-                    <td className="bk-tabular whitespace-nowrap px-3 py-3 text-right font-mono text-fg-muted">
-                      {log.candidatesTokens.toLocaleString("id-ID")}
-                    </td>
-                    {effectiveCanViewCost && (
-                      <td className="bk-tabular whitespace-nowrap px-3 py-3 text-right font-mono text-fg-muted">
-                        <div className="font-medium text-fg">
-                          {formatRupiah(log.estimatedCostIdr ?? 0)}
-                        </div>
-                        <div className="text-[10px] text-fg-faint">
-                          ${(log.estimatedCostUsd ?? 0).toFixed(5)}
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
 
-        {usage?.pagination && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4 text-xs text-fg-muted">
-            <div className="flex flex-wrap items-center gap-2">
-              <span>
-                Menampilkan{" "}
-                <strong className="bk-tabular text-fg">
-                  {usage.pagination.total === 0
-                    ? 0
-                    : (usage.pagination.page - 1) * usage.pagination.pageSize + 1}
-                </strong>
-                –
-                <strong className="bk-tabular text-fg">
-                  {Math.min(
-                    usage.pagination.page * usage.pagination.pageSize,
-                    usage.pagination.total,
-                  )}
-                </strong>{" "}
-                dari <strong className="bk-tabular text-fg">{usage.pagination.total}</strong> log
-              </span>
-              <select
-                aria-label="Jumlah baris per halaman"
-                value={usagePageSize}
-                onChange={(e) => {
-                  setUsageLoading(true);
-                  setUsagePageSize(Number(e.target.value));
-                  setUsagePage(1);
-                }}
-                className="rounded-lg border border-line bg-ink-2 px-2 py-1 text-xs text-fg focus:border-accent-bright focus:outline-none"
-              >
-                <option value={10}>10 / hal</option>
-                <option value={20}>20 / hal</option>
-                <option value={50}>50 / hal</option>
-                <option value={100}>100 / hal</option>
-              </select>
+        <DataTable<AiUsageLogItem>
+          tableId="ai-usage-logs"
+          mode="server"
+          data={usage?.recentLogs ?? []}
+          columns={logColumns}
+          getRowId={(row) => row.id}
+          exportFilename="log-pemanggilan-ai"
+          exportSheetName="Log AI"
+          loading={usageLoading}
+          error={loadError || null}
+          onRetry={handleRefresh}
+          onRefresh={handleRefresh}
+          searchValue={usageSearch}
+          onSearchChange={handleSearchChange}
+          searchPlaceholder="Cari pesan / kontak..."
+          hasActiveFilters={hasActiveFilter}
+          onResetFilters={resetFilters}
+          page={usage?.pagination?.page ?? usagePage}
+          pageSize={usage?.pagination?.pageSize ?? usagePageSize}
+          totalCount={usage?.pagination?.total ?? usage?.recentLogs?.length ?? 0}
+          onPageChange={(nextPage) => {
+            setUsageLoading(true);
+            setUsagePage(nextPage);
+          }}
+          onPageSizeChange={(nextSize) => {
+            setUsageLoading(true);
+            setUsagePageSize(nextSize);
+            setUsagePage(1);
+          }}
+          pageSizeOptions={[10, 20, 50, 100]}
+          emptyTitle="Belum ada log pemanggilan AI"
+          emptyDescription="Belum ada histori pesan AI yang cocok dengan filter saat ini."
+          renderMobileCard={(log) => (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <StatusBadge
+                    domain="aiFeature"
+                    value={log.feature}
+                    label={formatFeatureLabel(log.feature)}
+                  />
+                  <StatusBadge domain="aiStatus" value={log.status} />
+                </div>
+                <span className="font-mono text-[11px] text-fg-faint">
+                  {formatNumber(log.latencyMs)} ms
+                </span>
+              </div>
+              <div className="text-[11px] text-fg-muted">
+                <span className="font-mono">{formatDateTime(log.createdAt)}</span>
+                {" · "}
+                <span>{log.contactName || log.userName || "—"}</span>
+              </div>
+              {log.inputPreview ? (
+                <p className="line-clamp-2 text-xs leading-relaxed text-fg">
+                  <span className="font-semibold text-fg-muted">In:</span> {log.inputPreview}
+                </p>
+              ) : null}
+              {log.outputPreview ? (
+                <p className="line-clamp-2 text-xs leading-relaxed text-fg-muted">
+                  <span className="font-semibold text-emerald-700">Out:</span>{" "}
+                  {log.outputPreview}
+                </p>
+              ) : null}
+              {!log.inputPreview && !log.outputPreview && log.errorMessage ? (
+                <p className="line-clamp-2 text-xs text-rose-700">{log.errorMessage}</p>
+              ) : null}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2.5">
+                <div className="bk-tabular font-mono text-[11px] text-fg-muted">
+                  {formatNumber(log.promptTokens)} in / {formatNumber(log.candidatesTokens)} out
+                  {effectiveCanViewCost ? (
+                    <>
+                      {" · "}
+                      <span className="font-semibold text-fg">
+                        {formatRupiah(log.estimatedCostIdr ?? 0)}
+                      </span>
+                    </>
+                  ) : null}
+                </div>
+                <Button variant="outline" size="sm" onClick={() => setSelectedLog(log)}>
+                  Detail
+                </Button>
+              </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={usage.pagination.page <= 1}
-                onClick={() => {
-                  setUsageLoading(true);
-                  setUsagePage((p) => Math.max(1, p - 1));
-                }}
-                className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-medium text-fg transition hover:border-accent-bright disabled:opacity-40"
-              >
-                Sebelumnya
-              </button>
-              <span className="bk-tabular px-2 font-mono text-[11px]">
-                Hal {usage.pagination.page} / {usage.pagination.totalPages}
+          )}
+        />
+      </div>
+
+      {/* FormDialog Atur Spend Cap */}
+      {effectiveCanViewCost && !isDemo && usage?.spendCap && (
+        <FormDialog<SpendCapFormValues>
+          open={spendCapDialogOpen}
+          onOpenChange={setSpendCapDialogOpen}
+          form={spendCapForm}
+          title="Atur Spend Cap Bulanan"
+          description={
+            usage.spendCap.platformCapIdr != null
+              ? `Bulan ${usage.spendCap.month}. Batas maksimal platform ${formatRupiah(usage.spendCap.platformCapIdr)}.`
+              : `Bulan ${usage.spendCap.month}. Tetapkan batas mandiri untuk menjaga biaya pemakaian AI.`
+          }
+          onSubmit={handleSaveSpendCap}
+          submitLabel="Simpan"
+          cancelLabel="Batal"
+        >
+          <FormField
+            name="monthlySpendCapIdr"
+            label="Batas Spend Cap Bulanan (Rp)"
+            htmlFor="spend-cap-input"
+            hint={
+              usage.spendCap.platformCapIdr != null
+                ? `Minimal ${formatRupiah(MIN_TENANT_CAP_IDR)}, maksimal ${formatRupiah(usage.spendCap.platformCapIdr)}. Kosongkan untuk mengikuti default platform.`
+                : `Minimal ${formatRupiah(MIN_TENANT_CAP_IDR)}. Kosongkan untuk tanpa batas mandiri.`
+            }
+          >
+            <FormInput
+              id="spend-cap-input"
+              name="monthlySpendCapIdr"
+              type="number"
+              min={MIN_TENANT_CAP_IDR}
+              max={usage.spendCap.platformCapIdr ?? undefined}
+              step={10000}
+              placeholder="Contoh: 250000"
+              className="bk-tabular font-mono"
+            />
+          </FormField>
+
+          {usage.spendCap.tenantCapIdr != null && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-ink-2 px-3.5 py-2.5 text-xs">
+              <span className="text-fg-muted">
+                Batas mandiri aktif: <strong className="font-mono text-fg">{formatRupiah(usage.spendCap.tenantCapIdr)}</strong>
               </span>
-              <button
-                type="button"
-                disabled={usage.pagination.page >= usage.pagination.totalPages}
-                onClick={() => {
-                  setUsageLoading(true);
-                  setUsagePage((p) => Math.min(usage.pagination!.totalPages, p + 1));
-                }}
-                className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-medium text-fg transition hover:border-accent-bright disabled:opacity-40"
+              <Button
+                variant="outline"
+                size="sm"
+                loading={spendCapResetting}
+                disabled={spendCapForm.formState.isSubmitting}
+                onClick={() => void handleResetSpendCap()}
               >
-                Berikutnya
-              </button>
+                Reset ke Default
+              </Button>
+            </div>
+          )}
+        </FormDialog>
+      )}
+
+      {/* Detail Drawer Log Pemanggilan AI */}
+      <Drawer
+        open={Boolean(selectedLog)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedLog(null);
+        }}
+        title="Detail Pemanggilan AI"
+        description={
+          selectedLog
+            ? `${formatFeatureLabel(selectedLog.feature)} · ${formatDateTime(selectedLog.createdAt)}`
+            : undefined
+        }
+        side="right"
+        footer={
+          <Button variant="outline" size="sm" onClick={() => setSelectedLog(null)}>
+            Tutup
+          </Button>
+        }
+      >
+        {selectedLog ? (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge
+                domain="aiFeature"
+                value={selectedLog.feature}
+                label={formatFeatureLabel(selectedLog.feature)}
+              />
+              <StatusBadge domain="aiStatus" value={selectedLog.status} />
+            </div>
+
+            <dl className="grid grid-cols-2 gap-3 rounded-2xl border border-line bg-ink-2 p-4 text-xs">
+              <div className="col-span-2">
+                <dt className="text-fg-faint">Model</dt>
+                <dd className="mt-0.5 break-all font-mono font-medium text-fg">
+                  {selectedLog.model}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-fg-faint">Subjek / Kontak</dt>
+                <dd className="mt-0.5 font-medium text-fg">
+                  {selectedLog.contactName || selectedLog.userName || "—"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-fg-faint">Latensi</dt>
+                <dd className="bk-tabular mt-0.5 font-mono font-medium text-fg">
+                  {formatNumber(selectedLog.latencyMs)} ms
+                </dd>
+              </div>
+              <div>
+                <dt className="text-fg-faint">Token In / Out</dt>
+                <dd className="bk-tabular mt-0.5 font-mono font-medium text-fg">
+                  {formatNumber(selectedLog.promptTokens)} / {formatNumber(selectedLog.candidatesTokens)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-fg-faint">Total Token</dt>
+                <dd className="bk-tabular mt-0.5 font-mono font-semibold text-fg">
+                  {formatNumber(selectedLog.totalTokens)}
+                </dd>
+              </div>
+              {effectiveCanViewCost ? (
+                <div className="col-span-2 border-t border-line-soft pt-3">
+                  <dt className="text-fg-faint">
+                    {isDemo ? "Ref. Biaya (Simulasi)" : "Estimasi Biaya"}
+                  </dt>
+                  <dd className="bk-tabular mt-0.5 font-mono text-sm font-semibold text-fg">
+                    {formatRupiah(selectedLog.estimatedCostIdr ?? 0)}{" "}
+                    <span className="text-xs font-normal text-fg-muted">
+                      ({formatUsd(selectedLog.estimatedCostUsd ?? 0, 5)})
+                    </span>
+                  </dd>
+                </div>
+              ) : null}
+              {selectedLog.conversationId ? (
+                <div className="col-span-2">
+                  <dt className="text-fg-faint">ID Percakapan</dt>
+                  <dd className="mt-0.5 break-all font-mono text-[11px] text-fg-muted">
+                    {selectedLog.conversationId}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+
+            {selectedLog.errorMessage ? (
+              <div className="space-y-1.5">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-rose-800">
+                  Pesan Error
+                </h3>
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-rose-200 bg-rose-50 p-3 font-mono text-xs leading-relaxed text-rose-900">
+                  {selectedLog.errorMessage}
+                </pre>
+              </div>
+            ) : null}
+
+            <div className="space-y-1.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
+                Prompt / Pesan Masuk
+              </h3>
+              {selectedLog.inputPreview ? (
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-ink-2 p-3 font-mono text-xs leading-relaxed text-fg">
+                  {selectedLog.inputPreview}
+                </pre>
+              ) : (
+                <p className="rounded-xl border border-dashed border-line bg-ink-2 px-3 py-4 text-xs text-fg-faint">
+                  Tidak ada preview pesan masuk.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
+                Respons / Balasan AI
+              </h3>
+              {selectedLog.outputPreview ? (
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-ink-2 p-3 font-mono text-xs leading-relaxed text-fg">
+                  {selectedLog.outputPreview}
+                </pre>
+              ) : (
+                <p className="rounded-xl border border-dashed border-line bg-ink-2 px-3 py-4 text-xs text-fg-faint">
+                  Tidak ada preview balasan AI.
+                </p>
+              )}
             </div>
           </div>
-        )}
-      </div>
+        ) : null}
+      </Drawer>
     </div>
   );
 }
