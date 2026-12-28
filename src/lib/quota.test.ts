@@ -16,6 +16,16 @@ const neonQuery = vi.fn(
     return [];
   },
 );
+const d1Chat = {
+  getChatD1: vi.fn(async (): Promise<unknown> => null),
+  queryChatD1One: vi.fn(async (): Promise<Record<string, unknown> | null> => null),
+};
+vi.mock("@/lib/d1Chat", () => ({
+  getChatD1: () => d1Chat.getChatD1(),
+  queryChatD1One: (sql: string, params?: unknown[], db?: unknown) =>
+    (d1Chat.queryChatD1One as (s: string, p?: unknown[], d?: unknown) => Promise<Record<string, unknown> | null>)(sql, params, db),
+}));
+
 vi.mock("@/lib/db", () => ({
   query: (text: string, params?: unknown[]) => neonQuery(text, params),
   queryOne: (text: string, params?: unknown[]) => neonQuery(text, params).then((rows) => rows[0]),
@@ -27,6 +37,8 @@ describe("quota", () => {
     // Reset antrian mockResolvedValueOnce lintas test + pasang default kosong.
     neonQuery.mockReset();
     neonQuery.mockImplementation(async () => []);
+    d1Chat.getChatD1.mockResolvedValue(null);
+    d1Chat.queryChatD1One.mockResolvedValue(null);
   });
 
   it("getTenantQuota: join Plan; tanpa plan → null", async () => {
@@ -126,5 +138,39 @@ describe("quota", () => {
     neonQuery.mockResolvedValueOnce([{ maxAiRepliesPerMonth: null, maxAiRepliesPerDay: 50 }]);
     neonQuery.mockResolvedValueOnce([{ count: 50 }]);
     expect(await checkAiReplyQuota("t-demo")).toEqual({ ok: false, used: 50, max: 50 });
+  });
+
+  it("checkAiReplyQuota: membaca D1 pintasend-chat dengan cutoff UTC ISO bila tersedia", async () => {
+    d1Chat.getChatD1.mockResolvedValueOnce({} as never);
+    d1Chat.queryChatD1One.mockResolvedValueOnce({ count: 50 });
+    neonQuery.mockResolvedValueOnce([{ maxAiRepliesPerMonth: null, maxAiRepliesPerDay: 50 }]);
+
+    expect(await checkAiReplyQuota("t-demo")).toEqual({ ok: false, used: 50, max: 50 });
+    const calls = d1Chat.queryChatD1One.mock.calls as unknown as Array<[string, unknown[]]>;
+    expect(calls[0][0]).toContain("AiUsageLog");
+    expect(String(calls[0][1][1])).toMatch(/^\d{4}-\d{2}-\d{2}T17:00:00\.000Z$/);
+  });
+
+  it("checkAiReplyQuota: paket demo menjumlahkan overflow OCR 2x ke batas harian 50", async () => {
+    // 30 auto-reply + 12 OCR demo (overflow 2 × 2 = 4 unit AI) = 34/50 → ok
+    neonQuery.mockResolvedValueOnce([{ maxAiRepliesPerMonth: null, maxAiRepliesPerDay: 50 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 30 }]);
+    neonQuery.mockResolvedValueOnce([{ used: 12 }]);
+    expect(await checkAiReplyQuota("t-demo")).toEqual({ ok: true, used: 34, max: 50 });
+    const ocrSql = neonQuery.mock.calls[2][0] as string;
+    expect(ocrSql).toContain("OcrQuotaCounter");
+
+    // 46 auto-reply + 12 OCR demo (4 unit AI) = 50/50 → blocked
+    neonQuery.mockResolvedValueOnce([{ maxAiRepliesPerMonth: null, maxAiRepliesPerDay: 50 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 46 }]);
+    neonQuery.mockResolvedValueOnce([{ used: 12 }]);
+    expect(await checkAiReplyQuota("t-demo")).toEqual({ ok: false, used: 50, max: 50 });
+  });
+
+  it("checkAiReplyQuota: error membaca OcrQuotaCounter tidak melumpuhkan auto-reply teks", async () => {
+    neonQuery.mockResolvedValueOnce([{ maxAiRepliesPerMonth: null, maxAiRepliesPerDay: 50 }]);
+    neonQuery.mockResolvedValueOnce([{ count: 10 }]);
+    neonQuery.mockRejectedValueOnce(new Error("neon timeout"));
+    expect(await checkAiReplyQuota("t-demo")).toEqual({ ok: true, used: 10, max: 50 });
   });
 });

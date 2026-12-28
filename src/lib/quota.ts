@@ -1,12 +1,15 @@
 import { kvDelete, kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { query, queryOne } from "@/lib/db";
 import { getChatD1, queryChatD1One } from "@/lib/d1Chat";
-import { monthStartWib, dayStartWib } from "./quotaCounter";
+import { monthStartWib, dayStartWib, currentDateKeyWib } from "./quotaCounter";
 import {
   ADDON_AI_REPLIES,
   ADDON_FAQ_ENTRIES,
+  DEMO_OCR_DAILY_QUOTA,
+  DEMO_OCR_OVERFLOW_AI_WEIGHT,
   EXTRA_AI_500_ADDON_KEY,
   EXTRA_FAQ_50_ADDON_KEY,
+  demoOcrPeriodKey,
 } from "./addonKeys";
 
 // Sumber tunggal definisi awal bulan WIB — dipakai counter KV & query Neon.
@@ -144,8 +147,11 @@ export async function countAiRepliesThisMonth(tenantId: string): Promise<number>
   return rows[0]?.count ?? 0;
 }
 
-export async function countAiRepliesToday(tenantId: string): Promise<number> {
-  const startWib = dayStartWib();
+export async function countRawAiRepliesToday(
+  tenantId: string,
+  now = new Date(),
+): Promise<number> {
+  const startWib = dayStartWib(now);
   try {
     const d1 = await getChatD1();
     if (d1) {
@@ -169,6 +175,35 @@ export async function countAiRepliesToday(tenantId: string): Promise<number> {
     [tenantId, startWib],
   );
   return rows[0]?.count ?? 0;
+}
+
+export async function countDemoOcrOverflowAiUnitsToday(
+  tenantId: string,
+  now = new Date(),
+): Promise<number> {
+  const periodKey = demoOcrPeriodKey(currentDateKeyWib(now));
+  try {
+    const row = await queryOne<{ used: number }>(
+      'SELECT "used" FROM "OcrQuotaCounter" WHERE "tenantId" = $1 AND "periodKey" = $2',
+      [tenantId, periodKey],
+    );
+    const used = Number(row?.used ?? 0);
+    if (!Number.isFinite(used) || used <= DEMO_OCR_DAILY_QUOTA) return 0;
+    return (used - DEMO_OCR_DAILY_QUOTA) * DEMO_OCR_OVERFLOW_AI_WEIGHT;
+  } catch {
+    // Jangan lumpuhkan auto-reply teks bila counter OCR sedang bermasalah;
+    // gate OCR sendiri tetap fail-closed.
+    return 0;
+  }
+}
+
+export async function countAiRepliesToday(
+  tenantId: string,
+  now = new Date(),
+): Promise<number> {
+  const raw = await countRawAiRepliesToday(tenantId, now);
+  const overflow = await countDemoOcrOverflowAiUnitsToday(tenantId, now);
+  return raw + overflow;
 }
 
 const AI_QUOTA_CONFIG_TTL_S = 3600;

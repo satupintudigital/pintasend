@@ -1,0 +1,315 @@
+import {
+  DEMO_OCR_DAILY_QUOTA,
+  DEMO_OCR_OVERFLOW_AI_WEIGHT,
+  DEMO_OCR_TIER,
+  demoOcrPeriodKey,
+  OCR_TIER_QUOTAS,
+  type OcrTier,
+} from "@/lib/addonKeys";
+import { queryOne } from "@/lib/db";
+import { DEMO_PLAN_ID } from "@/lib/demoTrial";
+import { countRawAiRepliesToday } from "@/lib/quota";
+import { currentDateKeyWib, currentMonthKey } from "@/lib/quotaCounter";
+import { getTenantConfig, type TenantAddonConfig } from "@/lib/tenantConfig";
+import { getTenantActivation, type TenantActivation } from "@/lib/tenantGate";
+
+export type OcrAccessSource = "addon" | "demo_trial";
+
+export type OcrGateReason =
+  | "ok"
+  | "tenant_inactive"
+  | "tenant_suspended"
+  | "trial_expired"
+  | "unsupported_media"
+  | "addon_required"
+  | "quota_exceeded"
+  | "gate_error";
+
+export interface OcrEntitlement {
+  tier: OcrTier | null;
+  source: OcrAccessSource | null;
+  maxQuota: number;
+  baseQuota: number;
+  periodKey: string | null;
+}
+
+export interface OcrAccessResult {
+  allowed: boolean;
+  tier: OcrTier | null;
+  source: OcrAccessSource | null;
+  used: number;
+  max: number;
+  baseQuota: number;
+  overflowUsed: number;
+  overflowAiUnits: number;
+  periodKey: string | null;
+  reason: OcrGateReason;
+}
+
+export interface OcrMediaInput {
+  type?: string | null;
+  mimetype?: string | null;
+}
+
+export interface OcrAccessOptions {
+  media?: OcrMediaInput;
+  now?: Date;
+}
+
+function denied(reason: OcrGateReason, partial?: Partial<OcrAccessResult>): OcrAccessResult {
+  return {
+    allowed: false,
+    tier: null,
+    source: null,
+    used: 0,
+    max: 0,
+    baseQuota: 0,
+    overflowUsed: 0,
+    overflowAiUnits: 0,
+    periodKey: null,
+    reason,
+    ...partial,
+  };
+}
+
+function computeDemoOverflow(source: OcrAccessSource | null, used: number) {
+  if (source !== "demo_trial") {
+    return { overflowUsed: 0, overflowAiUnits: 0 };
+  }
+  const overflowUsed = Math.max(0, used - DEMO_OCR_DAILY_QUOTA);
+  return {
+    overflowUsed,
+    overflowAiUnits: overflowUsed * DEMO_OCR_OVERFLOW_AI_WEIGHT,
+  };
+}
+
+export function isOcrImageMedia(input: OcrMediaInput): boolean {
+  const type = input.type?.trim().toLowerCase() ?? "";
+  const mimetype = input.mimetype?.trim().toLowerCase() ?? "";
+  return type === "image" || mimetype.startsWith("image/");
+}
+
+export function resolveTenantOcrEntitlement(
+  addons: TenantAddonConfig,
+  activation: Pick<TenantActivation, "planId" | "trialEndsAt" | "trialExpired">,
+  now = new Date(),
+): OcrEntitlement {
+  const monthKey = currentMonthKey(now);
+  if (addons.ocrSmart === true) {
+    const q = OCR_TIER_QUOTAS.smart;
+    return { tier: "smart", source: "addon", maxQuota: q, baseQuota: q, periodKey: monthKey };
+  }
+  if (addons.ocrStandard === true) {
+    const q = OCR_TIER_QUOTAS.standard;
+    return { tier: "standard", source: "addon", maxQuota: q, baseQuota: q, periodKey: monthKey };
+  }
+  if (addons.ocrBasic === true) {
+    const q = OCR_TIER_QUOTAS.basic;
+    return { tier: "basic", source: "addon", maxQuota: q, baseQuota: q, periodKey: monthKey };
+  }
+
+  const isDemo = activation.planId === DEMO_PLAN_ID || Boolean(activation.trialEndsAt);
+  if (isDemo && !activation.trialExpired) {
+    return {
+      tier: DEMO_OCR_TIER,
+      source: "demo_trial",
+      maxQuota: DEMO_OCR_DAILY_QUOTA,
+      baseQuota: DEMO_OCR_DAILY_QUOTA,
+      periodKey: demoOcrPeriodKey(currentDateKeyWib(now)),
+    };
+  }
+
+  return { tier: null, source: null, maxQuota: 0, baseQuota: 0, periodKey: null };
+}
+
+interface ResolvedGateContext {
+  ok: true;
+  entitlement: OcrEntitlement & { tier: OcrTier; source: OcrAccessSource; periodKey: string };
+  effectiveMax: number;
+}
+
+async function resolveGateContext(
+  tenantId: string,
+  opts?: OcrAccessOptions,
+): Promise<ResolvedGateContext | { ok: false; result: OcrAccessResult }> {
+  if (opts?.media && !isOcrImageMedia(opts.media)) {
+    return { ok: false, result: denied("unsupported_media") };
+  }
+
+  const now = opts?.now ?? new Date();
+  const [cfg, activation] = await Promise.all([
+    getTenantConfig(tenantId),
+    getTenantActivation(tenantId, { includePlanId: true }),
+  ]);
+
+  if (activation.suspendedAt !== null) {
+    return { ok: false, result: denied("tenant_suspended") };
+  }
+  if (activation.trialExpired) {
+    return { ok: false, result: denied("trial_expired") };
+  }
+  if (activation.pending) {
+    return { ok: false, result: denied("tenant_inactive") };
+  }
+
+  const ent = resolveTenantOcrEntitlement(cfg.addons, activation, now);
+  if (!ent.tier || !ent.source || !ent.periodKey) {
+    return { ok: false, result: denied("addon_required") };
+  }
+
+  let effectiveMax = ent.maxQuota;
+  if (ent.source === "demo_trial") {
+    let maxAiRepliesPerDay = cfg.plan.maxAiRepliesPerDay;
+    if (maxAiRepliesPerDay === undefined) {
+      const planRow = await queryOne<{ maxAiRepliesPerDay: number | null }>(
+        'SELECT p."maxAiRepliesPerDay" FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId" WHERE t.id = $1',
+        [tenantId],
+      );
+      maxAiRepliesPerDay = planRow?.maxAiRepliesPerDay ?? null;
+    }
+    const autoReplyUsedToday = await countRawAiRepliesToday(tenantId, now);
+    const overflowSlots =
+      maxAiRepliesPerDay !== null && maxAiRepliesPerDay > 0
+        ? Math.floor(Math.max(0, maxAiRepliesPerDay - autoReplyUsedToday) / DEMO_OCR_OVERFLOW_AI_WEIGHT)
+        : 0;
+    effectiveMax = DEMO_OCR_DAILY_QUOTA + overflowSlots;
+  }
+
+  if (effectiveMax <= 0) {
+    return {
+      ok: false,
+      result: denied("quota_exceeded", {
+        tier: ent.tier,
+        source: ent.source,
+        max: 0,
+        baseQuota: ent.baseQuota,
+        periodKey: ent.periodKey,
+      }),
+    };
+  }
+
+  return {
+    ok: true,
+    entitlement: ent as OcrEntitlement & { tier: OcrTier; source: OcrAccessSource; periodKey: string },
+    effectiveMax,
+  };
+}
+
+export async function checkOcrAccess(
+  tenantId: string,
+  opts?: OcrAccessOptions,
+): Promise<OcrAccessResult> {
+  try {
+    const ctx = await resolveGateContext(tenantId, opts);
+    if (!ctx.ok) return ctx.result;
+
+    const { entitlement, effectiveMax } = ctx;
+    const row = await queryOne<{ used: number }>(
+      'SELECT "used" FROM "OcrQuotaCounter" WHERE "tenantId" = $1 AND "periodKey" = $2',
+      [tenantId, entitlement.periodKey],
+    );
+    const used = Number(row?.used ?? 0);
+    if (!Number.isFinite(used)) return denied("gate_error");
+
+    const { overflowUsed, overflowAiUnits } = computeDemoOverflow(entitlement.source, used);
+    if (used >= effectiveMax) {
+      return denied("quota_exceeded", {
+        tier: entitlement.tier,
+        source: entitlement.source,
+        used,
+        max: effectiveMax,
+        baseQuota: entitlement.baseQuota,
+        overflowUsed,
+        overflowAiUnits,
+        periodKey: entitlement.periodKey,
+      });
+    }
+
+    return {
+      allowed: true,
+      tier: entitlement.tier,
+      source: entitlement.source,
+      used,
+      max: effectiveMax,
+      baseQuota: entitlement.baseQuota,
+      overflowUsed,
+      overflowAiUnits,
+      periodKey: entitlement.periodKey,
+      reason: "ok",
+    };
+  } catch {
+    return denied("gate_error");
+  }
+}
+
+export async function reserveOcrSlot(
+  tenantId: string,
+  opts?: OcrAccessOptions,
+): Promise<OcrAccessResult> {
+  try {
+    const ctx = await resolveGateContext(tenantId, opts);
+    if (!ctx.ok) return ctx.result;
+
+    const { entitlement, effectiveMax } = ctx;
+    const row = await queryOne<{ used: number }>(
+      `INSERT INTO "OcrQuotaCounter" ("tenantId", "periodKey", "used", "updatedAt")
+       VALUES ($1, $2, 1, now())
+       ON CONFLICT ("tenantId", "periodKey")
+       DO UPDATE SET "used" = "OcrQuotaCounter"."used" + 1, "updatedAt" = now()
+       WHERE "OcrQuotaCounter"."used" < $3
+       RETURNING "used"`,
+      [tenantId, entitlement.periodKey, effectiveMax],
+    );
+
+    if (!row) {
+      const { overflowUsed, overflowAiUnits } = computeDemoOverflow(entitlement.source, effectiveMax);
+      return denied("quota_exceeded", {
+        tier: entitlement.tier,
+        source: entitlement.source,
+        used: effectiveMax,
+        max: effectiveMax,
+        baseQuota: entitlement.baseQuota,
+        overflowUsed,
+        overflowAiUnits,
+        periodKey: entitlement.periodKey,
+      });
+    }
+
+    const used = Number(row.used);
+    const { overflowUsed, overflowAiUnits } = computeDemoOverflow(entitlement.source, used);
+    return {
+      allowed: true,
+      tier: entitlement.tier,
+      source: entitlement.source,
+      used,
+      max: effectiveMax,
+      baseQuota: entitlement.baseQuota,
+      overflowUsed,
+      overflowAiUnits,
+      periodKey: entitlement.periodKey,
+      reason: "ok",
+    };
+  } catch {
+    return denied("gate_error");
+  }
+}
+
+export async function releaseOcrSlot(
+  tenantId: string,
+  periodKey: string,
+): Promise<number | null> {
+  try {
+    const row = await queryOne<{ used: number }>(
+      `UPDATE "OcrQuotaCounter"
+       SET "used" = GREATEST("used" - 1, 0), "updatedAt" = now()
+       WHERE "tenantId" = $1 AND "periodKey" = $2
+       RETURNING "used"`,
+      [tenantId, periodKey],
+    );
+    if (!row) return null;
+    const used = Number(row.used);
+    return Number.isFinite(used) ? used : null;
+  } catch {
+    return null;
+  }
+}
