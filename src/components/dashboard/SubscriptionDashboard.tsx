@@ -21,12 +21,15 @@ import {
 import type { PublicCatalog, PublicPlan } from "@/lib/catalog";
 import { whatsappContactUrl } from "@/lib/contact";
 import { PricingComparison } from "@/components/landing/PricingComparison";
+import { StatusBadge } from "@/components/ui/Badge";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { RefreshButton } from "@/components/ui/RefreshButton";
+import { formatDate, formatDateTime, formatNumber, formatRupiah } from "@/lib/format";
+import { notify } from "@/lib/notify";
 
 const DEMO_PLAN_ID = "00000000-0000-7000-8000-000000000104";
 const DEMO_TOTAL_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const rupiah = (n: number) => `Rp ${n.toLocaleString("id-ID")}`;
 
 interface MyPlan {
   planId: string | null;
@@ -76,30 +79,6 @@ const KIND_LABEL: Record<string, string> = {
   addon: "Add-on",
   topup: "Top-up pulsa",
 };
-
-function StatusBadge({ status }: { status: string }) {
-  const map: Record<string, string> = {
-    pending: "border-amber-200 bg-amber-50 text-amber-800",
-    paid: "border-emerald-200 bg-emerald-50 text-emerald-800",
-    expired: "border-rose-200 bg-rose-50 text-rose-800",
-    cancelled: "border-line bg-surface-2 text-fg-muted",
-  };
-  const label: Record<string, string> = {
-    pending: "Menunggu bayar",
-    paid: "Lunas",
-    expired: "Kedaluwarsa",
-    cancelled: "Dibatalkan",
-  };
-  return (
-    <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-        map[status] ?? "border-line bg-surface-2 text-fg-muted"
-      }`}
-    >
-      {label[status] ?? status}
-    </span>
-  );
-}
 
 function getTrialProgress(trialEndsAt: string | null | undefined) {
   if (!trialEndsAt) return { daysLeft: 0, elapsedPercent: 100 };
@@ -222,10 +201,12 @@ export function SubscriptionDashboard() {
       const d = await fetchMy();
       setData(d);
       setError("");
+      notify.success("Data langganan diperbarui");
     } catch (err: unknown) {
       const msg =
         err instanceof Error && err.message ? err.message : "Gagal memuat data langganan.";
       setError(msg);
+      notify.error("Gagal memuat data langganan", msg);
     } finally {
       setLoading(false);
     }
@@ -243,7 +224,10 @@ export function SubscriptionDashboard() {
       .catch((err: unknown) => {
         const msg =
           err instanceof Error && err.message ? err.message : "Gagal memuat data langganan.";
-        if (mounted) setError(msg);
+        if (mounted) {
+          setError(msg);
+          notify.error("Gagal memuat data langganan", msg);
+        }
       });
     return () => {
       mounted = false;
@@ -291,16 +275,15 @@ export function SubscriptionDashboard() {
 
   if (error) {
     return (
-      <div
-        role="alert"
-        className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-900"
-      >
-        <Warning size={18} weight="fill" className="mt-0.5 shrink-0 text-rose-600" />
-        <div>
-          <p className="font-semibold">Tidak dapat memuat langganan</p>
-          <p className="mt-0.5 text-rose-800">{error}</p>
-        </div>
-      </div>
+      <ErrorBanner
+        message={
+          <div>
+            <p className="font-semibold">Tidak dapat memuat langganan</p>
+            <p className="mt-0.5 text-rose-800">{error}</p>
+          </div>
+        }
+        onRetry={load}
+      />
     );
   }
 
@@ -321,14 +304,7 @@ export function SubscriptionDashboard() {
   const { plan, pending, trialEndsAt, trialExpired } = data;
   const isDemo = Boolean(data.isDemo ?? (plan?.planId === DEMO_PLAN_ID || trialEndsAt));
   const { daysLeft, elapsedPercent } = getTrialProgress(trialEndsAt);
-  const trialDateLabel = trialEndsAt
-    ? new Intl.DateTimeFormat("id-ID", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-        timeZone: "Asia/Jakarta",
-      }).format(new Date(trialEndsAt))
-    : null;
+  const trialDateLabel = trialEndsAt ? formatDate(trialEndsAt) : null;
   const canPayRenewal =
     plan && !pending && !isDemo && plan.planId && plan.planKind === "subscription" && plan.planPeriodEnd
       ? new Date(plan.planPeriodEnd) <= new Date()
@@ -378,12 +354,12 @@ export function SubscriptionDashboard() {
 
       {/* Pending activation banner (non-demo saja) */}
       {pending && !isDemo && (
-        <div className="flex flex-col gap-4 rounded-2xl border border-amber-200 bg-amber-50 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-4 rounded-2xl border border-amber-300 bg-amber-50 p-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
-            <Warning size={20} weight="fill" className="mt-0.5 shrink-0 text-amber-700" />
+            <Warning size={20} weight="fill" className="mt-0.5 shrink-0 text-amber-900" />
             <div>
-              <p className="font-display text-base font-semibold text-amber-950">Akun belum aktif</p>
-              <p className="mt-0.5 text-sm text-amber-900/85">
+              <p className="font-display text-base font-semibold text-amber-900">Akun belum aktif</p>
+              <p className="mt-0.5 text-sm text-amber-900/90">
                 Pilih paket bulanan atau isi pulsa Espresso untuk mengaktifkan layanan.
               </p>
             </div>
@@ -482,7 +458,7 @@ export function SubscriptionDashboard() {
                 <div>
                   <dt className="text-xs text-slate-400">Balasan AI/hari</dt>
                   <dd className="bk-tabular mt-1 font-display text-2xl font-semibold text-white">
-                    {(plan?.maxAiRepliesPerDay ?? 50).toLocaleString("id-ID")}
+                    {formatNumber(plan?.maxAiRepliesPerDay ?? 50)}
                   </dd>
                   <p className="mt-1.5 text-[11px] text-slate-400">Reset 00:00 WIB</p>
                 </div>
@@ -573,7 +549,7 @@ export function SubscriptionDashboard() {
                         {isPrepaid ? (
                           <>
                             <span className="bk-tabular font-display text-3xl font-semibold tracking-tight text-fg">
-                              {p.pricePerMessage != null ? rupiah(p.pricePerMessage) : "Prepaid"}
+                              {p.pricePerMessage != null ? formatRupiah(p.pricePerMessage) : "Prepaid"}
                             </span>
                             {p.pricePerMessage != null && (
                               <span className="text-xs text-fg-faint">/ pesan</span>
@@ -582,7 +558,7 @@ export function SubscriptionDashboard() {
                         ) : (
                           <>
                             <span className="bk-tabular font-display text-3xl font-semibold tracking-tight text-fg">
-                              {p.priceMonthly != null ? rupiah(p.priceMonthly) : "Custom"}
+                              {p.priceMonthly != null ? formatRupiah(p.priceMonthly) : "Custom"}
                             </span>
                             {p.priceMonthly != null && (
                               <span className="text-xs text-fg-faint">/ bulan</span>
@@ -643,7 +619,7 @@ export function SubscriptionDashboard() {
                       ? plan.planKind === "prepaid"
                         ? "Prepaid · Bayar sesuai pemakaian"
                         : plan.priceDisplay ??
-                          (plan.priceMonthly != null ? `${rupiah(plan.priceMonthly)}/bulan` : "")
+                          (plan.priceMonthly != null ? `${formatRupiah(plan.priceMonthly)}/bulan` : "")
                       : "Pilih paket berbayar untuk mengaktifkan seluruh kapasitas workspace."}
                   </p>
                 </div>
@@ -674,7 +650,7 @@ export function SubscriptionDashboard() {
                         {plan.planKind === "prepaid"
                           ? "—"
                           : plan.maxMessagesPerMonth != null
-                            ? plan.maxMessagesPerMonth.toLocaleString("id-ID")
+                            ? formatNumber(plan.maxMessagesPerMonth)
                             : "∞"}
                       </dd>
                     </div>
@@ -683,7 +659,7 @@ export function SubscriptionDashboard() {
                     <p className="mt-5 text-xs text-slate-400">
                       Periode berakhir:{" "}
                       <span className="bk-tabular font-medium text-slate-200">
-                        {new Date(plan.planPeriodEnd).toLocaleString("id-ID")}
+                        {formatDateTime(plan.planPeriodEnd)}
                       </span>
                       {canPayRenewal && (
                         <Link
@@ -716,12 +692,12 @@ export function SubscriptionDashboard() {
                   <Coins size={20} className="shrink-0 text-accent-bright" />
                 </div>
                 <p className="bk-tabular mt-4 font-display text-4xl font-semibold tracking-tight text-fg">
-                  {data.balance.toLocaleString("id-ID")}
+                  {formatNumber(data.balance)}
                   <span className="ml-1.5 text-base font-normal text-fg-faint">pesan</span>
                 </p>
                 <p className="bk-tabular mt-1.5 text-xs text-fg-faint">
                   {rate > 0
-                    ? `Top-up mulai ${rupiah(data.catalog.settings.creditMinTopupRp)} (${minMessages} pesan @ ${rupiah(rate)})`
+                    ? `Top-up mulai ${formatRupiah(data.catalog.settings.creditMinTopupRp)} (${formatNumber(minMessages)} pesan @ ${formatRupiah(rate)})`
                     : "Top-up saat saldo menipis."}
                 </p>
               </div>
@@ -758,7 +734,7 @@ export function SubscriptionDashboard() {
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold text-fg">{a.name}</p>
                       <p className="bk-tabular mt-0.5 text-xs text-fg-faint">
-                        {rupiah(a.priceMonthly!)}/bulan
+                        {formatRupiah(a.priceMonthly!)}/bulan
                       </p>
                     </div>
                     <Link
@@ -805,11 +781,15 @@ export function SubscriptionDashboard() {
                         {KIND_LABEL[o.kind] ?? o.kind}
                       </p>
                       <p className="bk-tabular mt-0.5 text-xs text-fg-faint">
-                        {new Date(o.createdAt).toLocaleString("id-ID")} · {rupiah(o.amount)}
-                        {o.payMethod ? ` · ${o.payMethod}` : ""}
+                        {formatDateTime(o.createdAt)} · {formatRupiah(o.amount)}
                       </p>
                     </div>
-                    {expiredLocal ? <StatusBadge status="expired" /> : <StatusBadge status={o.status} />}
+                    {o.payMethod ? <StatusBadge domain="payMethod" value={o.payMethod} /> : null}
+                    {expiredLocal ? (
+                      <StatusBadge domain="order" value="expired" />
+                    ) : (
+                      <StatusBadge domain="order" value={o.status} />
+                    )}
                     {o.status === "pending" && !expiredLocal && (
                       <Link
                         href={`/checkout?orderId=${encodeURIComponent(o.id)}`}
@@ -865,7 +845,7 @@ export function SubscriptionDashboard() {
             <p className="mt-2 text-xs text-fg-faint">
               Total:{" "}
               <span className="bk-tabular font-semibold text-fg">
-                {rupiah(Math.max(minMessages, topupMessages) * rate)}
+                {formatRupiah(Math.max(minMessages, topupMessages) * rate)}
               </span>
             </p>
             <button
