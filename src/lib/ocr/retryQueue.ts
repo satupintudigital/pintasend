@@ -1,4 +1,4 @@
-import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
+import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { queryOne } from "@/lib/db";
 import { releaseOcrSlot } from "@/lib/ocr/gate";
 import { uuidv7 } from "@/lib/uuidv7";
@@ -162,15 +162,28 @@ async function rescheduleJob(
 }
 
 async function isConversationHandledByOperator(job: OcrRetryJobRow): Promise<boolean> {
-  const conv = await queryOne<{
+  let conv = await queryChatD1One<{
     assignedAgentId: string | null;
     status: string;
   }>(
-    'SELECT "assignedAgentId", "status" FROM "Conversation" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
+    'SELECT "assignedAgentId", "status" FROM "Conversation" WHERE "id" = ? AND "tenantId" = ? LIMIT 1',
     [job.conversationId, job.tenantId],
   ).catch(() => undefined);
 
-  if (conv && (Boolean(conv.assignedAgentId) || conv.status === "closed")) {
+  if (!conv) {
+    conv = await queryOne<{
+      assignedAgentId: string | null;
+      status: string;
+    }>(
+      'SELECT "assignedAgentId", "status" FROM "Conversation" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
+      [job.conversationId, job.tenantId],
+    ).catch(() => undefined);
+  }
+
+  if (
+    conv &&
+    (Boolean(conv.assignedAgentId) || conv.status === "resolved" || conv.status === "closed")
+  ) {
     return true;
   }
 
@@ -180,8 +193,8 @@ async function isConversationHandledByOperator(job: OcrRetryJobRow): Promise<boo
     senderType: string | null;
     isInternalNote?: number | boolean | null;
   }>(
-    'SELECT "direction", "senderType", "isInternalNote" FROM "Message" WHERE "conversationId" = ? AND "createdAt" > ? ORDER BY "createdAt" DESC LIMIT 10',
-    [job.conversationId, since],
+    'SELECT "direction", "senderType", "isInternalNote" FROM "MessageLog" WHERE "conversationId" = ? AND "tenantId" = ? AND "createdAt" > ? ORDER BY "createdAt" DESC LIMIT 10',
+    [job.conversationId, job.tenantId, since],
   ).catch(() => []);
 
   return newerMsgs.some(

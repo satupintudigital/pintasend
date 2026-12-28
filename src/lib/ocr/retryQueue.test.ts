@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getChatD1: vi.fn(),
   queryChatD1: vi.fn(),
+  queryChatD1One: vi.fn(),
   queryOne: vi.fn(),
   markWorkSignal: vi.fn(),
   releaseOcrSlot: vi.fn(),
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/d1Chat", () => ({
   getChatD1: mocks.getChatD1,
   queryChatD1: mocks.queryChatD1,
+  queryChatD1One: mocks.queryChatD1One,
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -66,6 +68,7 @@ describe("ocr/retryQueue", () => {
     vi.clearAllMocks();
     mocks.getChatD1.mockResolvedValue({ prepare: vi.fn() });
     mocks.queryChatD1.mockResolvedValue([]);
+    mocks.queryChatD1One.mockResolvedValue({ assignedAgentId: null, status: "open" });
     mocks.queryOne.mockResolvedValue({ assignedAgentId: null, status: "open" });
     mocks.markWorkSignal.mockResolvedValue(undefined);
     mocks.releaseOcrSlot.mockResolvedValue(0);
@@ -138,11 +141,11 @@ describe("ocr/retryQueue", () => {
     expect(mocks.queryChatD1.mock.calls[0][0]).toContain('FROM "OcrRetryJob"');
   });
 
-  it("cancels job and releases OCR slot when conversation is assigned to an operator", async () => {
+  it("cancels job and releases OCR slot when D1 conversation is assigned to an operator", async () => {
     mocks.queryChatD1
       .mockResolvedValueOnce([makeJob()])
       .mockResolvedValueOnce([]);
-    mocks.queryOne.mockResolvedValueOnce({ assignedAgentId: "agent-42", status: "open" });
+    mocks.queryChatD1One.mockResolvedValueOnce({ assignedAgentId: "agent-42", status: "open" });
     const runner = vi.fn();
 
     const summary = await processDueOcrRetryJobs(10, runner);
@@ -150,6 +153,7 @@ describe("ocr/retryQueue", () => {
     expect(summary.cancelledHandled).toBe(1);
     expect(summary.sent).toBe(0);
     expect(runner).not.toHaveBeenCalled();
+    expect(mocks.queryOne).not.toHaveBeenCalled();
     expect(mocks.releaseOcrSlot).toHaveBeenCalledWith("tenant-1", "2026-12");
 
     const updateCall = mocks.queryChatD1.mock.calls[1] as [string, unknown[]];
@@ -157,11 +161,11 @@ describe("ocr/retryQueue", () => {
     expect(updateCall[1][0]).toBe("cancelled_handled");
   });
 
-  it("cancels job and releases OCR slot when conversation is closed", async () => {
+  it("cancels job and releases OCR slot when conversation is resolved", async () => {
     mocks.queryChatD1
       .mockResolvedValueOnce([makeJob()])
       .mockResolvedValueOnce([]);
-    mocks.queryOne.mockResolvedValueOnce({ assignedAgentId: null, status: "closed" });
+    mocks.queryChatD1One.mockResolvedValueOnce({ assignedAgentId: null, status: "resolved" });
     const runner = vi.fn();
 
     const summary = await processDueOcrRetryJobs(10, runner);
@@ -170,7 +174,23 @@ describe("ocr/retryQueue", () => {
     expect(mocks.releaseOcrSlot).toHaveBeenCalledWith("tenant-1", "2026-12");
   });
 
-  it("cancels job and releases OCR slot when operator already sent an outgoing reply", async () => {
+  it("falls back to Neon Conversation and cancels when closed", async () => {
+    mocks.queryChatD1
+      .mockResolvedValueOnce([makeJob()])
+      .mockResolvedValueOnce([]);
+    mocks.queryChatD1One.mockResolvedValueOnce(undefined);
+    mocks.queryOne.mockResolvedValueOnce({ assignedAgentId: null, status: "closed" });
+    const runner = vi.fn();
+
+    const summary = await processDueOcrRetryJobs(10, runner);
+    expect(mocks.queryChatD1One).toHaveBeenCalledTimes(1);
+    expect(mocks.queryOne).toHaveBeenCalledTimes(1);
+    expect(summary.cancelledHandled).toBe(1);
+    expect(runner).not.toHaveBeenCalled();
+    expect(mocks.releaseOcrSlot).toHaveBeenCalledWith("tenant-1", "2026-12");
+  });
+
+  it("queries MessageLog scoped by tenantId and cancels job when operator sent an outgoing reply", async () => {
     mocks.queryChatD1
       .mockResolvedValueOnce([makeJob()])
       .mockResolvedValueOnce([{ direction: "outgoing", senderType: "agent", isInternalNote: 0 }])
@@ -181,6 +201,11 @@ describe("ocr/retryQueue", () => {
     expect(summary.cancelledHandled).toBe(1);
     expect(runner).not.toHaveBeenCalled();
     expect(mocks.releaseOcrSlot).toHaveBeenCalledWith("tenant-1", "2026-12");
+
+    const msgQueryCall = mocks.queryChatD1.mock.calls[1] as [string, unknown[]];
+    expect(msgQueryCall[0]).toContain('FROM "MessageLog"');
+    expect(msgQueryCall[0]).toContain('"tenantId" = ?');
+    expect(msgQueryCall[1]).toEqual(["conv-1", "tenant-1", "2026-12-28T00:00:00.000Z"]);
   });
 
   it("marks job sent and does NOT release OCR slot when runner returns { handled: true }", async () => {
@@ -197,6 +222,7 @@ describe("ocr/retryQueue", () => {
     expect(summary.due).toBe(1);
     expect(summary.sent).toBe(1);
     expect(runner).toHaveBeenCalledTimes(1);
+    expect(mocks.queryOne).not.toHaveBeenCalled();
     expect(mocks.releaseOcrSlot).not.toHaveBeenCalled();
 
     const updateCall = mocks.queryChatD1.mock.calls[2] as [string, unknown[]];
