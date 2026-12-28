@@ -1,174 +1,454 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { MagnifyingGlass } from "@phosphor-icons/react";
-import { RefreshButton } from "@/components/ui/RefreshButton";
+import { DownloadSimple } from "@phosphor-icons/react";
+import type { SortingState } from "@tanstack/react-table";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import { StatusBadge } from "@/components/ui/Badge";
+import { Select } from "@/components/ui/controls";
+import { formatDate, formatNumber } from "@/lib/format";
+import type { TenantListRow, TenantListStatus, TenantSortBy } from "@/lib/platform";
 
-interface TenantRow {
+interface PlanOption {
   id: string;
   name: string;
-  createdAt: string;
-  suspendedAt: string | null;
-  planName: string | null;
-  delayEnabled: boolean;
-  devices: number;
-  users: number;
-  messages: number;
 }
 
-const PAGE_SIZE = 20;
+interface TenantTableProps {
+  plans?: PlanOption[];
+}
 
-export function TenantTable() {
+const DEFAULT_PAGE_SIZE = 20;
+const VALID_STATUSES: ReadonlySet<string> = new Set([
+  "all",
+  "active",
+  "suspended",
+  "archived",
+]);
+const VALID_SORT_BY: ReadonlySet<string> = new Set([
+  "name",
+  "createdAt",
+  "planName",
+  "devices",
+  "users",
+  "messages",
+]);
+
+function getTenantStatus(t: TenantListRow): "archived" | "suspended" | "active" {
+  if (t.archivedAt) return "archived";
+  if (t.suspendedAt) return "suspended";
+  return "active";
+}
+
+export function TenantTable({ plans = [] }: TenantTableProps) {
   const router = useRouter();
   const sp = useSearchParams();
-  const q = sp.get("q") ?? "";
-  const page = Math.max(1, Number(sp.get("page") ?? "1"));
-  const [data, setData] = useState<{ tenants: TenantRow[]; total: number } | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [reloadKey, setReloadKey] = useState(0);
-  const [error, setError] = useState("");
 
-  const handleRefresh = useCallback(() => {
+  const initialQ = sp.get("q") ?? "";
+  const rawStatus = sp.get("status") ?? "all";
+  const initialStatus: TenantListStatus = VALID_STATUSES.has(rawStatus)
+    ? (rawStatus as TenantListStatus)
+    : "all";
+  const initialPlanId = sp.get("planId") ?? "";
+  const initialPage = Math.max(1, Number(sp.get("page") ?? "1") || 1);
+  const rawSortBy = sp.get("sortBy") ?? "createdAt";
+  const initialSortBy: TenantSortBy = VALID_SORT_BY.has(rawSortBy)
+    ? (rawSortBy as TenantSortBy)
+    : "createdAt";
+  const initialSortDir = sp.get("sortDir") === "asc" ? "asc" : "desc";
+
+  const [rows, setRows] = useState<TenantListRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+
+  const [searchInput, setSearchInput] = useState(initialQ);
+  const [debouncedQ, setDebouncedQ] = useState(initialQ.trim());
+  const [status, setStatus] = useState<TenantListStatus>(initialStatus);
+  const [planId, setPlanId] = useState(initialPlanId);
+  const [page, setPage] = useState(initialPage);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [sorting, setSorting] = useState<SortingState>([
+    { id: initialSortBy, desc: initialSortDir === "desc" },
+  ]);
+
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const activeSort = sorting[0];
+  const sortBy: TenantSortBy =
+    activeSort && VALID_SORT_BY.has(activeSort.id)
+      ? (activeSort.id as TenantSortBy)
+      : "createdAt";
+  const sortDir: "asc" | "desc" = activeSort ? (activeSort.desc ? "desc" : "asc") : "desc";
+
+  const fetchTenants = useCallback(async () => {
     setLoading(true);
-    setReloadKey((k) => k + 1);
-  }, []);
+    setError(null);
+    try {
+      const qs = new URLSearchParams();
+      if (debouncedQ) qs.set("q", debouncedQ);
+      if (status !== "all") qs.set("status", status);
+      if (planId) qs.set("planId", planId);
+      qs.set("sortBy", sortBy);
+      qs.set("sortDir", sortDir);
+      qs.set("page", String(page));
+      qs.set("limit", String(pageSize));
+
+      const res = await fetch(`/api/platform/tenants?${qs.toString()}`, {
+        cache: "no-store",
+      });
+      const data = (await res.json().catch(() => null)) as {
+        tenants?: TenantListRow[];
+        total?: number;
+        error?: string;
+      } | null;
+      if (!res.ok) {
+        throw new Error(data?.error ?? "Gagal memuat daftar tenant");
+      }
+      setRows(Array.isArray(data?.tenants) ? data.tenants : []);
+      setTotal(Number(data?.total ?? 0));
+      setLastUpdated(new Date());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal memuat daftar tenant");
+    } finally {
+      setLoading(false);
+    }
+  }, [debouncedQ, status, planId, sortBy, sortDir, page, pageSize]);
 
   useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/platform/tenants?q=${encodeURIComponent(q)}&page=${page}&limit=${PAGE_SIZE}`)
-      .then(async (res) => {
-        const d = await res.json();
-        if (!res.ok) throw new Error(d.error ?? "Gagal memuat");
-        if (!cancelled) {
-          setData(d);
-          setError("");
-        }
-      })
-      .catch((e: Error) => !cancelled && setError(e.message))
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [q, page, reloadKey]);
+    const t = setTimeout(() => {
+      void fetchTenants();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [fetchTenants]);
 
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
+  useEffect(() => {
+    const qs = new URLSearchParams();
+    if (debouncedQ) qs.set("q", debouncedQ);
+    if (status !== "all") qs.set("status", status);
+    if (planId) qs.set("planId", planId);
+    if (page > 1) qs.set("page", String(page));
+    if (sortBy !== "createdAt") qs.set("sortBy", sortBy);
+    if (sortDir !== "desc") qs.set("sortDir", sortDir);
+    const queryStr = qs.toString();
+    router.replace(queryStr ? `/platform/tenants?${queryStr}` : "/platform/tenants", {
+      scroll: false,
+    });
+  }, [debouncedQ, status, planId, page, sortBy, sortDir, router]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, []);
+
+  const handleSearchChange = useCallback(
+    (next: string) => {
+      setSearchInput(next);
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+      const trimmed = next.trim();
+      if (trimmed === debouncedQ) return;
+      debounceRef.current = setTimeout(() => {
+        setDebouncedQ(trimmed);
+        setPage(1);
+      }, 300);
+    },
+    [debouncedQ],
+  );
+
+  const handleStatusChange = useCallback(
+    (nextRaw: string) => {
+      const next: TenantListStatus = VALID_STATUSES.has(nextRaw)
+        ? (nextRaw as TenantListStatus)
+        : "all";
+      if (next === status) return;
+      setStatus(next);
+      setPage(1);
+    },
+    [status],
+  );
+
+  const handlePlanChange = useCallback(
+    (next: string) => {
+      if (next === planId) return;
+      setPlanId(next);
+      setPage(1);
+    },
+    [planId],
+  );
+
+  const handlePageChange = useCallback(
+    (next: number) => {
+      if (next === page) return;
+      setPage(next);
+    },
+    [page],
+  );
+
+  const handlePageSizeChange = useCallback(
+    (next: number) => {
+      if (next === pageSize) return;
+      setPageSize(next);
+      setPage(1);
+    },
+    [pageSize],
+  );
+
+  const handleResetFilters = useCallback(() => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    const isAlreadyDefault =
+      searchInput === "" &&
+      debouncedQ === "" &&
+      status === "all" &&
+      planId === "" &&
+      page === 1;
+    if (isAlreadyDefault) return;
+    setSearchInput("");
+    setDebouncedQ("");
+    setStatus("all");
+    setPlanId("");
+    setPage(1);
+  }, [searchInput, debouncedQ, status, planId, page]);
+
+  const exportUrl = useMemo(() => {
+    const qs = new URLSearchParams();
+    if (debouncedQ) qs.set("q", debouncedQ);
+    if (status !== "all") qs.set("status", status);
+    if (planId) qs.set("planId", planId);
+    const queryStr = qs.toString();
+    return queryStr
+      ? `/api/platform/tenants/export?${queryStr}`
+      : "/api/platform/tenants/export";
+  }, [debouncedQ, status, planId]);
+
+  const columns = useMemo<DataTableColumnDef<TenantListRow>[]>(
+    () => [
+      {
+        id: "name",
+        accessorKey: "name",
+        meta: { sticky: true, exportHeader: "Nama Tenant" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Tenant" />
+        ),
+        cell: ({ row }) => {
+          const t = row.original;
+          return (
+            <div className="min-w-[160px]">
+              <Link
+                href={`/platform/tenants/${t.id}`}
+                className="font-medium text-fg transition-colors hover:text-emerald-700"
+              >
+                {t.name}
+              </Link>
+            </div>
+          );
+        },
+      },
+      {
+        id: "planName",
+        accessorKey: "planName",
+        meta: {
+          exportHeader: "Plan",
+          exportValue: (t) => t.planName ?? "",
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Plan" />
+        ),
+        cell: ({ row }) => (
+          <span className="text-fg-muted">{row.original.planName ?? "—"}</span>
+        ),
+      },
+      {
+        id: "devices",
+        accessorKey: "devices",
+        meta: { numeric: true, align: "right", exportHeader: "Device" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Device" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="text-fg-muted">{formatNumber(row.original.devices)}</span>
+        ),
+      },
+      {
+        id: "users",
+        accessorKey: "users",
+        meta: { numeric: true, align: "right", exportHeader: "User" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="User" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="text-fg-muted">{formatNumber(row.original.users)}</span>
+        ),
+      },
+      {
+        id: "messages",
+        accessorKey: "messages",
+        meta: { numeric: true, align: "right", exportHeader: "Pesan" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Pesan" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="text-fg-muted">{formatNumber(row.original.messages)}</span>
+        ),
+      },
+      {
+        id: "status",
+        accessorFn: (t) => getTenantStatus(t),
+        enableSorting: false,
+        meta: {
+          exportHeader: "Status",
+          exportValue: (t) => getTenantStatus(t),
+        },
+        header: "Status",
+        cell: ({ row }) => {
+          const t = row.original;
+          const st = getTenantStatus(t);
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge domain="tenantStatus" value={st} />
+              {t.delayEnabled && !t.archivedAt ? (
+                <span
+                  className="inline-flex items-center whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900"
+                  title="Random delay kirim aktif"
+                >
+                  Delay
+                </span>
+              ) : null}
+            </div>
+          );
+        },
+      },
+      {
+        id: "createdAt",
+        accessorKey: "createdAt",
+        meta: {
+          exportHeader: "Dibuat Pada",
+          exportValue: (t) => formatDate(t.createdAt),
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Dibuat" />
+        ),
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap text-xs text-fg-muted">
+            {formatDate(row.original.createdAt)}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const hasActiveFilters = status !== "all" || planId !== "";
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const input = new FormData(e.currentTarget).get("q") as string;
-            router.push(`/platform/tenants?q=${encodeURIComponent(input.trim())}`);
-          }}
-          className="min-w-0 flex-1"
-        >
-          <div className="flex items-center gap-2 rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
-            <MagnifyingGlass size={16} className="text-fg-muted" />
-            <input
-              name="q"
-              defaultValue={q}
-              placeholder="Cari nama tenant…"
-              className="w-full bg-transparent text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-            />
-          </div>
-        </form>
-        <RefreshButton size="sm" loading={loading} onRefresh={handleRefresh} />
-      </div>
-
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      {!data && !error && <p className="text-sm text-fg-muted">Memuat…</p>}
-
-      {data && (
-        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-          <div className="overflow-x-auto">
-          <table className="w-full min-w-[680px] text-left text-sm">
-            <thead>
-              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
-                <th className="px-4 py-3">Tenant</th>
-                <th className="px-4 py-3">Plan</th>
-                <th className="px-4 py-3 text-right">Device</th>
-                <th className="px-4 py-3 text-right">User</th>
-                <th className="px-4 py-3 text-right">Pesan</th>
-                <th className="px-4 py-3">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.tenants.map((t) => (
-                <tr
-                  key={t.id}
-                  className="border-b border-line-soft/60 last:border-0 hover:bg-surface-2/40"
-                >
-                  <td className="px-4 py-3">
-                    <Link
-                      href={`/platform/tenants/${t.id}`}
-                      className="font-medium text-fg hover:text-emerald-700"
-                    >
-                      {t.name}
-                    </Link>
-                  </td>
-                  <td className="px-4 py-3 text-fg-muted">{t.planName ?? "—"}</td>
-                  <td className="bk-tabular px-4 py-3 text-right text-fg-muted">{t.devices}</td>
-                  <td className="bk-tabular px-4 py-3 text-right text-fg-muted">{t.users}</td>
-                  <td className="bk-tabular px-4 py-3 text-right text-fg-muted">{t.messages}</td>
-                  <td className="px-4 py-3">
-                    {t.suspendedAt ? (
-                      <span className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-xs font-medium text-red-600">
-                        Suspended
-                      </span>
-                    ) : (
-                      <span className="rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5 text-xs font-medium text-emerald-700">
-                        Aktif
-                      </span>
-                    )}
-                    {t.delayEnabled && (
-                      <span
-                        className="ml-1.5 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700"
-                        title="Random delay kirim aktif"
-                      >
-                        delay
-                      </span>
-                    )}
-                  </td>
-                </tr>
+    <DataTable<TenantListRow>
+      tableId="platform-tenants"
+      mode="server"
+      data={rows}
+      columns={columns}
+      getRowId={(t) => t.id}
+      exportFilename="pintasend-tenants"
+      exportSheetName="Tenants"
+      loading={loading}
+      error={error}
+      onRetry={() => void fetchTenants()}
+      onRefresh={() => void fetchTenants()}
+      lastUpdated={lastUpdated}
+      searchValue={searchInput}
+      onSearchChange={handleSearchChange}
+      searchPlaceholder="Cari nama tenant…"
+      hasActiveFilters={hasActiveFilters}
+      onResetFilters={handleResetFilters}
+      sorting={sorting}
+      onSortingChange={(updater) => {
+        setSorting((prev) => {
+          const next = typeof updater === "function" ? updater(prev) : updater;
+          return next.length > 0 ? next : [{ id: "createdAt", desc: true }];
+        });
+        setPage(1);
+      }}
+      page={page}
+      pageSize={pageSize}
+      totalCount={total}
+      onPageChange={handlePageChange}
+      onPageSizeChange={handlePageSizeChange}
+      emptyTitle="Belum ada tenant"
+      emptyDescription="Buat tenant baru untuk mulai menggunakan platform PintaSend."
+      filterControls={
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            aria-label="Filter status tenant"
+            value={status}
+            onChange={(e) => handleStatusChange(e.target.value)}
+            className="w-auto min-w-[140px] py-2 text-xs sm:text-xs"
+          >
+            <option value="all">Semua status</option>
+            <option value="active">Aktif</option>
+            <option value="suspended">Ditangguhkan</option>
+            <option value="archived">Diarsipkan</option>
+          </Select>
+          {plans.length > 0 ? (
+            <Select
+              aria-label="Filter plan tenant"
+              value={planId}
+              onChange={(e) => handlePlanChange(e.target.value)}
+              className="w-auto min-w-[140px] py-2 text-xs sm:text-xs"
+            >
+              <option value="">Semua plan</option>
+              {plans.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
               ))}
-            </tbody>
-          </table>
+            </Select>
+          ) : null}
+          <a
+            href={exportUrl}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-semibold text-fg transition hover:border-fg-faint/40 hover:bg-surface-2"
+          >
+            <DownloadSimple size={14} weight="bold" aria-hidden="true" />
+            Export CSV (Server)
+          </a>
+        </div>
+      }
+      renderMobileCard={(t) => {
+        const st = getTenantStatus(t);
+        return (
+          <div className="space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <Link
+                  href={`/platform/tenants/${t.id}`}
+                  className="font-medium text-fg hover:text-emerald-700"
+                >
+                  {t.name}
+                </Link>
+                <p className="text-xs text-fg-muted">{t.planName ?? "Tanpa plan"}</p>
+              </div>
+              <StatusBadge domain="tenantStatus" value={st} />
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-muted">
+              <span>Device: {formatNumber(t.devices)}</span>
+              <span>User: {formatNumber(t.users)}</span>
+              <span>Pesan: {formatNumber(t.messages)}</span>
+              <span>{formatDate(t.createdAt)}</span>
+            </div>
           </div>
-          {data.tenants.length === 0 && (
-            <p className="px-4 py-8 text-center text-sm text-fg-muted">Tidak ada tenant.</p>
-          )}
-        </div>
-      )}
-
-      {data && totalPages > 1 && (
-        <div className="flex items-center justify-between text-sm">
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => router.push(`/platform/tenants?q=${encodeURIComponent(q)}&page=${page - 1}`)}
-            className="rounded-full border border-line px-3 py-1.5 text-fg-muted transition-colors hover:text-fg disabled:opacity-40"
-          >
-            Sebelumnya
-          </button>
-          <span className="font-mono text-xs text-fg-muted">
-            Hal {page} / {totalPages}
-          </span>
-          <button
-            type="button"
-            disabled={page >= totalPages}
-            onClick={() => router.push(`/platform/tenants?q=${encodeURIComponent(q)}&page=${page + 1}`)}
-            className="rounded-full border border-line px-3 py-1.5 text-fg-muted transition-colors hover:text-fg disabled:opacity-40"
-          >
-            Berikutnya
-          </button>
-        </div>
-      )}
-    </div>
+        );
+      }}
+    />
   );
 }

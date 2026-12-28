@@ -32,13 +32,17 @@ const DEFAULT_NALANIAGA_FORM: NalaniagaFormConfig = {
 interface DemoPersonaSwitcherCardProps {
   apiBasePath?: string;
   switchPath?: string;
+  nalaniagaBasePath?: string;
 }
 
 export function DemoPersonaSwitcherCard({
   apiBasePath = "/api/bot/demo-persona",
   switchPath,
+  nalaniagaBasePath = "/api/bot/integrations/nalaniaga",
 }: DemoPersonaSwitcherCardProps) {
-  const isTenantSelfService = apiBasePath === "/api/bot/demo-persona";
+  const canManageNalaniaga =
+    apiBasePath === "/api/bot/demo-persona" ||
+    nalaniagaBasePath !== "/api/bot/integrations/nalaniaga";
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [canSwitch, setCanSwitch] = useState(true);
@@ -103,8 +107,8 @@ export function DemoPersonaSwitcherCard({
         integrations.includes("nalaniaga") || integrations.includes("generic_rest"),
       );
 
-      if (isTenantSelfService) {
-        const connRes = await fetch("/api/bot/integrations/nalaniaga", { cache: "no-store" });
+      if (canManageNalaniaga) {
+        const connRes = await fetch(nalaniagaBasePath, { cache: "no-store" });
         const connData = (await connRes.json().catch(() => null)) as {
           provider?: "nalaniaga" | "generic_rest";
           hasApiKey?: boolean;
@@ -133,7 +137,7 @@ export function DemoPersonaSwitcherCard({
     } finally {
       setLoading(false);
     }
-  }, [apiBasePath, isTenantSelfService]);
+  }, [apiBasePath, canManageNalaniaga, nalaniagaBasePath]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -143,7 +147,7 @@ export function DemoPersonaSwitcherCard({
   }, [load]);
 
   async function handleTestConnection() {
-    if (!isTenantSelfService) {
+    if (!canManageNalaniaga) {
       const msg =
         "Pengujian koneksi NalaNiaga hanya tersedia dari halaman /bot tenant.";
       setTestMessage({ ok: false, text: msg });
@@ -153,7 +157,7 @@ export function DemoPersonaSwitcherCard({
     setTestLoading(true);
     setTestMessage(null);
     try {
-      const res = await fetch("/api/bot/integrations/nalaniaga/test", {
+      const res = await fetch(`${nalaniagaBasePath}/test`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -211,8 +215,8 @@ export function DemoPersonaSwitcherCard({
           attachToPersonaKeys: ["toko_online"],
         };
 
-        if (isTenantSelfService) {
-          const connRes = await fetch("/api/bot/integrations/nalaniaga", {
+        if (canManageNalaniaga) {
+          const connRes = await fetch(nalaniagaBasePath, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -453,7 +457,7 @@ export function DemoPersonaSwitcherCard({
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                {isTenantSelfService ? (
+                {canManageNalaniaga ? (
                   <Button
                     variant="outline"
                     size="sm"

@@ -3,8 +3,13 @@ import Link from "next/link";
 import { Plus } from "@phosphor-icons/react/ssr";
 import { TenantTable } from "@/components/platform/TenantTable";
 import { TableSkeleton } from "@/components/ui/Skeleton";
+import { listPlans } from "@/lib/platform";
 
-export default function PlatformTenants() {
+export const dynamic = "force-dynamic";
+
+export default async function PlatformTenants() {
+  const plans = await listPlans();
+
   return (
     <div>
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -30,7 +35,9 @@ export default function PlatformTenants() {
 
       <div className="mt-8">
         <Suspense fallback={<TableSkeleton />}>
-          <TenantTable />
+          <TenantTable
+            plans={plans.map((p) => ({ id: p.id, name: p.name }))}
+          />
         </Suspense>
       </div>
     </div>

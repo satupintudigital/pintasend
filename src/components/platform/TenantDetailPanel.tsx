@@ -1,14 +1,47 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, CheckCircle, Warning, UserSwitch, Coins, CalendarPlus } from "@phosphor-icons/react";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
+import {
+  Archive,
+  CalendarPlus,
+  CheckCircle,
+  Coins,
+  Key,
+  PencilSimple,
+  Plus,
+  Trash,
+  UserSwitch,
+} from "@phosphor-icons/react";
+import { DemoPersonaSwitcherCard } from "@/components/bot/DemoPersonaSwitcherCard";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import {
+  FormDialog,
+  FormField,
+  FormInput,
+  FormSelect,
+  zodResolver,
+} from "@/components/form";
+import { StatusBadge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { Field, Input, Select, Switch, Textarea } from "@/components/ui/controls";
+import { formatDate, formatNumber, formatRupiah } from "@/lib/format";
+import { notify } from "@/lib/notify";
 
 interface TenantDetail {
   id: string;
   name: string;
   createdAt: string;
   suspendedAt: string | null;
+  archivedAt?: string | null;
   planId: string | null;
   planName: string | null;
   delayEnabled: boolean;
@@ -68,100 +101,332 @@ interface TenantDetailPanelProps {
   };
 }
 
-const fieldClass =
-  "min-h-11 w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-4 py-2.5 text-base text-fg placeholder:text-fg-muted transition-colors focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20";
+// --- Zod Schemas ---
 
-function formatDate(iso: string): string {
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "Asia/Jakarta",
-  }).format(new Date(iso));
-}
+const editTenantSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Nama tenant wajib diisi")
+    .max(120, "Nama tenant maksimal 120 karakter"),
+});
+type EditTenantValues = z.infer<typeof editTenantSchema>;
+
+const adjustCreditSchema = z.object({
+  amount: z.coerce
+    .number()
+    .int("Nominal harus bilangan bulat")
+    .positive("Nominal harus lebih dari 0"),
+  reason: z
+    .string()
+    .trim()
+    .min(3, "Alasan minimal 3 karakter")
+    .max(200, "Alasan maksimal 200 karakter"),
+});
+type AdjustCreditValues = z.infer<typeof adjustCreditSchema>;
+
+const extendPeriodSchema = z.object({
+  days: z.coerce
+    .number()
+    .int("Jumlah hari harus bilangan bulat")
+    .min(1, "Minimal 1 hari")
+    .max(3650, "Maksimal 3650 hari"),
+});
+type ExtendPeriodValues = z.infer<typeof extendPeriodSchema>;
+
+const addUserSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Nama wajib diisi")
+    .max(60, "Nama maksimal 60 karakter"),
+  email: z
+    .string()
+    .trim()
+    .min(1, "Email wajib diisi")
+    .email("Format email tidak valid")
+    .max(120, "Email maksimal 120 karakter"),
+  password: z.string().min(8, "Password minimal 8 karakter"),
+  role: z.enum(["member", "tenant_admin", "owner"]),
+});
+type AddUserValues = z.infer<typeof addUserSchema>;
+
+const editUserSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Nama wajib diisi")
+    .max(60, "Nama maksimal 60 karakter"),
+  role: z.enum(["member", "tenant_admin", "owner"]),
+});
+type EditUserValues = z.infer<typeof editUserSchema>;
+
+const resetPasswordSchema = z.object({
+  password: z.string().min(8, "Password minimal 8 karakter"),
+});
+type ResetPasswordValues = z.infer<typeof resetPasswordSchema>;
 
 export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps) {
   const router = useRouter();
   const [tenant, setTenant] = useState(initial.tenant);
   const [users, setUsers] = useState(initial.users);
-  const [statusLoading, setStatusLoading] = useState(false);
   const [planLoading, setPlanLoading] = useState(false);
   const [delayLoading, setDelayLoading] = useState(false);
   const [watermarkLoading, setWatermarkLoading] = useState(false);
-  const [actionError, setActionError] = useState("");
+  const [impersonateLoading, setImpersonateLoading] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  // Retensi pesan (perpanjangan atas permintaan tertulis tenant)
+  // Dialog states
+  const [editTenantOpen, setEditTenantOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [statusConfirmOpen, setStatusConfirmOpen] = useState(false);
+  const [creditOpen, setCreditOpen] = useState(false);
+  const [extendOpen, setExtendOpen] = useState(false);
+
+  // User dialog states
+  const [addUserOpen, setAddUserOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<UserRow | null>(null);
+  const [resetPwUser, setResetPwUser] = useState<UserRow | null>(null);
+  const [deletingUser, setDeletingUser] = useState<UserRow | null>(null);
+
+  // Retention states (auto-load on mount)
   const [retention, setRetention] = useState<RetentionInfo | null>(null);
-  const [retentionLoading, setRetentionLoading] = useState(false);
-  const [retentionError, setRetentionError] = useState("");
-  const [retentionSuccess, setRetentionSuccess] = useState("");
+  const [retentionLoading, setRetentionLoading] = useState(true);
+  const [retentionError, setRetentionError] = useState<string | null>(null);
+  const [retentionLastUpdated, setRetentionLastUpdated] = useState<Date | null>(null);
   const [rRequestedBy, setRRequestedBy] = useState("");
   const [rReason, setRReason] = useState("");
   const [rDays, setRDays] = useState("60");
   const [rSubmitLoading, setRSubmitLoading] = useState(false);
-  const [rProcessId, setRProcessId] = useState<string | null>(null);
+  const [retentionDecision, setRetentionDecision] = useState<{
+    row: RetentionRequestRow;
+    action: "approve" | "reject";
+  } | null>(null);
 
-  // Form tambah user
-  const [uName, setUName] = useState("");
-  const [uEmail, setUEmail] = useState("");
-  const [uPassword, setUPassword] = useState("");
-  const [uRole, setURole] = useState<"member" | "owner">("member");
-  const [uLoading, setULoading] = useState(false);
-  const [uError, setUError] = useState("");
-  const [uSuccess, setUSuccess] = useState("");
+  // Forms
+  const editTenantForm = useForm<EditTenantValues>({
+    resolver: zodResolver(editTenantSchema),
+    defaultValues: { name: tenant.name },
+  });
 
-  // Reset password
-  const [pwUserId, setPwUserId] = useState<string | null>(null);
-  const [pwError, setPwError] = useState("");
+  const adjustCreditForm = useForm<AdjustCreditValues>({
+    resolver: zodResolver(adjustCreditSchema),
+    defaultValues: { amount: 50000, reason: "Topup manual superadmin" },
+  });
 
-  async function toggleStatus() {
-    const suspended = Boolean(tenant.suspendedAt);
-    if (!suspended) {
-      const okConfirm = window.confirm(
-        "Yakin suspend tenant ini? Login dan API key langsung diblokir.",
-      );
-      if (!okConfirm) return;
-    }
-    setStatusLoading(true);
-    setActionError("");
+  const extendPeriodForm = useForm<ExtendPeriodValues>({
+    resolver: zodResolver(extendPeriodSchema),
+    defaultValues: { days: 30 },
+  });
+
+  const addUserForm = useForm<AddUserValues>({
+    resolver: zodResolver(addUserSchema),
+    defaultValues: { name: "", email: "", password: "", role: "member" },
+  });
+
+  const editUserForm = useForm<EditUserValues>({
+    resolver: zodResolver(editUserSchema),
+    defaultValues: { name: "", role: "member" },
+  });
+
+  const resetPwForm = useForm<ResetPasswordValues>({
+    resolver: zodResolver(resetPasswordSchema),
+    defaultValues: { password: "" },
+  });
+
+  // Retention auto-load
+  const loadRetention = useCallback(async () => {
+    setRetentionLoading(true);
+    setRetentionError(null);
     try {
-      const res = await fetch(`/api/platform/tenants/${tenantId}/status`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: suspended ? "activate" : "suspend" }),
+      const res = await fetch(`/api/platform/tenants/${tenantId}/retention`, {
+        cache: "no-store",
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal mengubah status");
-      setTenant((t) => ({
-        ...t,
-        suspendedAt: suspended ? null : new Date().toISOString(),
+      const data = (await res.json().catch(() => ({}))) as RetentionInfo & { error?: string };
+      if (!res.ok) throw new Error(data.error ?? "Gagal memuat data retensi");
+      setRetention(data);
+      setRetentionLastUpdated(new Date());
+    } catch (e) {
+      setRetentionError(e instanceof Error ? e.message : "Terjadi kesalahan");
+    } finally {
+      setRetentionLoading(false);
+    }
+  }, [tenantId]);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void loadRetention();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [loadRetention]);
+
+  // --- Handlers ---
+
+  async function handleEditTenant(values: EditTenantValues) {
+    try {
+      const res = await fetch(`/api/platform/tenants/${tenantId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: values.name.trim() }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        tenant?: TenantDetail;
+        error?: string;
+      };
+      if (!res.ok) {
+        const msg = data.error ?? "Gagal memperbarui nama tenant";
+        editTenantForm.setError("root.serverError", { message: msg });
+        notify.error(msg);
+        return;
+      }
+      setTenant((prev) => ({
+        ...prev,
+        name: data.tenant?.name ?? values.name.trim(),
       }));
+      setEditTenantOpen(false);
+      notify.success("Nama tenant berhasil diperbarui");
       router.refresh();
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Terjadi kesalahan");
+      const msg = e instanceof Error ? e.message : "Terjadi kesalahan jaringan";
+      editTenantForm.setError("root.serverError", { message: msg });
+      notify.error(msg);
+    }
+  }
+
+  async function handleArchiveTenant() {
+    const res = await fetch(`/api/platform/tenants/${tenantId}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmName: tenant.name }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      archivedAt?: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error ?? "Gagal mengarsipkan tenant");
+    }
+    setTenant((prev) => ({
+      ...prev,
+      archivedAt: data.archivedAt ?? new Date().toISOString(),
+    }));
+    setArchiveOpen(false);
+    notify.success(`Tenant "${tenant.name}" berhasil diarsipkan`);
+    router.refresh();
+  }
+
+  async function handleToggleStatus() {
+    const suspended = Boolean(tenant.suspendedAt);
+    const res = await fetch(`/api/platform/tenants/${tenantId}/status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: suspended ? "activate" : "suspend" }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) throw new Error(data.error ?? "Gagal mengubah status");
+    setTenant((t) => ({
+      ...t,
+      suspendedAt: suspended ? null : new Date().toISOString(),
+    }));
+    setStatusConfirmOpen(false);
+    notify.success(suspended ? "Tenant berhasil diaktifkan" : "Tenant berhasil ditangguhkan");
+    router.refresh();
+  }
+
+  async function handleImpersonate() {
+    setImpersonateLoading(true);
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/platform/tenants/${tenantId}/impersonate`, {
+        method: "POST",
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        redirectTo?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Gagal impersonasi tenant");
+      notify.info(`Masuk sebagai tenant ${tenant.name}`);
+      router.push(data.redirectTo || "/home");
+      router.refresh();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Terjadi kesalahan";
+      setActionError(msg);
+      notify.error(msg);
     } finally {
-      setStatusLoading(false);
+      setImpersonateLoading(false);
+    }
+  }
+
+  async function handleAdjustCredit(values: AdjustCreditValues) {
+    try {
+      const res = await fetch(`/api/platform/tenants/${tenantId}/adjust-credit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount: Number(values.amount),
+          reason: values.reason.trim(),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        const msg = data.error ?? "Gagal menambah saldo";
+        adjustCreditForm.setError("root.serverError", { message: msg });
+        notify.error(msg);
+        return;
+      }
+      setCreditOpen(false);
+      notify.success(`Saldo berhasil ditambah ${formatRupiah(values.amount)}`);
+      router.refresh();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Terjadi kesalahan jaringan";
+      adjustCreditForm.setError("root.serverError", { message: msg });
+      notify.error(msg);
+    }
+  }
+
+  async function handleExtendPeriod(values: ExtendPeriodValues) {
+    try {
+      const res = await fetch(`/api/platform/tenants/${tenantId}/extend-period`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ days: Number(values.days) }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        const msg = data.error ?? "Gagal memperpanjang masa aktif";
+        extendPeriodForm.setError("root.serverError", { message: msg });
+        notify.error(msg);
+        return;
+      }
+      setExtendOpen(false);
+      notify.success(`Masa aktif diperpanjang ${values.days} hari`);
+      router.refresh();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Terjadi kesalahan jaringan";
+      extendPeriodForm.setError("root.serverError", { message: msg });
+      notify.error(msg);
     }
   }
 
   async function assignPlan(planId: string) {
     setPlanLoading(true);
-    setActionError("");
+    setActionError(null);
     try {
       const res = await fetch(`/api/platform/tenants/${tenantId}/plan`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ planId: planId || null }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? "Gagal assign plan");
-      setTenant((t) => {
-        const plan = planId ? initial.plans.find((p) => p.id === planId) : null;
-        return { ...t, planId: planId || null, planName: plan?.name ?? null };
-      });
+      const plan = planId ? initial.plans.find((p) => p.id === planId) : null;
+      setTenant((t) => ({ ...t, planId: planId || null, planName: plan?.name ?? null }));
+      notify.success(plan ? `Plan diubah ke ${plan.name}` : "Plan tenant dilepas");
       router.refresh();
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Terjadi kesalahan");
+      const msg = e instanceof Error ? e.message : "Terjadi kesalahan";
+      setActionError(msg);
+      notify.error(msg);
     } finally {
       setPlanLoading(false);
     }
@@ -169,19 +434,22 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
 
   async function setDelayEnabled(enabled: boolean) {
     setDelayLoading(true);
-    setActionError("");
+    setActionError(null);
     try {
       const res = await fetch(`/api/platform/tenants/${tenantId}/delay`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? "Gagal mengubah config delay");
       setTenant((t) => ({ ...t, delayEnabled: enabled }));
+      notify.success(enabled ? "Random delay diaktifkan" : "Random delay dinonaktifkan");
       router.refresh();
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Terjadi kesalahan");
+      const msg = e instanceof Error ? e.message : "Terjadi kesalahan";
+      setActionError(msg);
+      notify.error(msg);
     } finally {
       setDelayLoading(false);
     }
@@ -194,98 +462,153 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
   ) {
     const setLoading = key === "random_delay" ? setDelayLoading : setWatermarkLoading;
     setLoading(true);
-    setActionError("");
+    setActionError(null);
     try {
       const res = await fetch(`/api/platform/tenants/${tenantId}/addons`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key, active }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? "Gagal mengubah addon");
       setTenant((t) => ({ ...t, [field]: active }));
+      notify.success(active ? "Addon berhasil diaktifkan" : "Addon berhasil dicabut");
       router.refresh();
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Terjadi kesalahan");
+      const msg = e instanceof Error ? e.message : "Terjadi kesalahan";
+      setActionError(msg);
+      notify.error(msg);
     } finally {
       setLoading(false);
     }
   }
 
-  async function addUser(e: React.FormEvent) {
-    e.preventDefault();
-    setUError("");
-    setUSuccess("");
-    setULoading(true);
+  async function handleAddUser(values: AddUserValues) {
     try {
       const res = await fetch(`/api/platform/tenants/${tenantId}/users`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: uName.trim(), email: uEmail.trim(), password: uPassword, role: uRole }),
+        body: JSON.stringify({
+          name: values.name.trim(),
+          email: values.email.trim(),
+          password: values.password,
+          role: values.role,
+        }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal membuat user");
-      setUSuccess(`Akun ${uEmail.trim()} berhasil dibuat`);
-      // Tambah ke daftar lokal agar langsung tampil tanpa reload penuh.
+      const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+      if (!res.ok) {
+        const msg = data.error ?? "Gagal membuat user";
+        addUserForm.setError("root.serverError", { message: msg });
+        notify.error(msg);
+        return;
+      }
       setUsers((prev) => [
         ...prev,
-        { id: data.id as string, email: uEmail.trim(), name: uName.trim(), role: uRole },
+        {
+          id: String(data.id ?? ""),
+          email: values.email.trim(),
+          name: values.name.trim(),
+          role: values.role,
+        },
       ]);
-      setUName("");
-      setUEmail("");
-      setUPassword("");
-      setURole("member");
+      setTenant((t) => ({ ...t, users: t.users + 1 }));
+      addUserForm.reset({ name: "", email: "", password: "", role: "member" });
+      setAddUserOpen(false);
+      notify.success(`Akun ${values.email.trim()} berhasil dibuat`);
       router.refresh();
     } catch (e) {
-      setUError(e instanceof Error ? e.message : "Terjadi kesalahan");
-    } finally {
-      setULoading(false);
+      const msg = e instanceof Error ? e.message : "Terjadi kesalahan jaringan";
+      addUserForm.setError("root.serverError", { message: msg });
+      notify.error(msg);
     }
   }
 
-  async function resetPassword(userId: string) {
-    const password = window.prompt("Password baru (min. 8 karakter)");
-    if (!password) return;
-    if (password.length < 8) {
-      setPwError("Password minimal 8 karakter");
-      return;
-    }
-    setPwUserId(userId);
-    setPwError("");
+  async function handleEditUser(values: EditUserValues) {
+    if (!editingUser) return;
     try {
-      const res = await fetch(`/api/platform/users/${userId}/password`, {
+      const res = await fetch(`/api/platform/tenants/${tenantId}/users/${editingUser.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: values.name.trim(),
+          role: values.role,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        user?: UserRow;
+        error?: string;
+      };
+      if (!res.ok) {
+        const msg = data.error ?? "Gagal memperbarui user";
+        editUserForm.setError("root.serverError", { message: msg });
+        notify.error(msg);
+        return;
+      }
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === editingUser.id
+            ? {
+                ...u,
+                name: data.user?.name ?? values.name.trim(),
+                role: data.user?.role ?? values.role,
+              }
+            : u,
+        ),
+      );
+      setEditingUser(null);
+      notify.success("User berhasil diperbarui");
+      router.refresh();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Terjadi kesalahan jaringan";
+      editUserForm.setError("root.serverError", { message: msg });
+      notify.error(msg);
+    }
+  }
+
+  async function handleResetPassword(values: ResetPasswordValues) {
+    if (!resetPwUser) return;
+    try {
+      const res = await fetch(`/api/platform/users/${resetPwUser.id}/password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password: values.password }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal reset password");
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        const msg = data.error ?? "Gagal reset password";
+        resetPwForm.setError("root.serverError", { message: msg });
+        notify.error(msg);
+        return;
+      }
+      resetPwForm.reset({ password: "" });
+      setResetPwUser(null);
+      notify.success(`Password ${resetPwUser.email} berhasil direset`);
     } catch (e) {
-      setPwError(e instanceof Error ? e.message : "Terjadi kesalahan");
-    } finally {
-      setPwUserId(null);
+      const msg = e instanceof Error ? e.message : "Terjadi kesalahan jaringan";
+      resetPwForm.setError("root.serverError", { message: msg });
+      notify.error(msg);
     }
   }
 
-  async function loadRetention() {
-    setRetentionLoading(true);
-    setRetentionError("");
-    try {
-      const res = await fetch(`/api/platform/tenants/${tenantId}/retention`);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal memuat data retensi");
-      setRetention(data);
-    } catch (e) {
-      setRetentionError(e instanceof Error ? e.message : "Terjadi kesalahan");
-    } finally {
-      setRetentionLoading(false);
+  async function handleDeleteUser() {
+    if (!deletingUser) return;
+    const res = await fetch(`/api/platform/tenants/${tenantId}/users/${deletingUser.id}`, {
+      method: "DELETE",
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error ?? "Gagal menghapus user");
     }
+    setUsers((prev) => prev.filter((u) => u.id !== deletingUser.id));
+    setTenant((t) => ({ ...t, users: Math.max(0, t.users - 1) }));
+    notify.success(`User ${deletingUser.email} berhasil dihapus`);
+    setDeletingUser(null);
+    router.refresh();
   }
 
   async function createRetentionRequest(e: React.FormEvent) {
     e.preventDefault();
-    setRetentionError("");
-    setRetentionSuccess("");
+    setRetentionError(null);
     setRSubmitLoading(true);
     try {
       const res = await fetch(`/api/platform/tenants/${tenantId}/retention`, {
@@ -297,183 +620,314 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
           retentionDays: Number(rDays),
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? "Gagal mencatat permintaan");
-      setRetentionSuccess("Permintaan tercatat (status pending) — menunggu persetujuan.");
+      notify.success("Permintaan tercatat (status menunggu persetujuan)");
       setRRequestedBy("");
       setRReason("");
       setRDays("60");
       await loadRetention();
       router.refresh();
-    } catch (e) {
-      setRetentionError(e instanceof Error ? e.message : "Terjadi kesalahan");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Terjadi kesalahan";
+      setRetentionError(msg);
+      notify.error(msg);
     } finally {
       setRSubmitLoading(false);
     }
   }
 
-  async function processRetentionRequest(requestId: string, action: "approve" | "reject") {
-    if (action === "approve") {
-      const okConfirm = window.confirm(
-        "Setujui perpanjangan retensi? Nilai retensi tenant langsung diperbarui.",
-      );
-      if (!okConfirm) return;
-    }
-    setRProcessId(requestId);
-    setRetentionError("");
-    setRetentionSuccess("");
-    try {
-      const res = await fetch(`/api/platform/tenants/${tenantId}/retention/${requestId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal memproses permintaan");
-      setRetentionSuccess(
-        action === "approve"
-          ? "Permintaan disetujui — retensi tenant diperbarui."
-          : "Permintaan ditolak — retensi tenant tidak berubah.",
-      );
-      await loadRetention();
-      router.refresh();
-    } catch (e) {
-      setRetentionError(e instanceof Error ? e.message : "Terjadi kesalahan");
-    } finally {
-      setRProcessId(null);
-    }
+  async function handleRetentionDecision() {
+    if (!retentionDecision) return;
+    const { row, action } = retentionDecision;
+    const res = await fetch(`/api/platform/tenants/${tenantId}/retention/${row.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) throw new Error(data.error ?? "Gagal memproses permintaan");
+    notify.success(
+      action === "approve"
+        ? "Permintaan disetujui — retensi tenant diperbarui"
+        : "Permintaan ditolak — retensi tenant tidak berubah",
+    );
+    setRetentionDecision(null);
+    await loadRetention();
+    router.refresh();
   }
 
+  // --- Columns ---
+
+  const retentionColumns = useMemo<DataTableColumnDef<RetentionRequestRow>[]>(
+    () => [
+      {
+        id: "requestedBy",
+        accessorKey: "requestedBy",
+        meta: { exportHeader: "Pemohon" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Pemohon" />
+        ),
+        cell: ({ row }) => (
+          <div>
+            <p className="font-medium text-fg">{row.original.requestedBy}</p>
+            <p className="font-mono text-xs text-fg-muted">
+              {formatDate(row.original.createdAt)}
+            </p>
+          </div>
+        ),
+      },
+      {
+        id: "reason",
+        accessorKey: "reason",
+        meta: { exportHeader: "Alasan" },
+        header: "Alasan",
+        cell: ({ row }) => (
+          <span className="line-clamp-2 max-w-[28ch] text-fg-muted">
+            {row.original.reason}
+          </span>
+        ),
+      },
+      {
+        id: "retentionDays",
+        accessorKey: "retentionDays",
+        meta: { numeric: true, align: "right", exportHeader: "Hari" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Hari" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="text-fg">{formatNumber(row.original.retentionDays)}</span>
+        ),
+      },
+      {
+        id: "status",
+        accessorKey: "status",
+        meta: { exportHeader: "Status" },
+        header: "Status",
+        cell: ({ row }) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <StatusBadge domain="retentionStatus" value={row.original.status} />
+            {row.original.approvedBy ? (
+              <span className="text-[11px] text-fg-muted">{row.original.approvedBy}</span>
+            ) : null}
+          </div>
+        ),
+      },
+      {
+        id: "actions",
+        enableSorting: false,
+        enableHiding: false,
+        meta: { exportable: false, align: "right" },
+        header: () => <span className="sr-only">Aksi</span>,
+        cell: ({ row }) =>
+          row.original.status === "pending" ? (
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setRetentionDecision({ row: row.original, action: "approve" })
+                }
+              >
+                <CheckCircle size={13} weight="bold" aria-hidden="true" />
+                Setujui
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() =>
+                  setRetentionDecision({ row: row.original, action: "reject" })
+                }
+              >
+                Tolak
+              </Button>
+            </div>
+          ) : null,
+      },
+    ],
+    [],
+  );
+
+  const userColumns = useMemo<DataTableColumnDef<UserRow>[]>(
+    () => [
+      {
+        id: "name",
+        accessorKey: "name",
+        meta: { sticky: true, exportHeader: "Nama" },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Nama" />,
+        cell: ({ row }) => <span className="font-medium text-fg">{row.original.name}</span>,
+      },
+      {
+        id: "email",
+        accessorKey: "email",
+        meta: { exportHeader: "Email" },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Email" />,
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-fg-muted">{row.original.email}</span>
+        ),
+      },
+      {
+        id: "role",
+        accessorKey: "role",
+        meta: { exportHeader: "Role" },
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Role" />,
+        cell: ({ row }) => <StatusBadge domain="agentRole" value={row.original.role} />,
+      },
+      {
+        id: "actions",
+        enableSorting: false,
+        enableHiding: false,
+        meta: { exportable: false, align: "right" },
+        header: () => <span className="sr-only">Aksi</span>,
+        cell: ({ row }) => {
+          const u = row.original;
+          return (
+            <div className="flex flex-wrap justify-end gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  editUserForm.reset({
+                    name: u.name,
+                    role:
+                      u.role === "owner" || u.role === "tenant_admin"
+                        ? u.role
+                        : "member",
+                  });
+                  setEditingUser(u);
+                }}
+              >
+                <PencilSimple size={13} weight="bold" aria-hidden="true" />
+                Edit
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  resetPwForm.reset({ password: "" });
+                  setResetPwUser(u);
+                }}
+              >
+                <Key size={13} weight="bold" aria-hidden="true" />
+                Reset PW
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`Hapus user ${u.email}`}
+                className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+                onClick={() => setDeletingUser(u)}
+              >
+                <Trash size={14} weight="bold" aria-hidden="true" />
+              </Button>
+            </div>
+          );
+        },
+      },
+    ],
+    [editUserForm, resetPwForm],
+  );
+
+  // Derived states
+  const archived = Boolean(tenant.archivedAt);
   const suspended = Boolean(tenant.suspendedAt);
-  const quota = tenant.planId
-    ? initial.plans.find((p) => p.id === tenant.planId)
-    : null;
+  const tenantStatus: "archived" | "suspended" | "active" = archived
+    ? "archived"
+    : suspended
+      ? "suspended"
+      : "active";
+
+  const quota = tenant.planId ? initial.plans.find((p) => p.id === tenant.planId) : null;
   const delayIncludedByPlan = Boolean(quota?.includesDelay);
   const delayEntitled = delayIncludedByPlan || tenant.delayAddonActive;
 
   return (
     <div className="mt-6 space-y-6">
-      {/* Header + status */}
+      {/* Header + status + actions */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">
             Tenant
           </p>
-          <h1 className="mt-2 font-display text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
-            {tenant.name}
-          </h1>
-          <p className="mt-1 text-sm text-fg-muted">Dibuat {formatDate(tenant.createdAt)}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <h1 className="font-display text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
+              {tenant.name}
+            </h1>
+            <StatusBadge domain="tenantStatus" value={tenantStatus} />
+          </div>
+          <p className="mt-1 text-sm text-fg-muted">
+            Dibuat {formatDate(tenant.createdAt)}
+            {tenant.archivedAt ? ` · Diarsipkan ${formatDate(tenant.archivedAt)}` : ""}
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          {suspended ? (
-            <span className="rounded-full border border-red-500/25 bg-red-500/10 px-3 py-1 text-xs text-red-700">
-              Suspended
-            </span>
-          ) : (
-            <span className="rounded-full border border-accent/25 bg-accent/10 px-3 py-1 text-xs text-emerald-700">
-              Aktif
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={async () => {
-              setActionError("");
-              try {
-                const res = await fetch(`/api/platform/tenants/${tenantId}/impersonate`, { method: "POST" });
-                const data = (await res.json().catch(() => ({}))) as { error?: string; redirectTo?: string };
-                if (!res.ok) throw new Error(data.error || "Gagal impersonasi tenant");
-                router.push(data.redirectTo || "/home");
-                router.refresh();
-              } catch (e: unknown) {
-                setActionError(e instanceof Error ? e.message : "Terjadi kesalahan");
-              }
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              editTenantForm.reset({ name: tenant.name });
+              setEditTenantOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-700 transition-all hover:bg-amber-500/20 active:scale-[0.97]"
           >
-            <UserSwitch size={16} weight="bold" />
+            <PencilSimple size={14} weight="bold" aria-hidden="true" />
+            Edit Nama
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            loading={impersonateLoading}
+            onClick={() => void handleImpersonate()}
+            className="border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+          >
+            <UserSwitch size={15} weight="bold" aria-hidden="true" />
             Impersonate
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              const amountStr = prompt("Masukkan nominal saldo (Rp) untuk ditambah:", "50000");
-              if (!amountStr) return;
-              const amount = parseInt(amountStr, 10);
-              if (isNaN(amount) || amount <= 0) {
-                alert("Nominal tidak valid");
-                return;
-              }
-              const reason = prompt("Alasan penyesuaian saldo:", "Topup manual superadmin");
-              if (!reason) return;
-              try {
-                const res = await fetch(`/api/platform/tenants/${tenantId}/adjust-credit`, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ amount, reason }),
-                });
-                const data = (await res.json().catch(() => ({}))) as { error?: string };
-                if (!res.ok) throw new Error(data.error || "Gagal menambah saldo");
-                alert("Saldo berhasil ditambah!");
-                router.refresh();
-              } catch (e: unknown) {
-                alert(e instanceof Error ? e.message : "Terjadi kesalahan");
-              }
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              adjustCreditForm.reset({ amount: 50000, reason: "Topup manual superadmin" });
+              setCreditOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-4 py-2 text-sm font-semibold text-emerald-700 transition-all hover:bg-accent/20 active:scale-[0.97]"
           >
-            <Coins size={16} weight="bold" />
+            <Coins size={15} weight="bold" aria-hidden="true" />
             Tambah Saldo
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              const daysStr = prompt("Perpanjang aktif berapa hari:", "30");
-              if (!daysStr) return;
-              const days = parseInt(daysStr, 10);
-              if (isNaN(days) || days <= 0) {
-                alert("Jumlah hari tidak valid");
-                return;
-              }
-              try {
-                const res = await fetch(`/api/platform/tenants/${tenantId}/extend-period`, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ days }),
-                });
-                const data = (await res.json().catch(() => ({}))) as { error?: string };
-                if (!res.ok) throw new Error(data.error || "Gagal memperpanjang masa aktif");
-                alert("Masa aktif berhasil diperpanjang!");
-                router.refresh();
-              } catch (e: unknown) {
-                alert(e instanceof Error ? e.message : "Terjadi kesalahan");
-              }
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              extendPeriodForm.reset({ days: 30 });
+              setExtendOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-line px-4 py-2 text-sm font-semibold text-fg-muted transition-all hover:border-accent/40 hover:text-fg active:scale-[0.97]"
           >
-            <CalendarPlus size={16} weight="bold" />
+            <CalendarPlus size={15} weight="bold" aria-hidden="true" />
             Perpanjang Aktif
-          </button>
-          <button
-            type="button"
-            onClick={toggleStatus}
-            disabled={statusLoading}
-            className={`rounded-full px-4 py-2 text-sm font-semibold transition-all active:scale-[0.97] disabled:opacity-50 ${
-              suspended
-                ? "border border-accent/40 bg-accent/10 text-emerald-700 hover:bg-accent/20"
-                : "bg-red-500/90 text-white hover:bg-red-500"
-            }`}
+          </Button>
+          <Button
+            variant={suspended ? "primary" : "danger"}
+            size="sm"
+            disabled={archived}
+            onClick={() => setStatusConfirmOpen(true)}
           >
-            {statusLoading ? "Memproses…" : suspended ? "Aktifkan" : "Suspend"}
-          </button>
+            {suspended ? "Aktifkan" : "Suspend"}
+          </Button>
+          {!archived ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-rose-200 text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+              onClick={() => setArchiveOpen(true)}
+            >
+              <Archive size={14} weight="bold" aria-hidden="true" />
+              Arsipkan
+            </Button>
+          ) : null}
         </div>
       </div>
 
-      {actionError && (
-        <p className="bk-shake flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-700">
-          <Warning size={16} className="mt-0.5 shrink-0" weight="fill" />
-          {actionError}
-        </p>
-      )}
+      {actionError ? <ErrorBanner message={actionError} /> : null}
 
       {/* Statistik */}
       <div className="grid gap-4 sm:grid-cols-3">
@@ -485,7 +939,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
           <div key={s.label} className="rounded-2xl border border-line bg-surface p-5">
             <p className="text-sm font-medium text-fg-muted">{s.label}</p>
             <p className="bk-tabular mt-1 font-display text-3xl font-semibold tracking-tight">
-              {s.value}
+              {formatNumber(s.value)}
             </p>
           </div>
         ))}
@@ -498,19 +952,22 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
             <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">Plan</p>
             <p className="mt-1 text-sm text-fg">
               {tenant.planName ?? "Tanpa plan (tanpa kuota)"}
-              {quota && (
+              {quota ? (
                 <span className="ml-2 font-mono text-xs text-fg-muted">
-                  {quota.maxDevices} device · {quota.maxUsers} user ·{" "}
-                  {quota.maxMessagesPerMonth === null ? "pesan unlimited" : `${quota.maxMessagesPerMonth} pesan/bulan`}
+                  {formatNumber(quota.maxDevices)} device · {formatNumber(quota.maxUsers)} user ·{" "}
+                  {quota.maxMessagesPerMonth === null
+                    ? "pesan unlimited"
+                    : `${formatNumber(quota.maxMessagesPerMonth)} pesan/bulan`}
                 </span>
-              )}
+              ) : null}
             </p>
           </div>
-          <select
+          <Select
+            aria-label="Pilih plan tenant"
             value={tenant.planId ?? ""}
             disabled={planLoading}
-            onChange={(e) => assignPlan(e.target.value)}
-            className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg transition-colors focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50"
+            onChange={(e) => void assignPlan(e.target.value)}
+            className="w-auto min-w-[220px]"
           >
             <option value="">Tanpa plan</option>
             {initial.plans.map((p) => (
@@ -518,7 +975,7 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
                 {p.name} — {p.priceDisplay}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -530,8 +987,8 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
               Random Delay (Anti-Spam)
             </p>
             <p className="mt-1 max-w-[52ch] text-sm leading-relaxed text-fg-muted">
-              Delay acak 3–10 detik sebelum kirim pesan keluar — mencegah deteksi
-              spam. Waktu trigger &amp; kirim tercatat di riwayat pesan untuk analitik.
+              Delay acak 3–10 detik sebelum kirim pesan keluar — mencegah deteksi spam. Waktu
+              trigger &amp; kirim tercatat di riwayat pesan untuk analitik.
             </p>
           </div>
           <span
@@ -550,51 +1007,35 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
         </div>
 
         <div className="mt-5 flex flex-wrap items-center gap-4">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={tenant.delayEnabled}
-            aria-label="Aktifkan random delay"
+          <Switch
+            checked={tenant.delayEnabled}
+            onChange={(next) => void setDelayEnabled(next)}
+            label="Aktifkan random delay"
             disabled={!delayEntitled || delayLoading}
-            onClick={() => setDelayEnabled(!tenant.delayEnabled)}
-            className={`relative h-7 w-12 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-              tenant.delayEnabled ? "bg-accent" : "bg-line"
-            }`}
-          >
-            <span
-              className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform ${
-                tenant.delayEnabled ? "translate-x-[22px]" : "translate-x-0.5"
-              }`}
-            />
-          </button>
+          />
           <span className="text-sm text-fg-muted">
             {tenant.delayEnabled ? "Delay aktif (3–10 dtk acak)" : "Delay nonaktif"}
           </span>
-          {!delayEntitled && (
+          {!delayEntitled ? (
             <span className="text-xs text-fg-muted">
               Tenant belum berhak — berikan addon di bawah.
             </span>
-          )}
-          <button
-            type="button"
-            disabled={delayLoading}
-            onClick={() => toggleAddon("random_delay", "delayAddonActive", !tenant.delayAddonActive)}
-            className={`ml-auto rounded-full border px-4 py-2 text-sm font-semibold transition-all active:scale-[0.97] disabled:opacity-50 ${
-              tenant.delayAddonActive
-                ? "border-red-500/40 bg-red-500/10 text-red-700 hover:bg-red-500/20"
-                : "border-accent/40 bg-accent/10 text-emerald-700 hover:bg-accent/20"
-            }`}
+          ) : null}
+          <Button
+            variant={tenant.delayAddonActive ? "danger" : "outline"}
+            size="sm"
+            loading={delayLoading}
+            className="ml-auto"
+            onClick={() =>
+              void toggleAddon("random_delay", "delayAddonActive", !tenant.delayAddonActive)
+            }
           >
-            {delayLoading
-              ? "Memproses…"
-              : tenant.delayAddonActive
-                ? "Cabut addon"
-                : "Berikan addon (random delay)"}
-          </button>
+            {tenant.delayAddonActive ? "Cabut addon" : "Berikan addon (random delay)"}
+          </Button>
         </div>
       </div>
 
-      {/* Hapus Watermark (pesan keluar WhatsApp) */}
+      {/* Hapus Watermark */}
       <div className="rounded-2xl border border-line bg-surface p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -602,9 +1043,9 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
               Hapus Watermark
             </p>
             <p className="mt-1 max-w-[52ch] text-sm leading-relaxed text-fg-muted">
-              Footnote iklan platform otomatis ditambahkan di akhir setiap pesan
-              keluar melalui PintaSend (teks maupun caption media) — media promosi
-              kami. Dengan addon ini, footnote dihapus dari semua pesan tenant.
+              Footnote iklan platform otomatis ditambahkan di akhir setiap pesan keluar melalui
+              PintaSend (teks maupun caption media). Dengan addon ini, footnote dihapus dari
+              semua pesan tenant.
             </p>
           </div>
           <span
@@ -621,338 +1062,469 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
         </div>
 
         <div className="mt-5 flex flex-wrap items-center gap-4">
-          <button
-            type="button"
-            disabled={watermarkLoading}
-            onClick={() => toggleAddon("remove_watermark", "watermarkAddonActive", !tenant.watermarkAddonActive)}
-            className={`rounded-full border px-4 py-2 text-sm font-semibold transition-all active:scale-[0.97] disabled:opacity-50 ${
-              tenant.watermarkAddonActive
-                ? "border-red-500/40 bg-red-500/10 text-red-700 hover:bg-red-500/20"
-                : "border-accent/40 bg-accent/10 text-emerald-700 hover:bg-accent/20"
-            }`}
+          <Button
+            variant={tenant.watermarkAddonActive ? "danger" : "outline"}
+            size="sm"
+            loading={watermarkLoading}
+            onClick={() =>
+              void toggleAddon(
+                "remove_watermark",
+                "watermarkAddonActive",
+                !tenant.watermarkAddonActive,
+              )
+            }
           >
-            {watermarkLoading
-              ? "Memproses…"
-              : tenant.watermarkAddonActive
-                ? "Cabut addon"
-                : "Berikan addon (hapus watermark)"}
-          </button>
+            {tenant.watermarkAddonActive ? "Cabut addon" : "Berikan addon (hapus watermark)"}
+          </Button>
         </div>
       </div>
 
-      {/* Retensi Pesan (perpanjangan atas permintaan tertulis tenant) */}
-      <div className="rounded-2xl border border-line bg-surface p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">
-              Retensi Pesan
-            </p>
-            <p className="mt-1 max-w-[52ch] text-sm leading-relaxed text-fg-muted">
-              Pesan &amp; log pengiriman dihapus otomatis setelah jangka waktu ini
-              (kebijakan default 30 hari). Tenant dapat meminta penyimpanan lebih
-              lama secara tertulis — permintaan harus disetujui di sini.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={retentionLoading}
-            onClick={loadRetention}
-            className="rounded-full border border-line px-4 py-2 text-sm font-semibold text-fg-muted transition-all hover:border-accent/50 hover:text-fg active:scale-[0.97] disabled:opacity-50"
-          >
-            {retentionLoading ? "Memuat…" : "Muat data retensi"}
-          </button>
+      {/* Retensi Pesan (auto-load on mount) */}
+      <div className="rounded-2xl border border-line bg-surface p-6 space-y-5">
+        <div>
+          <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">
+            Retensi Pesan
+          </p>
+          <p className="mt-1 max-w-[60ch] text-sm leading-relaxed text-fg-muted">
+            Pesan &amp; log pengiriman dihapus otomatis setelah jangka waktu ini (kebijakan
+            default 30 hari). Tenant dapat meminta penyimpanan lebih lama secara tertulis —
+            permintaan harus disetujui di sini.
+          </p>
         </div>
 
-        {retentionError && <p className="mt-3 text-sm text-red-700">{retentionError}</p>}
-        {retentionSuccess && (
-          <p className="mt-3 flex items-start gap-2 text-sm text-emerald-700">
-            <CheckCircle size={15} className="mt-0.5 shrink-0" weight="fill" />
-            {retentionSuccess}
-          </p>
-        )}
-
-        {retention && (
-          <>
-            <div className="mt-4 grid gap-4 sm:grid-cols-3">
-              <div className="rounded-xl border border-line-soft bg-surface-2 p-4">
-                <p className="text-xs font-medium text-fg-muted">Retensi efektif</p>
-                <p className="bk-tabular mt-1 font-display text-2xl font-semibold">
-                  {retention.retentionDays} hari
-                </p>
-              </div>
-              <div className="rounded-xl border border-line-soft bg-surface-2 p-4">
-                <p className="text-xs font-medium text-fg-muted">Default kebijakan</p>
-                <p className="bk-tabular mt-1 font-display text-2xl font-semibold">
-                  {retention.defaultRetentionDays} hari
-                </p>
-              </div>
-              <div className="rounded-xl border border-line-soft bg-surface-2 p-4">
-                <p className="text-xs font-medium text-fg-muted">Maks. perpanjangan</p>
-                <p className="bk-tabular mt-1 font-display text-2xl font-semibold">
-                  {retention.maxRetentionDays} hari
-                </p>
-              </div>
+        {retention ? (
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="rounded-xl border border-line-soft bg-surface-2 p-4">
+              <p className="text-xs font-medium text-fg-muted">Retensi efektif</p>
+              <p className="bk-tabular mt-1 font-display text-2xl font-semibold">
+                {formatNumber(retention.retentionDays)} hari
+              </p>
             </div>
+            <div className="rounded-xl border border-line-soft bg-surface-2 p-4">
+              <p className="text-xs font-medium text-fg-muted">Default kebijakan</p>
+              <p className="bk-tabular mt-1 font-display text-2xl font-semibold">
+                {formatNumber(retention.defaultRetentionDays)} hari
+              </p>
+            </div>
+            <div className="rounded-xl border border-line-soft bg-surface-2 p-4">
+              <p className="text-xs font-medium text-fg-muted">Maks. perpanjangan</p>
+              <p className="bk-tabular mt-1 font-display text-2xl font-semibold">
+                {formatNumber(retention.maxRetentionDays)} hari
+              </p>
+            </div>
+          </div>
+        ) : null}
 
-            {/* Form permintaan perpanjangan (instruksi tertulis) */}
-            <form
-              onSubmit={createRetentionRequest}
-              className="mt-5 grid gap-3 rounded-xl border border-line-soft bg-surface-2 p-4 md:grid-cols-[1fr_120px_auto]"
-            >
-              <div>
-                <label htmlFor="r-requested-by" className="mb-1 block text-xs font-medium text-fg-muted">
-                  Pemohon (nama/email tenant)
-                </label>
-                <input
-                  id="r-requested-by"
-                  value={rRequestedBy}
-                  onChange={(e) => setRRequestedBy(e.target.value)}
-                  className={fieldClass}
-                  placeholder="mis. owner@toko.example.com"
-                  required
-                />
-              </div>
-              <div>
-                <label htmlFor="r-days" className="mb-1 block text-xs font-medium text-fg-muted">
-                  Hari
-                </label>
-                <input
-                  id="r-days"
-                  type="number"
-                  min={retention.defaultRetentionDays}
-                  max={retention.maxRetentionDays}
-                  value={rDays}
-                  onChange={(e) => setRDays(e.target.value)}
-                  className={fieldClass}
-                  required
-                />
-              </div>
-              <div className="flex items-end">
-                <button
-                  type="submit"
-                  disabled={rSubmitLoading}
-                  className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 text-sm font-semibold text-accent-ink transition-all hover:bg-accent-bright active:scale-[0.97] disabled:opacity-50"
-                >
-                  {rSubmitLoading ? "Menyimpan…" : (
-                    <>
-                      Catat permintaan
-                      <ArrowRight size={14} weight="bold" />
-                    </>
-                  )}
-                </button>
-              </div>
-              <div className="md:col-span-3">
-                <label htmlFor="r-reason" className="mb-1 block text-xs font-medium text-fg-muted">
-                  Instruksi tertulis / alasan (referensi surat, email, atau kontrak)
-                </label>
-                <textarea
+        {retention ? (
+          <form
+            onSubmit={(e) => void createRetentionRequest(e)}
+            className="grid gap-3 rounded-xl border border-line-soft bg-surface-2 p-4 md:grid-cols-[1fr_140px_auto]"
+          >
+            <Field label="Pemohon (nama/email tenant)" htmlFor="r-requested-by" required>
+              <Input
+                id="r-requested-by"
+                value={rRequestedBy}
+                onChange={(e) => setRRequestedBy(e.target.value)}
+                placeholder="mis. owner@toko.example.com"
+                required
+              />
+            </Field>
+            <Field label="Hari" htmlFor="r-days" required>
+              <Input
+                id="r-days"
+                type="number"
+                min={retention.defaultRetentionDays}
+                max={retention.maxRetentionDays}
+                value={rDays}
+                onChange={(e) => setRDays(e.target.value)}
+                required
+              />
+            </Field>
+            <div className="flex items-end">
+              <Button type="submit" loading={rSubmitLoading}>
+                Catat permintaan
+              </Button>
+            </div>
+            <div className="md:col-span-3">
+              <Field
+                label="Instruksi tertulis / alasan (referensi surat, email, atau kontrak)"
+                htmlFor="r-reason"
+                required
+              >
+                <Textarea
                   id="r-reason"
                   value={rReason}
                   onChange={(e) => setRReason(e.target.value)}
-                  className={fieldClass}
                   rows={2}
                   placeholder="mis. Arsip layanan pelanggan 6 bulan sesuai kontrak No. …"
                   required
                 />
-              </div>
-            </form>
-
-            {/* Daftar permintaan */}
-            <div className="mt-5 overflow-x-auto rounded-xl border border-line-soft">
-              <table className="w-full min-w-[640px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
-                    <th className="px-4 py-2.5">Pemohon</th>
-                    <th className="px-4 py-2.5">Alasan</th>
-                    <th className="px-4 py-2.5">Hari</th>
-                    <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {retention.requests.map((r) => (
-                    <tr key={r.id} className="border-b border-line-soft/60 last:border-0">
-                      <td className="px-4 py-2.5">
-                        <p className="font-medium text-fg">{r.requestedBy}</p>
-                        <p className="font-mono text-xs text-fg-muted">{r.createdAt.slice(0, 10)}</p>
-                      </td>
-                      <td className="max-w-[26ch] px-4 py-2.5 text-fg-muted">{r.reason}</td>
-                      <td className="bk-tabular px-4 py-2.5 text-fg">{r.retentionDays}</td>
-                      <td className="px-4 py-2.5">
-                        <span
-                          className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-                            r.status === "approved"
-                              ? "border-accent/25 bg-accent/10 text-emerald-700"
-                              : r.status === "rejected"
-                                ? "border-red-500/25 bg-red-500/10 text-red-700"
-                                : "border-line bg-surface-2 text-fg-muted"
-                          }`}
-                        >
-                          {r.status}
-                          {r.approvedBy ? ` · ${r.approvedBy}` : ""}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-right">
-                        {r.status === "pending" && (
-                          <div className="flex justify-end gap-2">
-                            <button
-                              type="button"
-                              disabled={rProcessId === r.id}
-                              onClick={() => processRetentionRequest(r.id, "approve")}
-                              className="rounded-full border border-accent/40 bg-accent/10 px-3 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-accent/20 disabled:opacity-50"
-                            >
-                              {rProcessId === r.id ? "Memproses…" : "Setujui"}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={rProcessId === r.id}
-                              onClick={() => processRetentionRequest(r.id, "reject")}
-                              className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs font-semibold text-red-700 transition-colors hover:bg-red-500/20 disabled:opacity-50"
-                            >
-                              {rProcessId === r.id ? "Memproses…" : "Tolak"}
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  {retention.requests.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="px-4 py-6 text-center text-sm text-fg-muted">
-                        Belum ada permintaan perpanjangan retensi.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+              </Field>
             </div>
-          </>
-        )}
+          </form>
+        ) : null}
+
+        <DataTable<RetentionRequestRow>
+          tableId="platform-tenant-retention"
+          mode="client"
+          data={retention?.requests ?? []}
+          columns={retentionColumns}
+          getRowId={(r) => r.id}
+          exportFilename={`pintasend-retention-${tenantId}`}
+          loading={retentionLoading}
+          error={retentionError}
+          onRetry={() => void loadRetention()}
+          onRefresh={() => void loadRetention()}
+          lastUpdated={retentionLastUpdated}
+          searchPlaceholder="Cari pemohon atau alasan…"
+          emptyTitle="Belum ada permintaan retensi"
+          emptyDescription="Permintaan perpanjangan retensi tertulis tenant akan muncul di sini."
+          pageSizeOptions={[5, 10, 20]}
+        />
       </div>
 
       {/* Users */}
-      <div className="rounded-2xl border border-line bg-surface p-6">
-        <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">Pengguna</p>
-        <div className="mt-4 overflow-x-auto rounded-xl border border-line-soft">
-          <table className="w-full min-w-[520px] text-left text-sm">
-            <thead>
-              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
-                <th className="px-4 py-2.5">Nama</th>
-                <th className="px-4 py-2.5">Email</th>
-                <th className="px-4 py-2.5">Role</th>
-                <th className="px-4 py-2.5 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {users.map((u) => (
-                <tr key={u.id} className="border-b border-line-soft/60 last:border-0">
-                  <td className="px-4 py-2.5 font-medium text-fg">{u.name}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs text-fg-muted">{u.email}</td>
-                  <td className="px-4 py-2.5 text-fg-muted">{u.role}</td>
-                  <td className="px-4 py-2.5 text-right">
-                    <button
-                      type="button"
-                      disabled={pwUserId === u.id}
-                      onClick={() => resetPassword(u.id)}
-                      className="rounded-full border border-line px-3 py-1 text-xs text-fg-muted transition-colors hover:border-accent/50 hover:text-fg disabled:opacity-50"
-                    >
-                      {pwUserId === u.id ? "Menyimpan…" : "Reset Password"}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {users.length === 0 && (
-            <p className="px-4 py-6 text-center text-sm text-fg-muted">Belum ada pengguna.</p>
-          )}
+      <div className="rounded-2xl border border-line bg-surface p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-emerald-700">
+              Pengguna
+            </p>
+            <p className="mt-1 text-sm text-fg-muted">
+              Kelola akun pengguna dan hak akses untuk tenant ini.
+              {initial.userTotal > 100 ? " (Menampilkan 100 user pertama.)" : ""}
+            </p>
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              addUserForm.reset({ name: "", email: "", password: "", role: "member" });
+              setAddUserOpen(true);
+            }}
+          >
+            <Plus size={14} weight="bold" aria-hidden="true" />
+            Tambah User
+          </Button>
         </div>
-        {pwError && <p className="mt-2 text-sm text-red-700">{pwError}</p>}
-        {initial.userTotal > 100 && (
-          <p className="mt-2 text-xs text-fg-muted">Menampilkan 100 user pertama.</p>
-        )}
 
-        {/* Form tambah user */}
-        <form onSubmit={addUser} className="mt-6 grid gap-3 border-t border-line-soft pt-6 md:grid-cols-[1fr_1fr_1fr_auto]">
-          <div>
-            <label htmlFor="u-name" className="mb-1 block text-xs font-medium text-fg-muted">
-              Nama
-            </label>
-            <input
-              id="u-name"
-              value={uName}
-              onChange={(e) => setUName(e.target.value)}
-              className={fieldClass}
-              placeholder="mis. Kasir Toko"
-              required
-            />
-          </div>
-          <div>
-            <label htmlFor="u-email" className="mb-1 block text-xs font-medium text-fg-muted">
-              Email
-            </label>
-            <input
-              id="u-email"
-              type="email"
-              value={uEmail}
-              onChange={(e) => setUEmail(e.target.value)}
-              className={fieldClass}
-              placeholder="nama@email.com"
-              required
-            />
-          </div>
-          <div>
-            <label htmlFor="u-password" className="mb-1 block text-xs font-medium text-fg-muted">
-              Password
-            </label>
-            <input
-              id="u-password"
-              type="password"
-              value={uPassword}
-              onChange={(e) => setUPassword(e.target.value)}
-              className={fieldClass}
-              placeholder="Min. 8 karakter"
-              minLength={8}
-              required
-            />
-          </div>
-          <div className="flex items-end gap-2">
-            <select
-              value={uRole}
-              onChange={(e) => setURole(e.target.value as "member" | "owner")}
-              className="min-h-11 rounded-xl border border-fg-faint/30 bg-ink-2 px-3 text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-              aria-label="Role"
-            >
-              <option value="member">member</option>
-              <option value="owner">owner</option>
-            </select>
-            <button
-              type="submit"
-              disabled={uLoading}
-              className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 text-sm font-semibold text-accent-ink transition-all hover:bg-accent-bright active:scale-[0.97] disabled:opacity-50"
-            >
-              {uLoading ? "Membuat…" : (
-                <>
-                  Tambah
-                  <ArrowRight size={14} weight="bold" />
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-        {uError && (
-          <p className="bk-shake mt-3 flex items-start gap-2 text-sm text-red-700">
-            <Warning size={15} className="mt-0.5 shrink-0" weight="fill" />
-            {uError}
-          </p>
-        )}
-        {uSuccess && (
-          <p className="mt-3 flex items-start gap-2 text-sm text-emerald-700">
-            <CheckCircle size={15} className="mt-0.5 shrink-0" weight="fill" />
-            {uSuccess}
-          </p>
-        )}
+        <DataTable<UserRow>
+          tableId="platform-tenant-users"
+          mode="client"
+          data={users}
+          columns={userColumns}
+          getRowId={(u) => u.id}
+          exportFilename={`pintasend-tenant-users-${tenantId}`}
+          searchPlaceholder="Cari nama atau email user…"
+          emptyTitle="Belum ada pengguna"
+          emptyDescription="Tambahkan pengguna baru untuk tenant ini."
+          pageSizeOptions={[10, 20, 50]}
+          renderMobileCard={(u) => (
+            <div className="space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-medium text-fg">{u.name}</p>
+                  <p className="truncate font-mono text-xs text-fg-muted">{u.email}</p>
+                </div>
+                <StatusBadge domain="agentRole" value={u.role} />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    editUserForm.reset({
+                      name: u.name,
+                      role:
+                        u.role === "owner" || u.role === "tenant_admin"
+                          ? u.role
+                          : "member",
+                    });
+                    setEditingUser(u);
+                  }}
+                >
+                  Edit
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    resetPwForm.reset({ password: "" });
+                    setResetPwUser(u);
+                  }}
+                >
+                  Reset PW
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => setDeletingUser(u)}
+                >
+                  Hapus
+                </Button>
+              </div>
+            </div>
+          )}
+        />
       </div>
+
+      {/* Demo Persona Switcher + Platform-scoped NalaNiaga integration */}
+      <DemoPersonaSwitcherCard
+        apiBasePath={`/api/platform/tenants/${tenantId}/demo-persona`}
+        switchPath={`/api/platform/tenants/${tenantId}/demo-persona`}
+        nalaniagaBasePath={`/api/platform/tenants/${tenantId}/integrations/nalaniaga`}
+      />
+
+      {/* --- Dialogs --- */}
+
+      <FormDialog
+        open={editTenantOpen}
+        onOpenChange={setEditTenantOpen}
+        form={editTenantForm}
+        title="Edit Nama Tenant"
+        description="Perubahan nama tenant langsung terlihat di seluruh dashboard."
+        submitLabel="Simpan Perubahan"
+        onSubmit={handleEditTenant}
+      >
+        <FormField name="name" label="Nama Tenant" htmlFor="edit-tenant-name" required>
+          <FormInput name="name" id="edit-tenant-name" placeholder="Nama tenant" />
+        </FormField>
+        {editTenantForm.formState.errors.root?.serverError?.message ? (
+          <ErrorBanner message={editTenantForm.formState.errors.root.serverError.message} />
+        ) : null}
+      </FormDialog>
+
+      <ConfirmDialog
+        open={archiveOpen}
+        onOpenChange={setArchiveOpen}
+        title="Arsipkan Tenant?"
+        description={`Tenant "${tenant.name}" akan diarsipkan secara lunak (soft-archive). Data tetap tersimpan, namun ditandai sebagai diarsipkan.`}
+        confirmLabel="Arsipkan Tenant"
+        tone="danger"
+        requireConfirmText={tenant.name}
+        onConfirm={handleArchiveTenant}
+      />
+
+      <ConfirmDialog
+        open={statusConfirmOpen}
+        onOpenChange={setStatusConfirmOpen}
+        title={suspended ? "Aktifkan kembali tenant?" : "Tangguhkan (Suspend) tenant?"}
+        description={
+          suspended
+            ? `Tenant "${tenant.name}" akan diaktifkan kembali dan dapat login serta mengakses API.`
+            : `Yakin suspend tenant "${tenant.name}"? Login dan API key langsung diblokir.`
+        }
+        confirmLabel={suspended ? "Aktifkan" : "Suspend"}
+        tone={suspended ? "default" : "danger"}
+        onConfirm={handleToggleStatus}
+      />
+
+      <FormDialog
+        open={creditOpen}
+        onOpenChange={setCreditOpen}
+        form={adjustCreditForm}
+        title="Tambah Saldo Tenant"
+        description={`Tambahkan saldo kredit manual ke "${tenant.name}".`}
+        submitLabel="Tambah Saldo"
+        onSubmit={handleAdjustCredit}
+      >
+        <FormField name="amount" label="Nominal (Rp)" htmlFor="credit-amount" required>
+          <FormInput
+            name="amount"
+            id="credit-amount"
+            type="number"
+            min={1}
+            step={1}
+            placeholder="50000"
+          />
+        </FormField>
+        <FormField name="reason" label="Alasan Penyesuaian" htmlFor="credit-reason" required>
+          <FormInput
+            name="reason"
+            id="credit-reason"
+            placeholder="Topup manual superadmin"
+          />
+        </FormField>
+        {adjustCreditForm.formState.errors.root?.serverError?.message ? (
+          <ErrorBanner message={adjustCreditForm.formState.errors.root.serverError.message} />
+        ) : null}
+      </FormDialog>
+
+      <FormDialog
+        open={extendOpen}
+        onOpenChange={setExtendOpen}
+        form={extendPeriodForm}
+        title="Perpanjang Masa Aktif"
+        description={`Perpanjang masa aktif langganan untuk "${tenant.name}".`}
+        submitLabel="Perpanjang"
+        onSubmit={handleExtendPeriod}
+      >
+        <FormField name="days" label="Jumlah Hari" htmlFor="extend-days" required>
+          <FormInput
+            name="days"
+            id="extend-days"
+            type="number"
+            min={1}
+            max={3650}
+            step={1}
+            placeholder="30"
+          />
+        </FormField>
+        {extendPeriodForm.formState.errors.root?.serverError?.message ? (
+          <ErrorBanner message={extendPeriodForm.formState.errors.root.serverError.message} />
+        ) : null}
+      </FormDialog>
+
+      <FormDialog
+        open={addUserOpen}
+        onOpenChange={setAddUserOpen}
+        form={addUserForm}
+        title="Tambah Pengguna"
+        description={`Buat akun pengguna baru di dalam tenant "${tenant.name}".`}
+        submitLabel="Buat User"
+        onSubmit={handleAddUser}
+      >
+        <FormField name="name" label="Nama" htmlFor="add-user-name" required>
+          <FormInput name="name" id="add-user-name" placeholder="mis. Kasir Toko" />
+        </FormField>
+        <FormField name="email" label="Email" htmlFor="add-user-email" required>
+          <FormInput
+            name="email"
+            id="add-user-email"
+            type="email"
+            placeholder="nama@email.com"
+          />
+        </FormField>
+        <FormField
+          name="password"
+          label="Password"
+          htmlFor="add-user-password"
+          required
+          hint="Minimal 8 karakter."
+        >
+          <FormInput
+            name="password"
+            id="add-user-password"
+            type="password"
+            placeholder="Min. 8 karakter"
+          />
+        </FormField>
+        <FormField name="role" label="Role" htmlFor="add-user-role" required>
+          <FormSelect
+            name="role"
+            id="add-user-role"
+            options={[
+              { value: "member", label: "Anggota (member)" },
+              { value: "tenant_admin", label: "Admin Tenant (tenant_admin)" },
+              { value: "owner", label: "Owner (owner)" },
+            ]}
+          />
+        </FormField>
+        {addUserForm.formState.errors.root?.serverError?.message ? (
+          <ErrorBanner message={addUserForm.formState.errors.root.serverError.message} />
+        ) : null}
+      </FormDialog>
+
+      <FormDialog
+        open={Boolean(editingUser)}
+        onOpenChange={(open) => {
+          if (!open) setEditingUser(null);
+        }}
+        form={editUserForm}
+        title="Edit Pengguna"
+        description={editingUser ? `Perbarui profil dan role untuk ${editingUser.email}.` : ""}
+        submitLabel="Simpan Perubahan"
+        onSubmit={handleEditUser}
+      >
+        <FormField name="name" label="Nama" htmlFor="edit-user-name" required>
+          <FormInput name="name" id="edit-user-name" placeholder="Nama user" />
+        </FormField>
+        <FormField name="role" label="Role" htmlFor="edit-user-role" required>
+          <FormSelect
+            name="role"
+            id="edit-user-role"
+            options={[
+              { value: "member", label: "Anggota (member)" },
+              { value: "tenant_admin", label: "Admin Tenant (tenant_admin)" },
+              { value: "owner", label: "Owner (owner)" },
+            ]}
+          />
+        </FormField>
+        {editUserForm.formState.errors.root?.serverError?.message ? (
+          <ErrorBanner message={editUserForm.formState.errors.root.serverError.message} />
+        ) : null}
+      </FormDialog>
+
+      <FormDialog
+        open={Boolean(resetPwUser)}
+        onOpenChange={(open) => {
+          if (!open) setResetPwUser(null);
+        }}
+        form={resetPwForm}
+        title="Reset Password"
+        description={
+          resetPwUser ? `Masukkan password baru untuk ${resetPwUser.email}.` : ""
+        }
+        submitLabel="Simpan Password"
+        onSubmit={handleResetPassword}
+      >
+        <FormField
+          name="password"
+          label="Password Baru"
+          htmlFor="reset-pw-input"
+          required
+          hint="Minimal 8 karakter."
+        >
+          <FormInput
+            name="password"
+            id="reset-pw-input"
+            type="password"
+            placeholder="Min. 8 karakter"
+            autoComplete="new-password"
+          />
+        </FormField>
+        {resetPwForm.formState.errors.root?.serverError?.message ? (
+          <ErrorBanner message={resetPwForm.formState.errors.root.serverError.message} />
+        ) : null}
+      </FormDialog>
+
+      <ConfirmDialog
+        open={Boolean(deletingUser)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingUser(null);
+        }}
+        title="Hapus Pengguna?"
+        description={
+          deletingUser
+            ? `User "${deletingUser.name}" (${deletingUser.email}) akan dihapus dari tenant ini. Tindakan ini tidak dapat dibatalkan.`
+            : ""
+        }
+        confirmLabel="Hapus User"
+        tone="danger"
+        onConfirm={handleDeleteUser}
+      />
+
+      <ConfirmDialog
+        open={Boolean(retentionDecision)}
+        onOpenChange={(open) => {
+          if (!open) setRetentionDecision(null);
+        }}
+        title={
+          retentionDecision?.action === "approve"
+            ? "Setujui perpanjangan retensi?"
+            : "Tolak perpanjangan retensi?"
+        }
+        description={
+          retentionDecision
+            ? retentionDecision.action === "approve"
+              ? `Nilai retensi tenant akan langsung diperbarui menjadi ${retentionDecision.row.retentionDays} hari sesuai permintaan ${retentionDecision.row.requestedBy}.`
+              : `Permintaan dari ${retentionDecision.row.requestedBy} akan ditolak dan retensi tenant tidak berubah.`
+            : ""
+        }
+        confirmLabel={retentionDecision?.action === "approve" ? "Setujui" : "Tolak"}
+        tone={retentionDecision?.action === "approve" ? "default" : "danger"}
+        onConfirm={handleRetentionDecision}
+      />
     </div>
   );
 }

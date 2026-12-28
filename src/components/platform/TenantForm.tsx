@@ -1,59 +1,97 @@
 "use client";
 
-import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, CheckCircle, Warning } from "@phosphor-icons/react";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
+import { ArrowRight, CheckCircle } from "@phosphor-icons/react";
+import { zodResolver } from "@/components/form";
+import { Button } from "@/components/ui/Button";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { Field, Input } from "@/components/ui/controls";
+import { notify } from "@/lib/notify";
 
-const fieldClass =
-  "min-h-12 w-full rounded-xl border border-fg-faint/30 bg-ink-2 px-4 py-3 text-base text-fg placeholder:text-fg-muted transition-colors focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20";
+const tenantFormSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Nama wajib diisi")
+    .max(60, "Nama maksimal 60 karakter"),
+  email: z
+    .string()
+    .trim()
+    .min(1, "Email wajib diisi")
+    .email("Format email tidak valid")
+    .max(120, "Email maksimal 120 karakter"),
+  password: z
+    .string()
+    .min(8, "Password minimal 8 karakter"),
+  tenantName: z
+    .string()
+    .trim()
+    .max(80, "Nama tenant maksimal 80 karakter")
+    .optional(),
+});
+
+type TenantFormValues = z.infer<typeof tenantFormSchema>;
 
 // Provisioning tenant — khusus platform_admin (POST /api/platform/tenants).
 export function TenantForm() {
   const router = useRouter();
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [tenantName, setTenantName] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const {
+    register,
+    handleSubmit,
+    setError,
+    clearErrors,
+    formState: { errors, isSubmitting },
+  } = useForm<TenantFormValues>({
+    resolver: zodResolver(tenantFormSchema),
+    defaultValues: {
+      name: "",
+      email: "",
+      password: "",
+      tenantName: "",
+    },
+  });
 
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    setLoading(true);
+  async function onSubmit(values: TenantFormValues) {
+    clearErrors("root");
     try {
       const res = await fetch("/api/platform/tenants", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: name.trim(),
-          email: email.trim(),
-          password,
-          tenantName: tenantName.trim(),
+          name: values.name.trim(),
+          email: values.email.trim(),
+          password: values.password,
+          tenantName: (values.tenantName ?? "").trim(),
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error ?? "Gagal membuat tenant");
+        const msg = data.error ?? "Gagal membuat tenant";
+        setError("root.serverError", { message: msg });
+        notify.error(msg);
         return;
       }
+      notify.success("Tenant berhasil dibuat");
       router.push("/platform/tenants");
       router.refresh();
     } catch {
-      setError("Terjadi kesalahan jaringan. Coba lagi.");
-    } finally {
-      setLoading(false);
+      const msg = "Terjadi kesalahan jaringan. Coba lagi.";
+      setError("root.serverError", { message: msg });
+      notify.error(msg);
     }
   }
 
   return (
     <form
-      onSubmit={onSubmit}
+      onSubmit={handleSubmit(onSubmit)}
+      noValidate
       className="rounded-2xl border border-line bg-surface p-6 shadow-[0_40px_100px_-60px_rgba(16,185,129,0.4)] md:p-8"
     >
       <div className="flex items-center gap-3">
         <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-accent/20 bg-accent/10 text-emerald-700">
-          <CheckCircle size={19} weight="bold" />
+          <CheckCircle size={19} weight="bold" aria-hidden="true" />
         </span>
         <div>
           <p className="font-display text-lg font-semibold tracking-tight">Buat Tenant Baru</p>
@@ -64,87 +102,72 @@ export function TenantForm() {
       </div>
 
       <div className="mt-6 space-y-4">
-        <div>
-          <label htmlFor="name" className="mb-1.5 block text-sm font-medium text-fg">
-            Nama
-          </label>
-          <input
+        <Field label="Nama" htmlFor="name" required error={errors.name?.message}>
+          <Input
             id="name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className={fieldClass}
             placeholder="mis. Andi Pratama"
             autoComplete="name"
-            required
+            invalid={Boolean(errors.name)}
+            {...register("name")}
           />
-        </div>
-        <div>
-          <label htmlFor="email" className="mb-1.5 block text-sm font-medium text-fg">
-            Email
-          </label>
-          <input
+        </Field>
+
+        <Field label="Email" htmlFor="email" required error={errors.email?.message}>
+          <Input
             id="email"
             type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className={fieldClass}
             placeholder="nama@email.com"
             autoComplete="email"
-            required
+            invalid={Boolean(errors.email)}
+            {...register("email")}
           />
-        </div>
-        <div>
-          <label htmlFor="password" className="mb-1.5 block text-sm font-medium text-fg">
-            Password
-          </label>
-          <input
+        </Field>
+
+        <Field
+          label="Password"
+          htmlFor="password"
+          required
+          hint="Minimal 8 karakter."
+          error={errors.password?.message}
+        >
+          <Input
             id="password"
             type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className={fieldClass}
             placeholder="Minimal 8 karakter"
             autoComplete="new-password"
-            minLength={8}
-            required
+            invalid={Boolean(errors.password)}
+            {...register("password")}
           />
-        </div>
-        <div>
-          <label htmlFor="tenantName" className="mb-1.5 block text-sm font-medium text-fg">
-            Nama tenant <span className="text-fg-muted">(opsional — default: nama)</span>
-          </label>
-          <input
+        </Field>
+
+        <Field
+          label="Nama tenant"
+          htmlFor="tenantName"
+          hint="Opsional — default menggunakan nama owner."
+          error={errors.tenantName?.message}
+        >
+          <Input
             id="tenantName"
-            value={tenantName}
-            onChange={(e) => setTenantName(e.target.value)}
-            className={fieldClass}
             placeholder="mis. Toko Andi"
             maxLength={80}
+            invalid={Boolean(errors.tenantName)}
+            {...register("tenantName")}
           />
-        </div>
+        </Field>
       </div>
 
-      {error && (
-        <p className="bk-shake mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-600">
-          <Warning size={16} className="mt-0.5 shrink-0" weight="fill" />
-          {error}
-        </p>
-      )}
+      {errors.root?.serverError?.message ? (
+        <div className="mt-4">
+          <ErrorBanner message={errors.root.serverError.message} />
+        </div>
+      ) : null}
 
-      <button
-        type="submit"
-        disabled={loading}
-        className="group mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-accent px-5 py-3 text-sm font-semibold text-accent-ink shadow-[0_0_32px_-12px_rgba(16,185,129,0.9)] transition-all hover:bg-accent-bright active:scale-[0.98] disabled:opacity-50"
-      >
-        {loading ? (
-          "Membuat…"
-        ) : (
-          <>
-            Buat Tenant
-            <ArrowRight size={15} weight="bold" className="transition-transform group-hover:translate-x-0.5" />
-          </>
-        )}
-      </button>
+      <div className="mt-6">
+        <Button type="submit" loading={isSubmitting} className="w-full">
+          Buat Tenant
+          <ArrowRight size={15} weight="bold" aria-hidden="true" />
+        </Button>
+      </div>
     </form>
   );
 }
