@@ -22,6 +22,15 @@ export const LIVECHAT_OCR_QUOTA_EXCEEDED_ERROR =
 export const LIVECHAT_OCR_PENDING_PIPELINE_ERROR =
   "Analisa gambar otomatis sedang disiapkan untuk akun ini. Silakan minta terhubung ke operator untuk mengirim gambar.";
 
+export const OCR_NOT_CONFIGURED_MESSAGE =
+  "Terima kasih, gambar Anda sudah kami terima. Fitur analisa gambar otomatis belum diaktifkan oleh admin; silakan ketik *Hubungi Operator* untuk verifikasi manual.";
+
+export const OCR_RETRY_ENQUEUED_MESSAGE =
+  "Terima kasih, gambar Anda sudah kami terima dan sedang dalam antrean analisa otomatis karena layanan sedang sibuk. Tim kami akan segera mengonfirmasi hasilnya.";
+
+export const LIVECHAT_OCR_NOT_CONFIGURED_ERROR =
+  "Analisa gambar otomatis belum dikonfigurasi untuk akun ini. Silakan minta terhubung ke operator untuk mengirim gambar.";
+
 export const MALICIOUS_INPUT_BLOCKED_MESSAGE =
   "Maaf, pesan Anda mengandung format atau perintah yang tidak dapat diproses oleh sistem.";
 

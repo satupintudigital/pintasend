@@ -12,6 +12,7 @@ import { countRawAiRepliesToday } from "@/lib/quota";
 import { currentDateKeyWib, currentMonthKey } from "@/lib/quotaCounter";
 import { getTenantConfig, type TenantAddonConfig } from "@/lib/tenantConfig";
 import { getTenantActivation, type TenantActivation } from "@/lib/tenantGate";
+import { isAllowedOcrMimetype, normalizeMimetype } from "./mediaGuard";
 
 export type OcrAccessSource = "addon" | "demo_trial";
 
@@ -85,8 +86,9 @@ function computeDemoOverflow(source: OcrAccessSource | null, used: number) {
 
 export function isOcrImageMedia(input: OcrMediaInput): boolean {
   const type = input.type?.trim().toLowerCase() ?? "";
-  const mimetype = input.mimetype?.trim().toLowerCase() ?? "";
-  return type === "image" || mimetype.startsWith("image/");
+  const mimetype = normalizeMimetype(input.mimetype);
+  if (mimetype) return isAllowedOcrMimetype(mimetype);
+  return type === "image";
 }
 
 export function resolveTenantOcrEntitlement(
@@ -177,9 +179,10 @@ async function resolveGateContext(
     if (typeof autoReplyUsedToday !== "number" || !Number.isFinite(autoReplyUsedToday)) {
       return { ok: false, result: denied("gate_error") };
     }
+    const safeAutoReplyUsed = Math.max(0, autoReplyUsedToday);
     const overflowSlots =
       maxAiRepliesPerDay !== null && maxAiRepliesPerDay > 0
-        ? Math.floor(Math.max(0, maxAiRepliesPerDay - autoReplyUsedToday) / DEMO_OCR_OVERFLOW_AI_WEIGHT)
+        ? Math.floor(Math.max(0, maxAiRepliesPerDay - safeAutoReplyUsed) / DEMO_OCR_OVERFLOW_AI_WEIGHT)
         : 0;
     effectiveMax = DEMO_OCR_DAILY_QUOTA + overflowSlots;
   }
@@ -274,11 +277,24 @@ export async function reserveOcrSlot(
     );
 
     if (!row) {
-      const { overflowUsed, overflowAiUnits } = computeDemoOverflow(entitlement.source, effectiveMax);
+      let actualUsed = effectiveMax;
+      try {
+        const cur = await queryOne<{ used: number }>(
+          'SELECT "used" FROM "OcrQuotaCounter" WHERE "tenantId" = $1 AND "periodKey" = $2',
+          [tenantId, entitlement.periodKey],
+        );
+        const n = Number(cur?.used);
+        if (cur && Number.isFinite(n)) {
+          actualUsed = Math.max(0, n);
+        }
+      } catch {
+        // Fallback to effectiveMax when lookup fails
+      }
+      const { overflowUsed, overflowAiUnits } = computeDemoOverflow(entitlement.source, actualUsed);
       return denied("quota_exceeded", {
         tier: entitlement.tier,
         source: entitlement.source,
-        used: effectiveMax,
+        used: actualUsed,
         max: effectiveMax,
         baseQuota: entitlement.baseQuota,
         overflowUsed,

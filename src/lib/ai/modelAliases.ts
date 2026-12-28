@@ -12,11 +12,14 @@ const pricingNoticeCacheKey = (ver: string, tenantId: string) =>
 
 export const AI_FEATURES = [
   "auto_reply",
+  "auto_reply_planner",
   "playground",
   "system_prompt_generate",
   "campaign_generate",
   "template_generate",
   "chat_audit",
+  "ocr_vision",
+  "ocr_embedding",
 ] as const;
 
 export type AiFeatureKey = (typeof AI_FEATURES)[number];

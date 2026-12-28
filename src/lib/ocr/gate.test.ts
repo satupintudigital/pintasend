@@ -83,6 +83,10 @@ describe("isOcrImageMedia", () => {
     expect(isOcrImageMedia({ type: "audio", mimetype: "audio/ogg" })).toBe(false);
     expect(isOcrImageMedia({ type: "sticker" })).toBe(false);
     expect(isOcrImageMedia({ type: "document", mimetype: "application/pdf" })).toBe(false);
+    expect(isOcrImageMedia({ type: "image", mimetype: "image/svg+xml" })).toBe(false);
+    expect(isOcrImageMedia({ mimetype: "image/svg+xml" })).toBe(false);
+    expect(isOcrImageMedia({ type: "image", mimetype: "application/pdf" })).toBe(false);
+    expect(isOcrImageMedia({ type: "image", mimetype: "text/html" })).toBe(false);
     expect(isOcrImageMedia({})).toBe(false);
   });
 });
@@ -229,6 +233,13 @@ describe("checkOcrAccess", () => {
     mocks.queryOne.mockResolvedValueOnce({ used: 9 });
     const r6 = await checkOcrAccess("t-demo", { now: FIXED_NOW });
     expect(r6).toMatchObject({ allowed: true, reason: "ok", max: 10, used: 9 });
+
+    // autoReplyUsedToday negatif tidak boleh menambah kapasitas overflow di atas maxAiRepliesPerDay
+    mocks.getTenantConfig.mockResolvedValueOnce(baseCfg({}, 50));
+    mocks.countRawAiRepliesToday.mockResolvedValueOnce(-20);
+    mocks.queryOne.mockResolvedValueOnce({ used: 10 });
+    const r7 = await checkOcrAccess("t-demo", { now: FIXED_NOW });
+    expect(r7).toMatchObject({ allowed: true, reason: "ok", max: 35, used: 10 });
   });
 
   it("fallback DB saat maxAiRepliesPerDay undefined (KV cache pra-deploy)", async () => {
@@ -276,6 +287,7 @@ describe("reserveOcrSlot & releaseOcrSlot", () => {
     vi.clearAllMocks();
     mocks.getTenantActivation.mockResolvedValue(activeTenant);
     mocks.getTenantConfig.mockResolvedValue(baseCfg({ ocrBasic: true }));
+    mocks.queryOne.mockResolvedValue(undefined);
   });
 
   it("menjalankan atomic upsert saat slot tersedia dan menolak saat SQL mengembalikan kosong", async () => {
@@ -288,6 +300,10 @@ describe("reserveOcrSlot & releaseOcrSlot", () => {
     mocks.queryOne.mockResolvedValueOnce(undefined);
     const full = await reserveOcrSlot("t1", { media: { type: "image" }, now: FIXED_NOW });
     expect(full).toMatchObject({ allowed: false, used: 1000, max: 1000, reason: "quota_exceeded" });
+
+    mocks.queryOne.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ used: 1007 });
+    const fullActual = await reserveOcrSlot("t1", { media: { type: "image" }, now: FIXED_NOW });
+    expect(fullActual).toMatchObject({ allowed: false, used: 1007, max: 1000, reason: "quota_exceeded" });
   });
 
   it("tidak memanggil SQL jika entitlement ditolak atau gagal", async () => {
