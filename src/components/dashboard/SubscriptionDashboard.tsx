@@ -60,6 +60,25 @@ interface OrderRow {
   createdAt: string;
 }
 
+interface OcrAccessSummary {
+  allowed: boolean;
+  tier: "basic" | "standard" | "smart" | null;
+  source: "addon" | "demo_trial" | null;
+  used: number;
+  max: number;
+  baseQuota: number;
+  overflowUsed: number;
+  overflowAiUnits: number;
+  periodKey: string | null;
+  reason: string;
+}
+
+const OCR_TIER_LABEL: Record<string, string> = {
+  basic: "Basic",
+  standard: "Standard",
+  smart: "Smart",
+};
+
 interface MyResponse {
   catalog: PublicCatalog;
   plan: MyPlan | null;
@@ -71,6 +90,7 @@ interface MyResponse {
   trialExpired?: boolean;
   deviceCount: number;
   renewalTriggered: boolean;
+  ocr?: OcrAccessSummary | null;
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -431,8 +451,8 @@ export function SubscriptionDashboard() {
                 </div>
               </div>
 
-              {/* Kolom kanan: 4 metrik kuota terukur dengan hairline divider */}
-              <dl className="grid grid-cols-2 gap-x-6 gap-y-5 border-t border-white/10 pt-5 sm:grid-cols-4 lg:col-span-7 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
+              {/* Kolom kanan: 5 metrik kuota terukur dengan hairline divider */}
+              <dl className="grid grid-cols-2 gap-x-5 gap-y-5 border-t border-white/10 pt-5 sm:grid-cols-3 lg:col-span-7 lg:grid-cols-5 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
                 <div>
                   <dt className="text-xs text-slate-400">Device WA</dt>
                   <dd className="bk-tabular mt-1 font-display text-2xl font-semibold text-white">
@@ -461,6 +481,32 @@ export function SubscriptionDashboard() {
                     {formatNumber(plan?.maxAiRepliesPerDay ?? 50)}
                   </dd>
                   <p className="mt-1.5 text-[11px] text-slate-400">Reset 00:00 WIB</p>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-400">OCR/hari</dt>
+                  <dd className="bk-tabular mt-1 font-display text-2xl font-semibold text-white">
+                    {data.ocr ? (
+                      <>
+                        {formatNumber(data.ocr.used)}
+                        <span className="text-sm font-normal text-slate-400">
+                          /{formatNumber(data.ocr.max)}
+                        </span>
+                      </>
+                    ) : (
+                      "10"
+                    )}
+                  </dd>
+                  <p
+                    className={`mt-1.5 text-[11px] ${
+                      data.ocr?.reason === "quota_exceeded" ? "text-amber-300" : "text-slate-400"
+                    }`}
+                  >
+                    <Link href="/ocr" className="hover:text-emerald-300 hover:underline">
+                      {data.ocr && data.ocr.overflowUsed > 0
+                        ? `+${formatNumber(data.ocr.overflowUsed)} overflow (${formatNumber(data.ocr.overflowAiUnits)} AI)`
+                        : "10 dasar · 2× sisa AI"}
+                    </Link>
+                  </p>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-400">Chat/bulan</dt>
@@ -628,7 +674,7 @@ export function SubscriptionDashboard() {
 
               {plan?.planId ? (
                 <>
-                  <dl className="mt-6 grid grid-cols-3 gap-5 border-t border-white/10 pt-5">
+                  <dl className="mt-6 grid grid-cols-2 gap-5 border-t border-white/10 pt-5 sm:grid-cols-4">
                     <div>
                       <dt className="text-xs text-slate-400">Device WA</dt>
                       <dd className="bk-tabular mt-1 font-display text-2xl font-semibold text-white">
@@ -653,6 +699,38 @@ export function SubscriptionDashboard() {
                             ? formatNumber(plan.maxMessagesPerMonth)
                             : "∞"}
                       </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-400">OCR/bln</dt>
+                      <dd className="bk-tabular mt-1 font-display text-2xl font-semibold text-white">
+                        {data.ocr?.tier ? (
+                          <>
+                            {formatNumber(data.ocr.used)}
+                            <span className="text-sm font-normal text-slate-400">
+                              /{formatNumber(data.ocr.max)}
+                            </span>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </dd>
+                      <p
+                        className={`mt-1 text-[11px] ${
+                          data.ocr?.reason === "quota_exceeded"
+                            ? "text-amber-300"
+                            : "text-slate-400"
+                        }`}
+                      >
+                        {data.ocr?.tier ? (
+                          <Link href="/ocr" className="hover:text-emerald-300 hover:underline">
+                            {data.ocr.reason === "quota_exceeded"
+                              ? `Kuota habis · ${OCR_TIER_LABEL[data.ocr.tier] ?? data.ocr.tier}`
+                              : `Tier ${OCR_TIER_LABEL[data.ocr.tier] ?? data.ocr.tier}`}
+                          </Link>
+                        ) : (
+                          "Add-on"
+                        )}
+                      </p>
                     </div>
                   </dl>
                   {plan.planPeriodEnd && (

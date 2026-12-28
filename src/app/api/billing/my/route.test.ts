@@ -7,6 +7,7 @@ vi.mock("@/lib/credit", () => ({ getBalance: vi.fn() }));
 vi.mock("@/lib/billing", () => ({ listOrders: vi.fn() }));
 vi.mock("@/lib/devices", () => ({ listDevicesForTenant: vi.fn() }));
 vi.mock("@/lib/catalog", () => ({ getPublicCatalog: vi.fn() }));
+vi.mock("@/lib/ocr/gate", () => ({ checkOcrAccess: vi.fn() }));
 vi.mock("@/lib/db", () => ({ queryOne: vi.fn() }));
 
 import { auth } from "@/lib/auth";
@@ -16,6 +17,7 @@ import { getBalance } from "@/lib/credit";
 import { listOrders } from "@/lib/billing";
 import { listDevicesForTenant } from "@/lib/devices";
 import { getPublicCatalog } from "@/lib/catalog";
+import { checkOcrAccess } from "@/lib/ocr/gate";
 import { queryOne } from "@/lib/db";
 import { GET } from "./route";
 
@@ -26,6 +28,7 @@ const mockedBalance = vi.mocked(getBalance);
 const mockedOrders = vi.mocked(listOrders);
 const mockedDevices = vi.mocked(listDevicesForTenant);
 const mockedCatalog = vi.mocked(getPublicCatalog);
+const mockedOcr = vi.mocked(checkOcrAccess);
 const mockedQueryOne = vi.mocked(queryOne);
 
 const ownerSession = {
@@ -62,6 +65,18 @@ beforeEach(() => {
   mockedOrders.mockResolvedValue([]);
   mockedDevices.mockResolvedValue([]);
   mockedCatalog.mockResolvedValue(catalog as never);
+  mockedOcr.mockResolvedValue({
+    allowed: false,
+    tier: null,
+    source: null,
+    used: 0,
+    max: 0,
+    baseQuota: 0,
+    overflowUsed: 0,
+    overflowAiUnits: 0,
+    periodKey: null,
+    reason: "addon_required",
+  });
   mockedQueryOne.mockResolvedValue(planRow as never);
   mockedActivation.mockResolvedValue({
     activatedAt: "2026-08-01T00:00:00Z",
@@ -103,6 +118,48 @@ describe("GET /api/billing/my", () => {
     expect(data.pending).toBe(false);
     expect(data.deviceCount).toBe(2);
     expect(data.renewalTriggered).toBe(true);
+    expect(mockedOcr).toHaveBeenCalledWith("t1");
+  });
+
+  it("mengembalikan ringkasan kuota OCR (demo overflow & addon aktif)", async () => {
+    mockedAuth.mockResolvedValue(ownerSession as never);
+    mockedOcr.mockResolvedValueOnce({
+      allowed: true,
+      tier: "basic",
+      source: "demo_trial",
+      used: 12,
+      max: 35,
+      baseQuota: 10,
+      overflowUsed: 2,
+      overflowAiUnits: 4,
+      periodKey: "trial:2026-12-29",
+      reason: "ok",
+    });
+
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      ocr: {
+        allowed: boolean;
+        tier: string;
+        source: string;
+        used: number;
+        max: number;
+        baseQuota: number;
+        overflowUsed: number;
+        overflowAiUnits: number;
+      };
+    };
+    expect(data.ocr).toMatchObject({
+      allowed: true,
+      tier: "basic",
+      source: "demo_trial",
+      used: 12,
+      max: 35,
+      baseQuota: 10,
+      overflowUsed: 2,
+      overflowAiUnits: 4,
+    });
   });
 
   it("platform_admin di User Dashboard → tetap 200 untuk tenant aktifnya", async () => {

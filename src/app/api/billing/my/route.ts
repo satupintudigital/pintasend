@@ -14,6 +14,7 @@ import { listOrders } from "@/lib/billing";
 import { listDevicesForTenant } from "@/lib/devices";
 import { getPublicCatalog } from "@/lib/catalog";
 import { DEMO_PLAN_ID } from "@/lib/demoTrial";
+import { checkOcrAccess } from "@/lib/ocr/gate";
 import { queryOne } from "@/lib/db";
 
 // ─── GET /api/billing/my ────────────────────────────────────────────────────
@@ -44,7 +45,7 @@ export async function GET() {
     // Renewal lazy: terbitkan invoice + order renewal bila periode sudah habis.
     const renewal = await ensureCurrentPeriod(tenantId);
 
-    const [catalog, planRow, balance, orders, devices, activation] = await Promise.all([
+    const [catalog, planRow, balance, orders, devices, activation, ocr] = await Promise.all([
       getPublicCatalog(),
       queryOne<{
         planId: string | null;
@@ -73,6 +74,7 @@ export async function GET() {
       listOrders(tenantId, 20),
       listDevicesForTenant(tenantId),
       getTenantActivation(tenantId),
+      checkOcrAccess(tenantId),
     ]);
 
     const isDemo = planRow?.planId === DEMO_PLAN_ID || Boolean(activation.trialEndsAt);
@@ -88,6 +90,7 @@ export async function GET() {
       trialExpired: activation.trialExpired,
       deviceCount: devices.length,
       renewalTriggered: renewal.invoiceCreated || renewal.orderCreated,
+      ocr,
     });
   } catch (e) {
     console.error("billing/my GET:", e);
