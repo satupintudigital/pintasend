@@ -193,6 +193,9 @@ export default function OcrPage() {
   const isLockedAddon = !status.allowed && status.reason === "addon_required";
   const canUseWorkspace = status.allowed || status.reason === "quota_exceeded";
   const usagePct = status.max > 0 ? Math.min(100, Math.round((status.used / status.max) * 100)) : 0;
+  const overflowAvailable =
+    status.source === "demo_trial" ? Math.max(0, status.max - status.baseQuota) : 0;
+  const overflowAiEquivalent = overflowAvailable * 2;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -238,7 +241,11 @@ export default function OcrPage() {
                   {status.used} / {status.max}
                 </span>{" "}
                 gambar
-                {status.source === "demo_trial" ? " (kuota dasar harian Demo 14 Hari)" : ""}
+                {status.source === "demo_trial"
+                  ? overflowAvailable > 0
+                    ? ` (${status.baseQuota} kuota dasar + ${overflowAvailable} konversi sisa limit chat AI)`
+                    : " (kuota dasar harian Demo 14 Hari)"
+                  : ""}
               </p>
             </div>
 
@@ -266,9 +273,18 @@ export default function OcrPage() {
               <ClockCountdown size={16} className="shrink-0" />
               <span>
                 <strong>Demo 14 Hari:</strong> Kuota dasar harian{" "}
-                <span className="font-mono">{status.baseQuota}</span> gambar. Pemakaian di atas
-                kuota dasar menggunakan overflow kuota AI dengan bobot <strong>2×</strong> per
-                gambar.
+                <span className="font-mono font-semibold">{status.baseQuota}</span> gambar
+                {overflowAvailable > 0 && (
+                  <>
+                    {" "}
+                    + <span className="font-mono font-semibold">{overflowAvailable}</span> tambahan
+                    dari konversi sisa limit balasan AI (
+                    <span className="font-mono">{overflowAiEquivalent}</span> unit AI ÷ 2) = total{" "}
+                    <span className="font-mono font-semibold">{status.max}</span> gambar hari ini.
+                  </>
+                )}
+                {overflowAvailable === 0 && "."} Pemakaian di atas kuota dasar memakai sisa kuota
+                balasan AI harian dengan bobot <strong>2×</strong> per gambar (reset 00:00 WIB).
                 {status.overflowUsed > 0 && (
                   <>
                     {" "}
