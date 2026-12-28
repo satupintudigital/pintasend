@@ -1,17 +1,23 @@
 import { verifyVisitorToken } from "@/lib/channels/livechat";
 import { recordLivechatInboundMessage } from "@/lib/channels/livechat";
 import { queryD1 } from "@/lib/d1";
+import { maybeRunAiAutoReply } from "@/lib/ai/autoResponder";
 import { detectLivechatButtonsForBotMessage } from "@/lib/ai/buttonFallback";
 import {
   LIVECHAT_MEDIA_BLOCKED_ERROR,
-  LIVECHAT_OCR_PENDING_PIPELINE_ERROR,
   LIVECHAT_OCR_QUOTA_EXCEEDED_ERROR,
 } from "@/lib/ai/inputGuard";
 import { checkOcrAccess, isOcrImageMedia } from "@/lib/ocr/gate";
+import { fetchSafeExternalImage } from "@/lib/ocr/mediaGuard";
+import { runOcrPipeline } from "@/lib/ocr/pipeline";
 import { getAiBotConfig } from "@/lib/ai/knowledgeStore";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { buildLivechatCorsHeaders, getLivechatWidgetByKey, isOriginAllowed } from "@/lib/inbox/livechatStore";
+import { insertMessageLog } from "@/lib/messageStore";
+import { publishRealtimeEvent } from "@/lib/realtime/publisher";
+import { getTenantConfig } from "@/lib/tenantConfig";
+import { uuidv7 } from "@/lib/uuidv7";
 
 const ALLOWED_TYPES = new Set(["text", "image", "document", "video", "audio"]);
 
@@ -196,7 +202,8 @@ export async function POST(req: Request) {
   }
 
   // Selama percakapan belum di-claim operator (masih ditangani AI / Auto-Response),
-  // tolak media non-teks untuk mencegah payload/script berbahaya.
+  // tolak media non-gambar atau jalankan pipeline OCR untuk gambar yang lolos gate.
+  let shouldRunOcr = false;
   if (mediaUrl !== null || msgType !== "text") {
     const d1Check = await getChatD1();
     const convCheck = d1Check
@@ -210,7 +217,7 @@ export async function POST(req: Request) {
           [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
         );
     if (!convCheck?.assignedAgentId) {
-      if (!isOcrImageMedia({ type: msgType, mimetype: null })) {
+      if (!isOcrImageMedia({ type: msgType, mimetype: null }) || !mediaUrl) {
         return Response.json(
           { error: LIVECHAT_MEDIA_BLOCKED_ERROR, code: "MEDIA_BLOCKED" },
           { status: 403, headers: corsHeaders },
@@ -219,22 +226,19 @@ export async function POST(req: Request) {
       const ocrAccess = await checkOcrAccess(claims.tenantId, {
         media: { type: msgType, mimetype: null },
       });
-      if (ocrAccess.allowed) {
+      if (!ocrAccess.allowed) {
+        if (ocrAccess.reason === "quota_exceeded") {
+          return Response.json(
+            { error: LIVECHAT_OCR_QUOTA_EXCEEDED_ERROR, code: "OCR_QUOTA_EXCEEDED" },
+            { status: 403, headers: corsHeaders },
+          );
+        }
         return Response.json(
-          { error: LIVECHAT_OCR_PENDING_PIPELINE_ERROR, code: "OCR_PIPELINE_PENDING" },
+          { error: LIVECHAT_MEDIA_BLOCKED_ERROR, code: "OCR_BLOCKED" },
           { status: 403, headers: corsHeaders },
         );
       }
-      if (ocrAccess.reason === "quota_exceeded") {
-        return Response.json(
-          { error: LIVECHAT_OCR_QUOTA_EXCEEDED_ERROR, code: "OCR_QUOTA_EXCEEDED" },
-          { status: 403, headers: corsHeaders },
-        );
-      }
-      return Response.json(
-        { error: LIVECHAT_MEDIA_BLOCKED_ERROR, code: "OCR_BLOCKED" },
-        { status: 403, headers: corsHeaders },
-      );
+      shouldRunOcr = true;
     }
   }
 
@@ -246,6 +250,7 @@ export async function POST(req: Request) {
     type: msgType,
     mediaUrl,
     senderName,
+    skipAutoReply: shouldRunOcr,
   });
 
   if (senderEmail || senderPhone) {
@@ -285,6 +290,115 @@ export async function POST(req: Request) {
     }
   }
 
+  let ocrStatus: string | undefined;
+  if (shouldRunOcr && mediaUrl) {
+    const ocrResult = await runOcrPipeline({
+      tenantId: claims.tenantId,
+      conversationId: saved.conversationId,
+      channelType: "livechat",
+      externalThreadId: claims.visitorSessionId,
+      messageId: saved.messageId,
+      caption: text || null,
+      declaredType: msgType,
+      declaredMimetype: null,
+      fetchBytes: () => fetchSafeExternalImage(mediaUrl),
+    });
+
+    if (ocrResult.status === "denied") {
+      if (ocrResult.reason === "quota_exceeded") {
+        return Response.json(
+          { error: LIVECHAT_OCR_QUOTA_EXCEEDED_ERROR, code: "OCR_QUOTA_EXCEEDED" },
+          { status: 403, headers: corsHeaders },
+        );
+      }
+      return Response.json(
+        { error: LIVECHAT_MEDIA_BLOCKED_ERROR, code: "OCR_BLOCKED" },
+        { status: 403, headers: corsHeaders },
+      );
+    }
+
+    if (ocrResult.status === "unsupported_media") {
+      return Response.json(
+        { error: LIVECHAT_MEDIA_BLOCKED_ERROR, code: "MEDIA_BLOCKED" },
+        { status: 403, headers: corsHeaders },
+      );
+    }
+
+    ocrStatus = ocrResult.status;
+
+    if (ocrResult.internalNote) {
+      await insertMessageLog({
+        tenantId: claims.tenantId,
+        direction: "incoming",
+        chatId: claims.visitorSessionId,
+        body: ocrResult.internalNote,
+        type: "text",
+        status: "received",
+        messageId: `ocr_note_${saved.messageId}`,
+        sentAt: new Date(),
+        conversationId: saved.conversationId,
+        channelAccountId: claims.channelAccountId,
+        senderType: "system",
+        isInternalNote: true,
+        quotaCount: 0,
+      }).catch(() => {});
+    }
+
+    let aiHandled = false;
+    if (ocrResult.shouldPassToAi) {
+      const tenantCfg = await getTenantConfig(claims.tenantId).catch(() => null);
+      if (tenantCfg?.addons?.aiChatAssistant) {
+        const aiRes = await maybeRunAiAutoReply({
+          tenantId: claims.tenantId,
+          conversationId: saved.conversationId,
+          assignedAgentId: null,
+          botPaused: false,
+          channelAccountId: claims.channelAccountId,
+          channelType: "livechat",
+          channelExternalId: claims.widgetKey,
+          channelConfigJson: "{}",
+          externalThreadId: claims.visitorSessionId,
+          incomingText: [text, ocrResult.aiContextSummary].filter(Boolean).join("\n\n"),
+          contactName: senderName,
+        }).catch(() => ({ handled: false }));
+        aiHandled = Boolean(aiRes?.handled);
+      }
+    }
+
+    if (!aiHandled && ocrResult.replyText) {
+      const outMsgId = `lc_ocr_${uuidv7()}`;
+      const outLogId = await insertMessageLog({
+        tenantId: claims.tenantId,
+        direction: "outgoing",
+        chatId: claims.visitorSessionId,
+        body: ocrResult.replyText,
+        type: "text",
+        status: "sent",
+        messageId: outMsgId,
+        sentAt: new Date(),
+        conversationId: saved.conversationId,
+        channelAccountId: claims.channelAccountId,
+        senderType: "bot",
+        externalMessageId: outMsgId,
+        quotaCount: 0,
+      }).catch(() => "");
+
+      await publishRealtimeEvent({
+        tenantId: claims.tenantId,
+        type: "message.created",
+        payload: {
+          id: outLogId || undefined,
+          messageId: outMsgId,
+          conversationId: saved.conversationId,
+          body: ocrResult.replyText,
+          type: "text",
+          direction: "outgoing",
+          senderType: "bot",
+        },
+      }).catch(() => {});
+    }
+  }
+
   return Response.json(
     {
       ok: true,
@@ -295,6 +409,7 @@ export async function POST(req: Request) {
         type: msgType,
         senderType: "contact",
         createdAt: saved.createdAt,
+        ...(ocrStatus ? { ocrStatus } : {}),
       },
     },
     { status: 201, headers: corsHeaders },

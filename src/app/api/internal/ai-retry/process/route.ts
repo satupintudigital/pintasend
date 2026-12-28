@@ -1,6 +1,8 @@
 import { requireInboxPrincipal } from "@/app/api/inbox/_access";
 import { queryChatD1 } from "@/lib/d1Chat";
 import { processDueAiRetryJobs } from "@/lib/ai/retryQueue";
+import { countPendingOcrRetryJobs } from "@/lib/ocr/retryQueue";
+import { runOcrRetryBatch } from "@/lib/ocr/retryRunner";
 
 export async function POST(req: Request) {
   const cronSecret = process.env.CRON_SECRET || process.env.INTERNAL_CRON_SECRET;
@@ -11,12 +13,22 @@ export async function POST(req: Request) {
   }
 
   try {
-    const summary = await processDueAiRetryJobs(20);
-    const pendingRows = await queryChatD1<{ cnt: number }>(
-      'SELECT COUNT(*) AS cnt FROM "AiRetryJob" WHERE "status" = \'pending\'',
-    ).catch(() => []);
-    const pendingCount = Number(pendingRows[0]?.cnt ?? 0);
-    return Response.json({ ok: true, hasMore: pendingCount > 0, data: summary });
+    const [summary, ocrSummary] = await Promise.all([
+      processDueAiRetryJobs(20),
+      runOcrRetryBatch(20),
+    ]);
+    const [pendingRows, ocrPending] = await Promise.all([
+      queryChatD1<{ cnt: number }>(
+        'SELECT COUNT(*) AS cnt FROM "AiRetryJob" WHERE "status" = \'pending\'',
+      ).catch(() => []),
+      countPendingOcrRetryJobs(),
+    ]);
+    const aiPending = Number(pendingRows[0]?.cnt ?? 0);
+    return Response.json({
+      ok: true,
+      hasMore: aiPending > 0 || ocrPending > 0,
+      data: { ...summary, ocr: ocrSummary },
+    });
   } catch (err) {
     console.error("api/internal/ai-retry/process POST:", err);
     return Response.json({ error: "Gagal memproses antrean retry AI" }, { status: 500 });

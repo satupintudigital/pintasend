@@ -48,10 +48,13 @@ import { getBotRulesCached, matchBotRule } from "@/lib/botRules";
 import { maybeRunAiAutoReply } from "@/lib/ai/autoResponder";
 import {
   MEDIA_BLOCKED_AI_MESSAGE,
-  OCR_PENDING_PIPELINE_MESSAGE,
+  OCR_NOT_CONFIGURED_MESSAGE,
   OCR_QUOTA_EXCEEDED_MESSAGE,
 } from "@/lib/ai/inputGuard";
-import { checkOcrAccess, isOcrImageMedia } from "@/lib/ocr/gate";
+import { isOcrImageMedia } from "@/lib/ocr/gate";
+import { MAX_OCR_IMAGE_BYTES, readResponseBytesLimited } from "@/lib/ocr/mediaGuard";
+import { runOcrPipeline } from "@/lib/ocr/pipeline";
+import { getTenantConfig } from "@/lib/tenantConfig";
 import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { maybeSendAutoGreeting } from "@/lib/inbox/businessHours";
 import { maybeCaptureWhatsappCsat } from "@/lib/inbox/csat";
@@ -427,38 +430,161 @@ export async function POST(req: Request) {
         if (isMedia && conv && conv.assignedAgentId === null) {
           if (replyChatId) {
             const mediaGuardKey = `media-guard:${device.tenantId}:${conv.id}`;
-            const inCooldown = await kvGetRaw(mediaGuardKey).catch(() => null);
-            if (!inCooldown) {
-              let blockMessage = MEDIA_BLOCKED_AI_MESSAGE;
-              if (isOcrImageMedia({ type: typeof d.type === "string" ? d.type : null, mimetype: inboundMimetype })) {
-                const ocrAccess = await checkOcrAccess(device.tenantId, {
-                  media: { type: typeof d.type === "string" ? d.type : null, mimetype: inboundMimetype },
-                });
-                if (ocrAccess.allowed) {
-                  blockMessage = OCR_PENDING_PIPELINE_MESSAGE;
-                } else if (ocrAccess.reason === "quota_exceeded") {
-                  blockMessage = OCR_QUOTA_EXCEEDED_MESSAGE;
+            const declaredType = typeof d.type === "string" ? d.type : null;
+            const isImageMedia = isOcrImageMedia({
+              type: declaredType,
+              mimetype: inboundMimetype,
+            });
+
+            if (isImageMedia) {
+              const ocrResult = await runOcrPipeline({
+                tenantId: device.tenantId,
+                conversationId: conv.id,
+                channelType: "whatsapp_baileys",
+                externalThreadId: conv.externalThreadId,
+                deviceId: device.id,
+                messageId: externalMessageId,
+                caption: bodyText || null,
+                declaredType,
+                declaredMimetype: inboundMimetype,
+                fetchBytes: async () => {
+                  if (!externalMessageId) throw new Error("missing_message_id");
+                  const mediaRes = await gateway.getMedia(sessionId, replyChatId, externalMessageId);
+                  if (!mediaRes.ok) throw new Error(`media_fetch_http_${mediaRes.status}`);
+                  const bytes = await readResponseBytesLimited(mediaRes, MAX_OCR_IMAGE_BYTES);
+                  return {
+                    bytes,
+                    contentType: mediaRes.headers.get("content-type") ?? inboundMimetype,
+                  };
+                },
+              });
+
+              if (
+                ocrResult.status === "denied" ||
+                ocrResult.status === "unsupported_media" ||
+                ocrResult.status === "not_configured"
+              ) {
+                const inCooldown = await kvGetRaw(mediaGuardKey).catch(() => null);
+                if (!inCooldown) {
+                  let blockMessage = MEDIA_BLOCKED_AI_MESSAGE;
+                  if (ocrResult.status === "denied" && ocrResult.reason === "quota_exceeded") {
+                    blockMessage = OCR_QUOTA_EXCEEDED_MESSAGE;
+                  } else if (ocrResult.status === "not_configured") {
+                    blockMessage = ocrResult.replyText ?? OCR_NOT_CONFIGURED_MESSAGE;
+                  }
+                  const blockRes = await gateway.sendText(sessionId, replyChatId, blockMessage).catch(() => null);
+                  const blockMsgId = blockRes?.messageId ?? blockRes?.id ?? null;
+                  await insertMessageLog({
+                    tenantId: device.tenantId,
+                    deviceId: device.id,
+                    deviceLabel: device.label ?? null,
+                    direction: "outgoing",
+                    chatId: replyChatId,
+                    body: blockMessage,
+                    type: "text",
+                    status: "sent",
+                    messageId: blockMsgId,
+                    sentAt: new Date(),
+                    conversationId: conv.id,
+                    channelAccountId,
+                    senderType: "bot",
+                    externalMessageId: blockMsgId,
+                  }).catch(() => {});
+                  await kvPutRaw(mediaGuardKey, "1", 300).catch(() => {});
+                }
+              } else {
+                if (ocrResult.internalNote) {
+                  await insertMessageLog({
+                    tenantId: device.tenantId,
+                    deviceId: device.id,
+                    deviceLabel: device.label ?? null,
+                    direction: "incoming",
+                    chatId: replyChatId,
+                    body: ocrResult.internalNote,
+                    type: "text",
+                    status: "received",
+                    messageId: `ocr_note_${externalMessageId ?? Date.now()}`,
+                    sentAt: new Date(),
+                    conversationId: conv.id,
+                    channelAccountId,
+                    senderType: "system",
+                    isInternalNote: true,
+                    quotaCount: 0,
+                  }).catch(() => {});
+                }
+
+                let aiHandled = false;
+                if (ocrResult.shouldPassToAi && !conv.botPaused && channelAccountId) {
+                  const tenantCfg = await getTenantConfig(device.tenantId).catch(() => null);
+                  if (tenantCfg?.addons?.aiChatAssistant) {
+                    const aiRes = await maybeRunAiAutoReply({
+                      tenantId: device.tenantId,
+                      conversationId: conv.id,
+                      assignedAgentId: conv.assignedAgentId,
+                      botPaused: conv.botPaused,
+                      channelAccountId,
+                      channelType: "whatsapp_baileys",
+                      channelExternalId: device.sessionId,
+                      channelConfigJson: "{}",
+                      externalThreadId: conv.externalThreadId,
+                      incomingText: [bodyText, ocrResult.aiContextSummary].filter(Boolean).join("\n\n"),
+                      contactName: null,
+                    }).catch((aiErr) => {
+                      logEvent("warn", "ai_ocr_auto_reply_failed", requestId, {
+                        tenantId: device.tenantId,
+                        detail: String(aiErr),
+                      });
+                      return { handled: false };
+                    });
+                    aiHandled = Boolean(aiRes?.handled);
+                  }
+                }
+
+                if (!aiHandled && ocrResult.replyText) {
+                  const replyRes = await gateway.sendText(sessionId, replyChatId, ocrResult.replyText).catch(() => null);
+                  const replyMsgId = replyRes?.messageId ?? replyRes?.id ?? null;
+                  await insertMessageLog({
+                    tenantId: device.tenantId,
+                    deviceId: device.id,
+                    deviceLabel: device.label ?? null,
+                    direction: "outgoing",
+                    chatId: replyChatId,
+                    body: ocrResult.replyText,
+                    type: "text",
+                    status: "sent",
+                    messageId: replyMsgId,
+                    sentAt: new Date(),
+                    conversationId: conv.id,
+                    channelAccountId,
+                    senderType: "bot",
+                    externalMessageId: replyMsgId,
+                  }).catch(() => {});
                 }
               }
-              const blockRes = await gateway.sendText(sessionId, replyChatId, blockMessage).catch(() => null);
-              const blockMsgId = blockRes?.messageId ?? blockRes?.id ?? null;
-              await insertMessageLog({
-                tenantId: device.tenantId,
-                deviceId: device.id,
-                deviceLabel: device.label ?? null,
-                direction: "outgoing",
-                chatId: replyChatId,
-                body: blockMessage,
-                type: "text",
-                status: "sent",
-                messageId: blockMsgId,
-                sentAt: new Date(),
-                conversationId: conv.id,
-                channelAccountId,
-                senderType: "bot",
-                externalMessageId: blockMsgId,
-              }).catch(() => {});
-              await kvPutRaw(mediaGuardKey, "1", 300).catch(() => {});
+            } else {
+              const inCooldown = await kvGetRaw(mediaGuardKey).catch(() => null);
+              if (!inCooldown) {
+                const blockMessage = MEDIA_BLOCKED_AI_MESSAGE;
+                const blockRes = await gateway.sendText(sessionId, replyChatId, blockMessage).catch(() => null);
+                const blockMsgId = blockRes?.messageId ?? blockRes?.id ?? null;
+                await insertMessageLog({
+                  tenantId: device.tenantId,
+                  deviceId: device.id,
+                  deviceLabel: device.label ?? null,
+                  direction: "outgoing",
+                  chatId: replyChatId,
+                  body: blockMessage,
+                  type: "text",
+                  status: "sent",
+                  messageId: blockMsgId,
+                  sentAt: new Date(),
+                  conversationId: conv.id,
+                  channelAccountId,
+                  senderType: "bot",
+                  externalMessageId: blockMsgId,
+                }).catch(() => {});
+                await kvPutRaw(mediaGuardKey, "1", 300).catch(() => {});
+              }
             }
           }
         } else {

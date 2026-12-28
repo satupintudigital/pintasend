@@ -6,10 +6,12 @@ import { getLivechatWidgetByKey } from "@/lib/inbox/livechatStore";
 
 import {
   LIVECHAT_MEDIA_BLOCKED_ERROR,
-  LIVECHAT_OCR_PENDING_PIPELINE_ERROR,
   LIVECHAT_OCR_QUOTA_EXCEEDED_ERROR,
 } from "@/lib/ai/inputGuard";
 import { checkOcrAccess } from "@/lib/ocr/gate";
+import { runOcrPipeline } from "@/lib/ocr/pipeline";
+import { maybeRunAiAutoReply } from "@/lib/ai/autoResponder";
+import { getTenantConfig } from "@/lib/tenantConfig";
 import { queryOne } from "@/lib/db";
 
 vi.mock("@/lib/inbox/livechatStore", () => ({
@@ -62,6 +64,25 @@ vi.mock("@/lib/ocr/gate", () => ({
       (mimetype?.trim().toLowerCase().startsWith("image/") ?? false),
   ),
   checkOcrAccess: vi.fn(),
+}));
+
+vi.mock("@/lib/ocr/pipeline", () => ({
+  runOcrPipeline: vi.fn(),
+}));
+
+vi.mock("@/lib/ocr/mediaGuard", () => ({
+  fetchSafeExternalImage: vi.fn(async () => ({
+    bytes: new Uint8Array([0xff, 0xd8, 0xff]),
+    contentType: "image/jpeg",
+  })),
+}));
+
+vi.mock("@/lib/ai/autoResponder", () => ({
+  maybeRunAiAutoReply: vi.fn(async () => ({ handled: false })),
+}));
+
+vi.mock("@/lib/tenantConfig", () => ({
+  getTenantConfig: vi.fn(async () => ({ addons: { aiChatAssistant: false } })),
 }));
 
 describe("POST /api/public/livechat/messages", () => {
@@ -249,7 +270,55 @@ describe("POST /api/public/livechat/messages", () => {
       expect(insertMessageLog).not.toHaveBeenCalled();
     });
 
-    it("returns OCR_PIPELINE_PENDING when allowed: true without inserting message log", async () => {
+    it("runs OCR pipeline when allowed: true, saves internal note & template reply, returns 201 with ocrStatus", async () => {
+      vi.mocked(checkOcrAccess).mockResolvedValueOnce({
+        allowed: true,
+        tier: "smart",
+        source: "addon",
+        used: 5,
+        max: 1000,
+        baseQuota: 1000,
+        overflowUsed: 0,
+        overflowAiUnits: 0,
+        periodKey: "2026-12",
+        reason: "ok",
+      });
+      vi.mocked(runOcrPipeline).mockResolvedValueOnce({
+        handled: true,
+        status: "valid",
+        tier: "smart",
+        internalNote: "[OCR] status=valid",
+        replyText: "Bukti transfer diterima.",
+        replyMode: "template",
+        shouldPassToAi: false,
+        needsOperatorAttention: false,
+      });
+      const res = await postMedia({ type: "image", mediaUrl: "https://cdn.example.com/i.jpg" });
+      expect(res.status).toBe(201);
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://toko.id");
+      const json = await res.json();
+      expect(json.ok).toBe(true);
+      expect(json.data.ocrStatus).toBe("valid");
+      expect(runOcrPipeline).toHaveBeenCalledTimes(1);
+      expect(insertMessageLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          conversationId: "conv1",
+          body: "[OCR] status=valid",
+          isInternalNote: true,
+          senderType: "system",
+        }),
+      );
+      expect(insertMessageLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          conversationId: "conv1",
+          direction: "outgoing",
+          body: "Bukti transfer diterima.",
+          senderType: "bot",
+        }),
+      );
+    });
+
+    it("returns 403 MEDIA_BLOCKED when pipeline returns unsupported_media", async () => {
       vi.mocked(checkOcrAccess).mockResolvedValueOnce({
         allowed: true,
         tier: "basic",
@@ -262,14 +331,84 @@ describe("POST /api/public/livechat/messages", () => {
         periodKey: "2026-12",
         reason: "ok",
       });
-      const res = await postMedia({ type: "image", mediaUrl: "https://cdn.example.com/i.jpg" });
+      vi.mocked(runOcrPipeline).mockResolvedValueOnce({
+        handled: false,
+        status: "unsupported_media",
+        tier: "basic",
+        internalNote: "",
+        replyText: null,
+        replyMode: null,
+        shouldPassToAi: false,
+        needsOperatorAttention: true,
+      });
+      const res = await postMedia({ type: "image", mediaUrl: "https://cdn.example.com/bad.svg" });
       expect(res.status).toBe(403);
       expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://toko.id");
       await expect(res.json()).resolves.toEqual({
-        error: LIVECHAT_OCR_PENDING_PIPELINE_ERROR,
-        code: "OCR_PIPELINE_PENDING",
+        error: LIVECHAT_MEDIA_BLOCKED_ERROR,
+        code: "MEDIA_BLOCKED",
       });
-      expect(insertMessageLog).not.toHaveBeenCalled();
+    });
+
+    it("returns 201 with ocrStatus not_configured and sends replyText", async () => {
+      vi.mocked(checkOcrAccess).mockResolvedValueOnce({
+        allowed: true,
+        tier: "basic",
+        source: "addon",
+        used: 5,
+        max: 1000,
+        baseQuota: 1000,
+        overflowUsed: 0,
+        overflowAiUnits: 0,
+        periodKey: "2026-12",
+        reason: "ok",
+      });
+      vi.mocked(runOcrPipeline).mockResolvedValueOnce({
+        handled: false,
+        status: "not_configured",
+        tier: "basic",
+        internalNote: "[OCR] Belum dikonfigurasi",
+        replyText: "Analisa gambar otomatis belum diaktifkan.",
+        replyMode: "template",
+        shouldPassToAi: false,
+        needsOperatorAttention: true,
+      });
+      const res = await postMedia({ type: "image", mediaUrl: "https://cdn.example.com/i.jpg" });
+      expect(res.status).toBe(201);
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://toko.id");
+      const json = await res.json();
+      expect(json.data.ocrStatus).toBe("not_configured");
+    });
+
+    it("runs hybrid maybeRunAiAutoReply when shouldPassToAi and addon active", async () => {
+      vi.mocked(checkOcrAccess).mockResolvedValueOnce({
+        allowed: true,
+        tier: "smart",
+        source: "addon",
+        used: 5,
+        max: 1000,
+        baseQuota: 1000,
+        overflowUsed: 0,
+        overflowAiUnits: 0,
+        periodKey: "2026-12",
+        reason: "ok",
+      });
+      vi.mocked(getTenantConfig).mockResolvedValueOnce({ addons: { aiChatAssistant: true } } as never);
+      vi.mocked(maybeRunAiAutoReply).mockResolvedValueOnce({ handled: true });
+      vi.mocked(runOcrPipeline).mockResolvedValueOnce({
+        handled: true,
+        status: "valid",
+        tier: "smart",
+        internalNote: "[OCR] status=valid",
+        replyText: "Template fallback",
+        replyMode: "hybrid",
+        shouldPassToAi: true,
+        aiContextSummary: "[HASIL OCR: valid]",
+        needsOperatorAttention: false,
+      });
+      const res = await postMedia({ type: "image", mediaUrl: "https://cdn.example.com/i.jpg", body: "ini buktinya" });
+      expect(res.status).toBe(201);
+      expect(maybeRunAiAutoReply).toHaveBeenCalledTimes(1);
     });
   });
 });

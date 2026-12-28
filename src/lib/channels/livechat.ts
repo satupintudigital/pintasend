@@ -23,6 +23,7 @@ export interface LivechatInboundInput {
   mimetype?: string | null;
   senderName?: string | null;
   externalMessageId?: string | null;
+  skipAutoReply?: boolean;
 }
 
 async function getVisitorJwtSecret(): Promise<Uint8Array> {
@@ -177,7 +178,7 @@ export async function recordLivechatInboundMessage(input: LivechatInboundInput):
     console.error("livechat auto-greeting error:", e);
   }
 
-  if (conversation.assignedAgentId === null && input.body.trim()) {
+  if (!input.skipAutoReply && conversation.assignedAgentId === null && input.body.trim()) {
     const { maybeRunAiAutoReply } = await import("@/lib/ai/autoResponder");
     await maybeRunAiAutoReply({
       tenantId: input.tenantId,
@@ -191,6 +192,7 @@ export async function recordLivechatInboundMessage(input: LivechatInboundInput):
       externalThreadId: input.visitorSessionId,
       incomingText: input.body,
       contactName: contact.name,
+      aiPersonaId: conversation.aiPersonaId ?? null,
     }).catch((e) => console.error("livechat ai auto-reply error:", e));
   }
 
