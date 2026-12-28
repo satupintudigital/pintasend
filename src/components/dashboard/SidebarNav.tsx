@@ -26,6 +26,7 @@ import {
   PlugsConnected,
   Receipt,
   Cpu,
+  Scan,
 } from "@phosphor-icons/react";
 
 type MenuItem = {
@@ -55,6 +56,7 @@ const areaItems: (MenuItem & { area: string })[] = [
   { href: "/labels", label: "Labels", icon: Tag, area: "labels", group: "operasional" },
   { href: "/bot", label: "Auto-Reply Bot", icon: Robot, area: "bot", group: "operasional" },
   { href: "/ai-usage", label: "Penggunaan AI", icon: Cpu, area: "bot", group: "operasional" },
+  { href: "/ocr", label: "OCR Gambar", icon: Scan, area: "bot", group: "operasional" },
   { href: "/polls", label: "Polling", icon: ListChecks, area: "core", group: "operasional" },
   { href: "/analytics", label: "Analitik Inbox", icon: ChartBar, area: "inbox_admin", group: "pengaturan" },
   { href: "/inbox/settings", label: "Pengaturan Inbox", icon: SlidersHorizontal, area: "inbox_admin", group: "pengaturan" },
