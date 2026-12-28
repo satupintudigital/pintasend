@@ -1,30 +1,37 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
+vi.mock("@/lib/audit", () => ({ recordAuditFromSession: vi.fn() }));
+vi.mock("@/lib/db", () => ({ query: vi.fn() }));
 vi.mock("@/lib/platform", () => ({ listPlans: vi.fn() }));
 vi.mock("@/lib/invoices", () => ({
   generateMonthlyInvoices: vi.fn(),
   listInvoices: vi.fn(),
+  createManualInvoice: vi.fn(),
   voidInvoice: vi.fn(),
   markInvoicePaid: vi.fn(),
   exportInvoicesCsv: vi.fn(),
 }));
 
 import { auth } from "@/lib/auth";
+import { query } from "@/lib/db";
 import {
   generateMonthlyInvoices,
   listInvoices,
+  createManualInvoice,
   voidInvoice,
   markInvoicePaid,
   exportInvoicesCsv,
 } from "@/lib/invoices";
-import { GET as LIST } from "./route";
+import { GET as LIST, POST as CREATE } from "./route";
 import { POST as GENERATE } from "./generate/route";
 import { GET as EXPORT } from "./export/route";
-import { POST as ACT } from "./[id]/route";
+import { POST as ACT, DELETE as REMOVE } from "./[id]/route";
 
 const mockedAuth = vi.mocked(auth);
+const mockedQuery = vi.mocked(query);
 const mockedList = vi.mocked(listInvoices);
+const mockedCreate = vi.mocked(createManualInvoice);
 const mockedGenerate = vi.mocked(generateMonthlyInvoices);
 const mockedVoid = vi.mocked(voidInvoice);
 const mockedPaid = vi.mocked(markInvoicePaid);
@@ -116,5 +123,111 @@ describe("GET /api/platform/invoices/export", () => {
     const res = await EXPORT(new Request("http://x/api/platform/invoices/export"));
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("periodeStart");
+  });
+});
+
+describe("POST /api/platform/invoices (manual create)", () => {
+  const validPayload = {
+    tenantId: "t1",
+    planId: "p1",
+    planName: "Pro",
+    priceMonthly: 150000,
+    periodStart: "2026-12-01T00:00:00.000Z",
+    periodEnd: "2027-01-01T00:00:00.000Z",
+  };
+
+  it("401 tanpa session; 403 bukan platform_admin", async () => {
+    mockedAuth.mockResolvedValue(null as never);
+    expect((await CREATE(jsonReq(validPayload))).status).toBe(401);
+    mockedAuth.mockResolvedValue(ownerSession as never);
+    expect((await CREATE(jsonReq(validPayload))).status).toBe(403);
+  });
+
+  it("400 payload tidak valid atau periodEnd <= periodStart", async () => {
+    mockedAuth.mockResolvedValue(platformSession as never);
+    expect((await CREATE(jsonReq({ tenantId: "t1" }))).status).toBe(400);
+    expect(
+      (
+        await CREATE(
+          jsonReq({
+            ...validPayload,
+            periodStart: "2027-01-01T00:00:00.000Z",
+            periodEnd: "2026-12-01T00:00:00.000Z",
+          }),
+        )
+      ).status,
+    ).toBe(400);
+    expect(mockedCreate).not.toHaveBeenCalled();
+  });
+
+  it("409 duplicate tenant+periodStart", async () => {
+    mockedAuth.mockResolvedValue(platformSession as never);
+    mockedCreate.mockResolvedValue({ ok: false, reason: "conflict" });
+    expect((await CREATE(jsonReq(validPayload))).status).toBe(409);
+  });
+
+  it("404 jika tenant tidak ditemukan", async () => {
+    mockedAuth.mockResolvedValue(platformSession as never);
+    mockedCreate.mockResolvedValue({ ok: false, reason: "tenant_not_found" });
+    expect((await CREATE(jsonReq(validPayload))).status).toBe(404);
+  });
+
+  it("201 membuat invoice manual", async () => {
+    mockedAuth.mockResolvedValue(platformSession as never);
+    mockedCreate.mockResolvedValue({
+      ok: true,
+      invoice: {
+        id: "inv-1",
+        tenantId: "t1",
+        tenantName: "Toko A",
+        planId: "p1",
+        planName: "Pro",
+        priceMonthly: 150000,
+        periodStart: validPayload.periodStart,
+        periodEnd: validPayload.periodEnd,
+        status: "issued",
+        paidAt: null,
+        createdAt: "2026-12-28T00:00:00.000Z",
+      },
+    });
+    const res = await CREATE(jsonReq(validPayload));
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.invoice.id).toBe("inv-1");
+  });
+});
+
+describe("DELETE /api/platform/invoices/[id] (void-only)", () => {
+  const params = { params: Promise.resolve({ id: "i1" }) };
+  const delReq = () => new Request("http://x/api/platform/invoices/i1", { method: "DELETE" });
+
+  it("401 tanpa session; 403 bukan platform_admin", async () => {
+    mockedAuth.mockResolvedValue(null as never);
+    expect((await REMOVE(delReq(), params)).status).toBe(401);
+    mockedAuth.mockResolvedValue(ownerSession as never);
+    expect((await REMOVE(delReq(), params)).status).toBe(403);
+  });
+
+  it("404 jika invoice tidak ditemukan", async () => {
+    mockedAuth.mockResolvedValue(platformSession as never);
+    mockedQuery.mockResolvedValue([]);
+    expect((await REMOVE(delReq(), params)).status).toBe(404);
+  });
+
+  it("409 jika invoice sudah paid", async () => {
+    mockedAuth.mockResolvedValue(platformSession as never);
+    mockedQuery.mockResolvedValue([{ id: "i1", status: "paid" }]);
+    expect((await REMOVE(delReq(), params)).status).toBe(409);
+    expect(mockedVoid).not.toHaveBeenCalled();
+  });
+
+  it("200 void invoice issued berhasil", async () => {
+    mockedAuth.mockResolvedValue(platformSession as never);
+    mockedQuery.mockResolvedValue([{ id: "i1", status: "issued" }]);
+    mockedVoid.mockResolvedValue({ ok: true });
+    const res = await REMOVE(delReq(), params);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(mockedVoid).toHaveBeenCalledWith("i1");
   });
 });

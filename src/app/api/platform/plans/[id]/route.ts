@@ -1,4 +1,6 @@
 import { auth } from "@/lib/auth";
+import { recordAuditFromSession } from "@/lib/audit";
+import { query } from "@/lib/db";
 import { updatePlan } from "@/lib/platform";
 
 // Edit kuota plan — khusus platform_admin.
@@ -91,4 +93,38 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   const ok = await updatePlan(id, patch);
   if (!ok) return Response.json({ error: "Plan tidak ditemukan" }, { status: 404 });
   return Response.json({ ok: true });
+}
+
+// Soft-archive plan (isActive = false) — khusus platform_admin.
+export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const session = await auth();
+  if (!session?.user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (session.user.role !== "platform_admin") {
+    return Response.json({ error: "Forbidden — khusus platform admin" }, { status: 403 });
+  }
+
+  const { id } = await params;
+  try {
+    const ok = await updatePlan(id, { isActive: false });
+    if (!ok) return Response.json({ error: "Plan tidak ditemukan" }, { status: 404 });
+
+    const countRows = await query<{ count: number }>(
+      'SELECT COUNT(*)::int AS count FROM "Tenant" WHERE "planId" = $1',
+      [id],
+    );
+    const affectedTenants = Number(countRows[0]?.count ?? 0);
+
+    await recordAuditFromSession(session, {
+      tenantId: null,
+      action: "plan.archive",
+      targetType: "plan",
+      targetId: id,
+      meta: { affectedTenants },
+    });
+
+    return Response.json({ ok: true, archived: true, affectedTenants });
+  } catch (e) {
+    console.error("platform/plans/[id] DELETE:", e);
+    return Response.json({ error: "Gagal mengarsipkan plan" }, { status: 500 });
+  }
 }

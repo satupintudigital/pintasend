@@ -1,6 +1,8 @@
 import { auth } from "@/lib/auth";
+import { query } from "@/lib/db";
 import { markInvoicePaid, voidInvoice } from "@/lib/invoices";
 import { recordAuditFromSession } from "@/lib/audit";
+import { apiError } from "@/lib/api/validate";
 import {
   isPlatformAdmin,
   parsePrincipal,
@@ -47,5 +49,43 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   } catch (e) {
     console.error("platform/invoices/[id]:", e);
     return Response.json({ error: "Gagal memproses invoice" }, { status: 500 });
+  }
+}
+
+// Void invoice (void-only: tolak invoice paid) — khusus platform_admin.
+export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const session = await auth();
+  const denied = requirePlatformAdmin(session);
+  if (denied) return denied;
+
+  const { id } = await params;
+  try {
+    const existing = await query<{ id: string; status: string }>(
+      'SELECT id, status FROM "Invoice" WHERE id = $1',
+      [id],
+    );
+    if (existing.length === 0) {
+      return apiError(404, "Invoice tidak ditemukan");
+    }
+    if (existing[0].status === "paid") {
+      return apiError(409, "Invoice berstatus paid tidak dapat di-void");
+    }
+
+    const res = await voidInvoice(id);
+    if (!res.ok) {
+      return apiError(409, res.reason ?? "Invoice tidak dapat di-void");
+    }
+
+    await recordAuditFromSession(session, {
+      tenantId: null,
+      action: "invoice.void",
+      targetType: "invoice",
+      targetId: id,
+    });
+
+    return Response.json({ ok: true });
+  } catch (e) {
+    console.error("platform/invoices/[id] DELETE:", e);
+    return apiError(500, "Gagal membatalkan invoice");
   }
 }

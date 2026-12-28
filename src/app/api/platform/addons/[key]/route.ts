@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { recordAuditFromSession } from "@/lib/audit";
 import { updateAddon, type AddonPatch } from "@/lib/platform";
 
 // Edit addon katalog (nama/tagline/harga/aktif) — khusus platform_admin.
@@ -47,4 +48,38 @@ export async function PUT(
   const ok = await updateAddon(key, patch);
   if (!ok) return Response.json({ error: "Addon tidak ditemukan" }, { status: 404 });
   return Response.json({ ok: true });
+}
+
+// Soft-archive addon (isActive = false) — khusus platform_admin.
+export async function DELETE(
+  _req: Request,
+  { params }: { params: Promise<{ key: string }> },
+) {
+  const session = await auth();
+  if (!session?.user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (session.user.role !== "platform_admin") {
+    return Response.json({ error: "Forbidden — khusus platform admin" }, { status: 403 });
+  }
+
+  const { key } = await params;
+  if (!/^[a-z0-9_]{2,64}$/.test(key)) {
+    return Response.json({ error: "key addon tidak valid" }, { status: 400 });
+  }
+
+  try {
+    const ok = await updateAddon(key, { isActive: false });
+    if (!ok) return Response.json({ error: "Addon tidak ditemukan" }, { status: 404 });
+
+    await recordAuditFromSession(session, {
+      tenantId: null,
+      action: "addon.archive",
+      targetType: "addon",
+      targetId: key,
+    });
+
+    return Response.json({ ok: true, archived: true });
+  } catch (e) {
+    console.error("platform/addons/[key] DELETE:", e);
+    return Response.json({ error: "Gagal mengarsipkan addon" }, { status: 500 });
+  }
 }

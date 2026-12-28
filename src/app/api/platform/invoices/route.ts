@@ -1,5 +1,8 @@
+import { z } from "zod";
 import { auth } from "@/lib/auth";
-import { listInvoices } from "@/lib/invoices";
+import { recordAuditFromSession } from "@/lib/audit";
+import { apiError, parseJsonBody } from "@/lib/api/validate";
+import { createManualInvoice, listInvoices } from "@/lib/invoices";
 import {
   isPlatformAdmin,
   parsePrincipal,
@@ -7,6 +10,15 @@ import {
   forbidden,
   type SessionLike,
 } from "@/lib/abac";
+
+const createInvoiceSchema = z.object({
+  tenantId: z.string().trim().min(1, "tenantId wajib diisi"),
+  planId: z.union([z.string().trim().min(1), z.null()]).optional(),
+  planName: z.string().trim().min(1, "planName wajib diisi").max(120),
+  priceMonthly: z.union([z.number().int().min(0), z.null()]).optional(),
+  periodStart: z.string().trim().min(1, "periodStart wajib diisi"),
+  periodEnd: z.string().trim().min(1, "periodEnd wajib diisi"),
+});
 
 function requirePlatformAdmin(session: SessionLike | null): Response | null {
   const p = parsePrincipal(session);
@@ -47,5 +59,58 @@ export async function GET(req: Request) {
   } catch (e) {
     console.error("platform/invoices GET:", e);
     return Response.json({ error: "Gagal memuat invoice" }, { status: 500 });
+  }
+}
+
+// Buat invoice manual — khusus platform_admin.
+export async function POST(req: Request) {
+  const session = await auth();
+  const denied = requirePlatformAdmin(session);
+  if (denied) return denied;
+
+  const parsed = await parseJsonBody(req, createInvoiceSchema);
+  if (!parsed.ok) return parsed.response;
+
+  try {
+    const periodStartDate = new Date(parsed.data.periodStart);
+    const periodEndDate = new Date(parsed.data.periodEnd);
+    if (Number.isNaN(periodStartDate.getTime()) || Number.isNaN(periodEndDate.getTime())) {
+      return apiError(400, "periodStart dan periodEnd harus berupa tanggal valid");
+    }
+    if (periodEndDate <= periodStartDate) {
+      return apiError(400, "periodEnd harus lebih besar dari periodStart");
+    }
+
+    const res = await createManualInvoice({
+      tenantId: parsed.data.tenantId,
+      planId: parsed.data.planId ?? null,
+      planName: parsed.data.planName,
+      priceMonthly: parsed.data.priceMonthly ?? null,
+      periodStart: periodStartDate.toISOString(),
+      periodEnd: periodEndDate.toISOString(),
+    });
+    if (!res.ok) {
+      if (res.reason === "tenant_not_found") {
+        return apiError(404, "Tenant tidak ditemukan");
+      }
+      return apiError(409, "Invoice untuk tenant dan periode ini sudah ada");
+    }
+
+    await recordAuditFromSession(session, {
+      tenantId: parsed.data.tenantId,
+      action: "invoice.create",
+      targetType: "invoice",
+      targetId: res.invoice.id,
+      meta: {
+        planName: res.invoice.planName,
+        priceMonthly: res.invoice.priceMonthly,
+        periodStart: res.invoice.periodStart,
+      },
+    });
+
+    return Response.json({ invoice: res.invoice }, { status: 201 });
+  } catch (e) {
+    console.error("platform/invoices POST:", e);
+    return apiError(500, "Gagal membuat invoice");
   }
 }

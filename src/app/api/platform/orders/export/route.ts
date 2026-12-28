@@ -6,7 +6,7 @@ import {
   unauthorized,
   type SessionLike,
 } from "@/lib/abac";
-import { listPlatformOrders } from "@/lib/platform";
+import { listPlatformOrdersForExport } from "@/lib/platform";
 
 function requirePlatformAdmin(session: SessionLike | null): Response | null {
   const p = parsePrincipal(session);
@@ -17,20 +17,33 @@ function requirePlatformAdmin(session: SessionLike | null): Response | null {
 
 function escapeCsvField(val: unknown): string {
   if (val === null || val === undefined) return "";
-  const str = String(val);
+  let str = String(val);
+  // Neutralize CSV formula injection (Excel / Google Sheets).
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
 }
 
-export async function GET(_req: Request) {
+export async function GET(req: Request) {
   const session = await auth();
   const denied = requirePlatformAdmin(session);
   if (denied) return denied;
 
+  const url = new URL(req.url);
+  const q = (url.searchParams.get("q") ?? "").trim() || undefined;
+  const status = (url.searchParams.get("status") ?? "").trim() || undefined;
+  const kind = (url.searchParams.get("kind") ?? "").trim() || undefined;
+
+  if (q && q.length > 100) {
+    return Response.json({ error: "q maks. 100 karakter" }, { status: 400 });
+  }
+
   try {
-    const orders = await listPlatformOrders(undefined, 5000);
+    const orders = await listPlatformOrdersForExport({ q, status, kind });
 
     const headers = [
       "ID Order",

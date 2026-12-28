@@ -141,6 +141,84 @@ export async function listInvoices(params: InvoiceQuery = {}): Promise<{
   return { invoices: rows, total: Number(countRows[0]?.count ?? 0) };
 }
 
+function isUniqueInvoiceError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: unknown; message?: unknown };
+  if (e.code === "23505" || e.code === "P2002") return true;
+  if (typeof e.message === "string") {
+    const msg = e.message.toLowerCase();
+    return msg.includes("duplicate key") || msg.includes("unique constraint");
+  }
+  return false;
+}
+
+export interface CreateManualInvoiceInput {
+  tenantId: string;
+  planId?: string | null;
+  planName: string;
+  priceMonthly?: number | null;
+  periodStart: string;
+  periodEnd: string;
+}
+
+export async function createManualInvoice(
+  input: CreateManualInvoiceInput,
+): Promise<
+  | { ok: true; invoice: InvoiceRow }
+  | { ok: false; reason: "conflict" | "tenant_not_found" }
+> {
+  const tenants = await query<{ id: string; name: string }>(
+    'SELECT id, name FROM "Tenant" WHERE id = $1',
+    [input.tenantId],
+  );
+  if (tenants.length === 0) {
+    return { ok: false, reason: "tenant_not_found" };
+  }
+
+  const id = uuidv7();
+  try {
+    const rows = await query<{
+      id: string;
+      tenantId: string;
+      planId: string | null;
+      planName: string;
+      priceMonthly: number | null;
+      periodStart: string;
+      periodEnd: string;
+      status: string;
+      paidAt: string | null;
+      createdAt: string;
+    }>(
+      `INSERT INTO "Invoice"
+         (id, "tenantId", "planId", "planName", "priceMonthly", "periodStart", "periodEnd", status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'issued')
+       RETURNING id, "tenantId", "planId", "planName", "priceMonthly",
+                 "periodStart", "periodEnd", status, "paidAt", "createdAt"`,
+      [
+        id,
+        input.tenantId,
+        input.planId ?? null,
+        input.planName,
+        input.priceMonthly ?? null,
+        input.periodStart,
+        input.periodEnd,
+      ],
+    );
+    return {
+      ok: true,
+      invoice: {
+        ...rows[0],
+        tenantName: tenants[0].name,
+      },
+    };
+  } catch (err) {
+    if (isUniqueInvoiceError(err)) {
+      return { ok: false, reason: "conflict" };
+    }
+    throw err;
+  }
+}
+
 /** Void invoice berstatus issued (bukan paid — sudah dianggap lunas). */
 export async function voidInvoice(id: string): Promise<{ ok: boolean; reason?: string }> {
   const rows = await query<{ id: string }>(

@@ -214,11 +214,109 @@ export async function cancelPlatformBroadcast(
 ): Promise<{ ok: boolean; reason?: string }> {
   const rows = await query<{ id: string }>(
     `UPDATE "PlatformBroadcast" SET status = 'cancelled', "completedAt" = now()
-     WHERE id = $1 AND status IN ('draft', 'running') RETURNING id`,
+     WHERE id = $1 AND status IN ('draft', 'running', 'scheduled') RETURNING id`,
     [id],
   );
   if (rows.length === 0) return { ok: false, reason: "Broadcast tidak ditemukan atau sudah selesai" };
   return { ok: true };
+}
+
+export interface BroadcastDraftPatch {
+  name?: string;
+  messageBody?: string;
+  targetMode?: BroadcastTargetMode;
+  tenantIds?: string[];
+  scheduledAt?: string | null;
+}
+
+export async function updatePlatformBroadcastDraft(
+  id: string,
+  patch: BroadcastDraftPatch,
+): Promise<
+  | { ok: true; id: string }
+  | { ok: false; reason: "not_found" }
+  | { ok: false; reason: "not_draft"; status?: string }
+> {
+  const existing = await query<{ id: string; status: string }>(
+    'SELECT id, status FROM "PlatformBroadcast" WHERE id = $1',
+    [id],
+  );
+  if (existing.length === 0) return { ok: false, reason: "not_found" };
+  if (existing[0].status !== "draft") {
+    return { ok: false, reason: "not_draft", status: existing[0].status };
+  }
+
+  const sets: string[] = [];
+  const args: unknown[] = [];
+  if (patch.name !== undefined) {
+    args.push(patch.name);
+    sets.push(`name = $${args.length}`);
+  }
+  if (patch.messageBody !== undefined) {
+    args.push(patch.messageBody);
+    sets.push(`"messageBody" = $${args.length}`);
+  }
+  if (patch.targetMode !== undefined) {
+    args.push(patch.targetMode);
+    sets.push(`"targetMode" = $${args.length}`);
+  }
+  if (patch.tenantIds !== undefined) {
+    args.push(JSON.stringify(patch.tenantIds));
+    sets.push(`"tenantIds" = $${args.length}`);
+  }
+  if (patch.scheduledAt !== undefined) {
+    args.push(patch.scheduledAt);
+    sets.push(`"scheduledAt" = $${args.length}`);
+  }
+  if (sets.length === 0) {
+    return { ok: true, id };
+  }
+
+  args.push(id);
+  const updated = await query<{ id: string }>(
+    `UPDATE "PlatformBroadcast" SET ${sets.join(", ")} WHERE id = $${args.length} AND status = 'draft' RETURNING id`,
+    args,
+  );
+  if (updated.length === 0) {
+    return { ok: false, reason: "not_draft" };
+  }
+  return { ok: true, id: updated[0].id };
+}
+
+export async function deleteOrCancelPlatformBroadcast(
+  id: string,
+): Promise<
+  | { ok: true; mode: "deleted" | "cancelled" }
+  | { ok: false; reason: "not_found" }
+  | { ok: false; reason: "invalid_status"; status?: string }
+> {
+  const existing = await query<{ id: string; status: string }>(
+    'SELECT id, status FROM "PlatformBroadcast" WHERE id = $1',
+    [id],
+  );
+  if (existing.length === 0) return { ok: false, reason: "not_found" };
+
+  const status = existing[0].status;
+  if (status === "draft") {
+    const deleted = await query<{ id: string }>(
+      `DELETE FROM "PlatformBroadcast" WHERE id = $1 AND status = 'draft' RETURNING id`,
+      [id],
+    );
+    if (deleted.length === 0) {
+      return { ok: false, reason: "invalid_status", status };
+    }
+    return { ok: true, mode: "deleted" };
+  }
+
+  if (status === "running" || status === "scheduled") {
+    const cancelled = await cancelPlatformBroadcast(id);
+    if (!cancelled.ok) {
+      return { ok: false, reason: "invalid_status", status };
+    }
+    return { ok: true, mode: "cancelled" };
+  }
+
+  return { ok: false, reason: "invalid_status", status };
 }
 
 // ── Dispatcher job queue (Task 11 memakai ini) ──────────────────────────────

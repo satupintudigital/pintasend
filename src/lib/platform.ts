@@ -324,6 +324,52 @@ export interface PlatformOrderRow {
   expiresAt: string | null;
 }
 
+export type OrderSortBy = "createdAt" | "amount" | "status" | "kind" | "tenantName" | "paidAt";
+export type OrderSortDir = "asc" | "desc";
+
+const ORDER_SORT_COLUMNS: Record<OrderSortBy, string> = {
+  createdAt: 'o."createdAt"',
+  amount: "o.amount",
+  status: "o.status",
+  kind: "o.kind",
+  tenantName: "t.name",
+  paidAt: 'o."paidAt"',
+};
+
+function buildOrderListWhere(params: {
+  q?: string;
+  status?: string;
+  kind?: string;
+}): { where: string; args: unknown[] } {
+  const clauses: string[] = [];
+  const args: unknown[] = [];
+
+  const q = (params.q ?? "").trim();
+  if (q) {
+    const escaped = q.replace(/[%_\\]/g, (m) => `\\${m}`);
+    args.push(`%${escaped}%`);
+    const p = `$${args.length}`;
+    clauses.push(`(o.id ILIKE ${p} OR t.name ILIKE ${p} OR COALESCE(o."payMethod", '') ILIKE ${p})`);
+  }
+
+  const status = (params.status ?? "").trim();
+  if (status && status !== "all") {
+    args.push(status);
+    clauses.push(`o.status = $${args.length}`);
+  }
+
+  const kind = (params.kind ?? "").trim();
+  if (kind && kind !== "all") {
+    args.push(kind);
+    clauses.push(`o.kind = $${args.length}`);
+  }
+
+  return {
+    where: clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "",
+    args,
+  };
+}
+
 // Daftar semua order (platform admin) — opsional filter status. Dipakai
 // halaman /platform/orders + tombol Resync (POST /api/billing/sync).
 export async function listPlatformOrders(status?: string, limit = 200): Promise<PlatformOrderRow[]> {
@@ -335,6 +381,91 @@ export async function listPlatformOrders(status?: string, limit = 200): Promise<
      ORDER BY o."createdAt" DESC LIMIT $2`,
     [status ?? null, Math.min(500, Math.max(1, limit))],
   );
+}
+
+export async function listPlatformOrdersPaginated(params: {
+  q?: string;
+  status?: string;
+  kind?: string;
+  sortBy?: OrderSortBy;
+  sortDir?: OrderSortDir;
+  page?: number;
+  pageSize?: number;
+}): Promise<{ orders: PlatformOrderRow[]; total: number; page: number; pageSize: number }> {
+  const pageSize = Math.min(100, Math.max(1, params.pageSize ?? 25));
+  const page = Math.max(1, params.page ?? 1);
+  const offset = pageSize * (page - 1);
+  const { where, args } = buildOrderListWhere(params);
+
+  const sortCol =
+    params.sortBy && Object.prototype.hasOwnProperty.call(ORDER_SORT_COLUMNS, params.sortBy)
+      ? ORDER_SORT_COLUMNS[params.sortBy]
+      : ORDER_SORT_COLUMNS.createdAt;
+  const sortDir = params.sortDir === "asc" ? "ASC" : "DESC";
+
+  const [countRows, orderRows] = await Promise.all([
+    query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM "Order" o JOIN "Tenant" t ON t.id = o."tenantId" ${where}`,
+      args,
+    ),
+    query<PlatformOrderRow>(
+      `SELECT o.id, o."tenantId", t.name AS "tenantName", o.kind, o.status, o.amount,
+              o."payMethod", o."createdAt", o."paidAt", o."expiresAt"
+       FROM "Order" o JOIN "Tenant" t ON t.id = o."tenantId"
+       ${where} ORDER BY ${sortCol} ${sortDir} LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
+      [...args, pageSize, offset],
+    ),
+  ]);
+
+  return {
+    orders: orderRows,
+    total: Number(countRows[0]?.count ?? 0),
+    page,
+    pageSize,
+  };
+}
+
+export async function listPlatformOrdersForExport(params: {
+  q?: string;
+  status?: string;
+  kind?: string;
+}): Promise<PlatformOrderRow[]> {
+  const { where, args } = buildOrderListWhere(params);
+  return query<PlatformOrderRow>(
+    `SELECT o.id, o."tenantId", t.name AS "tenantName", o.kind, o.status, o.amount,
+            o."payMethod", o."createdAt", o."paidAt", o."expiresAt"
+     FROM "Order" o JOIN "Tenant" t ON t.id = o."tenantId"
+     ${where} ORDER BY o."createdAt" DESC LIMIT 5000`,
+    args,
+  );
+}
+
+export async function cancelPlatformOrder(
+  id: string,
+): Promise<
+  | { ok: true }
+  | { ok: false; reason: "not_found" }
+  | { ok: false; reason: "not_pending"; status?: string }
+> {
+  const existing = await query<{ id: string; status: string }>(
+    'SELECT id, status FROM "Order" WHERE id = $1',
+    [id],
+  );
+  if (existing.length === 0) {
+    return { ok: false, reason: "not_found" };
+  }
+  if (existing[0].status !== "pending") {
+    return { ok: false, reason: "not_pending", status: existing[0].status };
+  }
+
+  const updated = await query<{ id: string }>(
+    `UPDATE "Order" SET status = 'cancelled' WHERE id = $1 AND status = 'pending' RETURNING id`,
+    [id],
+  );
+  if (updated.length === 0) {
+    return { ok: false, reason: "not_pending" };
+  }
+  return { ok: true };
 }
 
 /** Plan aktif tenant saat ini (undefined = tenant tidak ditemukan). */
