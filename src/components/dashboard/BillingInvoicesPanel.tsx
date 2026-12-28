@@ -182,20 +182,19 @@ export function BillingInvoicesPanel({
 
   const handleResetFilters = useCallback(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    const alreadyClean =
-      statusFilter === "all" &&
-      kindFilter === "all" &&
-      searchInput === "" &&
-      searchQuery === "" &&
-      page === 1;
-    if (alreadyClean) return;
+    const willFetch =
+      statusFilter !== "all" ||
+      kindFilter !== "all" ||
+      searchQuery !== "" ||
+      page !== 1;
+    setSearchInput("");
+    if (!willFetch) return;
     setStatusFilter("all");
     setKindFilter("all");
-    setSearchInput("");
     setSearchQuery("");
     setPage(1);
     setLoading(true);
-  }, [statusFilter, kindFilter, searchInput, searchQuery, page]);
+  }, [statusFilter, kindFilter, searchQuery, page]);
 
   useEffect(() => {
     return () => {
