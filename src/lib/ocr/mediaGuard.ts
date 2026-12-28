@@ -1,3 +1,5 @@
+import { isSafeWebhookUrl } from "@/lib/ssrf";
+
 export const ALLOWED_OCR_MIMETYPES: ReadonlySet<string> = new Set([
   "image/jpeg",
   "image/jpg",
@@ -75,48 +77,17 @@ export function detectImageMimeFromBytes(bytes: Uint8Array): string | null {
   return null;
 }
 
-function isPrivateIpv4(host: string): boolean {
-  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!m) return false;
-  const [a, b] = [Number(m[1]), Number(m[2])];
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  return false;
-}
-
 export function isSafeExternalImageUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
   try {
-    const url = new URL(rawUrl.trim());
+    const url = new URL(trimmed);
     if (url.protocol !== "https:") return false;
-    const host = url.hostname.toLowerCase();
-    if (!host) return false;
-    if (
-      host === "localhost" ||
-      host === "metadata.google.internal" ||
-      host.endsWith(".local") ||
-      host.endsWith(".internal")
-    ) {
-      return false;
-    }
-    if (host.startsWith("[") && host.endsWith("]")) {
-      const inner = host.slice(1, -1);
-      if (
-        inner === "::1" ||
-        inner === "::" ||
-        inner.startsWith("fc") ||
-        inner.startsWith("fd") ||
-        inner.startsWith("fe80:")
-      ) {
-        return false;
-      }
-    }
-    if (isPrivateIpv4(host)) return false;
-    return true;
+    if (!url.hostname) return false;
   } catch {
     return false;
   }
+  return isSafeWebhookUrl(trimmed);
 }
 
 export async function readResponseBytesLimited(

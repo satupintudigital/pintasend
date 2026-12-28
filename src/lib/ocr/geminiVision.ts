@@ -233,7 +233,9 @@ export async function callGeminiVisionJson<T>(
     }
 
     const json = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+      }>;
       usageMetadata?: {
         promptTokenCount?: number;
         candidatesTokenCount?: number;
@@ -242,7 +244,10 @@ export async function callGeminiVisionJson<T>(
     };
 
     const usage = parseUsageMetadata(json.usageMetadata);
-    const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+    const rawText =
+      json.candidates?.[0]?.content?.parts?.find(
+        (p) => !p.thought && typeof p.text === "string",
+      )?.text ?? "";
     const cleaned = stripJsonFences(rawText);
     if (!cleaned) {
       return {

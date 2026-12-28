@@ -88,6 +88,7 @@ export interface RunOcrPipelineInput {
   preReservedPeriodKey?: string | null;
   preSavedR2Key?: string | null;
   isRetry?: boolean;
+  allowReschedule?: boolean;
   tier?: OcrTier | null;
   now?: Date;
 }
@@ -580,6 +581,8 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
     periodKey = reserved.periodKey;
   }
 
+  // 5-10 dibungkus try/catch agar slot kuota yang sudah direservasi (!isRetry) tidak bocor saat exception tak terduga.
+  try {
   // 5. Simpan binary ke R2 PINTSEND_MEDIA (soft-skip jika penuh/error)
   let r2Key: string | null = input.preSavedR2Key ?? null;
   let storageSkippedReason: OcrStorageSkipReason | null = null;
@@ -797,9 +800,36 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
     const isRetryable =
       stage2Res.statusCode !== undefined && OCR_RETRYABLE_STATUSES.has(stage2Res.statusCode);
 
-    if (!isRetry && isRetryable && r2Key) {
+    if (isRetryable && r2Key && (!isRetry || input.allowReschedule === true)) {
+      if (isRetry) {
+        // Retry yang masih boleh dijadwalkan ulang: jangan buat row duplikat & jangan lepas slot.
+        return {
+          handled: true,
+          status: "retry_enqueued",
+          tier,
+          reason: stage2Res.error ?? "retryable_stage2_error",
+          r2Key,
+          internalNote: formatOcrInternalNote({
+            status: "retry_enqueued",
+            tier,
+            modelUsed: stage2Res.model,
+            reason: stage2Res.error ?? `HTTP ${stage2Res.statusCode}`,
+            r2Key,
+            storageSkippedReason,
+          }),
+          replyText: null,
+          replyMode: cfg.replyMode,
+          shouldPassToAi: false,
+          needsOperatorAttention: false,
+          modelUsed: stage2Res.model,
+          escalated: false,
+          fallbackUsed: false,
+          extracted: null,
+        };
+      }
+
       // Pertahankan reservasi slot kuota agar retry tidak bocor kuota
-      await enqueueOcrRetryJob({
+      const enqueued = await enqueueOcrRetryJob({
         tenantId: input.tenantId,
         conversationId: input.conversationId,
         channelType: input.channelType,
@@ -812,31 +842,33 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
         periodKey,
         lastStatusCode: stage2Res.statusCode ?? null,
         lastError: stage2Res.error ?? null,
-      });
+      }).catch(() => null);
 
-      return {
-        handled: true,
-        status: "retry_enqueued",
-        tier,
-        reason: stage2Res.error ?? "retryable_stage2_error",
-        r2Key,
-        internalNote: formatOcrInternalNote({
+      if (enqueued) {
+        return {
+          handled: true,
           status: "retry_enqueued",
           tier,
-          modelUsed: stage2Res.model,
-          reason: stage2Res.error ?? `HTTP ${stage2Res.statusCode}`,
+          reason: stage2Res.error ?? "retryable_stage2_error",
           r2Key,
-          storageSkippedReason,
-        }),
-        replyText: OCR_RETRY_ENQUEUED_MESSAGE,
-        replyMode: cfg.replyMode,
-        shouldPassToAi: false,
-        needsOperatorAttention: false,
-        modelUsed: stage2Res.model,
-        escalated: false,
-        fallbackUsed: false,
-        extracted: null,
-      };
+          internalNote: formatOcrInternalNote({
+            status: "retry_enqueued",
+            tier,
+            modelUsed: stage2Res.model,
+            reason: stage2Res.error ?? `HTTP ${stage2Res.statusCode}`,
+            r2Key,
+            storageSkippedReason,
+          }),
+          replyText: OCR_RETRY_ENQUEUED_MESSAGE,
+          replyMode: cfg.replyMode,
+          shouldPassToAi: false,
+          needsOperatorAttention: false,
+          modelUsed: stage2Res.model,
+          escalated: false,
+          fallbackUsed: false,
+          extracted: null,
+        };
+      }
     }
 
     // Kegagalan terminal: lepas slot kuota
@@ -1054,6 +1086,12 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
     fallbackUsed,
     extracted,
   };
+  } catch (err) {
+    if (!isRetry && periodKey) {
+      await releaseOcrSlot(input.tenantId, periodKey).catch(() => {});
+    }
+    throw err;
+  }
 }
 
 /**

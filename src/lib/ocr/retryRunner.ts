@@ -5,6 +5,7 @@ import { gateway } from "@/lib/gateway";
 import { insertMessageLog } from "@/lib/messageStore";
 import { runOcrPipeline } from "@/lib/ocr/pipeline";
 import {
+  OCR_MAX_RETRIES,
   processDueOcrRetryJobs,
   type OcrRetryJobRow,
   type ProcessOcrRetrySummary,
@@ -117,6 +118,7 @@ export async function runOcrRetryBatch(limit = 20): Promise<ProcessOcrRetrySumma
       preReservedPeriodKey: job.periodKey,
       preSavedR2Key: job.r2Key,
       isRetry: true,
+      allowReschedule: job.retryCount + 1 < OCR_MAX_RETRIES,
       tier: job.tier as OcrTier,
     });
 

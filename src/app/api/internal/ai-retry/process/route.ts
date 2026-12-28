@@ -21,7 +21,7 @@ export async function POST(req: Request) {
       queryChatD1<{ cnt: number }>(
         'SELECT COUNT(*) AS cnt FROM "AiRetryJob" WHERE "status" = \'pending\'',
       ).catch(() => []),
-      countPendingOcrRetryJobs(),
+      countPendingOcrRetryJobs({ dueOnly: true }),
     ]);
     const aiPending = Number(pendingRows[0]?.cnt ?? 0);
     return Response.json({

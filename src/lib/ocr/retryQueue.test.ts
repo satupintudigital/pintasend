@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   getChatD1: vi.fn(),
   queryChatD1: vi.fn(),
   queryChatD1One: vi.fn(),
+  changesChatD1: vi.fn(),
   queryOne: vi.fn(),
   markWorkSignal: vi.fn(),
   releaseOcrSlot: vi.fn(),
@@ -14,6 +15,7 @@ vi.mock("@/lib/d1Chat", () => ({
   getChatD1: mocks.getChatD1,
   queryChatD1: mocks.queryChatD1,
   queryChatD1One: mocks.queryChatD1One,
+  changesChatD1: mocks.changesChatD1,
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -69,6 +71,7 @@ describe("ocr/retryQueue", () => {
     mocks.getChatD1.mockResolvedValue({ prepare: vi.fn() });
     mocks.queryChatD1.mockResolvedValue([]);
     mocks.queryChatD1One.mockResolvedValue({ assignedAgentId: null, status: "open" });
+    mocks.changesChatD1.mockResolvedValue(1);
     mocks.queryOne.mockResolvedValue({ assignedAgentId: null, status: "open" });
     mocks.markWorkSignal.mockResolvedValue(undefined);
     mocks.releaseOcrSlot.mockResolvedValue(0);
@@ -324,5 +327,36 @@ describe("ocr/retryQueue", () => {
 
     const updateCall = mocks.queryChatD1.mock.calls[2] as [string, unknown[]];
     expect(updateCall[1][0]).toBe("failed");
+  });
+
+  it("skips a job when atomic claim returns 0 changes (already claimed by another worker)", async () => {
+    mocks.queryChatD1.mockResolvedValueOnce([makeJob({ id: "job-raced" })]);
+    // First changesChatD1 call is recoverStaleProcessingJobs (0), second is atomic claim (0)
+    mocks.changesChatD1.mockResolvedValueOnce(0).mockResolvedValueOnce(0);
+    const runner = vi.fn();
+
+    const summary = await processDueOcrRetryJobs(10, runner);
+    expect(summary.due).toBe(1);
+    expect(summary.sent).toBe(0);
+    expect(summary.rescheduled).toBe(0);
+    expect(summary.cancelledHandled).toBe(0);
+    expect(summary.failed).toBe(0);
+    expect(runner).not.toHaveBeenCalled();
+    expect(mocks.releaseOcrSlot).not.toHaveBeenCalled();
+    expect(mocks.queryChatD1).toHaveBeenCalledTimes(1);
+
+    const claimCall = mocks.changesChatD1.mock.calls[1] as [string, unknown[]];
+    expect(claimCall[0]).toContain("SET \"status\" = 'processing'");
+    expect(claimCall[0]).toContain("WHERE \"id\" = ? AND \"status\" = 'pending'");
+    expect(claimCall[1][1]).toBe("job-raced");
+  });
+
+  it("counts only due pending jobs when dueOnly is true", async () => {
+    mocks.queryChatD1.mockResolvedValueOnce([{ cnt: 2 }]);
+    const count = await countPendingOcrRetryJobs({ dueOnly: true });
+    expect(count).toBe(2);
+    const [sql, params] = mocks.queryChatD1.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('"scheduledAt" <= ?');
+    expect(params).toHaveLength(1);
   });
 });

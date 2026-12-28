@@ -1,14 +1,16 @@
-import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
+import { changesChatD1, getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { queryOne } from "@/lib/db";
 import { releaseOcrSlot } from "@/lib/ocr/gate";
 import { uuidv7 } from "@/lib/uuidv7";
 import { markWorkSignal } from "@/lib/workSignal";
 
 export const OCR_RETRY_DELAY_MS = 5 * 60 * 1000; // 5 minutes
+export const OCR_STALE_PROCESSING_MS = 5 * 60 * 1000; // 5 minutes
 export const OCR_MAX_RETRIES = 2;
 
 export type OcrRetryJobStatus =
   | "pending"
+  | "processing"
   | "sent"
   | "cancelled_handled"
   | "failed";
@@ -114,14 +116,33 @@ export async function enqueueOcrRetryJob(
   return { id, scheduledAt };
 }
 
+async function recoverStaleProcessingJobs(): Promise<void> {
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const staleBefore = new Date(now - OCR_STALE_PROCESSING_MS).toISOString();
+  await changesChatD1(
+    'UPDATE "OcrRetryJob" SET "status" = \'pending\', "updatedAt" = ? WHERE "status" = \'processing\' AND "updatedAt" <= ?',
+    [nowIso, staleBefore],
+  ).catch(() => 0);
+}
+
 /** Hitung jumlah job retry OCR yang masih berstatus `pending` di D1. */
-export async function countPendingOcrRetryJobs(): Promise<number> {
+export async function countPendingOcrRetryJobs(opts?: {
+  dueOnly?: boolean;
+}): Promise<number> {
   const db = await getChatD1();
   if (!db) return 0;
 
-  const rows = await queryChatD1<{ cnt: number }>(
-    'SELECT COUNT(*) AS cnt FROM "OcrRetryJob" WHERE "status" = \'pending\'',
-  ).catch(() => []);
+  await recoverStaleProcessingJobs();
+
+  const rows = opts?.dueOnly
+    ? await queryChatD1<{ cnt: number }>(
+        'SELECT COUNT(*) AS cnt FROM "OcrRetryJob" WHERE "status" = \'pending\' AND "scheduledAt" <= ?',
+        [new Date().toISOString()],
+      ).catch(() => [])
+    : await queryChatD1<{ cnt: number }>(
+        'SELECT COUNT(*) AS cnt FROM "OcrRetryJob" WHERE "status" = \'pending\'',
+      ).catch(() => []);
   const cnt = Number(rows[0]?.cnt ?? 0);
   return Number.isFinite(cnt) ? cnt : 0;
 }
@@ -133,7 +154,7 @@ async function updateJobStatus(
   lastError?: string | null,
 ): Promise<void> {
   await queryChatD1(
-    'UPDATE "OcrRetryJob" SET "status" = ?, "retryCount" = ?, "lastError" = COALESCE(?, "lastError"), "updatedAt" = ? WHERE "id" = ?',
+    'UPDATE "OcrRetryJob" SET "status" = ?, "retryCount" = ?, "lastError" = COALESCE(?, "lastError"), "updatedAt" = ? WHERE "id" = ? AND "status" IN (\'pending\', \'processing\')',
     [
       status,
       retryCount,
@@ -151,7 +172,7 @@ async function rescheduleJob(
   lastError?: string | null,
 ): Promise<void> {
   await queryChatD1(
-    'UPDATE "OcrRetryJob" SET "status" = \'pending\', "retryCount" = ?, "scheduledAt" = ?, "lastError" = COALESCE(?, "lastError"), "updatedAt" = ? WHERE "id" = ?',
+    'UPDATE "OcrRetryJob" SET "status" = \'pending\', "retryCount" = ?, "scheduledAt" = ?, "lastError" = COALESCE(?, "lastError"), "updatedAt" = ? WHERE "id" = ? AND "status" IN (\'pending\', \'processing\')',
     [
       retryCount,
       scheduledAt,
@@ -227,6 +248,8 @@ export async function processDueOcrRetryJobs(
   const db = await getChatD1();
   if (!db) return summary;
 
+  await recoverStaleProcessingJobs();
+
   const nowIso = new Date().toISOString();
   const safeLimit = Math.min(100, Math.max(1, Math.floor(limit)));
   const dueJobs = await queryChatD1<OcrRetryJobRow>(
@@ -237,6 +260,12 @@ export async function processDueOcrRetryJobs(
   if (dueJobs.length === 0) return summary;
 
   for (const job of dueJobs) {
+    const claimed = await changesChatD1(
+      'UPDATE "OcrRetryJob" SET "status" = \'processing\', "updatedAt" = ? WHERE "id" = ? AND "status" = \'pending\'',
+      [new Date().toISOString(), job.id],
+    ).catch(() => 0);
+    if (claimed !== 1) continue;
+
     if (await isConversationHandledByOperator(job)) {
       await updateJobStatus(job.id, "cancelled_handled", job.retryCount);
       await releaseOcrSlot(job.tenantId, job.periodKey);

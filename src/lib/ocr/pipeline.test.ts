@@ -722,6 +722,69 @@ describe("runOcrPipeline", () => {
       expect(mocks.releaseOcrSlot).toHaveBeenCalledWith("tenant-1", "2026-12");
       expect(mocks.enqueueOcrRetryJob).not.toHaveBeenCalled();
     });
+
+    it("returns retry_enqueued without releasing slot or re-enqueuing when isRetry and allowReschedule is true", async () => {
+      mocks.callGeminiVisionJson.mockResolvedValueOnce({
+        ok: false,
+        model: OCR_MODEL_BASIC,
+        usage: { promptTokens: 0, candidatesTokens: 0, totalTokens: 0 },
+        latencyMs: 250,
+        statusCode: 503,
+        error: "Still unavailable",
+      });
+
+      const res = await runOcrPipeline(
+        makeInput({
+          isRetry: true,
+          allowReschedule: true,
+          preReservedPeriodKey: "2026-12",
+          preSavedR2Key: "tenant-1/ocr/2026-12/abcdef123456-msg-1.jpg",
+        }),
+      );
+      expect(res.status).toBe("retry_enqueued");
+      expect(res.replyText).toBeNull();
+      expect(mocks.releaseOcrSlot).not.toHaveBeenCalled();
+      expect(mocks.enqueueOcrRetryJob).not.toHaveBeenCalled();
+    });
+
+    it("falls through to failed and releases slot when enqueueOcrRetryJob returns null", async () => {
+      mocks.enqueueOcrRetryJob.mockResolvedValueOnce(null);
+      mocks.callGeminiVisionJson.mockResolvedValueOnce({
+        ok: false,
+        model: OCR_MODEL_BASIC,
+        usage: { promptTokens: 0, candidatesTokens: 0, totalTokens: 0 },
+        latencyMs: 250,
+        statusCode: 503,
+        error: "Upstream busy",
+      });
+
+      const res = await runOcrPipeline(makeInput());
+      expect(res.status).toBe("failed");
+      expect(mocks.releaseOcrSlot).toHaveBeenCalledWith("tenant-1", "2026-12");
+    });
+
+    it("falls through to failed and releases slot when enqueueOcrRetryJob throws", async () => {
+      mocks.enqueueOcrRetryJob.mockRejectedValueOnce(new Error("D1 write error"));
+      mocks.callGeminiVisionJson.mockResolvedValueOnce({
+        ok: false,
+        model: OCR_MODEL_BASIC,
+        usage: { promptTokens: 0, candidatesTokens: 0, totalTokens: 0 },
+        latencyMs: 250,
+        statusCode: 503,
+        error: "Upstream busy",
+      });
+
+      const res = await runOcrPipeline(makeInput());
+      expect(res.status).toBe("failed");
+      expect(mocks.releaseOcrSlot).toHaveBeenCalledWith("tenant-1", "2026-12");
+    });
+
+    it("releases reserved slot when an unexpected exception occurs after reserveOcrSlot (!isRetry)", async () => {
+      mocks.findDuplicateBySha256.mockRejectedValueOnce(new Error("unexpected D1 boom"));
+
+      await expect(runOcrPipeline(makeInput())).rejects.toThrow("unexpected D1 boom");
+      expect(mocks.releaseOcrSlot).toHaveBeenCalledWith("tenant-1", "2026-12");
+    });
   });
 });
 

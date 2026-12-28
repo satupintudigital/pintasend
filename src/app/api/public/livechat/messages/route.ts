@@ -8,7 +8,7 @@ import {
   LIVECHAT_OCR_QUOTA_EXCEEDED_ERROR,
 } from "@/lib/ai/inputGuard";
 import { checkOcrAccess, isOcrImageMedia } from "@/lib/ocr/gate";
-import { fetchSafeExternalImage } from "@/lib/ocr/mediaGuard";
+import { fetchSafeExternalImage, isSafeExternalImageUrl } from "@/lib/ocr/mediaGuard";
 import { runOcrPipeline } from "@/lib/ocr/pipeline";
 import { getAiBotConfig } from "@/lib/ai/knowledgeStore";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
@@ -204,20 +204,28 @@ export async function POST(req: Request) {
   // Selama percakapan belum di-claim operator (masih ditangani AI / Auto-Response),
   // tolak media non-gambar atau jalankan pipeline OCR untuk gambar yang lolos gate.
   let shouldRunOcr = false;
+  let botPaused = false;
   if (mediaUrl !== null || msgType !== "text") {
     const d1Check = await getChatD1();
     const convCheck = d1Check
-      ? await queryChatD1One<{ assignedAgentId: string | null }>(
-          'SELECT "assignedAgentId" FROM "Conversation" WHERE "tenantId" = ?1 AND "channelAccountId" = ?2 AND "externalThreadId" = ?3 ORDER BY "updatedAt" DESC LIMIT 1',
+      ? await queryChatD1One<{ assignedAgentId: string | null; botPaused?: number | boolean | null }>(
+          'SELECT "assignedAgentId", "botPaused" FROM "Conversation" WHERE "tenantId" = ?1 AND "channelAccountId" = ?2 AND "externalThreadId" = ?3 ORDER BY "updatedAt" DESC LIMIT 1',
           [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
           d1Check,
         )
-      : await queryOne<{ assignedAgentId: string | null }>(
-          'SELECT "assignedAgentId" FROM "Conversation" WHERE "tenantId" = $1 AND "channelAccountId" = $2 AND "externalThreadId" = $3 ORDER BY "updatedAt" DESC LIMIT 1',
+      : await queryOne<{ assignedAgentId: string | null; botPaused?: boolean | null }>(
+          'SELECT "assignedAgentId", "botPaused" FROM "Conversation" WHERE "tenantId" = $1 AND "channelAccountId" = $2 AND "externalThreadId" = $3 ORDER BY "updatedAt" DESC LIMIT 1',
           [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
         );
+    botPaused = Boolean(convCheck?.botPaused);
     if (!convCheck?.assignedAgentId) {
       if (!isOcrImageMedia({ type: msgType, mimetype: null }) || !mediaUrl) {
+        return Response.json(
+          { error: LIVECHAT_MEDIA_BLOCKED_ERROR, code: "MEDIA_BLOCKED" },
+          { status: 403, headers: corsHeaders },
+        );
+      }
+      if (!isSafeExternalImageUrl(mediaUrl)) {
         return Response.json(
           { error: LIVECHAT_MEDIA_BLOCKED_ERROR, code: "MEDIA_BLOCKED" },
           { status: 403, headers: corsHeaders },
@@ -345,14 +353,14 @@ export async function POST(req: Request) {
     }
 
     let aiHandled = false;
-    if (ocrResult.shouldPassToAi) {
+    if (ocrResult.shouldPassToAi && !botPaused) {
       const tenantCfg = await getTenantConfig(claims.tenantId).catch(() => null);
       if (tenantCfg?.addons?.aiChatAssistant) {
         const aiRes = await maybeRunAiAutoReply({
           tenantId: claims.tenantId,
           conversationId: saved.conversationId,
           assignedAgentId: null,
-          botPaused: false,
+          botPaused,
           channelAccountId: claims.channelAccountId,
           channelType: "livechat",
           channelExternalId: claims.widgetKey,

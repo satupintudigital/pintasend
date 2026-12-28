@@ -49,6 +49,12 @@ describe("mediaGuard", () => {
     expect(isSafeExternalImageUrl("https://169.254.169.254/latest/meta-data")).toBe(false);
     expect(isSafeExternalImageUrl("https://metadata.google.internal/a")).toBe(false);
     expect(isSafeExternalImageUrl("https://[::1]/a.png")).toBe(false);
+    expect(isSafeExternalImageUrl("https://[::ffff:127.0.0.1]/a.png")).toBe(false);
+    expect(isSafeExternalImageUrl("https://[::ffff:169.254.169.254]/latest/meta-data")).toBe(false);
+    expect(isSafeExternalImageUrl("https://100.64.0.1/a.png")).toBe(false);
+    expect(isSafeExternalImageUrl("https://224.0.0.1/a.png")).toBe(false);
+    expect(isSafeExternalImageUrl("https://user:pass@cdn.example.com/a.png")).toBe(false);
+    expect(isSafeExternalImageUrl("https://cdn.example.com/ok.png")).toBe(true);
   });
 
   it("rejects spoofed content-type or oversized response", async () => {

@@ -246,6 +246,50 @@ describe("callGeminiVisionJson", () => {
     expect(res.statusCode).toBe(503);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("skips leading thought parts and parses the first non-thought text part", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { thought: true, text: "thinking about this receipt..." },
+                  {
+                    text: JSON.stringify({
+                      isTargetDocument: true,
+                      confidence: 0.91,
+                      extracted: { nominal: 75000 },
+                      note: "Terbaca jelas",
+                      anomalies: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+          usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 30, totalTokenCount: 80 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const res = await callGeminiVisionJson<{ nominal?: number; confidence: number }>({
+      model: OCR_MODEL_BASIC,
+      prompt: "cek bukti",
+      fetchImpl: fetchMock,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.data).toEqual({
+      isTargetDocument: true,
+      confidence: 0.91,
+      extracted: { nominal: 75000 },
+      note: "Terbaca jelas",
+      anomalies: [],
+    });
+  });
 });
 
 describe("embedGeminiContent", () => {

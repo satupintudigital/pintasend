@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/ocr/retryQueue", () => ({
+  OCR_MAX_RETRIES: 2,
   processDueOcrRetryJobs: (...args: unknown[]) => mocks.processDueOcrRetryJobs(...args),
 }));
 vi.mock("@/lib/ocr/storage", () => ({
@@ -152,6 +153,55 @@ describe("ocr/retryRunner", () => {
         tenantId: "t-1",
         type: "message.created",
         livechatSessionKey: "t-1:vs-123",
+      }),
+    );
+  });
+
+  it("passes allowReschedule: true when retryCount + 1 < OCR_MAX_RETRIES and maps retry_enqueued to retryable: true", async () => {
+    mocks.runOcrPipeline.mockResolvedValueOnce({
+      handled: true,
+      status: "retry_enqueued",
+      tier: "smart",
+      reason: "Upstream 503",
+      internalNote: "",
+      replyText: null,
+      replyMode: null,
+      shouldPassToAi: false,
+      needsOperatorAttention: false,
+    });
+
+    const res = await invokeRunner(makeJob({ retryCount: 0 }));
+    expect(mocks.runOcrPipeline).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isRetry: true,
+        allowReschedule: true,
+      }),
+    );
+    expect(res).toEqual({
+      handled: false,
+      retryable: true,
+      error: "Upstream 503",
+    });
+  });
+
+  it("passes allowReschedule: false when retryCount + 1 >= OCR_MAX_RETRIES", async () => {
+    mocks.runOcrPipeline.mockResolvedValueOnce({
+      handled: false,
+      status: "failed",
+      tier: "smart",
+      reason: "Still 503",
+      internalNote: "",
+      replyText: null,
+      replyMode: null,
+      shouldPassToAi: false,
+      needsOperatorAttention: true,
+    });
+
+    await invokeRunner(makeJob({ retryCount: 1 }));
+    expect(mocks.runOcrPipeline).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isRetry: true,
+        allowReschedule: false,
       }),
     );
   });

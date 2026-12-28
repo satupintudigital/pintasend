@@ -72,6 +72,7 @@ vi.mock("@/lib/ocr/pipeline", () => ({
 }));
 
 vi.mock("@/lib/ocr/mediaGuard", () => ({
+  isSafeExternalImageUrl: vi.fn((u: string) => u.startsWith("https://cdn.example.com/")),
   fetchSafeExternalImage: vi.fn(async () => ({
     bytes: new Uint8Array([0xff, 0xd8, 0xff]),
     contentType: "image/jpeg",
@@ -417,6 +418,64 @@ describe("POST /api/public/livechat/messages", () => {
       const res = await postMedia({ type: "image", mediaUrl: "https://cdn.example.com/i.jpg", body: "ini buktinya" });
       expect(res.status).toBe(201);
       expect(maybeRunAiAutoReply).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects unsafe SSRF mediaUrl with 403 MEDIA_BLOCKED before persisting message", async () => {
+      const res = await postMedia({ type: "image", mediaUrl: "https://127.0.0.1/secret.png" });
+      expect(res.status).toBe(403);
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://toko.id");
+      await expect(res.json()).resolves.toEqual({
+        error: LIVECHAT_MEDIA_BLOCKED_ERROR,
+        code: "MEDIA_BLOCKED",
+      });
+      expect(checkOcrAccess).not.toHaveBeenCalled();
+      expect(insertMessageLog).not.toHaveBeenCalled();
+      expect(runOcrPipeline).not.toHaveBeenCalled();
+    });
+
+    it("skips maybeRunAiAutoReply when conversation botPaused is true", async () => {
+      vi.mocked(getLivechatWidgetByKey).mockResolvedValue(activeWidget);
+      vi.mocked(queryOne).mockResolvedValue({ assignedAgentId: null, botPaused: true });
+      vi.mocked(checkOcrAccess).mockResolvedValueOnce({
+        allowed: true,
+        tier: "smart",
+        source: "addon",
+        used: 5,
+        max: 1000,
+        baseQuota: 1000,
+        overflowUsed: 0,
+        overflowAiUnits: 0,
+        periodKey: "2026-12",
+        reason: "ok",
+      });
+      vi.mocked(getTenantConfig).mockResolvedValueOnce({ addons: { aiChatAssistant: true } } as never);
+      vi.mocked(runOcrPipeline).mockResolvedValueOnce({
+        handled: true,
+        status: "valid",
+        tier: "smart",
+        internalNote: "[OCR] status=valid",
+        replyText: "Template reply",
+        replyMode: "hybrid",
+        shouldPassToAi: true,
+        aiContextSummary: "[HASIL OCR: valid]",
+        needsOperatorAttention: false,
+      });
+
+      const token = await signVisitorToken({
+        visitorSessionId: "vs_1",
+        widgetKey: "lc_1",
+        tenantId: "t1",
+        channelAccountId: "ca1",
+      });
+      const res = await POST(
+        new Request("http://localhost/api/public/livechat/messages", {
+          method: "POST",
+          headers: { origin: "https://toko.id", authorization: `Bearer ${token}` },
+          body: JSON.stringify({ type: "image", mediaUrl: "https://cdn.example.com/i.jpg", body: "cek" }),
+        }),
+      );
+      expect(res.status).toBe(201);
+      expect(maybeRunAiAutoReply).not.toHaveBeenCalled();
     });
   });
 });
