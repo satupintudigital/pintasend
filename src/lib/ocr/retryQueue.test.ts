@@ -304,4 +304,25 @@ describe("ocr/retryQueue", () => {
     expect(mocks.releaseOcrSlot).toHaveBeenNthCalledWith(1, "tenant-1", "2026-12");
     expect(mocks.releaseOcrSlot).toHaveBeenNthCalledWith(2, "tenant-1", "2026-12");
   });
+
+  it("marks failed WITHOUT releasing OCR slot when runner returns slotAlreadyReleased: true", async () => {
+    mocks.queryChatD1
+      .mockResolvedValueOnce([makeJob({ id: "job-released", retryCount: 0, periodKey: "2026-12" })])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    const runner = vi.fn().mockResolvedValueOnce({
+      handled: false,
+      retryable: false,
+      slotAlreadyReleased: true,
+      error: "Stage 2 failed",
+    });
+
+    const summary = await processDueOcrRetryJobs(10, runner);
+    expect(summary.due).toBe(1);
+    expect(summary.failed).toBe(1);
+    expect(mocks.releaseOcrSlot).not.toHaveBeenCalled();
+
+    const updateCall = mocks.queryChatD1.mock.calls[2] as [string, unknown[]];
+    expect(updateCall[1][0]).toBe("failed");
+  });
 });

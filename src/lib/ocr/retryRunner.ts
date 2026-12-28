@@ -87,6 +87,7 @@ async function deliverOcrRetryReply(
       direction: "outgoing",
       senderType: "bot",
     },
+    livechatSessionKey: `${job.tenantId}:${job.externalThreadId}`,
   }).catch(() => {});
 }
 
@@ -126,11 +127,23 @@ export async function runOcrRetryBatch(limit = 20): Promise<ProcessOcrRetrySumma
         error: result.reason ?? "OCR retryable error",
       };
     }
-    if (result.status === "failed") {
+    if (
+      result.status === "failed" ||
+      result.status === "not_configured" ||
+      result.status === "unsupported_media"
+    ) {
       return {
         handled: false,
         retryable: false,
-        error: result.reason ?? "OCR retry failed",
+        slotAlreadyReleased: true,
+        error: result.reason ?? result.status,
+      };
+    }
+    if (result.status === "denied") {
+      return {
+        handled: false,
+        retryable: false,
+        error: result.reason ?? "denied",
       };
     }
 

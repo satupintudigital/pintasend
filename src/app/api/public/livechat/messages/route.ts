@@ -395,6 +395,7 @@ export async function POST(req: Request) {
           direction: "outgoing",
           senderType: "bot",
         },
+        livechatSessionKey: `${claims.tenantId}:${claims.visitorSessionId}`,
       }).catch(() => {});
     }
   }

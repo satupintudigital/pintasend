@@ -37,6 +37,7 @@ export interface OcrRetryJobRow {
 export interface OcrRetryRunnerResult {
   handled: boolean;
   retryable?: boolean;
+  slotAlreadyReleased?: boolean;
   error?: string;
 }
 
@@ -270,7 +271,9 @@ export async function processDueOcrRetryJobs(
           nextRetryCount,
           res.error ?? "OCR retry exhausted or non-retryable",
         );
-        await releaseOcrSlot(job.tenantId, job.periodKey);
+        if (res.slotAlreadyReleased !== true) {
+          await releaseOcrSlot(job.tenantId, job.periodKey);
+        }
         summary.failed++;
       }
     } catch (err) {

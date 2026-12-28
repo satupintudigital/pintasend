@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { GET, POST, OPTIONS } from "./route";
 import { signVisitorToken } from "@/lib/channels/livechat";
 import { insertMessageLog } from "@/lib/messageStore";
+import { publishRealtimeEvent } from "@/lib/realtime/publisher";
 import { getLivechatWidgetByKey } from "@/lib/inbox/livechatStore";
 
 import {
@@ -314,6 +315,13 @@ describe("POST /api/public/livechat/messages", () => {
           direction: "outgoing",
           body: "Bukti transfer diterima.",
           senderType: "bot",
+        }),
+      );
+      expect(publishRealtimeEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: "t1",
+          type: "message.created",
+          livechatSessionKey: "t1:vs_1",
         }),
       );
     });
