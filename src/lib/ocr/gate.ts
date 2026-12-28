@@ -167,7 +167,16 @@ async function resolveGateContext(
       );
       maxAiRepliesPerDay = planRow?.maxAiRepliesPerDay ?? null;
     }
+    if (
+      maxAiRepliesPerDay !== null &&
+      (typeof maxAiRepliesPerDay !== "number" || !Number.isFinite(maxAiRepliesPerDay))
+    ) {
+      return { ok: false, result: denied("gate_error") };
+    }
     const autoReplyUsedToday = await countRawAiRepliesToday(tenantId, now);
+    if (typeof autoReplyUsedToday !== "number" || !Number.isFinite(autoReplyUsedToday)) {
+      return { ok: false, result: denied("gate_error") };
+    }
     const overflowSlots =
       maxAiRepliesPerDay !== null && maxAiRepliesPerDay > 0
         ? Math.floor(Math.max(0, maxAiRepliesPerDay - autoReplyUsedToday) / DEMO_OCR_OVERFLOW_AI_WEIGHT)
@@ -175,6 +184,9 @@ async function resolveGateContext(
     effectiveMax = DEMO_OCR_DAILY_QUOTA + overflowSlots;
   }
 
+  if (!Number.isFinite(effectiveMax)) {
+    return { ok: false, result: denied("gate_error") };
+  }
   if (effectiveMax <= 0) {
     return {
       ok: false,
@@ -276,6 +288,7 @@ export async function reserveOcrSlot(
     }
 
     const used = Number(row.used);
+    if (!Number.isFinite(used)) return denied("gate_error");
     const { overflowUsed, overflowAiUnits } = computeDemoOverflow(entitlement.source, used);
     return {
       allowed: true,

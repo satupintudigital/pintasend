@@ -216,6 +216,47 @@ describe("checkOcrAccess", () => {
     mocks.queryOne.mockResolvedValueOnce({ used: 10 });
     const r4 = await checkOcrAccess("t-demo", { now: FIXED_NOW });
     expect(r4).toMatchObject({ allowed: false, reason: "quota_exceeded", max: 10 });
+
+    // maxAiRepliesPerDay <= 0 → tidak ada overflow (max = 10)
+    mocks.getTenantConfig.mockResolvedValueOnce(baseCfg({}, 0));
+    mocks.countRawAiRepliesToday.mockResolvedValueOnce(0);
+    mocks.queryOne.mockResolvedValueOnce({ used: 10 });
+    const r5 = await checkOcrAccess("t-demo", { now: FIXED_NOW });
+    expect(r5).toMatchObject({ allowed: false, reason: "quota_exceeded", max: 10 });
+
+    mocks.getTenantConfig.mockResolvedValueOnce(baseCfg({}, -5));
+    mocks.countRawAiRepliesToday.mockResolvedValueOnce(0);
+    mocks.queryOne.mockResolvedValueOnce({ used: 9 });
+    const r6 = await checkOcrAccess("t-demo", { now: FIXED_NOW });
+    expect(r6).toMatchObject({ allowed: true, reason: "ok", max: 10, used: 9 });
+  });
+
+  it("fallback DB saat maxAiRepliesPerDay undefined (KV cache pra-deploy)", async () => {
+    mocks.getTenantActivation.mockResolvedValueOnce(demoTenant);
+    const legacyCfg = baseCfg({});
+    delete (legacyCfg.plan as { maxAiRepliesPerDay?: number | null }).maxAiRepliesPerDay;
+    mocks.getTenantConfig.mockResolvedValueOnce(legacyCfg);
+    mocks.queryOne.mockResolvedValueOnce({ maxAiRepliesPerDay: 50 });
+    mocks.countRawAiRepliesToday.mockResolvedValueOnce(40);
+    mocks.queryOne.mockResolvedValueOnce({ used: 12 });
+
+    const res = await checkOcrAccess("t-demo", { now: FIXED_NOW });
+    expect(res).toMatchObject({ allowed: true, max: 15, baseQuota: 10, used: 12, overflowUsed: 2, overflowAiUnits: 4 });
+    expect(mocks.queryOne.mock.calls[0][0]).toContain("maxAiRepliesPerDay");
+  });
+
+  it("fail-closed saat nilai numerik non-finite (maxAiRepliesPerDay / autoReplyUsedToday)", async () => {
+    mocks.getTenantActivation.mockResolvedValue(demoTenant);
+
+    mocks.getTenantConfig.mockResolvedValueOnce(baseCfg({}, Number.POSITIVE_INFINITY));
+    expect(await checkOcrAccess("t-demo", { now: FIXED_NOW })).toMatchObject({ allowed: false, reason: "gate_error" });
+
+    mocks.getTenantConfig.mockResolvedValueOnce(baseCfg({}, "bad" as unknown as number));
+    expect(await checkOcrAccess("t-demo", { now: FIXED_NOW })).toMatchObject({ allowed: false, reason: "gate_error" });
+
+    mocks.getTenantConfig.mockResolvedValueOnce(baseCfg({}, 50));
+    mocks.countRawAiRepliesToday.mockResolvedValueOnce(Number.NaN);
+    expect(await checkOcrAccess("t-demo", { now: FIXED_NOW })).toMatchObject({ allowed: false, reason: "gate_error" });
   });
 
   it("fail-closed saat getTenantConfig / getTenantActivation / queryOne gagal", async () => {
@@ -254,6 +295,14 @@ describe("reserveOcrSlot & releaseOcrSlot", () => {
     const res = await reserveOcrSlot("t1", { now: FIXED_NOW });
     expect(res.reason).toBe("addon_required");
     expect(mocks.queryOne).not.toHaveBeenCalled();
+  });
+
+  it("fail-closed saat reserveOcrSlot menerima row.used non-finite", async () => {
+    mocks.queryOne.mockResolvedValueOnce({ used: "bad" });
+    expect(await reserveOcrSlot("t1", { media: { type: "image" }, now: FIXED_NOW })).toMatchObject({
+      allowed: false,
+      reason: "gate_error",
+    });
   });
 
   it("releaseOcrSlot memakai GREATEST(used - 1, 0) dan mengembalikan null saat error", async () => {
