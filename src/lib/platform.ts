@@ -4,11 +4,70 @@ import { invalidateAiQuotaCache } from "@/lib/quota";
 import { uuidv7 } from "@/lib/uuidv7";
 import { tenantAddonActiveWhere, invalidateTenantConfig } from "@/lib/tenantConfig";
 
+export type TenantListStatus = "all" | "active" | "suspended" | "archived";
+export type TenantSortBy = "name" | "createdAt" | "planName" | "devices" | "users" | "messages";
+export type TenantSortDir = "asc" | "desc";
+
+export class DuplicateNalaniagaStoreIdError extends Error {
+  constructor(message = "nalaniagaStoreId sudah digunakan tenant lain") {
+    super(message);
+    this.name = "DuplicateNalaniagaStoreIdError";
+  }
+}
+
+const TENANT_SORT_COLUMNS: Record<TenantSortBy, string> = {
+  name: "t.name",
+  createdAt: 't."createdAt"',
+  planName: "p.name",
+  devices: "devices",
+  users: "users",
+  messages: "messages",
+};
+
+function buildTenantListWhere(params: {
+  q?: string;
+  status?: string;
+  planId?: string;
+}): { where: string; whereArgs: unknown[] } {
+  const clauses: string[] = [];
+  const whereArgs: unknown[] = [];
+
+  const q = (params.q ?? "").trim();
+  if (q) {
+    // Escape wildcard LIKE (% _ \) agar input dicari literal.
+    const escaped = q.replace(/[%_\\]/g, (m) => `\\${m}`);
+    whereArgs.push(`%${escaped}%`);
+    clauses.push(`t.name ILIKE $${whereArgs.length}`);
+  }
+
+  const status = (params.status ?? "all").trim();
+  if (status === "active") {
+    clauses.push('t."suspendedAt" IS NULL AND t."archivedAt" IS NULL');
+  } else if (status === "suspended") {
+    clauses.push('t."suspendedAt" IS NOT NULL AND t."archivedAt" IS NULL');
+  } else if (status === "archived") {
+    clauses.push('t."archivedAt" IS NOT NULL');
+  }
+
+  const planId = (params.planId ?? "").trim();
+  if (planId) {
+    whereArgs.push(planId);
+    clauses.push(`t."planId" = $${whereArgs.length}`);
+  }
+
+  return {
+    where: clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "",
+    whereArgs,
+  };
+}
+
 export interface TenantListRow {
   id: string;
   name: string;
+  nalaniagaStoreId?: string | null;
   createdAt: string;
   suspendedAt: string | null;
+  archivedAt: string | null;
   planId: string | null;
   planName: string | null;
   delayEnabled: boolean;
@@ -21,18 +80,23 @@ export interface TenantListRow {
 // Jalur admin berfrekuensi rendah — tidak terikat aturan 0-koneksi jalur hot.
 export async function listTenants(params: {
   q?: string;
+  status?: TenantListStatus;
+  planId?: string;
+  sortBy?: TenantSortBy;
+  sortDir?: TenantSortDir;
   page?: number;
   limit?: number;
 }): Promise<{ tenants: TenantListRow[]; total: number }> {
   const limit = Math.min(100, Math.max(1, params.limit ?? 20));
   const page = Math.max(1, params.page ?? 1);
   const offset = limit * (page - 1);
-  const q = (params.q ?? "").trim();
-  // Escape wildcard LIKE (% _ \) agar input dicari literal.
-  const escaped = q.replace(/[%_\\]/g, (m) => `\\${m}`);
+  const { where, whereArgs } = buildTenantListWhere(params);
 
-  const where = q ? "WHERE t.name ILIKE $1" : "";
-  const whereArgs = q ? [`%${escaped}%`] : [];
+  const sortCol =
+    params.sortBy && Object.prototype.hasOwnProperty.call(TENANT_SORT_COLUMNS, params.sortBy)
+      ? TENANT_SORT_COLUMNS[params.sortBy]
+      : TENANT_SORT_COLUMNS.createdAt;
+  const sortDir = params.sortDir === "asc" ? "ASC" : "DESC";
 
   const [countRows, tenantRows] = await Promise.all([
     query<{ count: number }>(
@@ -40,12 +104,13 @@ export async function listTenants(params: {
       whereArgs,
     ),
     query<TenantListRow>(
-      `SELECT t.id, t.name, t."createdAt", t."suspendedAt", t."planId", p.name AS "planName", t."delayEnabled",
+      `SELECT t.id, t.name, t."nalaniagaStoreId", t."createdAt", t."suspendedAt", t."archivedAt",
+              t."planId", p.name AS "planName", t."delayEnabled",
               (SELECT COUNT(*)::int FROM "Device" d WHERE d."tenantId" = t.id) AS devices,
               (SELECT COUNT(*)::int FROM "User" u WHERE u."tenantId" = t.id) AS users,
               (SELECT COUNT(*)::int FROM "MessageLog" m WHERE m."tenantId" = t.id) AS messages
        FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId"
-       ${where} ORDER BY t."createdAt" DESC LIMIT $${whereArgs.length + 1} OFFSET $${whereArgs.length + 2}`,
+       ${where} ORDER BY ${sortCol} ${sortDir} LIMIT $${whereArgs.length + 1} OFFSET $${whereArgs.length + 2}`,
       [...whereArgs, limit, offset],
     ),
   ]);
@@ -53,15 +118,40 @@ export async function listTenants(params: {
   return { tenants: tenantRows, total: Number(countRows[0]?.count ?? 0) };
 }
 
+export async function listTenantsForExport(params: {
+  q?: string;
+  status?: string;
+  planId?: string;
+}): Promise<TenantListRow[]> {
+  const { where, whereArgs } = buildTenantListWhere(params);
+  return query<TenantListRow>(
+    `SELECT t.id, t.name, t."nalaniagaStoreId", t."createdAt", t."suspendedAt", t."archivedAt",
+            t."planId", p.name AS "planName", t."delayEnabled",
+            (SELECT COUNT(*)::int FROM "Device" d WHERE d."tenantId" = t.id) AS devices,
+            (SELECT COUNT(*)::int FROM "User" u WHERE u."tenantId" = t.id) AS users,
+            (SELECT COUNT(*)::int FROM "MessageLog" m WHERE m."tenantId" = t.id) AS messages
+     FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId"
+     ${where} ORDER BY t."createdAt" DESC LIMIT 5000`,
+    whereArgs,
+  );
+}
+
 export async function getTenantStatusCounts(): Promise<{
   total: number;
   active: number;
   suspended: number;
+  archived: number;
 }> {
-  const rows = await query<{ total: number; active: number; suspended: number }>(
+  const rows = await query<{
+    total: number;
+    active: number;
+    suspended: number;
+    archived: number;
+  }>(
     `SELECT COUNT(*)::int AS total,
-            COUNT(*) FILTER (WHERE "suspendedAt" IS NULL)::int AS active,
-            COUNT(*) FILTER (WHERE "suspendedAt" IS NOT NULL)::int AS suspended
+            COUNT(*) FILTER (WHERE "suspendedAt" IS NULL AND "archivedAt" IS NULL)::int AS active,
+            COUNT(*) FILTER (WHERE "suspendedAt" IS NOT NULL AND "archivedAt" IS NULL)::int AS suspended,
+            COUNT(*) FILTER (WHERE "archivedAt" IS NOT NULL)::int AS archived
      FROM "Tenant"`,
   );
   const r = rows[0];
@@ -69,14 +159,17 @@ export async function getTenantStatusCounts(): Promise<{
     total: Number(r?.total ?? 0),
     active: Number(r?.active ?? 0),
     suspended: Number(r?.suspended ?? 0),
+    archived: Number(r?.archived ?? 0),
   };
 }
 
 export interface TenantDetailRow {
   id: string;
   name: string;
+  nalaniagaStoreId?: string | null;
   createdAt: string;
   suspendedAt: string | null;
+  archivedAt: string | null;
   planId: string | null;
   planName: string | null;
   delayEnabled: boolean;
@@ -90,7 +183,8 @@ export interface TenantDetailRow {
 
 export async function getTenantDetail(id: string): Promise<TenantDetailRow | null> {
   const rows = await query<TenantDetailRow>(
-    `SELECT t.id, t.name, t."createdAt", t."suspendedAt", t."planId", p.name AS "planName",
+    `SELECT t.id, t.name, t."nalaniagaStoreId", t."createdAt", t."suspendedAt", t."archivedAt",
+            t."planId", p.name AS "planName",
             t."delayEnabled",
             COALESCE(t."messageRetentionDays", 30) AS "messageRetentionDays",
             EXISTS(SELECT 1 FROM "TenantAddon" a
@@ -104,6 +198,81 @@ export async function getTenantDetail(id: string): Promise<TenantDetailRow | nul
     [id],
   );
   return rows[0] ?? null;
+}
+
+function isUniqueConstraintError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: unknown; message?: unknown };
+  if (e.code === "23505" || e.code === "P2002") return true;
+  if (typeof e.message === "string") {
+    const msg = e.message.toLowerCase();
+    return msg.includes("duplicate key") || msg.includes("unique constraint");
+  }
+  return false;
+}
+
+export async function updateTenant(
+  id: string,
+  patch: { name?: string; nalaniagaStoreId?: string | null },
+): Promise<TenantDetailRow | null> {
+  const sets: string[] = [];
+  const args: unknown[] = [];
+
+  if (patch.name !== undefined) {
+    args.push(patch.name);
+    sets.push(`name = $${args.length}`);
+  }
+  if (patch.nalaniagaStoreId !== undefined) {
+    args.push(patch.nalaniagaStoreId);
+    sets.push(`"nalaniagaStoreId" = $${args.length}`);
+  }
+
+  if (sets.length === 0) {
+    return getTenantDetail(id);
+  }
+
+  args.push(id);
+  try {
+    const rows = await query<{ id: string }>(
+      `UPDATE "Tenant" SET ${sets.join(", ")} WHERE id = $${args.length} RETURNING id`,
+      args,
+    );
+    if (rows.length === 0) return null;
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      throw new DuplicateNalaniagaStoreIdError();
+    }
+    throw err;
+  }
+
+  await invalidateTenantConfig(id);
+  return getTenantDetail(id);
+}
+
+export async function archiveTenant(
+  id: string,
+): Promise<{ ok: true; archivedAt: string } | { ok: false; reason: "not_found" | "already_archived" }> {
+  const existing = await query<{ id: string; archivedAt: string | null }>(
+    'SELECT id, "archivedAt" FROM "Tenant" WHERE id = $1',
+    [id],
+  );
+  if (existing.length === 0) {
+    return { ok: false, reason: "not_found" };
+  }
+  if (existing[0].archivedAt) {
+    return { ok: false, reason: "already_archived" };
+  }
+
+  const rows = await query<{ archivedAt: string }>(
+    'UPDATE "Tenant" SET "archivedAt" = NOW(), "suspendedAt" = COALESCE("suspendedAt", NOW()) WHERE id = $1 AND "archivedAt" IS NULL RETURNING "archivedAt"',
+    [id],
+  );
+  if (rows.length === 0) {
+    return { ok: false, reason: "already_archived" };
+  }
+
+  await invalidateTenantConfig(id);
+  return { ok: true, archivedAt: String(rows[0].archivedAt) };
 }
 
 export interface PlanRow {

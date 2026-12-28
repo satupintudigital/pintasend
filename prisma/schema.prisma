@@ -66,6 +66,7 @@ model Tenant {
   planPeriodEnd        DateTime? // akhir periode berlangganan berjalan (WIB)
   activatedAt          DateTime? // null = tenant pending (belum bayar order pertama)
   suspendedAt          DateTime?
+  archivedAt           DateTime?
   delayEnabled         Boolean  @default(false)
   messageRetentionDays Int      @default(30) // retensi pesan efektif (hari); >30 hanya via RetentionRequest approved
   aiSpendCapIdr        Int?     // batas spend cap bulanan yang diatur tenant sendiri (Rp)
@@ -106,6 +107,8 @@ model Tenant {
   pollVotes                   PollVote[]
   chatAuditResults            ChatAuditResult[]
   notificationTemplates       NotificationTemplate[]
+
+  @@index([archivedAt])
 }
 
 // ─── STORAGE MANAGEMENT (P0.1) ──────────────────────────────────────────────

@@ -3,7 +3,7 @@ import {
   createUserWithTenant,
   EmailAlreadyExistsError,
 } from "@/lib/authStore";
-import { listTenants } from "@/lib/platform";
+import { listTenants, type TenantListStatus, type TenantSortBy, type TenantSortDir } from "@/lib/platform";
 import { sendWelcomeEmail } from "@/lib/email";
 import { checkRateLimit, clientIp, rateLimitResponse } from "@/lib/rate-limit";
 import { isPlatformAdmin, parsePrincipal, unauthorized, forbidden } from "@/lib/abac";
@@ -19,6 +19,17 @@ function requirePlatformAdmin(session: { user?: { role?: string } | null } | nul
   return { error: null as Response | null };
 }
 
+const VALID_STATUSES = new Set<TenantListStatus>(["all", "active", "suspended", "archived"]);
+const VALID_SORT_BY = new Set<TenantSortBy>([
+  "name",
+  "createdAt",
+  "planName",
+  "devices",
+  "users",
+  "messages",
+]);
+const VALID_SORT_DIR = new Set<TenantSortDir>(["asc", "desc"]);
+
 // Daftar tenant + statistik — khusus platform_admin.
 export async function GET(req: Request) {
   const session = await auth();
@@ -27,6 +38,10 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   const q = (url.searchParams.get("q") ?? "").trim();
+  const rawStatus = (url.searchParams.get("status") ?? "all").trim();
+  const planId = (url.searchParams.get("planId") ?? "").trim() || undefined;
+  const rawSortBy = (url.searchParams.get("sortBy") ?? "createdAt").trim();
+  const rawSortDir = (url.searchParams.get("sortDir") ?? "desc").trim();
   const page = Number(url.searchParams.get("page") ?? "1");
   const limit = Number(url.searchParams.get("limit") ?? "20");
   if (!Number.isFinite(page) || page < 1) {
@@ -37,8 +52,26 @@ export async function GET(req: Request) {
   }
   if (q.length > 100) return Response.json({ error: "q maks. 100 karakter" }, { status: 400 });
 
+  const status: TenantListStatus = VALID_STATUSES.has(rawStatus as TenantListStatus)
+    ? (rawStatus as TenantListStatus)
+    : "all";
+  const sortBy: TenantSortBy = VALID_SORT_BY.has(rawSortBy as TenantSortBy)
+    ? (rawSortBy as TenantSortBy)
+    : "createdAt";
+  const sortDir: TenantSortDir = VALID_SORT_DIR.has(rawSortDir as TenantSortDir)
+    ? (rawSortDir as TenantSortDir)
+    : "desc";
+
   try {
-    const { tenants, total } = await listTenants({ q, page, limit });
+    const { tenants, total } = await listTenants({
+      q,
+      status,
+      planId,
+      sortBy,
+      sortDir,
+      page,
+      limit,
+    });
     return Response.json({ tenants, total, page, limit });
   } catch (e) {
     console.error("platform/tenants GET:", e);
