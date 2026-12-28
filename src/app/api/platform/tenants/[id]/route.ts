@@ -97,26 +97,31 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     return apiError(403, "Tidak dapat mengarsipkan tenant milik sendiri");
   }
 
-  const tenant = await getTenantDetail(id);
-  if (!tenant) return apiError(404, "Tenant tidak ditemukan");
+  try {
+    const tenant = await getTenantDetail(id);
+    if (!tenant) return apiError(404, "Tenant tidak ditemukan");
 
-  if (parsed.data.confirmName !== tenant.name) {
-    return apiError(400, "Nama konfirmasi tidak cocok dengan nama tenant");
+    if (parsed.data.confirmName !== tenant.name) {
+      return apiError(400, "Nama konfirmasi tidak cocok dengan nama tenant");
+    }
+
+    const res = await archiveTenant(id);
+    if (!res.ok) {
+      if (res.reason === "not_found") return apiError(404, "Tenant tidak ditemukan");
+      return apiError(409, "Tenant sudah diarsipkan");
+    }
+
+    await recordAuditFromSession(session, {
+      tenantId: id,
+      action: "tenant.archive",
+      targetType: "tenant",
+      targetId: id,
+      meta: { name: tenant.name, archivedAt: res.archivedAt },
+    });
+
+    return apiOk({ ok: true, archivedAt: res.archivedAt });
+  } catch (e) {
+    console.error("platform/tenants/[id] DELETE:", e);
+    return apiError(500, "Gagal mengarsipkan tenant");
   }
-
-  const res = await archiveTenant(id);
-  if (!res.ok) {
-    if (res.reason === "not_found") return apiError(404, "Tenant tidak ditemukan");
-    return apiError(409, "Tenant sudah diarsipkan");
-  }
-
-  await recordAuditFromSession(session, {
-    tenantId: id,
-    action: "tenant.archive",
-    targetType: "tenant",
-    targetId: id,
-    meta: { name: tenant.name, archivedAt: res.archivedAt },
-  });
-
-  return apiOk({ ok: true, archivedAt: res.archivedAt });
 }

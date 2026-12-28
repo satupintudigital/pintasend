@@ -1,10 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { getTenantDetail } from "./platform";
+import { archiveTenant, getTenantDetail } from "./platform";
 import { query } from "./db";
 
 vi.mock("./db", () => ({
   query: vi.fn(),
   queryOne: vi.fn(),
+}));
+
+vi.mock("./tenantConfig", () => ({
+  tenantAddonActiveWhere: (alias: string) => `${alias}.active = true`,
+  invalidateTenantConfig: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe("getTenantDetail", () => {
@@ -40,5 +45,22 @@ describe("getTenantDetail", () => {
     const sql = mockedQuery.mock.calls[0][0];
     // Pastikan tidak ada JS line comment // di dalam string SQL
     expect(sql).not.toContain("//");
+  });
+});
+
+describe("archiveTenant", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("serializes Date archivedAt as ISO 8601 string", async () => {
+    const mockedQuery = vi.mocked(query);
+    const ts = new Date("2026-12-28T00:26:01.000Z");
+    mockedQuery
+      .mockResolvedValueOnce([{ id: "t-1", archivedAt: null }])
+      .mockResolvedValueOnce([{ archivedAt: ts }]);
+
+    const res = await archiveTenant("t-1");
+    expect(res).toEqual({ ok: true, archivedAt: "2026-12-28T00:26:01.000Z" });
   });
 });

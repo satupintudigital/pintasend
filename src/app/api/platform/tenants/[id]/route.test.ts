@@ -213,4 +213,17 @@ describe("DELETE /api/platform/tenants/[id]", () => {
       }),
     );
   });
+
+  it("returns 500 when archiveTenant throws", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(auth).mockResolvedValueOnce(ADMIN_SESSION as never);
+    vi.mocked(getTenantDetail).mockResolvedValueOnce(TENANT_FIXTURE);
+    vi.mocked(archiveTenant).mockRejectedValueOnce(new Error("DB error"));
+
+    const res = await DELETE(jsonReq("DELETE", { confirmName: "Toko Maju" }), ctx());
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "Gagal mengarsipkan tenant" });
+    expect(errSpy).toHaveBeenCalledWith("platform/tenants/[id] DELETE:", expect.any(Error));
+    errSpy.mockRestore();
+  });
 });

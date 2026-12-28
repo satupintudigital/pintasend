@@ -263,7 +263,7 @@ export async function archiveTenant(
     return { ok: false, reason: "already_archived" };
   }
 
-  const rows = await query<{ archivedAt: string }>(
+  const rows = await query<{ archivedAt: Date | string }>(
     'UPDATE "Tenant" SET "archivedAt" = NOW(), "suspendedAt" = COALESCE("suspendedAt", NOW()) WHERE id = $1 AND "archivedAt" IS NULL RETURNING "archivedAt"',
     [id],
   );
@@ -272,7 +272,11 @@ export async function archiveTenant(
   }
 
   await invalidateTenantConfig(id);
-  return { ok: true, archivedAt: String(rows[0].archivedAt) };
+  const archivedAt =
+    rows[0].archivedAt instanceof Date
+      ? rows[0].archivedAt.toISOString()
+      : String(rows[0].archivedAt);
+  return { ok: true, archivedAt };
 }
 
 export interface PlanRow {
