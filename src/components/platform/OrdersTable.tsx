@@ -1,14 +1,37 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { ArrowClockwise, CheckCircle, DownloadSimple, HandCoins, Warning } from "@phosphor-icons/react";
-import type { PlatformOrderRow } from "@/lib/platform";
-import { RefreshButton } from "@/components/ui/RefreshButton";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  ArrowClockwise,
+  CheckCircle,
+  DownloadSimple,
+  XCircle,
+} from "@phosphor-icons/react";
+import type { SortingState } from "@tanstack/react-table";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import { StatusBadge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Select } from "@/components/ui/controls";
+import { formatDateTime, formatRupiah } from "@/lib/format";
+import { notify } from "@/lib/notify";
+import type {
+  OrderSortBy,
+  OrderSortDir,
+  PlatformOrderRow,
+} from "@/lib/platform";
 
-interface Props {
-  initial: PlatformOrderRow[];
+interface OrdersTableProps {
+  initial?: PlatformOrderRow[];
+  initialTotal?: number;
 }
+
+const DEFAULT_PAGE_SIZE = 25;
 
 const KIND_LABEL: Record<string, string> = {
   first_subscription: "Paket pertama",
@@ -17,37 +40,227 @@ const KIND_LABEL: Record<string, string> = {
   topup: "Top-up",
 };
 
-const STATUS_FILTERS = ["semua", "pending", "paid", "expired", "cancelled"] as const;
-type StatusFilter = (typeof STATUS_FILTERS)[number];
+const VALID_STATUSES = new Set(["", "pending", "paid", "expired", "cancelled"]);
+const VALID_KINDS = new Set([
+  "",
+  "first_subscription",
+  "renewal_subscription",
+  "addon",
+  "topup",
+]);
+const VALID_SORT_BY = new Set([
+  "createdAt",
+  "amount",
+  "status",
+  "kind",
+  "tenantName",
+  "paidAt",
+]);
 
-function statusBadge(status: string): string {
-  switch (status) {
-    case "paid":
-      return "bg-accent/10 text-emerald-700 border-accent/20";
-    case "pending":
-      return "bg-amber-500/10 text-amber-800 border-amber-500/20";
-    case "expired":
-      return "bg-red-500/10 text-red-700 border-red-500/20";
-    default:
-      return "bg-ink-2 text-fg-muted border-line";
-  }
-}
-
-export function OrdersTable({ initial }: Props) {
+export function OrdersTable({ initial, initialTotal }: OrdersTableProps) {
   const router = useRouter();
-  const [orders, setOrders] = useState(initial);
-  const [prevInitial, setPrevInitial] = useState(initial);
-  if (prevInitial !== initial) {
-    setPrevInitial(initial);
-    setOrders(initial);
-  }
-  const [filter, setFilter] = useState<StatusFilter>("semua");
-  const [syncing, setSyncing] = useState(false);
-  const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const sp = useSearchParams();
 
-  async function resync() {
+  const initialQ = sp.get("q") ?? "";
+  const rawStatus = sp.get("status") ?? "";
+  const initialStatus = VALID_STATUSES.has(rawStatus) ? rawStatus : "";
+  const rawKind = sp.get("kind") ?? "";
+  const initialKind = VALID_KINDS.has(rawKind) ? rawKind : "";
+  const rawSortBy = sp.get("sortBy") ?? "createdAt";
+  const initialSortBy: OrderSortBy = VALID_SORT_BY.has(rawSortBy)
+    ? (rawSortBy as OrderSortBy)
+    : "createdAt";
+  const initialSortDir: OrderSortDir = sp.get("sortDir") === "asc" ? "asc" : "desc";
+  const initialPage = Math.max(1, Number(sp.get("page") ?? "1") || 1);
+
+  const hasMatchingSsrInitial =
+    Array.isArray(initial) &&
+    !initialQ &&
+    !initialStatus &&
+    !initialKind &&
+    initialPage === 1 &&
+    initialSortBy === "createdAt" &&
+    initialSortDir === "desc";
+
+  const [rows, setRows] = useState<PlatformOrderRow[]>(
+    hasMatchingSsrInitial ? initial : [],
+  );
+  const [total, setTotal] = useState<number>(
+    hasMatchingSsrInitial ? (initialTotal ?? initial.length) : 0,
+  );
+  const [loading, setLoading] = useState<boolean>(!hasMatchingSsrInitial);
+  const [error, setError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+
+  const [searchInput, setSearchInput] = useState(initialQ);
+  const [debouncedQ, setDebouncedQ] = useState(initialQ.trim());
+  const [status, setStatus] = useState(initialStatus);
+  const [kind, setKind] = useState(initialKind);
+  const [page, setPage] = useState(initialPage);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [sorting, setSorting] = useState<SortingState>([
+    { id: initialSortBy, desc: initialSortDir === "desc" },
+  ]);
+
+  const [syncing, setSyncing] = useState(false);
+  const [markPaidTarget, setMarkPaidTarget] = useState<PlatformOrderRow | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<PlatformOrderRow | null>(null);
+
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipInitialFetchRef = useRef<boolean>(hasMatchingSsrInitial);
+
+  const activeSort = sorting[0];
+  const sortBy: OrderSortBy =
+    activeSort && VALID_SORT_BY.has(activeSort.id)
+      ? (activeSort.id as OrderSortBy)
+      : "createdAt";
+  const sortDir: OrderSortDir = activeSort
+    ? activeSort.desc
+      ? "desc"
+      : "asc"
+    : "desc";
+
+  const fetchOrders = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const qs = new URLSearchParams();
+      if (debouncedQ) qs.set("q", debouncedQ);
+      if (status) qs.set("status", status);
+      if (kind) qs.set("kind", kind);
+      qs.set("sortBy", sortBy);
+      qs.set("sortDir", sortDir);
+      qs.set("page", String(page));
+      qs.set("pageSize", String(pageSize));
+
+      const res = await fetch(`/api/platform/orders?${qs.toString()}`, {
+        cache: "no-store",
+      });
+      const data = (await res.json().catch(() => null)) as {
+        orders?: PlatformOrderRow[];
+        total?: number;
+        error?: string;
+      } | null;
+      if (!res.ok) {
+        throw new Error(data?.error ?? "Gagal memuat daftar order");
+      }
+      setRows(Array.isArray(data?.orders) ? data.orders : []);
+      setTotal(Number(data?.total ?? 0));
+      setLastUpdated(new Date());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal memuat daftar order");
+    } finally {
+      setLoading(false);
+    }
+  }, [debouncedQ, status, kind, sortBy, sortDir, page, pageSize]);
+
+  useEffect(() => {
+    if (skipInitialFetchRef.current) {
+      skipInitialFetchRef.current = false;
+      return;
+    }
+    const t = setTimeout(() => {
+      void fetchOrders();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [fetchOrders]);
+
+  useEffect(() => {
+    const qs = new URLSearchParams();
+    if (debouncedQ) qs.set("q", debouncedQ);
+    if (status) qs.set("status", status);
+    if (kind) qs.set("kind", kind);
+    if (page > 1) qs.set("page", String(page));
+    if (sortBy !== "createdAt") qs.set("sortBy", sortBy);
+    if (sortDir !== "desc") qs.set("sortDir", sortDir);
+    const queryStr = qs.toString();
+    router.replace(queryStr ? `/platform/orders?${queryStr}` : "/platform/orders", {
+      scroll: false,
+    });
+  }, [debouncedQ, status, kind, page, sortBy, sortDir, router]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, []);
+
+  const handleSearchChange = useCallback(
+    (next: string) => {
+      setSearchInput(next);
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+      const trimmed = next.trim();
+      if (trimmed === debouncedQ) return;
+      debounceRef.current = setTimeout(() => {
+        setDebouncedQ(trimmed);
+        setPage(1);
+      }, 300);
+    },
+    [debouncedQ],
+  );
+
+  const handleStatusChange = useCallback(
+    (nextRaw: string) => {
+      const next = VALID_STATUSES.has(nextRaw) ? nextRaw : "";
+      if (next === status) return;
+      setStatus(next);
+      setPage(1);
+    },
+    [status],
+  );
+
+  const handleKindChange = useCallback(
+    (nextRaw: string) => {
+      const next = VALID_KINDS.has(nextRaw) ? nextRaw : "";
+      if (next === kind) return;
+      setKind(next);
+      setPage(1);
+    },
+    [kind],
+  );
+
+  const handlePageChange = useCallback(
+    (next: number) => {
+      if (next === page) return;
+      setPage(next);
+    },
+    [page],
+  );
+
+  const handlePageSizeChange = useCallback(
+    (next: number) => {
+      if (next === pageSize) return;
+      setPageSize(next);
+      setPage(1);
+    },
+    [pageSize],
+  );
+
+  const handleResetFilters = useCallback(() => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    const isAlreadyDefault =
+      searchInput === "" &&
+      debouncedQ === "" &&
+      status === "" &&
+      kind === "" &&
+      page === 1;
+    if (isAlreadyDefault) return;
+    setSearchInput("");
+    setDebouncedQ("");
+    setStatus("");
+    setKind("");
+    setPage(1);
+  }, [searchInput, debouncedQ, status, kind, page]);
+
+  async function handleResyncTripay() {
+    if (syncing) return;
     setSyncing(true);
-    setFeedback(null);
     try {
       const res = await fetch("/api/billing/sync", { method: "POST" });
       const d = (await res.json().catch(() => ({}))) as {
@@ -57,159 +270,391 @@ export function OrdersTable({ initial }: Props) {
         stillPending?: number;
         error?: string;
       };
-      if (!res.ok) throw new Error(d.error ?? "Sinkronisasi gagal");
-      setFeedback({
-        ok: true,
-        msg: `Resync: ${d.paid ?? 0} lunas, ${d.expiredFromGateway ?? 0} expired lokal, ${d.expired ?? 0} expired by waktu, ${d.stillPending ?? 0} masih pending.`,
-      });
-      router.refresh();
+      if (!res.ok) throw new Error(d.error ?? "Sinkronisasi Tripay gagal");
+      notify.success(
+        `Resync selesai: ${d.paid ?? 0} lunas, ${d.expiredFromGateway ?? 0} expired lokal, ${d.expired ?? 0} expired waktu, ${d.stillPending ?? 0} masih pending.`,
+      );
+      await fetchOrders();
     } catch (e) {
-      setFeedback({ ok: false, msg: e instanceof Error ? e.message : "Sinkronisasi gagal" });
+      notify.error(e instanceof Error ? e.message : "Sinkronisasi Tripay gagal");
     } finally {
       setSyncing(false);
     }
   }
 
-  // Tandai order pending lunas secara manual (rekonsiliasi tanpa gateway) —
-  // efek per kind (aktivasi tenant / grant addon / isi kredit) dijalankan oleh
-  // finalizePaidOrder yang sama dgn callback Tripay.
-  async function markPaid(order: (typeof orders)[number]) {
-    if (!window.confirm(`Tandai order ${order.id.slice(0, 8)}… (${order.tenantName}) lunas secara manual?\n\nEfeknya sama dgn pembayaran Tripay sukses: tenant diaktifkan / addon di-grant / kredit diisi.`)) {
-      return;
+  async function handleConfirmMarkPaid() {
+    if (!markPaidTarget) return;
+    const order = markPaidTarget;
+    const res = await fetch(`/api/platform/orders/${order.id}/mark-paid`, {
+      method: "POST",
+    });
+    const d = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      throw new Error(d.error ?? "Gagal menandai order lunas");
     }
-    setFeedback(null);
-    try {
-      const res = await fetch(`/api/platform/orders/${order.id}/mark-paid`, { method: "POST" });
-      const d = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) throw new Error(d.error ?? "Gagal menandai lunas");
-      setOrders((os) =>
-        os.map((o) =>
-          o.id === order.id ? { ...o, status: "paid", paidAt: new Date().toISOString() } : o,
-        ),
-      );
-      setFeedback({ ok: true, msg: `Order ${order.id.slice(0, 8)}… ditandai lunas — tenant diproses.` });
-      router.refresh();
-    } catch (e) {
-      setFeedback({ ok: false, msg: e instanceof Error ? e.message : "Gagal menandai lunas" });
-    }
+    notify.success(
+      `Order ${order.id.slice(0, 8)}… (${order.tenantName}) ditandai lunas.`,
+    );
+    setMarkPaidTarget(null);
+    await fetchOrders();
   }
 
-  const visible = orders.filter((o) => filter === "semua" || o.status === filter);
+  async function handleConfirmCancel() {
+    if (!cancelTarget) return;
+    const order = cancelTarget;
+    const res = await fetch(`/api/platform/orders/${order.id}/cancel`, {
+      method: "POST",
+    });
+    const d = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      throw new Error(d.error ?? "Gagal membatalkan order");
+    }
+    notify.success(
+      `Order ${order.id.slice(0, 8)}… (${order.tenantName}) dibatalkan.`,
+    );
+    setCancelTarget(null);
+    await fetchOrders();
+  }
+
+  const exportUrl = useMemo(() => {
+    const qs = new URLSearchParams();
+    if (debouncedQ) qs.set("q", debouncedQ);
+    if (status) qs.set("status", status);
+    if (kind) qs.set("kind", kind);
+    const queryStr = qs.toString();
+    return queryStr
+      ? `/api/platform/orders/export?${queryStr}`
+      : "/api/platform/orders/export";
+  }, [debouncedQ, status, kind]);
+
+  const columns = useMemo<DataTableColumnDef<PlatformOrderRow>[]>(
+    () => [
+      {
+        id: "tenantName",
+        accessorKey: "tenantName",
+        meta: { sticky: true, exportHeader: "Tenant" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Tenant" />
+        ),
+        cell: ({ row }) => {
+          const o = row.original;
+          return (
+            <div className="min-w-[160px]">
+              <p className="font-medium text-fg">{o.tenantName}</p>
+              <p className="font-mono text-[11px] text-fg-muted">
+                {o.id.slice(0, 8)}…
+              </p>
+            </div>
+          );
+        },
+      },
+      {
+        id: "kind",
+        accessorKey: "kind",
+        meta: {
+          exportHeader: "Jenis",
+          exportValue: (o) => KIND_LABEL[o.kind] ?? o.kind,
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Jenis" />
+        ),
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap text-fg-muted">
+            {KIND_LABEL[row.original.kind] ?? row.original.kind}
+          </span>
+        ),
+      },
+      {
+        id: "status",
+        accessorKey: "status",
+        meta: { exportHeader: "Status" },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Status" />
+        ),
+        cell: ({ row }) => (
+          <StatusBadge domain="order" value={row.original.status} />
+        ),
+      },
+      {
+        id: "amount",
+        accessorKey: "amount",
+        meta: {
+          numeric: true,
+          align: "right",
+          exportHeader: "Jumlah (Rp)",
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Jumlah" align="right" />
+        ),
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap font-medium text-fg bk-tabular">
+            {formatRupiah(row.original.amount)}
+          </span>
+        ),
+      },
+      {
+        id: "payMethod",
+        accessorKey: "payMethod",
+        enableSorting: false,
+        meta: {
+          exportHeader: "Metode Bayar",
+          exportValue: (o) => o.payMethod ?? "",
+        },
+        header: "Metode",
+        cell: ({ row }) =>
+          row.original.payMethod ? (
+            <StatusBadge domain="payMethod" value={row.original.payMethod} />
+          ) : (
+            <span className="text-xs text-fg-muted">—</span>
+          ),
+      },
+      {
+        id: "createdAt",
+        accessorKey: "createdAt",
+        meta: {
+          exportHeader: "Dibuat Pada",
+          exportValue: (o) => formatDateTime(o.createdAt),
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Dibuat" />
+        ),
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap text-xs text-fg-muted">
+            {formatDateTime(row.original.createdAt)}
+          </span>
+        ),
+      },
+      {
+        id: "paidAt",
+        accessorKey: "paidAt",
+        meta: {
+          exportHeader: "Lunas Pada",
+          exportValue: (o) => (o.paidAt ? formatDateTime(o.paidAt) : ""),
+        },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Lunas" />
+        ),
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap text-xs text-fg-muted">
+            {row.original.paidAt ? formatDateTime(row.original.paidAt) : "—"}
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        enableSorting: false,
+        enableHiding: false,
+        meta: { align: "right", exportable: false },
+        header: () => <span className="sr-only">Aksi</span>,
+        cell: ({ row }) => {
+          const o = row.original;
+          if (o.status !== "pending") {
+            return <span className="text-xs text-fg-muted">—</span>;
+          }
+          return (
+            <div className="inline-flex items-center justify-end gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setMarkPaidTarget(o)}
+              >
+                <CheckCircle size={13} weight="bold" aria-hidden="true" />
+                Tandai Lunas
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => setCancelTarget(o)}
+              >
+                <XCircle size={13} weight="bold" aria-hidden="true" />
+                Batalkan
+              </Button>
+            </div>
+          );
+        },
+      },
+    ],
+    [],
+  );
+
+  const hasActiveFilters = status !== "" || kind !== "";
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <div className="flex flex-wrap gap-1.5">
-          {STATUS_FILTERS.map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setFilter(f)}
-              aria-pressed={filter === f}
-              className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                filter === f ? "bg-accent text-accent-ink" : "bg-ink-2 text-fg-muted hover:text-fg"
-              }`}
+    <>
+      <DataTable<PlatformOrderRow>
+        tableId="platform-orders"
+        mode="server"
+        data={rows}
+        columns={columns}
+        getRowId={(o) => o.id}
+        exportFilename="pintasend-orders"
+        exportSheetName="Orders"
+        loading={loading}
+        error={error}
+        onRetry={() => void fetchOrders()}
+        onRefresh={() => void fetchOrders()}
+        lastUpdated={lastUpdated}
+        searchValue={searchInput}
+        onSearchChange={handleSearchChange}
+        searchPlaceholder="Cari tenant atau ID order…"
+        hasActiveFilters={hasActiveFilters}
+        onResetFilters={handleResetFilters}
+        sorting={sorting}
+        onSortingChange={(updater) => {
+          setSorting((prev) => {
+            const next = typeof updater === "function" ? updater(prev) : updater;
+            return next.length > 0 ? next : [{ id: "createdAt", desc: true }];
+          });
+          setPage(1);
+        }}
+        page={page}
+        pageSize={pageSize}
+        totalCount={total}
+        onPageChange={handlePageChange}
+        onPageSizeChange={handlePageSizeChange}
+        emptyTitle="Tidak ada order"
+        emptyDescription="Belum ada order pembayaran yang sesuai dengan filter saat ini."
+        filterControls={
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              aria-label="Filter status order"
+              value={status}
+              onChange={(e) => handleStatusChange(e.target.value)}
+              className="w-auto min-w-[145px] py-2 text-xs sm:text-xs"
             >
-              {f}
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <RefreshButton size="sm" />
-          <a
-            href="/api/platform/orders/export"
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition-all hover:border-accent hover:text-emerald-700 active:scale-[0.97]"
-          >
-            <DownloadSimple size={14} weight="bold" />
-            Export CSV
-          </a>
-          <button
-            type="button"
-            onClick={resync}
-            disabled={syncing}
-            className="inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition-all hover:bg-accent-bright active:scale-[0.97] disabled:opacity-50"
-          >
-            <ArrowClockwise size={14} weight="bold" className={syncing ? "animate-spin" : ""} />
-            {syncing ? "Menyinkronkan…" : "Resync Tripay"}
-          </button>
-        </div>
-      </div>
+              <option value="">Semua status</option>
+              <option value="pending">Menunggu bayar</option>
+              <option value="paid">Lunas</option>
+              <option value="expired">Kedaluwarsa</option>
+              <option value="cancelled">Dibatalkan</option>
+            </Select>
+            <Select
+              aria-label="Filter jenis order"
+              value={kind}
+              onChange={(e) => handleKindChange(e.target.value)}
+              className="w-auto min-w-[145px] py-2 text-xs sm:text-xs"
+            >
+              <option value="">Semua jenis</option>
+              <option value="first_subscription">Paket pertama</option>
+              <option value="renewal_subscription">Perpanjangan</option>
+              <option value="addon">Add-on</option>
+              <option value="topup">Top-up</option>
+            </Select>
+            <a
+              href={exportUrl}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-semibold text-fg transition hover:border-fg-faint/40 hover:bg-surface-2"
+            >
+              <DownloadSimple size={14} weight="bold" aria-hidden="true" />
+              Export CSV (Server)
+            </a>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={syncing}
+              onClick={() => void handleResyncTripay()}
+            >
+              {!syncing ? (
+                <ArrowClockwise size={14} weight="bold" aria-hidden="true" />
+              ) : null}
+              Resync Tripay
+            </Button>
+          </div>
+        }
+        renderMobileCard={(o) => (
+          <div className="space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate font-medium text-fg">{o.tenantName}</p>
+                <p className="font-mono text-[11px] text-fg-muted">
+                  {o.id.slice(0, 8)}… · {KIND_LABEL[o.kind] ?? o.kind}
+                </p>
+              </div>
+              <StatusBadge domain="order" value={o.status} />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-fg bk-tabular">
+                {formatRupiah(o.amount)}
+              </span>
+              {o.payMethod ? (
+                <StatusBadge domain="payMethod" value={o.payMethod} />
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-muted">
+              <span>Dibuat: {formatDateTime(o.createdAt)}</span>
+              {o.paidAt ? <span>Lunas: {formatDateTime(o.paidAt)}</span> : null}
+            </div>
+            {o.status === "pending" ? (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setMarkPaidTarget(o)}
+                >
+                  <CheckCircle size={13} weight="bold" aria-hidden="true" />
+                  Tandai Lunas
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => setCancelTarget(o)}
+                >
+                  <XCircle size={13} weight="bold" aria-hidden="true" />
+                  Batalkan
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        )}
+      />
 
-      {feedback && (
-        <p className={`flex items-center gap-2 border-b border-line-soft px-4 py-2.5 text-xs ${feedback.ok ? "text-emerald-700" : "text-red-600"}`}>
-          {feedback.ok ? <CheckCircle size={14} weight="fill" /> : <Warning size={14} weight="fill" />}
-          {feedback.msg}
-        </p>
-      )}
+      <ConfirmDialog
+        open={Boolean(markPaidTarget)}
+        onOpenChange={(open) => {
+          if (!open) setMarkPaidTarget(null);
+        }}
+        title="Tandai Order Lunas?"
+        description={
+          markPaidTarget ? (
+            <>
+              Order{" "}
+              <span className="font-mono font-semibold">
+                {markPaidTarget.id.slice(0, 8)}…
+              </span>{" "}
+              milik <b>{markPaidTarget.tenantName}</b> sebesar{" "}
+              <b>{formatRupiah(markPaidTarget.amount)}</b> akan ditandai lunas secara
+              manual. Efeknya sama dengan pembayaran Tripay sukses (aktifkan tenant /
+              grant add-on / isi kredit).
+            </>
+          ) : null
+        }
+        confirmLabel="Ya, Tandai Lunas"
+        tone="default"
+        onConfirm={handleConfirmMarkPaid}
+      />
 
-      <div className="overflow-x-auto">
-      <table className="w-full min-w-[860px] text-left text-sm">
-        <thead>
-          <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
-            <th className="px-4 py-3">Tenant</th>
-            <th className="px-4 py-3">Jenis</th>
-            <th className="px-4 py-3">Status</th>
-            <th className="px-4 py-3 text-right">Jumlah</th>
-            <th className="px-4 py-3">Metode</th>
-            <th className="px-4 py-3">Dibuat</th>
-            <th className="px-4 py-3">Lunas</th>
-            <th className="px-4 py-3 text-right">Aksi</th>
-          </tr>
-        </thead>
-        <tbody>
-          {visible.length === 0 ? (
-            <tr>
-              <td colSpan={8} className="px-4 py-10 text-center text-sm text-fg-muted">
-                Tidak ada order{filter !== "semua" ? ` berstatus ${filter}` : ""}.
-              </td>
-            </tr>
-          ) : (
-            visible.map((o) => (
-              <tr key={o.id} className="border-b border-line-soft/60 last:border-0">
-                <td className="px-4 py-3">
-                  <p className="font-medium text-fg">{o.tenantName}</p>
-                  <p className="font-mono text-[10px] text-fg-muted">{o.id.slice(0, 8)}…</p>
-                </td>
-                <td className="px-4 py-3 text-fg-muted">{KIND_LABEL[o.kind] ?? o.kind}</td>
-                <td className="px-4 py-3">
-                  <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusBadge(o.status)}`}>
-                    {o.status}
-                  </span>
-                </td>
-                <td className="bk-tabular px-4 py-3 text-right font-medium text-fg">
-                  Rp {o.amount.toLocaleString("id-ID")}
-                </td>
-                <td className="px-4 py-3 text-xs text-fg-muted">{o.payMethod ?? "—"}</td>
-                <td className="px-4 py-3 text-xs text-fg-muted">
-                  {new Date(o.createdAt).toLocaleString("id-ID", { dateStyle: "short", timeStyle: "short" })}
-                </td>
-                <td className="px-4 py-3 text-xs text-fg-muted">
-                  {o.paidAt ? new Date(o.paidAt).toLocaleString("id-ID", { dateStyle: "short", timeStyle: "short" }) : "—"}
-                </td>
-                <td className="px-4 py-3 text-right">
-                  {o.status === "pending" ? (
-                    <button
-                      type="button"
-                      onClick={() => markPaid(o)}
-                      title="Rekonsiliasi manual: tandai lunas tanpa gateway (transfer manual / Tripay down)"
-                      className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/5 px-3 py-1 text-xs font-semibold text-emerald-700 transition-all hover:bg-accent hover:text-accent-ink active:scale-[0.97]"
-                    >
-                      <CheckCircle size={13} weight="bold" />
-                      Tandai Lunas
-                    </button>
-                  ) : (
-                    "—"
-                  )}
-                </td>
-              </tr>
-            ))
-          )}
-        </tbody>
-      </table>
-      </div>
-      <p className="border-t border-line-soft px-4 py-3 text-sm leading-relaxed text-fg-muted">
-        Menampilkan 200 order terbaru. Status diperbarui via callback Tripay & tombol Resync.
-      </p>
-    </div>
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        onOpenChange={(open) => {
+          if (!open) setCancelTarget(null);
+        }}
+        title="Batalkan Order Pending?"
+        description={
+          cancelTarget ? (
+            <>
+              Order{" "}
+              <span className="font-mono font-semibold">
+                {cancelTarget.id.slice(0, 8)}…
+              </span>{" "}
+              milik <b>{cancelTarget.tenantName}</b> sebesar{" "}
+              <b>{formatRupiah(cancelTarget.amount)}</b> akan diubah statusnya menjadi{" "}
+              <b>cancelled</b>. Tindakan ini tidak dapat dikembalikan.
+            </>
+          ) : null
+        }
+        confirmLabel="Ya, Batalkan Order"
+        tone="danger"
+        onConfirm={handleConfirmCancel}
+      />
+    </>
   );
 }

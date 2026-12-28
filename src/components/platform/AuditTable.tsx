@@ -1,15 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  CaretDown,
+  Check,
+  Copy,
   DownloadSimple,
-  MagnifyingGlass,
+  Eye,
 } from "@phosphor-icons/react";
-import { RefreshButton } from "@/components/ui/RefreshButton";
+import {
+  DataTable,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import { StatusBadge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { Input, Select } from "@/components/ui/controls";
+import { formatDateTime } from "@/lib/format";
+import { notify } from "@/lib/notify";
 
-interface AuditRow {
+export interface AuditRow {
   id: string;
   tenantId: string | null;
   actorUserId: string | null;
@@ -23,305 +33,649 @@ interface AuditRow {
   createdAt: string;
 }
 
-const PAGE_SIZE = 25;
-const ROLE_LABEL: Record<string, string> = {
-  platform_admin: "Platform admin",
-  owner: "Owner",
-  tenant_admin: "Tenant admin",
-  member: "Member",
-};
-
-function fmtTime(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleString("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+interface TenantOption {
+  id: string;
+  name: string;
 }
 
-export function AuditTable() {
+interface AuditTableProps {
+  tenants?: TenantOption[];
+}
+
+const DEFAULT_PAGE_SIZE = 25;
+
+const ACTION_PRESETS = [
+  "tenant.create",
+  "tenant.update",
+  "tenant.suspend",
+  "tenant.unsuspend",
+  "tenant.archive",
+  "tenant.plan",
+  "tenant.impersonate",
+  "order.mark_paid",
+  "order.cancel",
+  "invoice.create",
+  "invoice.generate",
+  "invoice.mark_paid",
+  "invoice.void",
+  "plan.create",
+  "plan.update",
+  "plan.archive",
+  "addon.create",
+  "addon.update",
+  "addon.archive",
+  "broadcast.create",
+  "broadcast.update",
+  "broadcast.cancel",
+  "broadcast.delete",
+  "user.create",
+  "user.update",
+  "user.delete",
+  "device.restart",
+  "device.logout",
+  "api_key.create",
+  "api_key.revoke",
+  "webhook.create",
+  "webhook.delete",
+] as const;
+
+function prettyJson(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
+export function AuditTable({ tenants = [] }: AuditTableProps) {
   const router = useRouter();
   const sp = useSearchParams();
-  const action = sp.get("action") ?? "";
-  const tenantId = sp.get("tenantId") ?? "";
-  const q = sp.get("q") ?? "";
-  const from = sp.get("from") ?? "";
-  const to = sp.get("to") ?? "";
-  const page = Math.max(1, Number(sp.get("page") ?? "1"));
 
-  const [data, setData] = useState<{ logs: AuditRow[]; total: number } | null>(null);
+  const initialQ = sp.get("q") ?? "";
+  const initialAction = sp.get("action") ?? "";
+  const initialTenantId = sp.get("tenantId") ?? "";
+  const initialFrom = sp.get("from") ?? "";
+  const initialTo = sp.get("to") ?? "";
+  const initialPage = Math.max(1, Number(sp.get("page") ?? "1") || 1);
+
+  const [rows, setRows] = useState<AuditRow[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [reloadKey, setReloadKey] = useState(0);
-  const [error, setError] = useState("");
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
-  const params = new URLSearchParams();
-  if (action) params.set("action", action);
-  if (tenantId) params.set("tenantId", tenantId);
-  if (q) params.set("q", q);
-  if (from) params.set("from", from);
-  if (to) params.set("to", to);
-  params.set("page", String(page));
-  params.set("limit", String(PAGE_SIZE));
-  const queryString = params.toString();
+  const [searchInput, setSearchInput] = useState(initialQ);
+  const [debouncedQ, setDebouncedQ] = useState(initialQ.trim());
+  const [action, setAction] = useState(initialAction);
+  const [tenantId, setTenantId] = useState(initialTenantId);
+  const [from, setFrom] = useState(initialFrom);
+  const [to, setTo] = useState(initialTo);
+  const [page, setPage] = useState(initialPage);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
-  function handleRefresh() {
+  const [detailRow, setDetailRow] = useState<AuditRow | null>(null);
+  const [copiedMeta, setCopiedMeta] = useState(false);
+
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const tenantNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of tenants) map.set(t.id, t.name);
+    return map;
+  }, [tenants]);
+
+  const fetchLogs = useCallback(async () => {
     setLoading(true);
-    setReloadKey((k) => k + 1);
-  }
+    setError(null);
+    try {
+      const qs = new URLSearchParams();
+      if (debouncedQ) qs.set("q", debouncedQ);
+      if (action) qs.set("action", action);
+      if (tenantId) qs.set("tenantId", tenantId);
+      if (from) qs.set("from", from);
+      if (to) qs.set("to", to);
+      qs.set("page", String(page));
+      qs.set("limit", String(pageSize));
+
+      const res = await fetch(`/api/platform/audit?${qs.toString()}`, {
+        cache: "no-store",
+      });
+      const data = (await res.json().catch(() => null)) as {
+        logs?: AuditRow[];
+        total?: number;
+        error?: string;
+      } | null;
+      if (!res.ok) {
+        throw new Error(data?.error ?? "Gagal memuat audit log");
+      }
+      setRows(Array.isArray(data?.logs) ? data.logs : []);
+      setTotal(Number(data?.total ?? 0));
+      setLastUpdated(new Date());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal memuat audit log");
+    } finally {
+      setLoading(false);
+    }
+  }, [debouncedQ, action, tenantId, from, to, page, pageSize]);
 
   useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/platform/audit?${queryString}`)
-      .then(async (res) => {
-        const d = await res.json();
-        if (!res.ok) throw new Error(d.error ?? "Gagal memuat");
-        if (!cancelled) {
-          setData(d);
-          setError("");
-        }
-      })
-      .catch((e: Error) => !cancelled && setError(e.message))
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const t = setTimeout(() => {
+      void fetchLogs();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [fetchLogs]);
+
+  useEffect(() => {
+    const qs = new URLSearchParams();
+    if (debouncedQ) qs.set("q", debouncedQ);
+    if (action) qs.set("action", action);
+    if (tenantId) qs.set("tenantId", tenantId);
+    if (from) qs.set("from", from);
+    if (to) qs.set("to", to);
+    if (page > 1) qs.set("page", String(page));
+    const queryStr = qs.toString();
+    router.replace(queryStr ? `/platform/audit?${queryStr}` : "/platform/audit", {
+      scroll: false,
+    });
+  }, [debouncedQ, action, tenantId, from, to, page, router]);
+
+  useEffect(() => {
     return () => {
-      cancelled = true;
+      if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [queryString, reloadKey]);
+  }, []);
 
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
+  const handleSearchChange = useCallback(
+    (next: string) => {
+      setSearchInput(next);
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+      const trimmed = next.trim();
+      if (trimmed === debouncedQ) return;
+      debounceRef.current = setTimeout(() => {
+        setDebouncedQ(trimmed);
+        setPage(1);
+      }, 300);
+    },
+    [debouncedQ],
+  );
 
-  function pushFilters(next: Record<string, string>) {
-    const p = new URLSearchParams();
-    for (const [k, v] of Object.entries({ action, tenantId, q, from, to, ...next })) {
-      if (v) p.set(k, v);
+  const handleActionChange = useCallback(
+    (next: string) => {
+      if (next === action) return;
+      setAction(next);
+      setPage(1);
+    },
+    [action],
+  );
+
+  const handleTenantChange = useCallback(
+    (next: string) => {
+      if (next === tenantId) return;
+      setTenantId(next);
+      setPage(1);
+    },
+    [tenantId],
+  );
+
+  const handleFromChange = useCallback(
+    (next: string) => {
+      if (next === from) return;
+      setFrom(next);
+      setPage(1);
+    },
+    [from],
+  );
+
+  const handleToChange = useCallback(
+    (next: string) => {
+      if (next === to) return;
+      setTo(next);
+      setPage(1);
+    },
+    [to],
+  );
+
+  const handlePageChange = useCallback(
+    (next: number) => {
+      if (next === page) return;
+      setPage(next);
+    },
+    [page],
+  );
+
+  const handlePageSizeChange = useCallback(
+    (next: number) => {
+      if (next === pageSize) return;
+      setPageSize(next);
+      setPage(1);
+    },
+    [pageSize],
+  );
+
+  const handleResetFilters = useCallback(() => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
     }
-    router.push(`/platform/audit?${p.toString()}`);
+    const isAlreadyDefault =
+      searchInput === "" &&
+      debouncedQ === "" &&
+      action === "" &&
+      tenantId === "" &&
+      from === "" &&
+      to === "" &&
+      page === 1;
+    if (isAlreadyDefault) return;
+    setSearchInput("");
+    setDebouncedQ("");
+    setAction("");
+    setTenantId("");
+    setFrom("");
+    setTo("");
+    setPage(1);
+  }, [searchInput, debouncedQ, action, tenantId, from, to, page]);
+
+  async function handleCopyMeta(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMeta(true);
+      notify.success("JSON meta disalin ke clipboard.");
+      setTimeout(() => setCopiedMeta(false), 1800);
+    } catch {
+      notify.error("Gagal menyalin ke clipboard.");
+    }
   }
 
-  return (
-    <div className="space-y-4">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const fd = new FormData(e.currentTarget);
-          pushFilters({
-            q: String(fd.get("q") ?? "").trim(),
-            action: String(fd.get("action") ?? "").trim(),
-            tenantId: String(fd.get("tenantId") ?? "").trim(),
-            from: String(fd.get("from") ?? "").trim(),
-            to: String(fd.get("to") ?? "").trim(),
-          });
-        }}
-        className="grid gap-2 rounded-2xl border border-line bg-surface p-4 md:grid-cols-[1fr_200px_180px_160px_160px_auto]"
-      >
-        <div className="flex items-center gap-2 rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
-          <MagnifyingGlass size={15} className="text-fg-muted" />
-          <input
-            name="q"
-            defaultValue={q}
-            placeholder="Cari action / target / isi meta…"
-            className="w-full bg-transparent text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-          />
-        </div>
-        <input
-          name="action"
-          defaultValue={action}
-          placeholder="Action (cth: tenant.suspend)"
-          className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-        />
-        <input
-          name="tenantId"
-          defaultValue={tenantId}
-          placeholder="Tenant ID"
-          className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-        />
-        <input
-          name="from"
-          defaultValue={from}
-          type="date"
-          aria-label="Dari tanggal"
-          className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-        />
-        <input
-          name="to"
-          defaultValue={to}
-          type="date"
-          aria-label="Sampai tanggal"
-          className="rounded-xl border border-fg-faint/30 bg-ink-2 px-3 py-2 text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-        />
-        <button
-          type="submit"
-          className="rounded-xl bg-accent px-4 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-bright"
-        >
-          Filter
-        </button>
-      </form>
+  const exportUrl = useMemo(() => {
+    const qs = new URLSearchParams();
+    if (debouncedQ) qs.set("q", debouncedQ);
+    if (action) qs.set("action", action);
+    if (tenantId) qs.set("tenantId", tenantId);
+    if (from) qs.set("from", from);
+    if (to) qs.set("to", to);
+    const queryStr = qs.toString();
+    return queryStr
+      ? `/api/platform/audit/export?${queryStr}`
+      : "/api/platform/audit/export";
+  }, [debouncedQ, action, tenantId, from, to]);
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-fg-muted">
-          {data ? `${data.total.toLocaleString("id-ID")} entri` : "Memuat…"}
-        </p>
-        <div className="flex items-center gap-2">
-          <RefreshButton size="sm" loading={loading} onRefresh={handleRefresh} />
-          <a
-            href={`/api/platform/audit/export?${queryString}`}
-            className="inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-1.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2"
-          >
-            <DownloadSimple size={14} />
-            Export CSV
-          </a>
-        </div>
-      </div>
-
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      {!data && !error && <p className="text-sm text-fg-muted">Memuat…</p>}
-
-      {data && (
-        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-          <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-sm">
-            <thead>
-              <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
-                <th className="px-4 py-3">Waktu</th>
-                <th className="px-4 py-3">Aktor</th>
-                <th className="px-4 py-3">Action</th>
-                <th className="px-4 py-3">Target</th>
-                <th className="px-4 py-3">Tenant</th>
-                <th className="px-4 py-3 text-right">Detail</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.logs.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-fg-muted">
-                    Belum ada entri audit yang cocok.
-                  </td>
-                </tr>
-              )}
-              {data.logs.map((row) => {
-                const isOpen = expanded === row.id;
-                let metaPretty: string | null = null;
-                try {
-                  metaPretty = JSON.stringify(JSON.parse(row.meta), null, 2);
-                } catch {
-                  metaPretty = row.meta;
-                }
-                return (
-                  <AuditRowGroup
-                    key={row.id}
-                    row={row}
-                    isOpen={isOpen}
-                    metaPretty={metaPretty}
-                    onToggle={() => setExpanded(isOpen ? null : row.id)}
-                  />
-                );
-              })}
-            </tbody>
-          </table>
+  const columns = useMemo<DataTableColumnDef<AuditRow>[]>(
+    () => [
+      {
+        id: "createdAt",
+        accessorKey: "createdAt",
+        enableSorting: false,
+        meta: {
+          sticky: true,
+          exportHeader: "Waktu",
+          exportValue: (row) => formatDateTime(row.createdAt),
+        },
+        header: "Waktu",
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap text-xs text-fg-muted">
+            {formatDateTime(row.original.createdAt)}
+          </span>
+        ),
+      },
+      {
+        id: "actorEmail",
+        accessorKey: "actorEmail",
+        enableSorting: false,
+        meta: { exportHeader: "Aktor" },
+        header: "Aktor",
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <div className="min-w-[160px] space-y-1">
+              <p className="text-sm text-fg">{r.actorEmail}</p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <StatusBadge domain="agentRole" value={r.actorRole} />
+                {r.ip ? (
+                  <span className="font-mono text-[11px] text-fg-muted">
+                    {r.ip}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: "action",
+        accessorKey: "action",
+        enableSorting: false,
+        meta: { exportHeader: "Action" },
+        header: "Action",
+        cell: ({ row }) => (
+          <div className="space-y-1">
+            <StatusBadge domain="auditAction" value={row.original.action} />
+            <p className="font-mono text-[11px] text-fg-muted">
+              {row.original.action}
+            </p>
           </div>
-        </div>
-      )}
-
-      {data && totalPages > 1 && (
-        <div className="flex items-center justify-end gap-1">
-          {Array.from({ length: totalPages }, (_, i) => i + 1)
-            .filter((n) => n === 1 || n === totalPages || Math.abs(n - page) <= 1)
-            .map((n, idx, arr) => {
-              const prev = arr[idx - 1];
-              return (
-                <span key={n} className="flex items-center gap-1">
-                  {prev !== undefined && n - prev > 1 && (
-                    <span className="px-1 text-fg-muted">…</span>
-                  )}
-                  <button
-                    onClick={() => pushFilters({ page: String(n) })}
-                    className={`h-8 min-w-8 rounded-lg px-2 text-xs font-medium transition-colors ${
-                      n === page
-                        ? "bg-accent text-accent-ink"
-                        : "text-fg-muted hover:bg-surface-2 hover:text-fg"
-                    }`}
-                  >
-                    {n}
-                  </button>
-                </span>
-              );
-            })}
-        </div>
-      )}
-    </div>
+        ),
+      },
+      {
+        id: "target",
+        accessorFn: (r) =>
+          r.targetType ? `${r.targetType} ${r.targetId ?? ""}`.trim() : "",
+        enableSorting: false,
+        meta: { exportHeader: "Target" },
+        header: "Target",
+        cell: ({ row }) => {
+          const r = row.original;
+          if (!r.targetType) {
+            return <span className="text-xs text-fg-muted">—</span>;
+          }
+          return (
+            <div className="text-xs text-fg-muted">
+              <span>{r.targetType}</span>{" "}
+              {r.targetId ? (
+                <span className="font-mono text-fg">{r.targetId}</span>
+              ) : null}
+            </div>
+          );
+        },
+      },
+      {
+        id: "tenantId",
+        accessorKey: "tenantId",
+        enableSorting: false,
+        meta: {
+          exportHeader: "Tenant",
+          exportValue: (r) =>
+            r.tenantId
+              ? tenantNameMap.get(r.tenantId) ?? r.tenantId
+              : "Platform",
+        },
+        header: "Tenant",
+        cell: ({ row }) => {
+          const tid = row.original.tenantId;
+          if (!tid) {
+            return <span className="text-xs text-fg-muted">Platform</span>;
+          }
+          const tname = tenantNameMap.get(tid);
+          return (
+            <div className="min-w-[120px]">
+              {tname ? (
+                <p className="text-xs font-medium text-fg">{tname}</p>
+              ) : null}
+              <p className="font-mono text-[11px] text-fg-muted">{tid}</p>
+            </div>
+          );
+        },
+      },
+      {
+        id: "detail",
+        enableSorting: false,
+        enableHiding: false,
+        meta: { align: "right", exportable: false },
+        header: () => <span className="sr-only">Detail</span>,
+        cell: ({ row }) => (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setCopiedMeta(false);
+              setDetailRow(row.original);
+            }}
+          >
+            <Eye size={13} weight="bold" aria-hidden="true" />
+            Meta
+          </Button>
+        ),
+      },
+    ],
+    [tenantNameMap],
   );
-}
 
-function AuditRowGroup({
-  row,
-  isOpen,
-  metaPretty,
-  onToggle,
-}: {
-  row: AuditRow;
-  isOpen: boolean;
-  metaPretty: string | null;
-  onToggle: () => void;
-}) {
+  const hasActiveFilters =
+    action !== "" || tenantId !== "" || from !== "" || to !== "";
+  const formattedMeta = detailRow ? prettyJson(detailRow.meta) : "";
+
   return (
     <>
-      <tr className="border-b border-line-soft last:border-0 hover:bg-surface-2/40">
-        <td className="whitespace-nowrap px-4 py-3 text-xs text-fg-muted">
-          {fmtTime(row.createdAt)}
-        </td>
-        <td className="px-4 py-3">
-          <p className="text-fg">{row.actorEmail}</p>
-          <p className="text-sm text-fg-muted">
-            {ROLE_LABEL[row.actorRole] ?? row.actorRole}
-            {row.ip ? ` · ${row.ip}` : ""}
-          </p>
-        </td>
-        <td className="px-4 py-3">
-          <span className="rounded-md bg-ink-2 px-2 py-0.5 font-mono text-xs text-emerald-700">
-            {row.action}
-          </span>
-        </td>
-        <td className="px-4 py-3 text-xs text-fg-muted">
-          {row.targetType ? (
+      <DataTable<AuditRow>
+        tableId="platform-audit"
+        mode="server"
+        data={rows}
+        columns={columns}
+        getRowId={(r) => r.id}
+        exportFilename="pintasend-audit-log"
+        exportSheetName="Audit Log"
+        loading={loading}
+        error={error}
+        onRetry={() => void fetchLogs()}
+        onRefresh={() => void fetchLogs()}
+        lastUpdated={lastUpdated}
+        searchValue={searchInput}
+        onSearchChange={handleSearchChange}
+        searchPlaceholder="Cari action / target / isi meta…"
+        hasActiveFilters={hasActiveFilters}
+        onResetFilters={handleResetFilters}
+        page={page}
+        pageSize={pageSize}
+        totalCount={total}
+        onPageChange={handlePageChange}
+        onPageSizeChange={handlePageSizeChange}
+        emptyTitle="Belum ada entri audit"
+        emptyDescription="Tidak ada aktivitas yang cocok dengan filter saat ini."
+        filterControls={
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              aria-label="Filter action audit"
+              value={action}
+              onChange={(e) => handleActionChange(e.target.value)}
+              className="w-auto min-w-[160px] py-2 text-xs sm:text-xs"
+            >
+              <option value="">Semua action</option>
+              {action &&
+              !(ACTION_PRESETS as readonly string[]).includes(action) ? (
+                <option value={action}>{action}</option>
+              ) : null}
+              {ACTION_PRESETS.map((preset) => (
+                <option key={preset} value={preset}>
+                  {preset}
+                </option>
+              ))}
+            </Select>
+            {tenants.length > 0 ? (
+              <Select
+                aria-label="Filter tenant audit"
+                value={tenantId}
+                onChange={(e) => handleTenantChange(e.target.value)}
+                className="w-auto min-w-[155px] max-w-[220px] py-2 text-xs sm:text-xs"
+              >
+                <option value="">Semua tenant</option>
+                {tenants.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              <Input
+                aria-label="Filter tenant ID audit"
+                value={tenantId}
+                onChange={(e) => handleTenantChange(e.target.value.trim())}
+                placeholder="Tenant ID"
+                className="w-36 py-2 text-xs sm:text-xs"
+              />
+            )}
+            <Input
+              aria-label="Dari tanggal"
+              type="date"
+              value={from}
+              onChange={(e) => handleFromChange(e.target.value)}
+              className="w-auto py-2 text-xs sm:text-xs"
+            />
+            <Input
+              aria-label="Sampai tanggal"
+              type="date"
+              value={to}
+              onChange={(e) => handleToChange(e.target.value)}
+              className="w-auto py-2 text-xs sm:text-xs"
+            />
+            <a
+              href={exportUrl}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-semibold text-fg transition hover:border-fg-faint/40 hover:bg-surface-2"
+            >
+              <DownloadSimple size={14} weight="bold" aria-hidden="true" />
+              Export CSV (Server)
+            </a>
+          </div>
+        }
+        renderMobileCard={(r) => (
+          <div className="space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-fg">
+                  {r.actorEmail}
+                </p>
+                <p className="text-xs text-fg-muted">
+                  {formatDateTime(r.createdAt)}
+                </p>
+              </div>
+              <StatusBadge domain="auditAction" value={r.action} />
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+              <span className="font-mono text-fg">{r.action}</span>
+              <span>·</span>
+              <span>
+                {r.tenantId
+                  ? tenantNameMap.get(r.tenantId) ?? r.tenantId
+                  : "Platform"}
+              </span>
+            </div>
+            {r.targetType ? (
+              <p className="text-xs text-fg-muted">
+                Target: {r.targetType}{" "}
+                <span className="font-mono text-fg">{r.targetId}</span>
+              </p>
+            ) : null}
+            <div className="pt-1">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setCopiedMeta(false);
+                  setDetailRow(r);
+                }}
+              >
+                <Eye size={13} weight="bold" aria-hidden="true" />
+                Lihat Detail Meta
+              </Button>
+            </div>
+          </div>
+        )}
+      />
+
+      <Dialog
+        open={Boolean(detailRow)}
+        onOpenChange={(open) => {
+          if (!open) setDetailRow(null);
+        }}
+        title="Detail Audit Log"
+        description={
+          detailRow ? (
             <>
-              <span className="text-fg-muted">{row.targetType}</span>{" "}
-              <span className="font-mono">{row.targetId}</span>
+              <span className="font-mono">{detailRow.action}</span> ·{" "}
+              {formatDateTime(detailRow.createdAt)}
             </>
-          ) : (
-            <span className="text-fg-muted">—</span>
-          )}
-        </td>
-        <td className="px-4 py-3">
-          {row.tenantId ? (
-            <span className="font-mono text-xs text-fg-muted">{row.tenantId}</span>
-          ) : (
-            <span className="text-xs text-fg-muted">Platform</span>
-          )}
-        </td>
-        <td className="px-4 py-3 text-right">
-          <button
-            onClick={onToggle}
-            aria-expanded={isOpen}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
-          >
-            <CaretDown size={15} className={`transition-transform ${isOpen ? "rotate-180" : ""}`} />
-          </button>
-        </td>
-      </tr>
-      {isOpen && (
-        <tr className="border-b border-line-soft bg-ink-2/60 last:border-0">
-          <td colSpan={6} className="px-4 py-3">
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-ink px-3 py-2 font-mono text-xs text-fg-muted">
-              {metaPretty}
-            </pre>
-          </td>
-        </tr>
-      )}
+          ) : null
+        }
+        size="lg"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleCopyMeta(formattedMeta)}
+            >
+              {copiedMeta ? (
+                <Check size={14} weight="bold" aria-hidden="true" />
+              ) : (
+                <Copy size={14} weight="bold" aria-hidden="true" />
+              )}
+              {copiedMeta ? "Disalin" : "Salin JSON"}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => setDetailRow(null)}
+            >
+              Tutup
+            </Button>
+          </>
+        }
+      >
+        {detailRow ? (
+          <div className="space-y-4">
+            <div className="grid gap-3 rounded-xl border border-line bg-ink-2/60 p-4 text-xs sm:grid-cols-2">
+              <div>
+                <p className="text-fg-muted">ID Log</p>
+                <p className="mt-0.5 font-mono text-fg">{detailRow.id}</p>
+              </div>
+              <div>
+                <p className="text-fg-muted">Waktu</p>
+                <p className="mt-0.5 text-fg">
+                  {formatDateTime(detailRow.createdAt)}
+                </p>
+              </div>
+              <div>
+                <p className="text-fg-muted">Aktor</p>
+                <p className="mt-0.5 text-fg">{detailRow.actorEmail}</p>
+                <div className="mt-1 flex items-center gap-1.5">
+                  <StatusBadge domain="agentRole" value={detailRow.actorRole} />
+                  {detailRow.ip ? (
+                    <span className="font-mono text-fg-muted">
+                      {detailRow.ip}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              <div>
+                <p className="text-fg-muted">Tenant</p>
+                <p className="mt-0.5 text-fg">
+                  {detailRow.tenantId
+                    ? tenantNameMap.get(detailRow.tenantId) ?? detailRow.tenantId
+                    : "Platform"}
+                </p>
+                {detailRow.tenantId ? (
+                  <p className="font-mono text-[11px] text-fg-muted">
+                    {detailRow.tenantId}
+                  </p>
+                ) : null}
+              </div>
+              <div className="sm:col-span-2">
+                <p className="text-fg-muted">Target</p>
+                <p className="mt-0.5 text-fg">
+                  {detailRow.targetType ? (
+                    <>
+                      {detailRow.targetType}{" "}
+                      <span className="font-mono">{detailRow.targetId}</span>
+                    </>
+                  ) : (
+                    "—"
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-fg-muted">
+                Metadata JSON
+              </p>
+              <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-ink-2 p-3 font-mono text-xs text-fg">
+                {formattedMeta || "{}"}
+              </pre>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
     </>
   );
 }
