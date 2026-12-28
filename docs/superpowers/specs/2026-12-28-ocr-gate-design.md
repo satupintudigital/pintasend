@@ -12,7 +12,7 @@
 ### Tujuan
 1. Mencegah tenant yang **tidak** membeli add-on OCR (dan bukan Demo 14 Hari yang masih berlaku) mengakses pemrosesan gambar otomatis di WhatsApp Gateway maupun Livechat.
 2. Mendukung **3 tier add-on OCR** sesuai blueprint (`ocr_basic`, `ocr_standard`, `ocr_smart`) secara **berdiri sendiri** (tidak mewajibkan add-on `ai_chat_assistant`).
-3. Mengizinkan tenant **Demo 14 Hari** mencoba **`ocr_basic`** dengan batas ketat **15 gambar total selama masa trial** (tidak di-reset saat ganti bulan kalender).
+3. Mengizinkan tenant **Demo 14 Hari** mencoba **`ocr_basic`** dengan batas **10 OCR/hari WIB** (`periodKey = "trial:YYYY-MM-DD"`). Jika 10 OCR dasar habis, pemakaian OCR tambahan **memakai sisa kuota `Plan.maxAiRepliesPerDay` (50 balasan AI/hari WIB) dengan bobot `2×`** (1 OCR overflow = 2 balasan AI harian; maksimal 35 OCR/hari bila 0 chat AI biasa).
 4. Menyediakan **kuota atomik anti-race condition** (`OcrQuotaCounter`) agar *burst* gambar paralel tidak pernah melampaui batas kuota.
 5. Menegakkan perilaku **fail-closed** di seluruh jalur: error DB, error KV, atau cache malformed wajib menolak akses (`allowed: false, reason: "gate_error"`).
 
@@ -43,8 +43,9 @@ Konstanta yang diekspor dari `src/lib/addonKeys.ts`:
 - `export type OcrTier = (typeof OCR_TIER_PRIORITY)[number]`
 - `OCR_TIER_QUOTAS: Record<OcrTier, number> = { basic: 1000, standard: 500, smart: 1000 }`
 - `DEMO_OCR_TIER: OcrTier = "basic"`
-- `DEMO_OCR_TRIAL_QUOTA = 15`
-- `DEMO_OCR_PERIOD_KEY = "trial"`
+- `DEMO_OCR_DAILY_QUOTA = 10`
+- `DEMO_OCR_OVERFLOW_AI_WEIGHT = 2`
+- `DEMO_OCR_PERIOD_PREFIX = "trial:"` (digabung `currentDateKeyWib(now)` → `"trial:YYYY-MM-DD"`)
 
 ### 2.2 Katalog `Addon` (`prisma/migrations/2026-12-28-addon-ocr-tiers.sql` & `prisma/seed.ts`)
 - Insert 3 baris idempoten (`ON CONFLICT (key) DO UPDATE`) ke tabel `"Addon"` dengan **`"priceMonthly" = NULL`** dan **`"isActive" = true`**:
@@ -83,8 +84,25 @@ model OcrQuotaCounter {
 
 Aturan `periodKey`:
 - `source === "addon"`: bulan kalender WIB dari `currentMonthKey()` (contoh `"2026-12"`).
-- `source === "demo_trial"`: string tetap `"trial"` sehingga kuota 15 gambar tidak ter-reset jika masa trial melintasi pergantian bulan.
-- Saat tenant Demo upgrade ke add-on OCR berbayar, `source` berpindah ke `"addon"` dan `periodKey` berpindah ke `YYYY-MM` (kuota bulanan penuh yang baru).
+- `source === "demo_trial"`: `"trial:" + currentDateKeyWib(now)` (contoh `"trial:2026-12-28"`, di-reset tiap pukul 00:00 WIB).
+- Saat tenant Demo upgrade ke add-on OCR berbayar, `source` berpindah ke `"addon"` dan `periodKey` berpindah ke `YYYY-MM` (kuota bulanan penuh sesuai tier).
+
+Aturan **Overflow Demo 14 Hari** (hanya untuk `source === "demo_trial"`):
+- `10` OCR pertama hari itu (`used = 1..10`) menggunakan kuota dasar OCR harian (`0` unit AI).
+- Mulai OCR ke-11 (`used > 10`), setiap 1 OCR menghitung **`2` unit balasan AI harian** terhadap `Plan.maxAiRepliesPerDay` (nilai DB saat ini: `50`/hari WIB, sesuai `prisma/migrations/2026-12-26-demo-trial-remove-monthly-cap.sql`).
+- Rumus batas dinamis harian Demo:
+  ```ts
+  overflowSlots = maxAiRepliesPerDay !== null && maxAiRepliesPerDay > 0
+    ? Math.floor(Math.max(0, maxAiRepliesPerDay - autoReplyUsedToday) / DEMO_OCR_OVERFLOW_AI_WEIGHT)
+    : 0;
+  maxOcrAllowedToday = DEMO_OCR_DAILY_QUOTA + overflowSlots;
+  ```
+- Sinkronisasi ke `src/lib/quota.ts`:
+  - Ekspor `countRawAiRepliesToday(tenantId, now?)` (query `AiUsageLog` `feature = 'auto_reply'`, tanpa overflow OCR) agar `gate.ts` tidak melakukan *double counting*.
+  - `checkAiReplyQuota` pada cabang kuota harian (`cfg.maxAiRepliesPerDay != null`) menghitung `used = countRawAiRepliesToday(tenantId) + countDemoOcrOverflowAiUnitsToday(tenantId)`.
+  - `countDemoOcrOverflowAiUnitsToday(tenantId, now?)` membaca `OcrQuotaCounter.used` untuk `trial:YYYY-MM-DD` dan mengembalikan `Math.max(0, used - DEMO_OCR_DAILY_QUOTA) * DEMO_OCR_OVERFLOW_AI_WEIGHT`.
+  - Jika pembacaan `OcrQuotaCounter` gagal saat cek `checkAiReplyQuota`, kembalikan `0` agar auto-reply teks tidak lumpuh (sementara `gate.ts` tetap **fail-closed** untuk OCR).
+  - *Catatan race window:* *burst* paralel sesama OCR dikunci penuh oleh SQL atomik `OcrQuotaCounter`. Persaingan lintas-fitur (`auto_reply` di `AiUsageLog` vs `ocr_vision` di `OcrQuotaCounter`) pada milidetik yang sama bisa selisih maks 1–2 unit AI pada trial Demo dan diterima karena risikonya sangat kecil.
 
 Catatan audit biaya: saat pipeline Gemini Vision dibangun nanti, log pemakaian/biaya tetap ditulis ke tabel **`AiUsageLog`** dengan `feature = 'ocr_vision'` (0 tabel log baru).
 
@@ -98,7 +116,8 @@ Catatan audit biaya: saat pipeline Gemini Vision dibangun nanti, log pemakaian/b
    ocrStandard?: boolean;
    ocrSmart?: boolean;
    ```
-2. Default `EMPTY_CONFIG.addons` mengisi `ocrBasic: false`, `ocrStandard: false`, `ocrSmart: false`.
+   Perluas juga `TenantPlanConfig` dengan `maxAiRepliesPerDay?: number | null` (diambil dari `p."maxAiRepliesPerDay"` di query gabungan `fetchFromNeon` yang sama) untuk perhitungan overflow harian Demo tanpa query `Plan` ekstra pada hot path.
+2. Default `EMPTY_CONFIG.addons` mengisi `ocrBasic: false`, `ocrStandard: false`, `ocrSmart: false` dan `EMPTY_CONFIG.plan` mengisi `maxAiRepliesPerDay: null`.
 3. Perluas query tunggal `fetchFromNeon(tenantId)` dengan 3 subquery `EXISTS(...)` memakai `tenantAddonActiveWhere("a")` dan konstanta dari `src/lib/addonKeys.ts`.
 4. Cache KV lama yang tidak memuat properti `ocrBasic`/`ocrStandard`/`ocrSmart` wajib dievaluasi sebagai `false` (fail-closed) di resolver.
 5. `invalidateTenantConfig(tenantId)` tidak berubah — otomatis terpanggil saat platform admin grant/revoke add-on atau billing mengaktifkan order.
@@ -125,6 +144,7 @@ export interface OcrEntitlement {
   tier: OcrTier | null;
   source: OcrAccessSource | null;
   maxQuota: number;
+  baseQuota: number;
   periodKey: string | null;
 }
 
@@ -134,6 +154,9 @@ export interface OcrAccessResult {
   source: OcrAccessSource | null;
   used: number;
   max: number;
+  baseQuota: number;
+  overflowUsed: number;
+  overflowAiUnits: number;
   periodKey: string | null;
   reason: OcrGateReason;
 }
@@ -152,12 +175,12 @@ export interface OcrMediaInput {
 
 2. **`resolveTenantOcrEntitlement(addons, activation, now?): OcrEntitlement`**
    - Prioritas add-on berbayar (dicek berurutan, mengambil 1 tier tertinggi, tidak menggabungkan kuota):
-     1. `addons.ocrSmart === true` → `{ tier: "smart", source: "addon", maxQuota: 1000, periodKey: currentMonthKey(now) }`
-     2. `addons.ocrStandard === true` → `{ tier: "standard", source: "addon", maxQuota: 500, periodKey: currentMonthKey(now) }`
-     3. `addons.ocrBasic === true` → `{ tier: "basic", source: "addon", maxQuota: 1000, periodKey: currentMonthKey(now) }`
+     1. `addons.ocrSmart === true` → `{ tier: "smart", source: "addon", maxQuota: 1000, baseQuota: 1000, periodKey: currentMonthKey(now) }`
+     2. `addons.ocrStandard === true` → `{ tier: "standard", source: "addon", maxQuota: 500, baseQuota: 500, periodKey: currentMonthKey(now) }`
+     3. `addons.ocrBasic === true` → `{ tier: "basic", source: "addon", maxQuota: 1000, baseQuota: 1000, periodKey: currentMonthKey(now) }`
    - Fallback Demo 14 Hari (`isDemo = activation.planId === DEMO_PLAN_ID || Boolean(activation.trialEndsAt)`):
-     - Jika `isDemo && !activation.trialExpired` → `{ tier: "basic", source: "demo_trial", maxQuota: 15, periodKey: "trial" }`.
-   - Selain itu → `{ tier: null, source: null, maxQuota: 0, periodKey: null }`.
+     - Jika `isDemo && !activation.trialExpired` → `{ tier: "basic", source: "demo_trial", maxQuota: DEMO_OCR_DAILY_QUOTA, baseQuota: DEMO_OCR_DAILY_QUOTA, periodKey: "trial:" + currentDateKeyWib(now) }`. *(Nilai `maxQuota` aktual diperluas dengan `overflowSlots` dari `Plan.maxAiRepliesPerDay` pada langkah `checkOcrAccess` / `reserveOcrSlot`.)*
+   - Selain itu → `{ tier: null, source: null, maxQuota: 0, baseQuota: 0, periodKey: null }`.
    - Tidak memeriksa `addons.aiChatAssistant` (OCR berdiri sendiri).
 
 3. **`checkOcrAccess(tenantId, opts?): Promise<OcrAccessResult>`** *(read-only, tidak memotong kuota)*
@@ -169,16 +192,22 @@ export interface OcrMediaInput {
      3. `activation.pending` → `allowed: false, reason: "tenant_inactive"`.
    - Panggil `resolveTenantOcrEntitlement(cfg.addons, activation, opts?.now)`.
      - Jika `tier === null` atau `periodKey === null` → `allowed: false, reason: "addon_required"`.
-     - Jika `maxQuota <= 0` → `allowed: false, reason: "quota_exceeded"`.
+   - Jika `source === "demo_trial"`, hitung `effectiveMax`:
+     - Baca `Plan.maxAiRepliesPerDay` untuk `tenantId` (dari `cfg.plan.maxAiRepliesPerDay` atau query DB `Plan` bila tidak ada di cache lama) dan `autoReplyUsedToday = await countRawAiRepliesToday(tenantId, opts?.now)`.
+     - `overflowSlots = maxAiRepliesPerDay !== null && maxAiRepliesPerDay > 0 ? Math.floor(Math.max(0, maxAiRepliesPerDay - autoReplyUsedToday) / DEMO_OCR_OVERFLOW_AI_WEIGHT) : 0`.
+     - `effectiveMax = DEMO_OCR_DAILY_QUOTA + overflowSlots`.
+     - *(Jika `source === "addon"`, `effectiveMax = entitlement.maxQuota`.)*
+   - Jika `effectiveMax <= 0` → `allowed: false, reason: "quota_exceeded"`.
    - Baca `used` dari `OcrQuotaCounter` (`SELECT "used" FROM "OcrQuotaCounter" WHERE "tenantId" = $1 AND "periodKey" = $2`; tidak ada baris = `0`).
-   - Jika `used >= maxQuota` → `allowed: false, reason: "quota_exceeded"`.
+   - Hitung `overflowUsed = source === "demo_trial" ? Math.max(0, used - DEMO_OCR_DAILY_QUOTA) : 0` dan `overflowAiUnits = overflowUsed * DEMO_OCR_OVERFLOW_AI_WEIGHT`.
+   - Jika `used >= effectiveMax` → `allowed: false, reason: "quota_exceeded"`.
    - Selain itu → `allowed: true, reason: "ok"`.
-   - **Fail-closed:** blok `try/catch` menangkap semua error dan mengembalikan `{ allowed: false, tier: null, source: null, used: 0, max: 0, periodKey: null, reason: "gate_error" }`.
+   - **Fail-closed:** blok `try/catch` menangkap semua error dan mengembalikan `{ allowed: false, tier: null, source: null, used: 0, max: 0, baseQuota: 0, overflowUsed: 0, overflowAiUnits: 0, periodKey: null, reason: "gate_error" }`.
 
 4. **`reserveOcrSlot(tenantId, opts?): Promise<OcrAccessResult>`** *(atomik, dipakai pipeline Vision sebelum memanggil provider)*
-   - Menjalankan validasi yang sama seperti `checkOcrAccess` (termasuk `media` dan status tenant) — jika gagal, langsung kembalikan hasil penolakan tanpa menyentuh `OcrQuotaCounter`.
-   - Jika `maxQuota <= 0`, kembalikan `quota_exceeded` **sebelum** menjalankan SQL `INSERT` (mencegah baris `used = 1` tercipta).
-   - Jalankan 1 statement SQL atomik di Neon PostgreSQL:
+   - Menjalankan validasi yang sama seperti `checkOcrAccess` (termasuk `media`, status tenant, dan perhitungan `effectiveMax` untuk Demo overflow) — jika gagal, langsung kembalikan hasil penolakan tanpa menyentuh `OcrQuotaCounter`.
+   - Jika `effectiveMax <= 0`, kembalikan `quota_exceeded` **sebelum** menjalankan SQL `INSERT` (mencegah baris `used = 1` tercipta).
+   - Jalankan 1 statement SQL atomik di Neon PostgreSQL dengan `$3 = effectiveMax`:
      ```sql
      INSERT INTO "OcrQuotaCounter" ("tenantId", "periodKey", "used", "updatedAt")
      VALUES ($1, $2, 1, now())
@@ -187,8 +216,8 @@ export interface OcrMediaInput {
      WHERE "OcrQuotaCounter"."used" < $3
      RETURNING "used"
      ```
-   - Jika query mengembalikan baris → `{ allowed: true, ..., used: Number(row.used), max: maxQuota, reason: "ok" }`.
-   - Jika query tidak mengembalikan baris → `{ allowed: false, ..., used: maxQuota, max: maxQuota, reason: "quota_exceeded" }`.
+   - Jika query mengembalikan baris → `{ allowed: true, ..., used: Number(row.used), max: effectiveMax, overflowUsed, overflowAiUnits, reason: "ok" }`.
+   - Jika query tidak mengembalikan baris → `{ allowed: false, ..., used: effectiveMax, max: effectiveMax, reason: "quota_exceeded" }`.
    - **Fail-closed:** error SQL mengembalikan `allowed: false, reason: "gate_error"`.
 
 5. **`releaseOcrSlot(tenantId, periodKey): Promise<number | null>`** *(kompensasi jika pemanggilan Vision gagal)*
@@ -240,6 +269,9 @@ Pada blok `if ((mediaUrl !== null || msgType !== "text") && !convCheck?.assigned
     "source": "addon",
     "used": 12,
     "max": 1000,
+    "baseQuota": 1000,
+    "overflowUsed": 0,
+    "overflowAiUnits": 0,
     "periodKey": "2026-12",
     "reason": "ok",
     "pipelineReady": false
@@ -250,20 +282,27 @@ Pada blok `if ((mediaUrl !== null || msgType !== "text") && !convCheck?.assigned
 
 ## 6. Rencana Pengujian (Vitest)
 
-1. **`src/lib/addonKeys.test.ts`**: verifikasi 3 key OCR ada di `ADDON_KEYS` & `KNOWN_ADDON_KEYS`, `isGrantableAddonKey` bernilai `true`, dan `OCR_TIER_QUOTAS` / `DEMO_OCR_TRIAL_QUOTA` sesuai.
+1. **`src/lib/addonKeys.test.ts`**: verifikasi 3 key OCR ada di `ADDON_KEYS` & `KNOWN_ADDON_KEYS`, `isGrantableAddonKey` bernilai `true`, dan `OCR_TIER_QUOTAS` / `DEMO_OCR_DAILY_QUOTA` / `DEMO_OCR_OVERFLOW_AI_WEIGHT` sesuai.
 2. **`src/lib/landingAddons.test.ts`**: verifikasi `ocr_basic`, `ocr_standard`, `ocr_smart` tergabung menjadi satu entri `ai_ocr`.
 3. **`src/lib/ocr/gate.test.ts`**:
    - Prioritas tier (`smart > standard > basic`) saat tenant punya beberapa add-on sekaligus.
    - Berdiri sendiri (berhasil saat `aiChatAssistant: false`).
-   - Demo 14 Hari mendapat `basic`, `max: 15`, `periodKey: "trial"`, dan ditolak saat `trialExpired: true`.
+   - Demo 14 Hari mendapat `basic`, `baseQuota: 10`, `periodKey: "trial:YYYY-MM-DD"`, dan ditolak saat `trialExpired: true`.
+   - Demo overflow `2×`:
+     - `0` chat AI → `max = 10 + floor(50/2) = 35`.
+     - `40` chat AI → `max = 10 + floor(10/2) = 15`.
+     - `49` chat AI → sisa `1` unit AI `< 2` → `max = 10` (tidak boleh meminjam slot ke-50 secara parsial).
+     - `used = 12` → `overflowUsed = 2`, `overflowAiUnits = 4`.
+     - `maxAiRepliesPerDay = null` pada Demo → `max = 10` (tanpa overflow tak terbatas).
    - Non-demo tanpa add-on → `addon_required`.
    - Tenant `pending` → `tenant_inactive`; tenant `suspended` → `tenant_suspended`.
    - Filter media: `image`, `image/jpeg`, `image/png` lolos; `video`, `audio`, `document`, `application/pdf` ditolak `unsupported_media`.
-   - `reserveOcrSlot`: atomic insert/increment sukses, SQL tanpa baris → `quota_exceeded`, `maxQuota <= 0` tidak memanggil SQL `INSERT`.
+   - `reserveOcrSlot`: atomic insert/increment sukses, SQL tanpa baris → `quota_exceeded`, `effectiveMax <= 0` tidak memanggil SQL `INSERT`.
    - `releaseOcrSlot`: decrement floor `0`, mengembalikan `null` bila error.
    - Fail-closed saat `getTenantConfig`, `getTenantActivation`, atau `queryOne` melempar exception → `reason: "gate_error"`.
-4. **`src/app/api/bot/ocr-status/route.test.ts`**: `401` tanpa session, `403` tanpa `tenantId`, `200` dengan payload lengkap termasuk `pipelineReady: false`.
-5. **Regresi webhook WA & Livechat**: pastikan test yang ada tetap hijau serta tambahkan kasus minimal untuk: gambar non-entitled diblokir, gambar kuota habis mendapat pesan kuota habis, non-image tetap diblokir, dan gambar entitled di WA tidak memanggil `reserveOcrSlot`.
+4. **`src/lib/quota.test.ts`**: verifikasi `checkAiReplyQuota` cabang harian (`maxAiRepliesPerDay = 50`) menjumlahkan `overflowAiUnitsToday` (mis. `30` auto-reply + `12` OCR Demo = `30 + (2 × 2) = 34 / 50`; dan saat `overflow` membuat total `>= 50`, `ok: false`).
+5. **`src/app/api/bot/ocr-status/route.test.ts`**: `401` tanpa session, `403` tanpa `tenantId`, `200` dengan payload lengkap termasuk `baseQuota`, `overflowUsed`, `overflowAiUnits`, dan `pipelineReady: false`.
+6. **Regresi webhook WA & Livechat**: pastikan test yang ada tetap hijau serta tambahkan kasus minimal untuk: gambar non-entitled diblokir, gambar kuota habis mendapat pesan kuota habis, non-image tetap diblokir, dan gambar entitled di WA tidak memanggil `reserveOcrSlot`.
 
 ---
 
