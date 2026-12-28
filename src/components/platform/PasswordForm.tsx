@@ -1,8 +1,9 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { changePassword, type FormState } from "@/lib/platformChangePassword";
 import { Field, Button } from "@/components/ui/Form";
+import { notify } from "@/lib/notify";
 
 interface Props {
   initialEmail: string;
@@ -14,6 +15,17 @@ export function PasswordForm({ initialEmail, userName }: Props) {
     changePassword,
     { ok: false, error: "" },
   );
+  const lastStateRef = useRef<FormState>(state);
+
+  useEffect(() => {
+    if (lastStateRef.current === state) return;
+    lastStateRef.current = state;
+    if (state.ok && state.message) {
+      notify.success(state.message);
+    } else if (!state.ok && state.error) {
+      notify.error(state.error);
+    }
+  }, [state]);
 
   return (
     <form action={submitAction} className="space-y-6 max-w-lg">

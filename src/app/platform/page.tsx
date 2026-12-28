@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, ChartLineUp, Stack, UsersThree } from "@phosphor-icons/react/ssr";
 import { getPlatformMetrics, getTenantStatusCounts } from "@/lib/platform";
+import { formatNumber, formatRupiah } from "@/lib/format";
 import { Spotlight } from "@/components/Spotlight";
 import { RefreshButton } from "@/components/ui/RefreshButton";
 export const dynamic = 'force-dynamic';
@@ -12,10 +13,17 @@ export default async function PlatformHome() {
   ]);
   const totalDevices = metrics.deviceStatus.reduce((s, d) => s + d.count, 0);
   const totalMessages = metrics.messagesPerDay.reduce((s, d) => s + d.count, 0);
-  const { total, active, suspended } = tenantCounts;
+  const { total, active, suspended, archived } = tenantCounts;
 
-  const stats = [
-    { label: "Total tenant", value: total },
+  const stats: { label: string; value: number; hint?: { text: string; href: string } }[] = [
+    {
+      label: "Total tenant",
+      value: total,
+      hint:
+        archived > 0
+          ? { text: `${formatNumber(archived)} diarsipkan`, href: "/platform/tenants?status=archived" }
+          : undefined,
+    },
     { label: "Tenant aktif", value: active },
     { label: "Suspended", value: suspended },
     { label: "Total device", value: totalDevices },
@@ -43,16 +51,24 @@ export default async function PlatformHome() {
             <div className="relative">
               <p className="text-xs font-medium uppercase tracking-widest text-fg-muted">{s.label}</p>
               <p className="bk-tabular mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-fg">
-                {s.value}
+                {formatNumber(s.value)}
               </p>
               <div className="mt-2 h-1 w-8 rounded-full bg-accent" />
+              {s.hint && (
+                <Link
+                  href={s.hint.href}
+                  className="mt-2 inline-block text-xs font-medium text-fg-muted underline-offset-4 hover:text-emerald-700 hover:underline"
+                >
+                  {s.hint.text}
+                </Link>
+              )}
             </div>
           </div>
         ))}
         {[
-          { label: "MRR", value: `Rp ${metrics.financial.mrr.toLocaleString("id-ID")}` },
-          { label: "Total Revenue MTD", value: `Rp ${metrics.financial.totalRevenueMtd.toLocaleString("id-ID")}` },
-          { label: "Total Paid Orders", value: metrics.financial.totalOrdersPaid },
+          { label: "MRR", value: formatRupiah(metrics.financial.mrr) },
+          { label: "Total Revenue MTD", value: formatRupiah(metrics.financial.totalRevenueMtd) },
+          { label: "Total Paid Orders", value: formatNumber(metrics.financial.totalOrdersPaid) },
         ].map((f) => (
           <div key={f.label} className="group relative overflow-hidden rounded-2xl border border-accent/40 bg-accent/5 p-5 shadow-sm shadow-ink/5 transition-all hover:border-accent/60 hover:shadow-lg hover:shadow-accent/10">
             <div className="absolute inset-0 bg-gradient-to-br from-accent/10 via-transparent to-transparent opacity-0 transition-opacity group-hover:opacity-100" />

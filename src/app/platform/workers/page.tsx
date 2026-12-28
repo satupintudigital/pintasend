@@ -4,6 +4,7 @@ import { getOptionalBinding } from "@/lib/cf";
 import { isPlatformAdmin, parsePrincipal, type SessionLike } from "@/lib/abac";
 import { DEFAULT_CLOUDFLARE_ACCOUNT_ID, WORKER_SPECS } from "@/lib/workerRegistry";
 import { RefreshButton } from "@/components/ui/RefreshButton";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import {
   buildWorkerStatuses,
   fetchCloudflareSnapshot,
@@ -116,13 +117,17 @@ export default async function PlatformWorkersPage() {
       )}
 
       {report.cloudflareError && (
-        <div className="rounded-2xl border border-red-500/30 bg-red-500/5 p-5 text-sm text-red-800">
-          <p className="font-semibold">Cloudflare API gagal dipanggil</p>
-          <p className="mt-1 font-mono text-xs text-red-700">{report.cloudflareError}</p>
-          <p className="mt-1 text-red-700">
-            Periksa masa berlaku token dan izin <em>Workers Scripts:Read</em> untuk akun {accountId}.
-          </p>
-        </div>
+        <ErrorBanner
+          message={
+            <>
+              <p className="font-semibold">Cloudflare API gagal dipanggil</p>
+              <p className="mt-1 font-mono text-xs">{report.cloudflareError}</p>
+              <p className="mt-1">
+                Periksa masa berlaku token dan izin <em>Workers Scripts:Read</em> untuk akun {accountId}.
+              </p>
+            </>
+          }
+        />
       )}
 
       <div className="grid gap-4 xl:grid-cols-2">

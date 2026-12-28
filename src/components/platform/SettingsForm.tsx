@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CheckCircle, WarningCircle } from "@phosphor-icons/react";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { notify } from "@/lib/notify";
 
 interface SettingRow {
   key: string;
@@ -92,6 +94,14 @@ export function SettingsForm() {
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [error, setError] = useState("");
 
+  const [reloadTick, setReloadTick] = useState(0);
+
+  const retryLoad = useCallback(() => {
+    setError("");
+    setLoaded(false);
+    setReloadTick((n) => n + 1);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     fetch("/api/platform/settings")
@@ -116,13 +126,14 @@ export function SettingsForm() {
       .catch((e: Error) => {
         if (!cancelled) {
           setError(e.message);
+          notify.error(e.message);
           setLoaded(true);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadTick]);
 
   async function save(key: string, value: string | boolean | number) {
     setSaving(key);
@@ -141,9 +152,13 @@ export function SettingsForm() {
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error ?? "Gagal menyimpan");
-      setStatus({ ok: true, msg: `“${key}” tersimpan.` });
+      const msg = `“${key}” tersimpan.`;
+      setStatus({ ok: true, msg });
+      notify.success(msg);
     } catch (e) {
-      setStatus({ ok: false, msg: e instanceof Error ? e.message : "Gagal menyimpan" });
+      const msg = e instanceof Error ? e.message : "Gagal menyimpan";
+      setStatus({ ok: false, msg });
+      notify.error(msg);
     } finally {
       setSaving(null);
     }
@@ -152,7 +167,7 @@ export function SettingsForm() {
   return (
     <div className="max-w-2xl space-y-4">
       {!loaded && <p className="text-sm text-fg-muted">Memuat…</p>}
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && <ErrorBanner message={error} onRetry={retryLoad} />}
 
       {loaded && (
         <div className="space-y-4">

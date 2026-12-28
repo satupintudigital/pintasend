@@ -1,11 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useTransition, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { Icon } from "@phosphor-icons/react";
 import {
-  ArrowClockwise,
   ArrowDown,
   ArrowUp,
   ChatCircleDots,
@@ -16,6 +14,9 @@ import {
   UsersThree,
   WarningCircle,
 } from "@phosphor-icons/react";
+import { StatusBadge } from "@/components/ui/Badge";
+import { RefreshButton } from "@/components/ui/RefreshButton";
+import { formatDateTime, formatNumber, formatRupiah } from "@/lib/format";
 import type { PlatformMetrics, PlatformMetricRange } from "@/lib/platform";
 
 const RANGE_OPTIONS: { days: PlatformMetricRange; label: string }[] = [
@@ -24,16 +25,6 @@ const RANGE_OPTIONS: { days: PlatformMetricRange; label: string }[] = [
   { days: 90, label: "90 hari" },
 ];
 
-const WIB_TIME_ZONE = "Asia/Jakarta";
-const numberFormatter = new Intl.NumberFormat("id-ID");
-const wibDateTimeFormatter = new Intl.DateTimeFormat("id-ID", {
-  timeZone: WIB_TIME_ZONE,
-  day: "2-digit",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
 const dateLabelFormatter = new Intl.DateTimeFormat("id-ID", {
   timeZone: "UTC",
   day: "2-digit",
@@ -42,7 +33,7 @@ const dateLabelFormatter = new Intl.DateTimeFormat("id-ID", {
 });
 
 function fmtNumber(value: number): string {
-  return numberFormatter.format(value);
+  return formatNumber(value);
 }
 
 function fmtDecimal(value: number, maximumFractionDigits = 1): string {
@@ -50,13 +41,12 @@ function fmtDecimal(value: number, maximumFractionDigits = 1): string {
 }
 
 function fmtRupiah(value: number): string {
-  return `Rp ${numberFormatter.format(Math.round(value))}`;
+  return formatRupiah(value);
 }
 
 function fmtDateTimeWib(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return `${wibDateTimeFormatter.format(date)} WIB`;
+  const formatted = formatDateTime(iso);
+  return formatted === "-" ? iso : `${formatted} WIB`;
 }
 
 function fmtDayLabel(day: string): string {
@@ -204,8 +194,6 @@ function DeltaHint({ pct, previous }: { pct: number | null; previous: number }) 
 // (Neon), dikelompokkan per hari WIB. Tidak ada nilai dummy: periode tanpa
 // data ditampilkan eksplisit sebagai nol/kosong beserta konteksnya.
 export function MetricsView({ initial }: { initial: PlatformMetrics }) {
-  const router = useRouter();
-  const [isPending, startTransition] = useTransition();
   const {
     rangeDays,
     generatedAt,
@@ -279,15 +267,7 @@ export function MetricsView({ initial }: { initial: PlatformMetrics }) {
           <span className="text-xs text-fg-muted">
             Diperbarui {fmtDateTimeWib(generatedAt)}
           </span>
-          <button
-            type="button"
-            onClick={() => startTransition(() => router.refresh())}
-            disabled={isPending}
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-accent/40 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <ArrowClockwise size={14} className={isPending ? "animate-spin" : undefined} />
-            {isPending ? "Memuat…" : "Muat ulang"}
-          </button>
+          <RefreshButton size="sm" />
         </div>
       </div>
 
@@ -712,11 +692,15 @@ export function MetricsView({ initial }: { initial: PlatformMetrics }) {
                         {device.label || "Tanpa label"}{" "}
                         <span className="font-normal text-fg-muted">· {device.tenantName}</span>
                       </p>
-                      <p className="mt-0.5 text-[11px] text-fg-muted">
-                        {DEVICE_STATUS_LABEL[device.status] ?? device.status}
-                        {device.hasRestriction ? " · Dibatasi" : ""} ·{" "}
-                        {fmtDateTimeWib(device.updatedAt)}
-                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-fg-muted">
+                        <StatusBadge
+                          domain="device"
+                          value={device.status}
+                          label={DEVICE_STATUS_LABEL[device.status] ?? device.status}
+                        />
+                        {device.hasRestriction ? <span>· Dibatasi</span> : null}
+                        <span>· {fmtDateTimeWib(device.updatedAt)}</span>
+                      </div>
                     </div>
                     <WarningCircle size={16} className="mt-0.5 shrink-0 text-amber-600" />
                   </li>
@@ -852,9 +836,7 @@ export function MetricsView({ initial }: { initial: PlatformMetrics }) {
                         </span>
                       )}
                       {subscription.suspended && (
-                        <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
-                          Suspended
-                        </span>
+                        <StatusBadge domain="tenantStatus" value="suspended" />
                       )}
                     </div>
                   </div>
