@@ -232,6 +232,12 @@ export async function cleanupOldMedia(
       'FROM "MediaAsset" WHERE "tenantId" = $1 AND "createdAt" < NOW() - ($2::int * INTERVAL \'1 day\') LIMIT 1000',
     [tenantId, days],
   );
+  try {
+    const { cleanupExpiredOcrFingerprints } = await import("@/lib/ocr/fingerprint");
+    await cleanupExpiredOcrFingerprints(tenantId, days);
+  } catch {
+    /* best-effort cleanup */
+  }
   if (rows.length === 0) return { deletedCount: 0, freedBytes: 0 };
 
   let freedBytes = 0;
