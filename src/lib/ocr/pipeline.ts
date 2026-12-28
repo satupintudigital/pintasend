@@ -451,6 +451,12 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
   let periodKey: string | null = input.preReservedPeriodKey ?? null;
   let tier: OcrTier | null = input.tier ?? null;
 
+  const releasePreReservedSlotIfRetry = async (): Promise<void> => {
+    if (isRetry && input.preReservedPeriodKey) {
+      await releaseOcrSlot(input.tenantId, input.preReservedPeriodKey);
+    }
+  };
+
   // 1. Cek Gate (kecuali retry dengan preReservedPeriodKey)
   if (!isRetry || !periodKey) {
     const access = await checkOcrAccess(input.tenantId, {
@@ -482,6 +488,7 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
     includeEmbedding: tier === "smart",
   });
   if (!cfg.isActive) {
+    await releasePreReservedSlotIfRetry();
     return {
       handled: true,
       status: "not_configured",
@@ -501,6 +508,7 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
     const fetched = await input.fetchBytes();
     bytes = fetched.bytes;
   } catch (err) {
+    await releasePreReservedSlotIfRetry();
     const msg = err instanceof Error ? err.message : "media_fetch_failed";
     return {
       handled: false,
@@ -516,6 +524,7 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
   }
 
   if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_OCR_IMAGE_BYTES) {
+    await releasePreReservedSlotIfRetry();
     const reason =
       bytes && bytes.byteLength > MAX_OCR_IMAGE_BYTES ? "image_too_large" : "empty_image";
     return {
@@ -533,6 +542,7 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
 
   const detectedMime = detectImageMimeFromBytes(bytes);
   if (!detectedMime) {
+    await releasePreReservedSlotIfRetry();
     return {
       handled: false,
       status: "unsupported_media",

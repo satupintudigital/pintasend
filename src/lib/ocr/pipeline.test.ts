@@ -663,6 +663,66 @@ describe("runOcrPipeline", () => {
       expect(res.replyText).toBeNull();
     });
   });
+
+  describe("15. retry pre-reserved slot release on early exits and terminal Stage 2", () => {
+    it("releases preReservedPeriodKey when isRetry and config is not_configured", async () => {
+      mocks.getOcrTenantConfig.mockResolvedValue(makeConfig({ isActive: false }));
+
+      const res = await runOcrPipeline(
+        makeInput({ isRetry: true, preReservedPeriodKey: "2026-12" }),
+      );
+      expect(res.status).toBe("not_configured");
+      expect(mocks.releaseOcrSlot).toHaveBeenCalledWith("tenant-1", "2026-12");
+    });
+
+    it("releases preReservedPeriodKey when isRetry and fetchBytes throws", async () => {
+      const res = await runOcrPipeline(
+        makeInput({
+          isRetry: true,
+          preReservedPeriodKey: "2026-12",
+          fetchBytes: async () => {
+            throw new Error("r2_read_failed");
+          },
+        }),
+      );
+      expect(res.status).toBe("unsupported_media");
+      expect(mocks.releaseOcrSlot).toHaveBeenCalledWith("tenant-1", "2026-12");
+    });
+
+    it("releases preReservedPeriodKey when isRetry and bytes are invalid magic bytes", async () => {
+      const res = await runOcrPipeline(
+        makeInput({
+          isRetry: true,
+          preReservedPeriodKey: "2026-12",
+          fetchBytes: async () => ({ bytes: INVALID_PDF, contentType: "application/pdf" }),
+        }),
+      );
+      expect(res.status).toBe("unsupported_media");
+      expect(mocks.releaseOcrSlot).toHaveBeenCalledWith("tenant-1", "2026-12");
+    });
+
+    it("releases preReservedPeriodKey and returns failed without re-enqueue on retry with preSavedR2Key and Stage 2 503", async () => {
+      mocks.callGeminiVisionJson.mockResolvedValueOnce({
+        ok: false,
+        model: OCR_MODEL_BASIC,
+        usage: { promptTokens: 0, candidatesTokens: 0, totalTokens: 0 },
+        latencyMs: 250,
+        statusCode: 503,
+        error: "Still unavailable",
+      });
+
+      const res = await runOcrPipeline(
+        makeInput({
+          isRetry: true,
+          preReservedPeriodKey: "2026-12",
+          preSavedR2Key: "tenant-1/ocr/2026-12/abcdef123456-msg-1.jpg",
+        }),
+      );
+      expect(res.status).toBe("failed");
+      expect(mocks.releaseOcrSlot).toHaveBeenCalledWith("tenant-1", "2026-12");
+      expect(mocks.enqueueOcrRetryJob).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("runOcrDryRun", () => {
