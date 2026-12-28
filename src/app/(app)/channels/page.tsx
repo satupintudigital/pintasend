@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Plus,
-  Warning,
   Radio,
   X,
   Users,
   SpinnerGap,
 } from "@phosphor-icons/react";
 import { Spotlight } from "@/components/Spotlight";
+import { StatusBadge } from "@/components/ui/Badge";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { notify } from "@/lib/notify";
 
 interface Device {
   id: string;
@@ -41,14 +43,23 @@ export default function ChannelsPage() {
 
   useEffect(() => {
     fetch("/api/devices")
-      .then((r) => r.json())
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error ?? "Gagal memuat device");
+        return data;
+      })
       .then((data) => {
         const ready = (data.devices ?? []).filter((d: Device) => d.status === "ready");
         setDevices(ready);
         if (ready.length > 0) setSelectedDevice(ready[0].id);
         setLoading(false);
       })
-      .catch(() => { setError("Gagal memuat device"); setLoading(false); });
+      .catch((e) => {
+        const msg = e instanceof Error ? e.message : "Gagal memuat device";
+        setError(msg);
+        notify.error(msg);
+        setLoading(false);
+      });
   }, []);
 
   const loadChannels = useCallback(async () => {
@@ -57,7 +68,7 @@ export default function ChannelsPage() {
     setError("");
     try {
       const res = await fetch(`/api/devices/${selectedDevice}/channels`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         // 501 = engine aktif tidak punya operasi daftar channel (Baileys).
         if (res.status === 501) {
@@ -71,13 +82,24 @@ export default function ChannelsPage() {
       setSupported(true);
       setChannels(data.channels ?? []);
     } catch (e) {
-      setError((e as Error).message);
+      const msg = e instanceof Error ? e.message : "Gagal memuat channels";
+      setError(msg);
+      notify.error(msg);
     } finally {
       setChannelsLoading(false);
     }
   }, [selectedDevice]);
 
-  useEffect(() => { if (selectedDevice) loadChannels(); }, [selectedDevice, loadChannels]);
+  useEffect(() => {
+    if (!selectedDevice) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadChannels();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDevice, loadChannels]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -89,16 +111,19 @@ export default function ChannelsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: formName.trim(), description: formDesc.trim() || undefined }),
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const data = await res.json();
         throw new Error(data.error ?? "Gagal membuat channel");
       }
       setCreateOpen(false);
       setFormName("");
       setFormDesc("");
+      notify.success("Channel berhasil dibuat.");
       loadChannels();
     } catch (e) {
-      setError((e as Error).message);
+      const msg = e instanceof Error ? e.message : "Gagal membuat channel";
+      setError(msg);
+      notify.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -108,7 +133,10 @@ export default function ChannelsPage() {
     <div>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Channels</p>
+          <div className="flex items-center gap-2">
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Channels</p>
+            <StatusBadge domain="channelType" value="whatsapp" />
+          </div>
           <h1 className="mt-2 font-display text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
             WhatsApp Channels
           </h1>
@@ -127,12 +155,7 @@ export default function ChannelsPage() {
         )}
       </div>
 
-      {error && supported && (
-        <p className="mt-6 flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
-          <Warning size={16} className="mt-0.5 shrink-0" weight="fill" />
-          {error}
-        </p>
-      )}
+      {error && supported && <ErrorBanner message={error} onRetry={loadChannels} className="mt-6" />}
 
       {/* Device selector */}
       {devices.length > 0 && (
@@ -178,10 +201,10 @@ export default function ChannelsPage() {
           </div>
         ) : !supported ? (
           <div className="rounded-3xl border border-line bg-surface px-6 py-12 text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-500/25 bg-amber-500/10 text-amber-300">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-300 bg-amber-50 text-amber-700">
               <Radio size={28} />
             </div>
-            <p className="mt-6 font-mono text-xs uppercase tracking-[0.2em] text-amber-300">Tidak didukung engine</p>
+            <p className="mt-6 font-mono text-xs uppercase tracking-[0.2em] text-amber-800">Tidak didukung engine</p>
             <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight">Channels belum tersedia</h2>
             <p className="mx-auto mt-2 max-w-md text-sm text-fg-muted">
               Engine WhatsApp yang aktif tidak menyediakan daftar channel, sehingga PintaSend tidak bisa menampilkan

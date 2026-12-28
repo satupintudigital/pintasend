@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  Warning,
   CheckCircle,
   UserCircle,
   SpinnerGap,
-  Camera,
-  Trash,
 } from "@phosphor-icons/react";
+import { StatusBadge } from "@/components/ui/Badge";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { notify } from "@/lib/notify";
 
 interface Device {
   id: string;
@@ -39,14 +39,23 @@ export default function ProfilePage() {
 
   useEffect(() => {
     fetch("/api/devices")
-      .then((r) => r.json())
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error ?? "Gagal memuat device");
+        return data;
+      })
       .then((data) => {
         const ready = (data.devices ?? []).filter((d: Device) => d.status === "ready");
         setDevices(ready);
         if (ready.length > 0) setSelectedDevice(ready[0].id);
         setLoading(false);
       })
-      .catch(() => { setError("Gagal memuat device"); setLoading(false); });
+      .catch((e) => {
+        const msg = e instanceof Error ? e.message : "Gagal memuat device";
+        setError(msg);
+        notify.error(msg);
+        setLoading(false);
+      });
   }, []);
 
   const loadProfile = useCallback(async () => {
@@ -56,12 +65,15 @@ export default function ProfilePage() {
     setSuccess("");
     try {
       const res = await fetch(`/api/devices/${selectedDevice}/profile`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         // 501 = endpoint profil tidak tersedia di engine aktif
         if (res.status === 501) {
+          const msg =
+            "Fitur profil belum tersedia untuk device ini. Hubungi admin untuk info lebih lanjut.";
           setProfile(null);
-          setError("Fitur profil belum tersedia untuk device ini. Hubungi admin untuk info lebih lanjut.");
+          setError(msg);
+          notify.info(msg);
           return;
         }
         throw new Error(data.error ?? "Gagal memuat profil");
@@ -70,13 +82,24 @@ export default function ProfilePage() {
       setEditName(data.profile.name ?? "");
       setEditAbout(data.profile.about ?? "");
     } catch (e) {
-      setError((e as Error).message);
+      const msg = e instanceof Error ? e.message : "Gagal memuat profil";
+      setError(msg);
+      notify.error(msg);
     } finally {
       setProfileLoading(false);
     }
   }, [selectedDevice]);
 
-  useEffect(() => { if (selectedDevice) loadProfile(); }, [selectedDevice, loadProfile]);
+  useEffect(() => {
+    if (!selectedDevice) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadProfile();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDevice, loadProfile]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -90,12 +113,16 @@ export default function ProfilePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: editName, about: editAbout }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal update profil");
       setProfile(data.profile);
-      setSuccess("Profil berhasil diperbarui!");
+      const msg = "Profil berhasil diperbarui!";
+      setSuccess(msg);
+      notify.success(msg);
     } catch (e) {
-      setError((e as Error).message);
+      const msg = e instanceof Error ? e.message : "Gagal update profil";
+      setError(msg);
+      notify.error(msg);
     } finally {
       setSaving(false);
     }
@@ -113,16 +140,11 @@ export default function ProfilePage() {
         </p>
       </div>
 
-      {error && (
-        <p className="mt-6 flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
-          <Warning size={16} className="mt-0.5 shrink-0" weight="fill" />
-          {error}
-        </p>
-      )}
+      {error && <ErrorBanner message={error} onRetry={selectedDevice ? loadProfile : undefined} className="mt-6" />}
 
       {success && (
-        <p className="mt-6 flex items-start gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
-          <CheckCircle size={16} className="mt-0.5 shrink-0" weight="fill" />
+        <p className="mt-6 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+          <CheckCircle size={16} className="mt-0.5 shrink-0 text-emerald-700" weight="fill" />
           {success}
         </p>
       )}
@@ -176,7 +198,10 @@ export default function ProfilePage() {
                 {(profile.name ?? "?").charAt(0).toUpperCase()}
               </div>
               <div className="min-w-0">
-                <p className="truncate text-lg font-medium text-fg">{profile.name || "(tidak ada nama)"}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="truncate text-lg font-medium text-fg">{profile.name || "(tidak ada nama)"}</p>
+                  <StatusBadge domain="device" value="ready" />
+                </div>
                 <p className="mt-0.5 truncate text-sm text-fg-muted">{profile.about || "(tidak ada about)"}</p>
                 {profile.phone && (
                   <p className="bk-tabular mt-1 font-mono text-xs text-fg-faint">{profile.phone}</p>

@@ -40,6 +40,9 @@ import {
   isValidSlug,
   normalizeSlug,
 } from "@/lib/notifications/templateEngine";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { notify } from "@/lib/notify";
 import { WaLivePreview } from "./WaLivePreview";
 
 interface GatewayGroupItem {
@@ -170,6 +173,7 @@ export function NotificationWizard({
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [rotating, setRotating] = useState(false);
+  const [confirmRotateOpen, setConfirmRotateOpen] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [saveSuccess, setSaveSuccess] = useState("");
 
@@ -256,7 +260,7 @@ export function NotificationWizard({
     try {
       const qs = defaultDeviceId ? `?deviceId=${encodeURIComponent(defaultDeviceId)}` : "";
       const res = await fetch(`/api/integrations/notifications/groups${qs}`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal memuat daftar grup WhatsApp");
       const list: GatewayGroupItem[] = Array.isArray(data.groups) ? data.groups : [];
       setGroups(list);
@@ -265,7 +269,9 @@ export function NotificationWizard({
         setDefaultTarget(list[0].id);
       }
     } catch (e) {
-      setGroupsError((e as Error).message);
+      const msg = e instanceof Error ? e.message : "Gagal memuat daftar grup WhatsApp";
+      setGroupsError(msg);
+      notify.error(msg);
     } finally {
       setLoadingGroups(false);
     }
@@ -325,47 +331,46 @@ export function NotificationWizard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal menyimpan template notifikasi");
 
       setSavedTemplate(data.template);
       if (typeof data.webhookToken === "string" && data.webhookToken) {
         setRevealedToken(data.webhookToken);
       }
-      setSaveSuccess(
-        isEdit
-          ? "Perubahan template berhasil disimpan."
-          : "Template notifikasi berhasil dibuat! Segera simpan URL Webhook di bawah.",
-      );
+      const successMsg = isEdit
+        ? "Perubahan template berhasil disimpan."
+        : "Template notifikasi berhasil dibuat! Segera simpan URL Webhook di bawah.";
+      setSaveSuccess(successMsg);
+      notify.success(successMsg);
     } catch (e) {
-      setSaveError((e as Error).message);
+      const msg = e instanceof Error ? e.message : "Gagal menyimpan template notifikasi";
+      setSaveError(msg);
+      notify.error(msg);
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleRotateToken() {
+  async function confirmRotateToken() {
     if (!savedTemplate || rotating) return;
-    if (
-      !window.confirm(
-        "Rotasi webhook token? Token lama akan langsung dinonaktifkan dan URL baru hanya muncul sekali.",
-      )
-    ) {
-      return;
-    }
     setRotating(true);
     setSaveError("");
     try {
       const res = await fetch(`/api/integrations/notifications/${savedTemplate.id}/rotate-token`, {
         method: "POST",
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal merotasi webhook token");
       setSavedTemplate(data.template);
       setRevealedToken(data.webhookToken);
       setSaveSuccess("Token webhook baru berhasil dibuat.");
+      notify.success("Token webhook baru berhasil dibuat.");
+      setConfirmRotateOpen(false);
     } catch (e) {
-      setSaveError((e as Error).message);
+      const msg = e instanceof Error ? e.message : "Gagal merotasi webhook token";
+      setSaveError(msg);
+      throw new Error(msg);
     } finally {
       setRotating(false);
     }
@@ -398,11 +403,14 @@ export function NotificationWizard({
         ok: true,
         message: "Pesan uji berhasil dikirim ke antrean WhatsApp!",
       });
+      notify.success("Pesan uji berhasil dikirim ke antrean WhatsApp!");
     } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal mengirim pesan uji";
       setTestResult({
         ok: false,
-        message: (err as Error).message,
+        message: msg,
       });
+      notify.error(msg);
     } finally {
       setTesting(false);
     }
@@ -412,9 +420,10 @@ export function NotificationWizard({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
+      notify.success(key === "webhookUrl" ? "URL webhook disalin." : "Snippet kode disalin.");
       setTimeout(() => setCopiedKey(null), 2000);
     } catch {
-      /* clipboard tidak tersedia */
+      notify.error("Gagal menyalin ke clipboard.");
     }
   }
 
@@ -1142,12 +1151,7 @@ export function NotificationWizard({
               </button>
             </div>
 
-            {saveError && (
-              <div className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-                <Warning size={18} weight="fill" className="mt-0.5 shrink-0 text-red-600" />
-                <span>{saveError}</span>
-              </div>
-            )}
+            {saveError && <ErrorBanner message={saveError} className="mt-4" />}
 
             {saveSuccess && (
               <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
@@ -1175,7 +1179,7 @@ export function NotificationWizard({
                   <button
                     type="button"
                     disabled={rotating}
-                    onClick={handleRotateToken}
+                    onClick={() => setConfirmRotateOpen(true)}
                     className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-surface px-3.5 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-50"
                   >
                     <ArrowClockwise size={14} className={rotating ? "animate-spin" : ""} />
@@ -1438,6 +1442,17 @@ export function NotificationWizard({
           </div>
         </section>
       )}
+
+      <ConfirmDialog
+        open={confirmRotateOpen}
+        onOpenChange={setConfirmRotateOpen}
+        title="Rotasi webhook token?"
+        description="Token lama akan langsung dinonaktifkan dan URL webhook baru hanya muncul satu kali."
+        confirmLabel="Rotasi Token"
+        tone="warning"
+        loading={rotating}
+        onConfirm={confirmRotateToken}
+      />
     </div>
   );
 }

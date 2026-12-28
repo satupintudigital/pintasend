@@ -22,7 +22,12 @@ import {
   type NotificationTargetMode,
 } from "@/lib/notifications/presets";
 import type { NotificationTemplateRecord } from "@/lib/notifications/store";
+import { Badge } from "@/components/ui/Badge";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { RefreshButton } from "@/components/ui/RefreshButton";
+import { formatDateTime, formatNumber } from "@/lib/format";
+import { notify } from "@/lib/notify";
 
 interface IntegrationsListProps {
   initialTemplates: NotificationTemplateRecord[];
@@ -42,17 +47,10 @@ const TARGET_MODE_LABELS: Record<NotificationTargetMode, string> = {
   dynamic: "Dinamis",
 };
 
-function formatDateTime(iso: string | null): string {
+function formatLastTriggered(iso: string | null): string {
   if (!iso) return "Belum pernah dipicu";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("id-ID", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const formatted = formatDateTime(iso);
+  return formatted === "-" ? iso : formatted;
 }
 
 export function IntegrationsList({ initialTemplates, webhookOrigin }: IntegrationsListProps) {
@@ -69,6 +67,10 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
     webhookUrl: string;
   } | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{
+    type: "rotate" | "delete";
+    template: NotificationTemplateRecord;
+  } | null>(null);
 
   const normalizedOrigin = webhookOrigin.replace(/\/+$/, "");
 
@@ -82,54 +84,49 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isActive: !tpl.isActive }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal mengubah status template");
       setTemplates((prev) => prev.map((t) => (t.id === tpl.id ? data.template : t)));
+      notify.success(
+        tpl.isActive
+          ? `Template "${tpl.name}" dinonaktifkan.`
+          : `Template "${tpl.name}" diaktifkan.`,
+      );
     } catch (e) {
-      setError((e as Error).message);
+      const msg = e instanceof Error ? e.message : "Gagal mengubah status template";
+      setError(msg);
+      notify.error(msg);
     } finally {
       setBusyId(null);
     }
   }
 
-  async function handleRotateToken(tpl: NotificationTemplateRecord) {
-    if (busyId) return;
-    if (
-      !window.confirm(
-        `Rotasi webhook token untuk "${tpl.name}"? URL webhook lama akan langsung berhenti bekerja.`,
-      )
-    ) {
-      return;
-    }
+  async function confirmRotateToken(tpl: NotificationTemplateRecord) {
     setBusyId(tpl.id);
     setError("");
     try {
       const res = await fetch(`/api/integrations/notifications/${tpl.id}/rotate-token`, {
         method: "POST",
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal merotasi webhook token");
       setTemplates((prev) => prev.map((t) => (t.id === tpl.id ? data.template : t)));
       setRotatedBanner({
         name: tpl.name,
         webhookUrl: `${normalizedOrigin}/v1/hooks/${data.webhookToken}`,
       });
+      notify.success(`Token webhook untuk "${tpl.name}" berhasil dirotasi.`);
+      setConfirmAction(null);
     } catch (e) {
-      setError((e as Error).message);
+      const msg = e instanceof Error ? e.message : "Gagal merotasi webhook token";
+      setError(msg);
+      throw new Error(msg);
     } finally {
       setBusyId(null);
     }
   }
 
-  async function handleDelete(tpl: NotificationTemplateRecord) {
-    if (busyId) return;
-    if (
-      !window.confirm(
-        `Hapus template "${tpl.name}" (${tpl.slug})? Semua integrasi webhook dan API dengan template ini akan berhenti.`,
-      )
-    ) {
-      return;
-    }
+  async function confirmDelete(tpl: NotificationTemplateRecord) {
     setBusyId(tpl.id);
     setError("");
     try {
@@ -139,8 +136,12 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal menghapus template");
       setTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
+      notify.success(`Template "${tpl.name}" berhasil dihapus.`);
+      setConfirmAction(null);
     } catch (e) {
-      setError((e as Error).message);
+      const msg = e instanceof Error ? e.message : "Gagal menghapus template";
+      setError(msg);
+      throw new Error(msg);
     } finally {
       setBusyId(null);
     }
@@ -150,9 +151,10 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
     try {
       await navigator.clipboard.writeText(url);
       setCopiedUrl(true);
+      notify.success("URL webhook berhasil disalin.");
       setTimeout(() => setCopiedUrl(false), 2000);
     } catch {
-      /* clipboard tidak tersedia */
+      notify.error("Gagal menyalin URL webhook ke clipboard.");
     }
   }
 
@@ -186,12 +188,7 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
         </div>
       </div>
 
-      {error && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-          <Warning size={18} weight="fill" className="mt-0.5 shrink-0 text-red-600" />
-          <span>{error}</span>
-        </div>
-      )}
+      {error && <ErrorBanner message={error} />}
 
       {/* Banner satu-kali setelah rotasi token */}
       {rotatedBanner && (
@@ -272,22 +269,16 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
                         <h2 className="truncate font-display text-lg font-semibold text-fg">
                           {tpl.name}
                         </h2>
-                        <span
-                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                            tpl.isActive
-                              ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
-                              : "bg-slate-100 text-slate-700 ring-1 ring-slate-200"
-                          }`}
-                        >
+                        <Badge tone={tpl.isActive ? "success" : "neutral"}>
                           {tpl.isActive ? "Aktif" : "Nonaktif"}
-                        </span>
+                        </Badge>
                       </div>
                       <p className="mt-1 font-mono text-xs text-fg-muted">{tpl.slug}</p>
                     </div>
 
-                    <span className="rounded-full bg-ink-2 px-2.5 py-1 text-[11px] font-medium text-fg-muted ring-1 ring-line">
+                    <Badge tone="neutral">
                       {CATEGORY_LABELS[tpl.category] ?? tpl.category}
-                    </span>
+                    </Badge>
                   </div>
 
                   {/* Metadata ringkas */}
@@ -308,13 +299,13 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
                     <div>
                       <p className="text-fg-faint">Total Terkirim</p>
                       <p className="mt-0.5 font-medium text-fg bk-tabular">
-                        {tpl.triggerCount.toLocaleString("id-ID")} kali
+                        {formatNumber(tpl.triggerCount)} kali
                       </p>
                     </div>
                     <div>
                       <p className="text-fg-faint">Terakhir Dipicu</p>
                       <p className="mt-0.5 truncate font-medium text-fg">
-                        {formatDateTime(tpl.lastTriggeredAt)}
+                        {formatLastTriggered(tpl.lastTriggeredAt)}
                       </p>
                     </div>
                   </div>
@@ -322,20 +313,20 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
                   {/* Badge AI / Sensitif */}
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     {tpl.isSensitive ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900">
+                      <Badge tone="warning" className="gap-1.5">
                         <ShieldWarning size={13} weight="fill" />
                         Sensitif · AI Off
-                      </span>
+                      </Badge>
                     ) : tpl.aiFollowUpEnabled ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+                      <Badge tone="success" className="gap-1.5">
                         <Robot size={13} weight="fill" />
                         AI Follow-up Aktif
-                      </span>
+                      </Badge>
                     ) : (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-ink-2 px-2.5 py-1 text-[11px] font-medium text-fg-muted">
+                      <Badge tone="neutral" className="gap-1.5">
                         <Robot size={13} />
                         AI Follow-up Nonaktif
-                      </span>
+                      </Badge>
                     )}
                     <span className="text-[11px] text-fg-faint">
                       {tpl.variables.length} variabel
@@ -369,7 +360,7 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => handleRotateToken(tpl)}
+                    onClick={() => setConfirmAction({ type: "rotate", template: tpl })}
                     className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-fg-muted transition-colors hover:bg-ink-2 hover:text-fg disabled:opacity-50"
                   >
                     <ArrowClockwise size={14} />
@@ -379,7 +370,7 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => handleDelete(tpl)}
+                    onClick={() => setConfirmAction({ type: "delete", template: tpl })}
                     className="ml-auto inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50"
                   >
                     <Trash size={14} />
@@ -434,6 +425,36 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
           ))}
         </div>
       </section>
+
+      <ConfirmDialog
+        open={confirmAction !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmAction(null);
+        }}
+        title={
+          confirmAction?.type === "delete"
+            ? "Hapus template notifikasi?"
+            : "Rotasi webhook token?"
+        }
+        description={
+          confirmAction?.type === "delete"
+            ? `Hapus template "${confirmAction.template.name}" (${confirmAction.template.slug})? Semua integrasi webhook dan API dengan template ini akan berhenti.`
+            : confirmAction
+              ? `Rotasi webhook token untuk "${confirmAction.template.name}"? URL webhook lama akan langsung berhenti bekerja.`
+              : ""
+        }
+        confirmLabel={confirmAction?.type === "delete" ? "Hapus Template" : "Rotasi Token"}
+        tone={confirmAction?.type === "delete" ? "danger" : "warning"}
+        loading={Boolean(confirmAction && busyId === confirmAction.template.id)}
+        onConfirm={async () => {
+          if (!confirmAction) return;
+          if (confirmAction.type === "delete") {
+            await confirmDelete(confirmAction.template);
+          } else {
+            await confirmRotateToken(confirmAction.template);
+          }
+        }}
+      />
     </div>
   );
 }

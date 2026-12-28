@@ -10,8 +10,10 @@ import {
   Palette,
   Power,
   SpinnerGap,
-  Warning,
 } from "@phosphor-icons/react";
+import { StatusBadge } from "@/components/ui/Badge";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { notify } from "@/lib/notify";
 
 interface LivechatFormState {
   widgetKey: string;
@@ -57,6 +59,7 @@ export default function LivechatChannelPage() {
   const [canEdit, setCanEdit] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [personaError, setPersonaError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -71,11 +74,20 @@ export default function LivechatChannelPage() {
         const config = await configRes.json();
 
         // Load available personas
-        const personaRes = await fetch("/api/inbox/personas");
         let personas = [] as { id: string; name: string }[];
-        if (personaRes.ok) {
+        try {
+          const personaRes = await fetch("/api/inbox/personas");
+          if (!personaRes.ok) {
+            const pErr = await personaRes.json().catch(() => ({}));
+            throw new Error(pErr?.error ?? "Gagal memuat daftar persona AI");
+          }
           const p = await personaRes.json();
-          personas = p.data ?? [];
+          personas = Array.isArray(p.data) ? p.data : [];
+          setPersonaError("");
+        } catch (pe: unknown) {
+          const msg = pe instanceof Error ? pe.message : "Gagal memuat daftar persona AI";
+          setPersonaError(msg);
+          notify.error(msg);
         }
 
         if (typeof window !== "undefined" && window.location.origin) {
@@ -115,7 +127,9 @@ export default function LivechatChannelPage() {
           availablePersonas: personas,
         });
       } catch (e: unknown) {
-        setError(e instanceof Error ? e.message : "Gagal memuat konfigurasi livechat");
+        const msg = e instanceof Error ? e.message : "Gagal memuat konfigurasi livechat";
+        setError(msg);
+        notify.error(msg);
       }
       finally {
         setLoading(false);
@@ -178,7 +192,7 @@ export default function LivechatChannelPage() {
           aiPersonaId: form.aiPersonaId || null,
         }),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok || !json?.ok) {
         throw new Error(json?.error ?? "Gagal menyimpan konfigurasi livechat");
       }
@@ -187,9 +201,13 @@ export default function LivechatChannelPage() {
                 widgetKey: json.data?.widgetKey ?? prev.widgetKey,
         aiPersonaId: typeof json.data?.aiPersonaId === "string" ? json.data.aiPersonaId : "",
       }));
-      setSavedMsg("Konfigurasi livechat tersimpan dan disinkronkan ke edge.");
+      const msg = "Konfigurasi livechat tersimpan dan disinkronkan ke edge.";
+      setSavedMsg(msg);
+      notify.success(msg);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Gagal menyimpan konfigurasi livechat");
+      const msg = e instanceof Error ? e.message : "Gagal menyimpan konfigurasi livechat";
+      setError(msg);
+      notify.error(msg);
     } finally {
       setSaving(false);
     }
@@ -200,9 +218,12 @@ export default function LivechatChannelPage() {
     try {
       await navigator.clipboard.writeText(embedSnippet);
       setCopied(true);
+      notify.success("Snippet embed berhasil disalin.");
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      setError("Gagal menyalin snippet ke clipboard");
+      const msg = "Gagal menyalin snippet ke clipboard";
+      setError(msg);
+      notify.error(msg);
     }
   }
 
@@ -211,9 +232,12 @@ export default function LivechatChannelPage() {
     try {
       await navigator.clipboard.writeText(standaloneUrl);
       setCopiedLink(true);
+      notify.success("Link webchat berhasil disalin.");
       setTimeout(() => setCopiedLink(false), 2000);
     } catch {
-      setError("Gagal menyalin link webchat");
+      const msg = "Gagal menyalin link webchat";
+      setError(msg);
+      notify.error(msg);
     }
   }
 
@@ -230,9 +254,12 @@ export default function LivechatChannelPage() {
     <div>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">
-            Omnichannel · Web Widget
-          </p>
+          <div className="flex items-center gap-2">
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">
+              Omnichannel · Web Widget
+            </p>
+            <StatusBadge domain="channelType" value="livechat" />
+          </div>
           <h1 className="mt-2 font-display text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
             Livechat Widget
           </h1>
@@ -248,16 +275,18 @@ export default function LivechatChannelPage() {
         </div>
       )}
 
-      {error && (
-        <p className="mt-6 flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
-          <Warning size={16} className="mt-0.5 shrink-0" weight="fill" />
-          {error}
-        </p>
+      {error && <ErrorBanner message={error} className="mt-6" />}
+
+      {personaError && (
+        <ErrorBanner
+          message={`Daftar Persona AI tidak dapat dimuat: ${personaError}`}
+          className="mt-4"
+        />
       )}
 
       {savedMsg && (
-        <p className="mt-6 flex items-start gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
-          <Check size={16} className="mt-0.5 shrink-0" weight="bold" />
+        <p className="mt-6 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+          <Check size={16} className="mt-0.5 shrink-0 text-emerald-700" weight="bold" />
           {savedMsg}
         </p>
       )}
@@ -517,7 +546,7 @@ export default function LivechatChannelPage() {
 
             {embedSnippet ? (
               <div className="mt-4 space-y-3">
-                <pre className="overflow-x-auto rounded-xl border border-line bg-ink-2 p-3.5 font-mono text-xs text-emerald-300">
+                <pre className="overflow-x-auto rounded-xl border border-line bg-ink-2 p-3.5 font-mono text-xs text-emerald-800">
                   {embedSnippet}
                 </pre>
                 <button
@@ -527,7 +556,7 @@ export default function LivechatChannelPage() {
                 >
                   {copied ? (
                     <>
-                      <Check size={14} className="text-emerald-400" weight="bold" />
+                      <Check size={14} className="text-emerald-700" weight="bold" />
                       Tersalin!
                     </>
                   ) : (
