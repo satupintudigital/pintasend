@@ -76,6 +76,8 @@ model Tenant {
   messages             MessageLog[]
   addons               TenantAddon[]
   ocrQuotaCounters     OcrQuotaCounter[]
+  ocrConfig            OcrTenantConfig?
+  ocrFingerprints      OcrFingerprint[]
   balance              TenantBalance?
   creditLedger         CreditLedger[]
   orders               Order[]
@@ -299,6 +301,52 @@ model OcrQuotaCounter {
   updatedAt DateTime @default(now()) @updatedAt
 
   @@id([tenantId, periodKey])
+}
+
+model OcrTenantConfig {
+  tenantId              String    @id
+  tenant                Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  isActive              Boolean   @default(false)
+  businessPreset        String    @default("dokumen_umum")
+  businessName          String    @default("")
+  purpose               String    @default("")
+  systemPrompt          String    @default("")
+  fieldsJson            String    @default("[]")
+  escalationRulesJson   String    @default("{}")
+  replyTemplatesJson    String    @default("{}")
+  replyMode             String    @default("hybrid")
+  referenceFieldKey     String?
+  minDocSimilarity      Float     @default(0.35)
+  dupEmbeddingThreshold Float     @default(0.995)
+  anchorEmbedding       Bytes?
+  wizardStep            Int       @default(1)
+  wizardCompletedAt     DateTime?
+  wizardDismissedAt     DateTime?
+  updatedAt             DateTime  @default(now()) @updatedAt
+}
+
+model OcrFingerprint {
+  id             String   @id @default(uuid(7))
+  tenantId       String
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversationId String?
+  messageId      String?
+  sha256         String
+  referenceKey   String?
+  embedding      Bytes?
+  r2Key          String?
+  mimeType       String?
+  status         String
+  confidence     Float?
+  summaryJson    String?
+  reason         String?
+  tier           String
+  modelUsed      String
+  createdAt      DateTime @default(now())
+
+  @@index([tenantId, sha256], map: "OcrFingerprint_tenant_sha256_idx")
+  @@index([tenantId, referenceKey], map: "OcrFingerprint_tenant_ref_idx")
+  @@index([tenantId, createdAt(sort: Desc)], map: "OcrFingerprint_tenant_created_idx")
 }
 
 // ─── SELF-SERVE BILLING ─────────────────────────────────────────────────────
