@@ -1,7 +1,6 @@
 "use client";
 
 import { ArrowsClockwise, Check, CurrencyDollar } from "@phosphor-icons/react";
-import type { GlobalPricingDraft } from "./types";
 import {
   Field,
   btnPrimary,
@@ -10,7 +9,9 @@ import {
   sectionDescCls,
   sectionTitleCls,
   selectCls,
-} from "./ui";
+} from "@/components/ui/controls";
+import { formatRupiah } from "@/lib/format";
+import type { GlobalPricingDraft } from "./types";
 
 const BANK_OPTIONS = [
   { value: "bca", label: "BCA" },
@@ -18,7 +19,7 @@ const BANK_OPTIONS = [
   { value: "mandiri", label: "Mandiri" },
 ] as const;
 
-const fmtRp = (n: number) => `Rp ${Math.round(n || 0).toLocaleString("id-ID")}`;
+const fmtRp = (n: number) => formatRupiah(n || 0);
 
 export function LlmGlobalPricingCard({
   draft,

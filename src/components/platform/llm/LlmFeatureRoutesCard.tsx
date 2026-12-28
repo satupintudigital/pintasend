@@ -1,18 +1,28 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowsClockwise, Check, GitBranch, Info } from "@phosphor-icons/react";
-import type { AiFeatureKey, AiFeatureRouteRecord, LlmModelMapping } from "@/lib/ai/modelAliases";
-import type { NotifyFn } from "./types";
+import { useMemo, useState } from "react";
+import { Check, GitBranch, Info } from "@phosphor-icons/react";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import { Button } from "@/components/ui/Button";
 import {
   Field,
-  btnPrimary,
   sectionDescCls,
   sectionTitleCls,
   selectCls,
-} from "./ui";
+} from "@/components/ui/controls";
+import type { AiFeatureKey, AiFeatureRouteRecord, LlmModelMapping } from "@/lib/ai/modelAliases";
+import type { NotifyFn } from "./types";
 
-const FEATURE_LABELS: ReadonlyArray<{ key: AiFeatureKey; label: string }> = [
+interface FeatureRow {
+  key: AiFeatureKey;
+  label: string;
+}
+
+const FEATURE_LABELS: ReadonlyArray<FeatureRow> = [
   { key: "auto_reply", label: "Auto Reply WA / Livechat" },
   { key: "playground", label: "Playground Simulasi AI" },
   { key: "system_prompt_generate", label: "Generator System Prompt" },
@@ -30,7 +40,7 @@ export function LlmFeatureRoutesCard({
   initialRoutes: AiFeatureRouteRecord[];
   onNotify: NotifyFn;
 }) {
-  const activeModels = models.filter((m) => m.isActive);
+  const activeModels = useMemo(() => models.filter((m) => m.isActive), [models]);
   const defaultModelId = activeModels.find((m) => m.isDefault)?.id ?? "";
 
   const [draft, setDraft] = useState<
@@ -92,6 +102,109 @@ export function LlmFeatureRoutesCard({
     }
   }
 
+  const columns = useMemo<DataTableColumnDef<FeatureRow>[]>(() => {
+    const resolveName = (id: string, fallback: string) => {
+      if (!id) return fallback;
+      const found = activeModels.find((m) => m.id === id);
+      return found ? `${found.displayName} (${found.provider} / ${found.realModel})` : id;
+    };
+
+    return [
+      {
+        accessorKey: "label",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Fitur AI" />,
+        cell: ({ row }) => (
+          <div>
+            <div className="font-semibold text-fg">{row.original.label}</div>
+            <div className="mt-0.5 font-mono text-[10px] text-fg-faint">{row.original.key}</div>
+          </div>
+        ),
+        meta: {
+          exportHeader: "Fitur AI",
+          exportValue: (r) => r.label,
+        },
+      },
+      {
+        id: "primaryModel",
+        accessorFn: (r) => draft[r.key].modelId || "",
+        header: "Model Utama",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const f = row.original;
+          return (
+            <select
+              aria-label={`Model utama ${f.label}`}
+              value={draft[f.key].modelId}
+              onChange={(e) => {
+                const nextModelId = e.target.value;
+                const nextEffective = nextModelId || defaultModelId;
+                setDraft((prev) => ({
+                  ...prev,
+                  [f.key]: {
+                    modelId: nextModelId,
+                    fallbackModelId:
+                      prev[f.key].fallbackModelId === nextEffective
+                        ? ""
+                        : prev[f.key].fallbackModelId,
+                  },
+                }));
+              }}
+              className={`${selectCls} min-w-[220px] py-2 text-xs`}
+            >
+              <option value="">Ikuti Model Default</option>
+              {activeModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} ({m.provider} / {m.realModel})
+                </option>
+              ))}
+            </select>
+          );
+        },
+        meta: {
+          exportHeader: "Model Utama",
+          exportValue: (r) => resolveName(draft[r.key].modelId, "Ikuti Model Default"),
+        },
+      },
+      {
+        id: "fallbackModel",
+        accessorFn: (r) => draft[r.key].fallbackModelId || "",
+        header: "Model Fallback (opsional)",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const f = row.original;
+          const effectivePrimaryId = draft[f.key].modelId || defaultModelId;
+          const fallbackOptions = activeModels.filter((m) => m.id !== effectivePrimaryId);
+          return (
+            <select
+              aria-label={`Model fallback ${f.label}`}
+              value={draft[f.key].fallbackModelId}
+              onChange={(e) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  [f.key]: { ...prev[f.key], fallbackModelId: e.target.value },
+                }))
+              }
+              className={`${selectCls} min-w-[220px] py-2 text-xs`}
+            >
+              <option value="">Tanpa Fallback</option>
+              {fallbackOptions.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} ({m.provider} / {m.realModel})
+                </option>
+              ))}
+            </select>
+          );
+        },
+        meta: {
+          exportHeader: "Model Fallback",
+          exportValue: (r) => resolveName(draft[r.key].fallbackModelId, "Tanpa Fallback"),
+        },
+      },
+    ];
+  }, [activeModels, defaultModelId, draft]);
+
+  const featureRows = useMemo(() => [...FEATURE_LABELS], []);
+
   return (
     <section
       aria-labelledby="llm-routing-title"
@@ -112,19 +225,16 @@ export function LlmFeatureRoutesCard({
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          disabled={saving || activeModels.length === 0}
+        <Button
+          size="sm"
+          loading={saving}
+          disabled={activeModels.length === 0}
           onClick={() => void handleSave()}
-          className={`${btnPrimary} w-full shrink-0 sm:w-auto`}
+          className="w-full shrink-0 sm:w-auto"
         >
-          {saving ? (
-            <ArrowsClockwise size={14} className="animate-spin" />
-          ) : (
-            <Check size={14} weight="bold" />
-          )}
+          <Check size={14} weight="bold" />
           {saving ? "Menyimpan..." : "Simpan Routing"}
-        </button>
+        </Button>
       </div>
 
       {activeModels.length === 0 && (
@@ -137,97 +247,28 @@ export function LlmFeatureRoutesCard({
         </div>
       )}
 
-      {/* Mobile & tablet stacked fields */}
-      <ul className="divide-y divide-line-soft md:hidden">
-        {FEATURE_LABELS.map((f) => {
-          const effectivePrimaryId = draft[f.key].modelId || defaultModelId;
-          const fallbackOptions = activeModels.filter((m) => m.id !== effectivePrimaryId);
-          return (
-          <li key={f.key} className="space-y-3 p-5 sm:p-6">
-            <div>
-              <p className="text-sm font-semibold text-fg">{f.label}</p>
-              <p className="mt-0.5 font-mono text-[10px] text-fg-faint">{f.key}</p>
-            </div>
-            <Field label="Model utama">
-              <select
-                aria-label={`Model utama ${f.label}`}
-                value={draft[f.key].modelId}
-                onChange={(e) => {
-                  const nextModelId = e.target.value;
-                  const nextEffective = nextModelId || defaultModelId;
-                  setDraft((prev) => ({
-                    ...prev,
-                    [f.key]: {
-                      modelId: nextModelId,
-                      fallbackModelId:
-                        prev[f.key].fallbackModelId === nextEffective
-                          ? ""
-                          : prev[f.key].fallbackModelId,
-                    },
-                  }));
-                }}
-                className={selectCls}
-              >
-                <option value="">Ikuti Model Default</option>
-                {activeModels.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.displayName} ({m.provider} / {m.realModel})
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Model fallback (opsional)">
-              <select
-                aria-label={`Model fallback ${f.label}`}
-                value={draft[f.key].fallbackModelId}
-                onChange={(e) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    [f.key]: { ...prev[f.key], fallbackModelId: e.target.value },
-                  }))
-                }
-                className={selectCls}
-              >
-                <option value="">Tanpa Fallback</option>
-                {fallbackOptions.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.displayName} ({m.provider} / {m.realModel})
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </li>
-          );
-        })}
-      </ul>
-
-      {/* Desktop table */}
-      <div className="hidden overflow-x-auto md:block">
-        <table className="w-full text-left text-xs">
-          <thead className="border-b border-line bg-ink-2/70 font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-            <tr>
-              <th scope="col" className="px-5 py-3 lg:px-6">
-                Fitur AI
-              </th>
-              <th scope="col" className="px-3 py-3">
-                Model Utama
-              </th>
-              <th scope="col" className="px-5 py-3 lg:px-6">
-                Model Fallback (opsional)
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line-soft">
-            {FEATURE_LABELS.map((f) => {
-              const effectivePrimaryId = draft[f.key].modelId || defaultModelId;
-              const fallbackOptions = activeModels.filter((m) => m.id !== effectivePrimaryId);
-              return (
-              <tr key={f.key} className="transition-colors hover:bg-ink-2/40">
-                <td className="px-5 py-3 lg:px-6">
-                  <div className="font-semibold text-fg">{f.label}</div>
-                  <div className="mt-0.5 font-mono text-[10px] text-fg-faint">{f.key}</div>
-                </td>
-                <td className="px-3 py-3">
+      <div className="p-4 sm:p-6">
+        <DataTable
+          tableId="platform-llm-feature-routes"
+          mode="client"
+          data={featureRows}
+          columns={columns}
+          getRowId={(r) => r.key}
+          exportFilename="platform-llm-feature-routes"
+          exportSheetName="Routing Fitur"
+          searchPlaceholder="Cari fitur AI..."
+          pageSize={20}
+          pageSizeOptions={[10, 20]}
+          renderMobileCard={(f) => {
+            const effectivePrimaryId = draft[f.key].modelId || defaultModelId;
+            const fallbackOptions = activeModels.filter((m) => m.id !== effectivePrimaryId);
+            return (
+              <div className="space-y-3">
+                <div>
+                  <p className="text-sm font-semibold text-fg">{f.label}</p>
+                  <p className="mt-0.5 font-mono text-[10px] text-fg-faint">{f.key}</p>
+                </div>
+                <Field label="Model utama">
                   <select
                     aria-label={`Model utama ${f.label}`}
                     value={draft[f.key].modelId}
@@ -245,7 +286,7 @@ export function LlmFeatureRoutesCard({
                         },
                       }));
                     }}
-                    className={`${selectCls} min-w-[200px] py-2 text-xs`}
+                    className={selectCls}
                   >
                     <option value="">Ikuti Model Default</option>
                     {activeModels.map((m) => (
@@ -254,8 +295,8 @@ export function LlmFeatureRoutesCard({
                       </option>
                     ))}
                   </select>
-                </td>
-                <td className="px-5 py-3 lg:px-6">
+                </Field>
+                <Field label="Model fallback (opsional)">
                   <select
                     aria-label={`Model fallback ${f.label}`}
                     value={draft[f.key].fallbackModelId}
@@ -265,7 +306,7 @@ export function LlmFeatureRoutesCard({
                         [f.key]: { ...prev[f.key], fallbackModelId: e.target.value },
                       }))
                     }
-                    className={`${selectCls} min-w-[200px] py-2 text-xs`}
+                    className={selectCls}
                   >
                     <option value="">Tanpa Fallback</option>
                     {fallbackOptions.map((m) => (
@@ -274,12 +315,11 @@ export function LlmFeatureRoutesCard({
                       </option>
                     ))}
                   </select>
-                </td>
-              </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                </Field>
+              </div>
+            );
+          }}
+        />
       </div>
     </section>
   );

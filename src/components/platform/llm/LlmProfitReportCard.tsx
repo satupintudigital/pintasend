@@ -1,8 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowsClockwise, ChartLineUp, WarningCircle } from "@phosphor-icons/react";
-import { iconBtn, sectionDescCls, sectionTitleCls } from "./ui";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import { Badge } from "@/components/ui/Badge";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { iconBtn, sectionDescCls, sectionTitleCls } from "@/components/ui/controls";
+import { formatNumber, formatRupiah } from "@/lib/format";
+import type { BadgeTone } from "@/lib/statusMeta";
 
 type Period = "daily" | "monthly" | "custom";
 type BillingClass = "paid" | "lead" | "internal";
@@ -65,21 +74,12 @@ interface ProfitResponse {
   byTenant: ProfitByTenantRow[];
 }
 
-const fmtRp = (n: number) => `Rp ${Math.round(n || 0).toLocaleString("id-ID")}`;
+const fmtRp = (n: number) => formatRupiah(n || 0);
 
-const BILLING_BADGE: Record<BillingClass, { label: string; cls: string }> = {
-  paid: {
-    label: "Berbayar",
-    cls: "border-emerald-200 bg-emerald-50 text-emerald-800",
-  },
-  lead: {
-    label: "Leads (Demo)",
-    cls: "border-amber-200 bg-amber-50 text-amber-800",
-  },
-  internal: {
-    label: "Internal",
-    cls: "border-line bg-ink-2 text-fg-muted",
-  },
+const BILLING_BADGE: Record<BillingClass, { label: string; tone: BadgeTone }> = {
+  paid: { label: "Berbayar", tone: "success" },
+  lead: { label: "Leads (Demo)", tone: "warning" },
+  internal: { label: "Internal", tone: "neutral" },
 };
 
 export function LlmProfitReportCard() {
@@ -89,6 +89,7 @@ export function LlmProfitReportCard() {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [data, setData] = useState<ProfitResponse | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
   const load = useCallback(async () => {
     if (period === "custom" && (!startDate || !endDate)) return;
@@ -115,6 +116,7 @@ export function LlmProfitReportCard() {
           byModel: json.byModel ?? [],
           byTenant: json.byTenant ?? [],
         });
+        setLastUpdated(new Date());
       }
     } catch {
       setErr("Gagal menghubungi server");
@@ -128,6 +130,181 @@ export function LlmProfitReportCard() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load]);
+
+  const modelColumns = useMemo<DataTableColumnDef<ProfitByModelRow>[]>(
+    () => [
+      {
+        id: "model",
+        accessorFn: (row) => `${row.displayName || row.model} ${row.provider}`,
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Model" />,
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <div>
+              <div className="font-medium text-fg">{r.displayName || r.model}</div>
+              <div className="mt-0.5 font-mono text-[10px] text-fg-faint">
+                {r.provider} · {formatNumber(r.calls)}x
+                {(r.estimatedLegacyCount ?? 0) > 0 ? ` · ${r.estimatedLegacyCount} est.` : ""}
+              </div>
+            </div>
+          );
+        },
+        meta: {
+          exportHeader: "Model",
+          exportValue: (r) => r.displayName || r.model,
+        },
+      },
+      {
+        accessorKey: "realCostIdr",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Modal" />,
+        cell: ({ row }) => (
+          <span className="bk-tabular whitespace-nowrap font-mono text-fg-muted">
+            {(row.original.estimatedLegacyCount ?? 0) > 0 ? "~" : ""}
+            {fmtRp(row.original.realCostIdr)}
+          </span>
+        ),
+        meta: {
+          align: "right",
+          numeric: true,
+          exportHeader: "Modal (Rp)",
+          exportValue: (r) => Math.round(r.realCostIdr || 0),
+        },
+      },
+      {
+        accessorKey: "sellCostIdr",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Omzet" />,
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <div className="bk-tabular whitespace-nowrap text-right font-mono text-fg">
+              <div>{fmtRp(r.sellCostIdr)}</div>
+              {(r.simulatedBillIdr ?? 0) > 0 && (
+                <div className="text-[10px] text-fg-faint">
+                  sim. {fmtRp(r.simulatedBillIdr ?? 0)}
+                </div>
+              )}
+            </div>
+          );
+        },
+        meta: {
+          align: "right",
+          numeric: true,
+          exportHeader: "Omzet (Rp)",
+          exportValue: (r) => Math.round(r.sellCostIdr || 0),
+        },
+      },
+      {
+        accessorKey: "profitIdr",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Profit" />,
+        cell: ({ row }) => (
+          <span className="bk-tabular whitespace-nowrap font-mono font-semibold text-emerald-700">
+            {fmtRp(row.original.profitIdr)}
+          </span>
+        ),
+        meta: {
+          align: "right",
+          numeric: true,
+          exportHeader: "Profit (Rp)",
+          exportValue: (r) => Math.round(r.profitIdr || 0),
+        },
+      },
+    ],
+    [],
+  );
+
+  const tenantColumns = useMemo<DataTableColumnDef<ProfitByTenantRow>[]>(
+    () => [
+      {
+        id: "tenant",
+        accessorFn: (row) => `${row.tenantName} ${row.billingClass}`,
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Tenant" />,
+        cell: ({ row }) => {
+          const r = row.original;
+          const badge = BILLING_BADGE[r.billingClass] ?? BILLING_BADGE.paid;
+          return (
+            <div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-medium text-fg">{r.tenantName}</span>
+                <Badge tone={badge.tone}>{badge.label}</Badge>
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-fg-faint">
+                {formatNumber(r.calls)}x
+                {(r.estimatedLegacyCount ?? 0) > 0 ? ` · ${r.estimatedLegacyCount} est.` : ""}
+              </div>
+            </div>
+          );
+        },
+        meta: {
+          exportHeader: "Tenant",
+          exportValue: (r) => r.tenantName,
+        },
+      },
+      {
+        accessorKey: "realCostIdr",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Modal" />,
+        cell: ({ row }) => (
+          <span className="bk-tabular whitespace-nowrap font-mono text-fg-muted">
+            {(row.original.estimatedLegacyCount ?? 0) > 0 ? "~" : ""}
+            {fmtRp(row.original.realCostIdr)}
+          </span>
+        ),
+        meta: {
+          align: "right",
+          numeric: true,
+          exportHeader: "Modal (Rp)",
+          exportValue: (r) => Math.round(r.realCostIdr || 0),
+        },
+      },
+      {
+        accessorKey: "sellCostIdr",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Omzet" />,
+        cell: ({ row }) => {
+          const r = row.original;
+          const isNonPaid = r.billingClass !== "paid";
+          return (
+            <div className="bk-tabular whitespace-nowrap text-right font-mono text-fg">
+              <div>{fmtRp(r.sellCostIdr)}</div>
+              {isNonPaid && (r.simulatedBillIdr ?? 0) > 0 && (
+                <div className="text-[10px] text-fg-faint">
+                  sim. {fmtRp(r.simulatedBillIdr ?? 0)}
+                </div>
+              )}
+            </div>
+          );
+        },
+        meta: {
+          align: "right",
+          numeric: true,
+          exportHeader: "Omzet (Rp)",
+          exportValue: (r) => Math.round(r.sellCostIdr || 0),
+        },
+      },
+      {
+        accessorKey: "profitIdr",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Profit" />,
+        cell: ({ row }) => {
+          const r = row.original;
+          const isNonPaid = r.billingClass !== "paid";
+          return (
+            <span
+              className={`bk-tabular whitespace-nowrap font-mono font-semibold ${
+                isNonPaid ? "text-fg-faint" : "text-emerald-700"
+              }`}
+            >
+              {fmtRp(r.profitIdr)}
+            </span>
+          );
+        },
+        meta: {
+          align: "right",
+          numeric: true,
+          exportHeader: "Profit (Rp)",
+          exportValue: (r) => Math.round(r.profitIdr || 0),
+        },
+      },
+    ],
+    [],
+  );
 
   const s = data?.totals;
   const leads = data?.costLeads;
@@ -219,14 +396,7 @@ export function LlmProfitReportCard() {
       </div>
 
       <div className="space-y-6 border-t border-line-soft p-5 sm:p-6">
-        {err && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700"
-          >
-            {err}
-          </div>
-        )}
+        {err && <ErrorBanner message={err} onRetry={() => void load()} />}
 
         {/* KPI strip: Paid revenue & profit */}
         <dl className="grid gap-5 border-b border-line-soft pb-6 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-line-soft">
@@ -261,9 +431,7 @@ export function LlmProfitReportCard() {
             >
               <span>{initialLoading ? "…" : fmtRp(s?.profitIdr ?? 0)}</span>
               {!initialLoading && (
-                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-                  {(s?.marginPercent ?? 0).toFixed(1)}%
-                </span>
+                <Badge tone="success">{`${(s?.marginPercent ?? 0).toFixed(1)}%`}</Badge>
               )}
             </dd>
             <dd className="mt-1 text-[11px] text-fg-muted">Omzet dikurangi modal berbayar</dd>
@@ -276,7 +444,7 @@ export function LlmProfitReportCard() {
             <dt className="flex items-center justify-between gap-2 text-xs font-medium text-amber-900">
               <span>Cost Leads (Demo 14 Hari / Trial)</span>
               <span className="bk-tabular font-mono text-[11px] text-amber-800/80">
-                {(leads?.calls ?? 0).toLocaleString("id-ID")} request
+                {formatNumber(leads?.calls ?? 0)} request
               </span>
             </dt>
             <dd
@@ -303,7 +471,7 @@ export function LlmProfitReportCard() {
             <dt className="flex items-center justify-between gap-2 text-xs font-medium text-fg-muted">
               <span>Cost Internal (Seed / Demo Platform)</span>
               <span className="bk-tabular font-mono text-[11px] text-fg-faint">
-                {(internal?.calls ?? 0).toLocaleString("id-ID")} request
+                {formatNumber(internal?.calls ?? 0)} request
               </span>
             </dt>
             <dd
@@ -348,7 +516,7 @@ export function LlmProfitReportCard() {
             </strong>
           </span>
           <span className="bk-tabular ml-auto font-mono text-[11px] text-fg-muted">
-            {(s?.calls ?? 0).toLocaleString("id-ID")} request berbayar
+            {formatNumber(s?.calls ?? 0)} request berbayar
           </span>
         </div>
 
@@ -372,160 +540,120 @@ export function LlmProfitReportCard() {
         )}
 
         {/* Per-model & per-tenant breakdown */}
-        <div className="grid gap-8 lg:grid-cols-2">
+        <div className="space-y-8">
           <div className="min-w-0">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+            <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-fg-muted">
               Penggunaan &amp; Profit per Model
             </h3>
-            <div className="mt-2 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-line text-[10px] font-mono uppercase tracking-wider text-fg-muted">
-                  <tr>
-                    <th scope="col" className="py-2 pr-3">
-                      Model
-                    </th>
-                    <th scope="col" className="px-3 py-2 text-right">
-                      Modal
-                    </th>
-                    <th scope="col" className="px-3 py-2 text-right">
-                      Omzet
-                    </th>
-                    <th scope="col" className="py-2 pl-3 text-right">
-                      Profit
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line-soft">
-                  {initialLoading ? (
-                    <tr>
-                      <td colSpan={4} className="py-5 text-center text-fg-muted">
-                        Memuat data…
-                      </td>
-                    </tr>
-                  ) : (data?.byModel ?? []).length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="py-5 text-center text-fg-muted">
-                        Belum ada pemakaian pada periode ini.
-                      </td>
-                    </tr>
-                  ) : (
-                    (data?.byModel ?? []).map((row) => (
-                      <tr key={`${row.provider}:${row.model}:${row.displayName ?? ""}`}>
-                        <td className="py-2.5 pr-3">
-                          <div className="font-medium text-fg">{row.displayName || row.model}</div>
-                          <div className="mt-0.5 font-mono text-[10px] text-fg-faint">
-                            {row.provider} · {row.calls}x
-                            {(row.estimatedLegacyCount ?? 0) > 0
-                              ? ` · ${row.estimatedLegacyCount} est.`
-                              : ""}
-                          </div>
-                        </td>
-                        <td className="bk-tabular whitespace-nowrap px-3 py-2.5 text-right font-mono text-fg-muted">
-                          {(row.estimatedLegacyCount ?? 0) > 0 ? "~" : ""}
-                          {fmtRp(row.realCostIdr)}
-                        </td>
-                        <td className="bk-tabular whitespace-nowrap px-3 py-2.5 text-right font-mono text-fg">
-                          <div>{fmtRp(row.sellCostIdr)}</div>
-                          {(row.simulatedBillIdr ?? 0) > 0 && (
-                            <div className="text-[10px] text-fg-faint">
-                              sim. {fmtRp(row.simulatedBillIdr ?? 0)}
-                            </div>
-                          )}
-                        </td>
-                        <td className="bk-tabular whitespace-nowrap py-2.5 pl-3 text-right font-mono font-semibold text-emerald-700">
-                          {fmtRp(row.profitIdr)}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+            <DataTable
+              tableId="platform-llm-profit-models"
+              mode="client"
+              data={data?.byModel ?? []}
+              columns={modelColumns}
+              getRowId={(r) => `${r.provider}:${r.model}:${r.displayName ?? ""}`}
+              exportFilename="platform-llm-profit-models"
+              exportSheetName="Profit per Model"
+              loading={loading}
+              onRefresh={load}
+              lastUpdated={lastUpdated}
+              searchPlaceholder="Cari model atau provider..."
+              emptyTitle="Belum ada pemakaian"
+              emptyDescription="Belum ada pemakaian model pada periode ini."
+              renderMobileCard={(row) => (
+                <div className="space-y-2">
+                  <div>
+                    <div className="font-semibold text-fg">{row.displayName || row.model}</div>
+                    <div className="mt-0.5 font-mono text-[10px] text-fg-faint">
+                      {row.provider} · {formatNumber(row.calls)}x
+                      {(row.estimatedLegacyCount ?? 0) > 0
+                        ? ` · ${row.estimatedLegacyCount} est.`
+                        : ""}
+                    </div>
+                  </div>
+                  <dl className="grid grid-cols-3 gap-2 border-t border-line-soft pt-2 text-xs">
+                    <div>
+                      <dt className="text-[10px] text-fg-faint">Modal</dt>
+                      <dd className="bk-tabular font-mono text-fg-muted">
+                        {(row.estimatedLegacyCount ?? 0) > 0 ? "~" : ""}
+                        {fmtRp(row.realCostIdr)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] text-fg-faint">Omzet</dt>
+                      <dd className="bk-tabular font-mono text-fg">{fmtRp(row.sellCostIdr)}</dd>
+                    </div>
+                    <div className="text-right">
+                      <dt className="text-[10px] text-emerald-700">Profit</dt>
+                      <dd className="bk-tabular font-mono font-semibold text-emerald-700">
+                        {fmtRp(row.profitIdr)}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              )}
+            />
           </div>
 
           <div className="min-w-0">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+            <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-fg-muted">
               Biaya &amp; Profit per Tenant
             </h3>
-            <div className="mt-2 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-line text-[10px] font-mono uppercase tracking-wider text-fg-muted">
-                  <tr>
-                    <th scope="col" className="py-2 pr-3">
-                      Tenant
-                    </th>
-                    <th scope="col" className="px-3 py-2 text-right">
-                      Modal
-                    </th>
-                    <th scope="col" className="px-3 py-2 text-right">
-                      Omzet
-                    </th>
-                    <th scope="col" className="py-2 pl-3 text-right">
-                      Profit
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line-soft">
-                  {initialLoading ? (
-                    <tr>
-                      <td colSpan={4} className="py-5 text-center text-fg-muted">
-                        Memuat data…
-                      </td>
-                    </tr>
-                  ) : (data?.byTenant ?? []).length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="py-5 text-center text-fg-muted">
-                        Belum ada pemakaian pada periode ini.
-                      </td>
-                    </tr>
-                  ) : (
-                    (data?.byTenant ?? []).map((row) => {
-                      const badge = BILLING_BADGE[row.billingClass] ?? BILLING_BADGE.paid;
-                      const isNonPaid = row.billingClass !== "paid";
-                      return (
-                        <tr key={row.tenantId}>
-                          <td className="py-2.5 pr-3">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-medium text-fg">{row.tenantName}</span>
-                              <span
-                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold leading-none ${badge.cls}`}
-                              >
-                                {badge.label}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 font-mono text-[10px] text-fg-faint">
-                              {row.calls}x
-                              {(row.estimatedLegacyCount ?? 0) > 0
-                                ? ` · ${row.estimatedLegacyCount} est.`
-                                : ""}
-                            </div>
-                          </td>
-                          <td className="bk-tabular whitespace-nowrap px-3 py-2.5 text-right font-mono text-fg-muted">
-                            {(row.estimatedLegacyCount ?? 0) > 0 ? "~" : ""}
-                            {fmtRp(row.realCostIdr)}
-                          </td>
-                          <td className="bk-tabular whitespace-nowrap px-3 py-2.5 text-right font-mono text-fg">
-                            <div>{fmtRp(row.sellCostIdr)}</div>
-                            {isNonPaid && (row.simulatedBillIdr ?? 0) > 0 && (
-                              <div className="text-[10px] text-fg-faint">
-                                sim. {fmtRp(row.simulatedBillIdr ?? 0)}
-                              </div>
-                            )}
-                          </td>
-                          <td
-                            className={`bk-tabular whitespace-nowrap py-2.5 pl-3 text-right font-mono font-semibold ${
-                              isNonPaid ? "text-fg-faint" : "text-emerald-700"
-                            }`}
-                          >
-                            {fmtRp(row.profitIdr)}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+            <DataTable
+              tableId="platform-llm-profit"
+              mode="client"
+              data={data?.byTenant ?? []}
+              columns={tenantColumns}
+              getRowId={(r) => r.tenantId}
+              exportFilename="platform-llm-profit-tenants"
+              exportSheetName="Profit per Tenant"
+              loading={loading}
+              onRefresh={load}
+              lastUpdated={lastUpdated}
+              searchPlaceholder="Cari tenant atau kategori..."
+              emptyTitle="Belum ada pemakaian"
+              emptyDescription="Belum ada pemakaian tenant pada periode ini."
+              renderMobileCard={(row) => {
+                const badge = BILLING_BADGE[row.billingClass] ?? BILLING_BADGE.paid;
+                const isNonPaid = row.billingClass !== "paid";
+                return (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-fg">{row.tenantName}</span>
+                      <Badge tone={badge.tone}>{badge.label}</Badge>
+                    </div>
+                    <div className="font-mono text-[10px] text-fg-faint">
+                      {formatNumber(row.calls)}x
+                      {(row.estimatedLegacyCount ?? 0) > 0
+                        ? ` · ${row.estimatedLegacyCount} est.`
+                        : ""}
+                    </div>
+                    <dl className="grid grid-cols-3 gap-2 border-t border-line-soft pt-2 text-xs">
+                      <div>
+                        <dt className="text-[10px] text-fg-faint">Modal</dt>
+                        <dd className="bk-tabular font-mono text-fg-muted">
+                          {(row.estimatedLegacyCount ?? 0) > 0 ? "~" : ""}
+                          {fmtRp(row.realCostIdr)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-fg-faint">Omzet</dt>
+                        <dd className="bk-tabular font-mono text-fg">{fmtRp(row.sellCostIdr)}</dd>
+                      </div>
+                      <div className="text-right">
+                        <dt className="text-[10px] text-emerald-700">Profit</dt>
+                        <dd
+                          className={`bk-tabular font-mono font-semibold ${
+                            isNonPaid ? "text-fg-faint" : "text-emerald-700"
+                          }`}
+                        >
+                          {fmtRp(row.profitIdr)}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                );
+              }}
+            />
           </div>
         </div>
       </div>

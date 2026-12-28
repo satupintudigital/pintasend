@@ -1,19 +1,26 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowsClockwise, Check, Trash, UsersThree } from "@phosphor-icons/react";
-import type { AiPricingRule } from "@/lib/ai/modelAliases";
-import type { EnrichedLlmModel, NotifyFn } from "./types";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
   Field,
   btnPrimary,
-  btnSecondary,
   inputCls,
   inputMonoCls,
   sectionDescCls,
   sectionTitleCls,
   selectCls,
-} from "./ui";
+} from "@/components/ui/controls";
+import type { AiPricingRule } from "@/lib/ai/modelAliases";
+import { formatRupiah } from "@/lib/format";
+import type { EnrichedLlmModel, NotifyFn } from "./types";
 
 type TenantDraft = {
   usdRate: string | null;
@@ -53,7 +60,7 @@ function draftFromRule(rule: AiPricingRule | undefined): TenantDraft {
 
 function spendCapLabel(cap: number | null | undefined): string {
   if (cap === 0) return "Tanpa batas";
-  if (cap != null) return `Rp ${cap.toLocaleString("id-ID")}`;
+  if (cap != null) return formatRupiah(cap);
   return "Ikut global";
 }
 
@@ -80,8 +87,7 @@ export function LlmTenantPricingCard({
     draftFromRule(rules.find((r) => r.tenantId === firstTenantId)),
   );
   const [saving, setSaving] = useState(false);
-  const [busyResetId, setBusyResetId] = useState<string | null>(null);
-  const [resetConfirmId, setResetConfirmId] = useState<string | null>(null);
+  const [resetTarget, setResetTarget] = useState<AiPricingRule | null>(null);
 
   const activeModels = models.filter((m) => m.isActive);
   const currentRule = rules.find((r) => r.tenantId === selectedTenantId);
@@ -139,32 +145,164 @@ export function LlmTenantPricingCard({
   }
 
   async function handleResetTenantPricing(tenantId: string) {
-    setBusyResetId(tenantId);
-    try {
-      const res = await fetch(`/api/platform/llm-pricing?tenantId=${encodeURIComponent(tenantId)}`, {
-        method: "DELETE",
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        tenantRules?: AiPricingRule[];
-        error?: string;
-      };
-      if (!res.ok) {
-        notify("err", data.error ?? "Gagal mereset harga tenant");
-        return;
-      }
-      if (data.tenantRules) onRulesChange(data.tenantRules);
-      if (tenantId === selectedTenantId) {
-        setDraft(draftFromRule(undefined));
-      }
-      setResetConfirmId(null);
-      notify("ok", "Harga tenant dikembalikan ke Global Default.");
-    } catch {
-      notify("err", "Gagal menghubungi server");
-    } finally {
-      setBusyResetId(null);
+    const res = await fetch(`/api/platform/llm-pricing?tenantId=${encodeURIComponent(tenantId)}`, {
+      method: "DELETE",
+    });
+    const data = (await res.json()) as {
+      ok?: boolean;
+      tenantRules?: AiPricingRule[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error ?? "Gagal mereset harga tenant");
     }
+    if (data.tenantRules) onRulesChange(data.tenantRules);
+    if (tenantId === selectedTenantId) {
+      setDraft(draftFromRule(undefined));
+    }
+    setResetTarget(null);
+    notify("ok", "Harga tenant dikembalikan ke Global Default.");
   }
+
+  const columns = useMemo<DataTableColumnDef<AiPricingRule>[]>(() => {
+    const modelName = (id: string | null | undefined) => {
+      if (!id) return "Global";
+      return models.find((m) => m.id === id)?.displayName ?? "Global";
+    };
+
+    return [
+      {
+        id: "tenant",
+        accessorFn: (r) => r.tenantName || r.tenantId || "",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Tenant" />,
+        cell: ({ row }) => (
+          <span className="font-semibold text-fg">
+            {row.original.tenantName || row.original.tenantId}
+          </span>
+        ),
+        meta: {
+          exportHeader: "Tenant",
+          exportValue: (r) => r.tenantName || r.tenantId,
+        },
+      },
+      {
+        accessorKey: "usdToIdrRate",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Kurs" />,
+        cell: ({ row }) => (
+          <span className="bk-tabular whitespace-nowrap font-mono text-fg">
+            {formatRupiah(row.original.usdToIdrRate)}
+          </span>
+        ),
+        meta: {
+          align: "right",
+          numeric: true,
+          exportHeader: "Kurs USD->IDR",
+        },
+      },
+      {
+        accessorKey: "markupPercent",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Markup" />,
+        cell: ({ row }) => (
+          <span className="bk-tabular font-mono text-fg">{row.original.markupPercent}%</span>
+        ),
+        meta: {
+          align: "right",
+          numeric: true,
+          exportHeader: "Markup (%)",
+        },
+      },
+      {
+        id: "override",
+        accessorFn: (r) =>
+          `${r.overrideInputPer1MUsd ?? "Model"} / ${r.overrideOutputPer1MUsd ?? "Model"}`,
+        header: "Override In / Out",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <span className="bk-tabular whitespace-nowrap font-mono text-fg-muted">
+            {row.original.overrideInputPer1MUsd ?? "Model"} /{" "}
+            {row.original.overrideOutputPer1MUsd ?? "Model"}
+          </span>
+        ),
+        meta: {
+          exportHeader: "Override In / Out ($/1M)",
+          exportValue: (r) =>
+            `${r.overrideInputPer1MUsd ?? "Model"} / ${r.overrideOutputPer1MUsd ?? "Model"}`,
+        },
+      },
+      {
+        accessorKey: "monthlySpendCapIdr",
+        header: "Spend Cap / Bln",
+        cell: ({ row }) => (
+          <span className="bk-tabular whitespace-nowrap font-mono text-fg-muted">
+            {spendCapLabel(row.original.monthlySpendCapIdr)}
+          </span>
+        ),
+        meta: {
+          exportHeader: "Spend Cap / Bulan",
+          exportValue: (r) => spendCapLabel(r.monthlySpendCapIdr),
+        },
+      },
+      {
+        id: "defaultModel",
+        accessorFn: (r) => modelName(r.defaultModelId),
+        header: "Model Default",
+        cell: ({ row }) => (
+          <span className="text-fg-muted">{modelName(row.original.defaultModelId)}</span>
+        ),
+        meta: {
+          exportHeader: "Model Default",
+          exportValue: (r) => modelName(r.defaultModelId),
+        },
+      },
+      {
+        id: "fallbackModel",
+        accessorFn: (r) => modelName(r.fallbackModelId),
+        header: "Model Fallback",
+        cell: ({ row }) => (
+          <span className="text-fg-muted">{modelName(row.original.fallbackModelId)}</span>
+        ),
+        meta: {
+          exportHeader: "Model Fallback",
+          exportValue: (r) => modelName(r.fallbackModelId),
+        },
+      },
+      {
+        accessorKey: "notes",
+        header: "Catatan",
+        cell: ({ row }) => (
+          <span className="block max-w-[200px] truncate text-fg-muted" title={row.original.notes || undefined}>
+            {row.original.notes || "—"}
+          </span>
+        ),
+        meta: {
+          exportHeader: "Catatan",
+          exportValue: (r) => r.notes || "",
+        },
+      },
+      {
+        id: "actions",
+        header: "Aksi",
+        enableSorting: false,
+        enableHiding: false,
+        meta: { align: "right", exportable: false },
+        cell: ({ row }) => {
+          const tr = row.original;
+          return (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!tr.tenantId}
+              onClick={() => tr.tenantId && setResetTarget(tr)}
+              className="text-rose-700 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-800"
+            >
+              <Trash size={13} />
+              Reset ke Global
+            </Button>
+          );
+        },
+      },
+    ];
+  }, [models]);
 
   return (
     <section
@@ -338,227 +476,123 @@ export function LlmTenantPricingCard({
         </div>
       </form>
 
-      <div className="border-t border-line-soft">
-        <div className="flex items-center justify-between gap-2 px-5 py-4 sm:px-6">
+      <div className="border-t border-line-soft p-5 sm:p-6">
+        <div className="mb-3 flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-fg">Aturan khusus aktif</h3>
           <span className="bk-tabular text-[11px] text-fg-muted">{rules.length} tenant</span>
         </div>
 
-        {rules.length === 0 ? (
-          <p className="border-t border-line-soft px-5 py-5 text-xs leading-relaxed text-fg-muted sm:px-6">
-            Belum ada aturan khusus. Semua tenant memakai harga global.
-          </p>
-        ) : (
-          <>
-            <div className="hidden overflow-x-auto border-t border-line-soft lg:block">
-              <table className="w-full min-w-[880px] text-left text-xs">
-                <thead className="border-b border-line bg-ink-2/70 font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                  <tr>
-                    <th scope="col" className="px-4 py-3">
-                      Tenant
-                    </th>
-                    <th scope="col" className="px-3 py-3">
+        <DataTable
+          tableId="platform-llm-tenant-pricing"
+          mode="client"
+          data={rules}
+          columns={columns}
+          getRowId={(r) => r.id}
+          exportFilename="platform-llm-tenant-pricing"
+          exportSheetName="Harga Tenant"
+          searchPlaceholder="Cari tenant atau catatan..."
+          emptyTitle="Belum ada aturan khusus"
+          emptyDescription="Semua tenant saat ini memakai harga global/default."
+          renderMobileCard={(tr) => {
+            const defaultModel = tr.defaultModelId
+              ? models.find((m) => m.id === tr.defaultModelId)
+              : undefined;
+            const fallbackModel = tr.fallbackModelId
+              ? models.find((m) => m.id === tr.fallbackModelId)
+              : undefined;
+            return (
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-sm font-semibold text-fg">{tr.tenantName || tr.tenantId}</p>
+                  {tr.notes && (
+                    <p className="max-w-[50%] text-right text-[11px] text-fg-muted">{tr.notes}</p>
+                  )}
+                </div>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
                       Kurs
-                    </th>
-                    <th scope="col" className="px-3 py-3">
+                    </dt>
+                    <dd className="bk-tabular mt-0.5 font-mono text-fg">
+                      {formatRupiah(tr.usdToIdrRate)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
                       Markup
-                    </th>
-                    <th scope="col" className="px-3 py-3">
+                    </dt>
+                    <dd className="bk-tabular mt-0.5 font-mono text-fg">{tr.markupPercent}%</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
                       Override In / Out
-                    </th>
-                    <th scope="col" className="px-3 py-3">
+                    </dt>
+                    <dd className="bk-tabular mt-0.5 font-mono text-fg-muted">
+                      {tr.overrideInputPer1MUsd ?? "Model"} / {tr.overrideOutputPer1MUsd ?? "Model"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
                       Spend Cap / Bln
-                    </th>
-                    <th scope="col" className="px-3 py-3">
+                    </dt>
+                    <dd className="bk-tabular mt-0.5 font-mono text-fg-muted">
+                      {spendCapLabel(tr.monthlySpendCapIdr)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
                       Model Default
-                    </th>
-                    <th scope="col" className="px-3 py-3">
+                    </dt>
+                    <dd className="mt-0.5 text-fg-muted">
+                      {defaultModel ? defaultModel.displayName : "Global"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
                       Model Fallback
-                    </th>
-                    <th scope="col" className="px-3 py-3">
-                      Catatan
-                    </th>
-                    <th scope="col" className="px-4 py-3 text-right">
-                      Aksi
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line-soft">
-                  {rules.map((tr) => {
-                    const defaultModel = tr.defaultModelId
-                      ? models.find((m) => m.id === tr.defaultModelId)
-                      : undefined;
-                    const fallbackModel = tr.fallbackModelId
-                      ? models.find((m) => m.id === tr.fallbackModelId)
-                      : undefined;
-                    const busy = busyResetId === tr.tenantId;
-                    const confirming = resetConfirmId === tr.tenantId;
-                    return (
-                      <tr key={tr.id} className="align-middle transition-colors hover:bg-ink-2/40">
-                        <td className="px-4 py-3 font-semibold text-fg">
-                          {tr.tenantName || tr.tenantId}
-                        </td>
-                        <td className="bk-tabular whitespace-nowrap px-3 py-3 font-mono text-fg">
-                          Rp {tr.usdToIdrRate.toLocaleString("id-ID")}
-                        </td>
-                        <td className="bk-tabular px-3 py-3 font-mono text-fg">{tr.markupPercent}%</td>
-                        <td className="bk-tabular whitespace-nowrap px-3 py-3 font-mono text-fg-muted">
-                          {tr.overrideInputPer1MUsd ?? "Model"} / {tr.overrideOutputPer1MUsd ?? "Model"}
-                        </td>
-                        <td className="bk-tabular whitespace-nowrap px-3 py-3 font-mono text-fg-muted">
-                          {spendCapLabel(tr.monthlySpendCapIdr)}
-                        </td>
-                        <td className="px-3 py-3 text-fg-muted">
-                          {defaultModel ? defaultModel.displayName : "Global"}
-                        </td>
-                        <td className="px-3 py-3 text-fg-muted">
-                          {fallbackModel ? fallbackModel.displayName : "Global"}
-                        </td>
-                        <td className="max-w-[200px] px-3 py-3 text-fg-muted">{tr.notes || "—"}</td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right">
-                          {confirming ? (
-                            <div className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 p-0.5 pl-2.5">
-                              <span className="text-[10px] font-medium text-rose-700">Reset?</span>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => tr.tenantId && void handleResetTenantPricing(tr.tenantId)}
-                                className="rounded-full bg-rose-600 px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
-                              >
-                                Ya
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setResetConfirmId(null)}
-                                className="rounded-full px-2 py-1 text-[10px] font-semibold text-fg-muted transition hover:text-fg"
-                              >
-                                Batal
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => tr.tenantId && setResetConfirmId(tr.tenantId)}
-                              className="inline-flex items-center gap-1 rounded-full border border-line px-3 py-1.5 text-[11px] font-medium text-fg-muted transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
-                            >
-                              Reset ke Global
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            <ul className="divide-y divide-line-soft border-t border-line-soft lg:hidden">
-              {rules.map((tr) => {
-                const defaultModel = tr.defaultModelId
-                  ? models.find((m) => m.id === tr.defaultModelId)
-                  : undefined;
-                const fallbackModel = tr.fallbackModelId
-                  ? models.find((m) => m.id === tr.fallbackModelId)
-                  : undefined;
-                const busy = busyResetId === tr.tenantId;
-                const confirming = resetConfirmId === tr.tenantId;
-                return (
-                  <li key={tr.id} className="space-y-3 p-5 sm:p-6">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-semibold text-fg">{tr.tenantName || tr.tenantId}</p>
-                      {tr.notes && <p className="max-w-[50%] text-right text-[11px] text-fg-muted">{tr.notes}</p>}
-                    </div>
-                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
-                      <div>
-                        <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-                          Kurs
-                        </dt>
-                        <dd className="bk-tabular mt-0.5 font-mono text-fg">
-                          Rp {tr.usdToIdrRate.toLocaleString("id-ID")}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-                          Markup
-                        </dt>
-                        <dd className="bk-tabular mt-0.5 font-mono text-fg">{tr.markupPercent}%</dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-                          Override In / Out
-                        </dt>
-                        <dd className="bk-tabular mt-0.5 font-mono text-fg-muted">
-                          {tr.overrideInputPer1MUsd ?? "Model"} / {tr.overrideOutputPer1MUsd ?? "Model"}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-                          Spend Cap / Bln
-                        </dt>
-                        <dd className="bk-tabular mt-0.5 font-mono text-fg-muted">
-                          {spendCapLabel(tr.monthlySpendCapIdr)}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-                          Model Default
-                        </dt>
-                        <dd className="mt-0.5 text-fg-muted">
-                          {defaultModel ? defaultModel.displayName : "Global"}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-                          Model Fallback
-                        </dt>
-                        <dd className="mt-0.5 text-fg-muted">
-                          {fallbackModel ? fallbackModel.displayName : "Global"}
-                        </dd>
-                      </div>
-                    </dl>
-                    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line-soft pt-3">
-                      {confirming ? (
-                        <>
-                          <p className="mr-auto text-xs font-medium text-rose-700">
-                            Reset ke harga global?
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => setResetConfirmId(null)}
-                            className={btnSecondary}
-                          >
-                            Batal
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => tr.tenantId && void handleResetTenantPricing(tr.tenantId)}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-full bg-rose-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-rose-700 active:scale-[0.97] disabled:opacity-50 sm:py-2"
-                          >
-                            {busy && <ArrowsClockwise size={13} className="animate-spin" />}
-                            Ya, reset
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => tr.tenantId && setResetConfirmId(tr.tenantId)}
-                          className={btnSecondary}
-                        >
-                          <Trash size={13} />
-                          Reset ke Global
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </>
-        )}
+                    </dt>
+                    <dd className="mt-0.5 text-fg-muted">
+                      {fallbackModel ? fallbackModel.displayName : "Global"}
+                    </dd>
+                  </div>
+                </dl>
+                <div className="flex justify-end border-t border-line-soft pt-3">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!tr.tenantId}
+                    onClick={() => tr.tenantId && setResetTarget(tr)}
+                    className="text-rose-700 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-800"
+                  >
+                    <Trash size={13} />
+                    Reset ke Global
+                  </Button>
+                </div>
+              </div>
+            );
+          }}
+        />
       </div>
+
+      <ConfirmDialog
+        open={Boolean(resetTarget)}
+        onOpenChange={(open) => {
+          if (!open) setResetTarget(null);
+        }}
+        title="Reset harga tenant ke Global?"
+        description={
+          resetTarget
+            ? `Aturan harga khusus untuk "${resetTarget.tenantName || resetTarget.tenantId}" akan dihapus dan dikembalikan ke pengaturan harga Global Default.`
+            : ""
+        }
+        confirmLabel="Ya, reset"
+        tone="danger"
+        onConfirm={async () => {
+          if (resetTarget?.tenantId) {
+            await handleResetTenantPricing(resetTarget.tenantId);
+          }
+        }}
+      />
     </section>
   );
 }

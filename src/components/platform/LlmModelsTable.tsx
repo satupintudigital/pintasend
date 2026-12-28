@@ -1,14 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle, WarningCircle, X } from "@phosphor-icons/react";
 import type { AiFeatureRouteRecord, AiPricingRule } from "@/lib/ai/modelAliases";
+import { formatRupiah } from "@/lib/format";
+import { notify as toast } from "@/lib/notify";
 import { LlmFeatureRoutesCard } from "./llm/LlmFeatureRoutesCard";
 import { LlmGlobalPricingCard } from "./llm/LlmGlobalPricingCard";
 import { LlmModelMappingPanel } from "./llm/LlmModelMappingPanel";
 import { LlmProfitReportCard } from "./llm/LlmProfitReportCard";
 import { LlmTenantPricingCard } from "./llm/LlmTenantPricingCard";
-import type { EnrichedLlmModel, GlobalPricingDraft, NotifyFn, NotifyKind } from "./llm/types";
+import type { EnrichedLlmModel, GlobalPricingDraft, NotifyFn } from "./llm/types";
 
 export type { EnrichedLlmModel } from "./llm/types";
 
@@ -21,42 +22,6 @@ const TABS: ReadonlyArray<{ id: TabId; label: string }> = [
   { id: "harga-tenant", label: "Harga Tenant" },
   { id: "profit", label: "Laporan Profit" },
 ];
-
-type Notice = { id: number; kind: NotifyKind; text: string };
-
-function NoticeToast({ notice, onClose }: { notice: Notice | null; onClose: () => void }) {
-  useEffect(() => {
-    if (!notice || notice.kind !== "ok") return;
-    const timer = window.setTimeout(onClose, 4500);
-    return () => window.clearTimeout(timer);
-  }, [notice, onClose]);
-
-  return (
-    <div className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex sm:inset-x-auto sm:bottom-6 sm:right-6">
-      {notice && (
-        <div
-          role={notice.kind === "err" ? "alert" : "status"}
-          className="bk-panel-in pointer-events-auto flex w-full items-start gap-2.5 rounded-2xl border border-line bg-surface px-4 py-3 shadow-lg shadow-ink/10 sm:w-auto sm:max-w-sm"
-        >
-          {notice.kind === "ok" ? (
-            <CheckCircle size={18} weight="fill" className="mt-0.5 shrink-0 text-emerald-600" />
-          ) : (
-            <WarningCircle size={18} weight="fill" className="mt-0.5 shrink-0 text-rose-600" />
-          )}
-          <p className="flex-1 text-xs leading-relaxed text-fg">{notice.text}</p>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup notifikasi"
-            className="-mr-1 -mt-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fg-muted transition hover:bg-ink-2 hover:text-fg"
-          >
-            <X size={14} />
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
 
 export function LlmModelsTable({
   initialModels,
@@ -72,11 +37,13 @@ export function LlmModelsTable({
   tenants: Array<{ id: string; name: string }>;
 }) {
   const [tab, setTab] = useState<TabId>("model");
-  const [notice, setNotice] = useState<Notice | null>(null);
   const notify = useCallback<NotifyFn>((kind, text) => {
-    setNotice({ id: Date.now(), kind, text });
+    if (kind === "ok") {
+      toast.success(text);
+    } else {
+      toast.error(text);
+    }
   }, []);
-  const closeNotice = useCallback(() => setNotice(null), []);
 
   const [models, setModels] = useState<EnrichedLlmModel[]>(initialModels);
   const [tenantRules, setTenantRules] = useState<AiPricingRule[]>(initialTenantPricing);
@@ -260,14 +227,14 @@ export function LlmModelsTable({
   const summary = [
     { label: "Model aktif", value: `${activeModelsCount}/${models.length}` },
     { label: "Model default", value: defaultModelName },
-    { label: "Kurs jual", value: `Rp ${Math.round(effectiveSellFx).toLocaleString("id-ID")}` },
+    { label: "Kurs jual", value: formatRupiah(effectiveSellFx) },
     { label: "Markup global", value: `${activeMarkup}%` },
     {
       label: "Spend cap / bln",
       value:
         !Number.isFinite(parsedSpendCap) || parsedSpendCap === 0
           ? "Tanpa batas"
-          : `Rp ${Math.round(parsedSpendCap).toLocaleString("id-ID")}`,
+          : formatRupiah(parsedSpendCap),
     },
     { label: "Aturan tenant", value: `${tenantRules.length} khusus` },
   ];
@@ -396,8 +363,6 @@ export function LlmModelsTable({
       >
         <LlmProfitReportCard />
       </div>
-
-      <NoticeToast notice={notice} onClose={closeNotice} />
     </div>
   );
 }

@@ -1,12 +1,11 @@
 "use client";
 
-import { Fragment, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import {
   ArrowsClockwise,
   CaretRight,
   Check,
   Key,
-  MagnifyingGlass,
   Plus,
   Robot,
   Star,
@@ -14,9 +13,17 @@ import {
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
-import { computePer1MPreview } from "@/lib/ai/pricingCalc";
-import type { EnrichedLlmModel, NotifyFn, PreviewConfig } from "./types";
 import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Dialog } from "@/components/ui/Dialog";
+import {
+  Checkbox,
   Field,
   Switch,
   btnPrimary,
@@ -29,10 +36,13 @@ import {
   sectionDescCls,
   sectionTitleCls,
   selectCls,
-} from "./ui";
+} from "@/components/ui/controls";
+import { computePer1MPreview } from "@/lib/ai/pricingCalc";
+import { formatRupiah } from "@/lib/format";
+import type { EnrichedLlmModel, NotifyFn, PreviewConfig } from "./types";
 
 const PROVIDER_OPTIONS = ["google", "openai", "anthropic", "deepseek", "groq", "custom"];
-const fmtRp = (n: number) => `Rp ${Math.round(n || 0).toLocaleString("id-ID")}`;
+const fmtRp = (n: number) => formatRupiah(n || 0);
 
 function snapshot(m: EnrichedLlmModel): string {
   return JSON.stringify([
@@ -52,16 +62,10 @@ function snapshot(m: EnrichedLlmModel): string {
 
 function KeyBadge({ ok, env }: { ok: boolean; env?: string }) {
   return (
-    <span
-      title={env || undefined}
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-        ok
-          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-          : "border-amber-200 bg-amber-50 text-amber-800"
-      }`}
-    >
-      <span className={`h-1.5 w-1.5 rounded-full ${ok ? "bg-emerald-500" : "bg-amber-500"}`} />
-      {ok ? "Key siap" : "Key belum diset"}
+    <span title={env || undefined} className="inline-flex">
+      <Badge tone={ok ? "success" : "warning"}>
+        {ok ? "Key siap" : "Key belum diset"}
+      </Badge>
     </span>
   );
 }
@@ -171,9 +175,8 @@ export function LlmModelMappingPanel({
   notify: NotifyFn;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
+  const [advancedModelId, setAdvancedModelId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<EnrichedLlmModel | null>(null);
   const [baseline, setBaseline] = useState<Record<string, string>>(() =>
     Object.fromEntries(models.map((m) => [m.id, snapshot(m)])),
   );
@@ -193,23 +196,31 @@ export function LlmModelMappingPanel({
   const [showAddAdvanced, setShowAddAdvanced] = useState(false);
   const [adding, setAdding] = useState(false);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return models;
-    return models.filter((m) =>
-      [m.displayName, m.realModel, m.provider].some((v) => (v || "").toLowerCase().includes(q)),
-    );
-  }, [models, search]);
+  const advancedModel = useMemo(
+    () => (advancedModelId ? models.find((m) => m.id === advancedModelId) ?? null : null),
+    [advancedModelId, models],
+  );
 
-  const activeCount = models.filter((m) => m.isActive).length;
+  const patchModel = useCallback(
+    (id: string, patch: Partial<EnrichedLlmModel>) => {
+      onChange((prev) => prev.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+    },
+    [onChange],
+  );
 
-  function patchModel(id: string, patch: Partial<EnrichedLlmModel>) {
-    onChange((prev) => prev.map((x) => (x.id === id ? { ...x, ...patch } : x)));
-  }
-
-  function toggleExpanded(id: string) {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  }
+  const renderPreview = useCallback(
+    (m: EnrichedLlmModel) =>
+      computePer1MPreview({
+        realInputCostPer1MUsd: m.realInputCostPer1MUsd || 0,
+        realOutputCostPer1MUsd: m.realOutputCostPer1MUsd || 0,
+        sellInputCostPer1MUsd: previewConfig.overrideIn ?? m.inputCostPer1MUsd ?? 0,
+        sellOutputCostPer1MUsd: previewConfig.overrideOut ?? m.outputCostPer1MUsd ?? 0,
+        markupPercent: previewConfig.markupPercent,
+        baseUsdToIdrRate: previewConfig.baseFx,
+        sellUsdToIdrRate: previewConfig.sellFx,
+      }),
+    [previewConfig],
+  );
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -260,7 +271,6 @@ export function LlmModelMappingPanel({
       setIsDefaultNew(false);
       setShowAddAdvanced(false);
       setAddOpen(false);
-      setSearch("");
       notify("ok", `Mapping '${added.realModel}' → '${added.displayName}' ditambahkan.`);
     } catch {
       notify("err", "Gagal menghubungi server");
@@ -269,125 +279,386 @@ export function LlmModelMappingPanel({
     }
   }
 
-  async function handleSave(m: EnrichedLlmModel) {
-    setBusyId(m.id);
-    try {
-      const res = await fetch(`/api/platform/llm-models/${m.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          provider: m.provider,
-          realModel: m.realModel,
-          displayName: m.displayName,
-          realInputCostPer1MUsd: m.realInputCostPer1MUsd,
-          realOutputCostPer1MUsd: m.realOutputCostPer1MUsd,
-          inputCostPer1MUsd: m.inputCostPer1MUsd,
-          outputCostPer1MUsd: m.outputCostPer1MUsd,
-          isDefault: m.isDefault,
-          baseUrl: m.baseUrl || null,
-          apiKeyEnv: m.apiKeyEnv || null,
-          isActive: m.isActive,
-        }),
-      });
-      const data = (await res.json()) as { ok?: boolean; model?: EnrichedLlmModel; error?: string };
-      if (!res.ok || !data.model) {
-        notify("err", data.error ?? "Gagal menyimpan perubahan");
-        return;
-      }
-      const saved = { ...m, ...data.model };
-      onChange((prev) =>
-        prev.map((x) => {
-          if (x.id === m.id) return saved;
-          if (data.model!.isDefault) return { ...x, isDefault: false };
-          return x;
-        }),
-      );
-      setBaseline((prev) => {
-        const next = { ...prev, [m.id]: snapshot(saved) };
-        if (data.model!.isDefault) {
-          for (const x of models) {
-            if (x.id !== m.id && x.isDefault) next[x.id] = snapshot({ ...x, isDefault: false });
+  const handleSave = useCallback(
+    async (m: EnrichedLlmModel) => {
+      setBusyId(m.id);
+      try {
+        const res = await fetch(`/api/platform/llm-models/${m.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            provider: m.provider,
+            realModel: m.realModel,
+            displayName: m.displayName,
+            realInputCostPer1MUsd: m.realInputCostPer1MUsd,
+            realOutputCostPer1MUsd: m.realOutputCostPer1MUsd,
+            inputCostPer1MUsd: m.inputCostPer1MUsd,
+            outputCostPer1MUsd: m.outputCostPer1MUsd,
+            isDefault: m.isDefault,
+            baseUrl: m.baseUrl || null,
+            apiKeyEnv: m.apiKeyEnv || null,
+            isActive: m.isActive,
+          }),
+        });
+        const data = (await res.json()) as { ok?: boolean; model?: EnrichedLlmModel; error?: string };
+        if (!res.ok || !data.model) {
+          notify("err", data.error ?? "Gagal menyimpan perubahan");
+          return;
+        }
+        const saved = { ...m, ...data.model };
+        onChange((prev) =>
+          prev.map((x) => {
+            if (x.id === m.id) return saved;
+            if (data.model!.isDefault) return { ...x, isDefault: false };
+            return x;
+          }),
+        );
+        setBaseline((prev) => {
+          const next = { ...prev, [m.id]: snapshot(saved) };
+          if (data.model!.isDefault) {
+            for (const x of models) {
+              if (x.id !== m.id && x.isDefault) next[x.id] = snapshot({ ...x, isDefault: false });
+            }
           }
-        }
-        return next;
-      });
-      notify("ok", `Mapping '${saved.displayName}' disimpan.`);
-    } catch {
-      notify("err", "Gagal menghubungi server");
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleSetDefault(m: EnrichedLlmModel) {
-    if (m.isDefault) return;
-    setBusyId(m.id);
-    try {
-      const res = await fetch(`/api/platform/llm-models/${m.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isDefault: true }),
-      });
-      const data = (await res.json()) as { ok?: boolean; model?: EnrichedLlmModel; error?: string };
-      if (!res.ok || !data.model) {
-        notify("err", data.error ?? "Gagal mengubah model default");
-        return;
+          return next;
+        });
+        notify("ok", `Mapping '${saved.displayName}' disimpan.`);
+      } catch {
+        notify("err", "Gagal menghubungi server");
+      } finally {
+        setBusyId(null);
       }
-      onChange((prev) =>
-        prev.map((x) =>
-          x.id === m.id ? { ...x, ...data.model!, isDefault: true } : { ...x, isDefault: false },
+    },
+    [models, notify, onChange],
+  );
+
+  const handleSetDefault = useCallback(
+    async (m: EnrichedLlmModel) => {
+      if (m.isDefault) return;
+      setBusyId(m.id);
+      try {
+        const res = await fetch(`/api/platform/llm-models/${m.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ isDefault: true }),
+        });
+        const data = (await res.json()) as { ok?: boolean; model?: EnrichedLlmModel; error?: string };
+        if (!res.ok || !data.model) {
+          notify("err", data.error ?? "Gagal mengubah model default");
+          return;
+        }
+        onChange((prev) =>
+          prev.map((x) =>
+            x.id === m.id ? { ...x, ...data.model!, isDefault: true } : { ...x, isDefault: false },
+          ),
+        );
+        setBaseline((prev) => {
+          const next = { ...prev };
+          for (const x of models) {
+            if (x.id === m.id) next[x.id] = snapshot({ ...x, ...data.model!, isDefault: true });
+            else if (x.isDefault) next[x.id] = snapshot({ ...x, isDefault: false });
+          }
+          return next;
+        });
+        notify("ok", `'${m.displayName}' ditetapkan sebagai model default.`);
+      } catch {
+        notify("err", "Gagal menghubungi server");
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [models, notify, onChange],
+  );
+
+  const handleDelete = useCallback(
+    async (m: EnrichedLlmModel) => {
+      setBusyId(m.id);
+      try {
+        const res = await fetch(`/api/platform/llm-models/${m.id}`, { method: "DELETE" });
+        if (!res.ok) {
+          throw new Error("Gagal menghapus mapping");
+        }
+        onChange((prev) => prev.filter((x) => x.id !== m.id));
+        setBaseline((prev) => {
+          const next = { ...prev };
+          delete next[m.id];
+          return next;
+        });
+        setDeleteTarget(null);
+        notify("ok", `Mapping '${m.displayName}' dihapus.`);
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [notify, onChange],
+  );
+
+  const overrideActive = previewConfig.overrideIn !== null || previewConfig.overrideOut !== null;
+
+  const columns = useMemo<DataTableColumnDef<EnrichedLlmModel>[]>(
+    () => [
+      {
+        id: "model",
+        accessorFn: (m) => `${m.displayName} ${m.realModel} ${m.provider}`,
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Model & Alias" />,
+        cell: ({ row }) => {
+          const m = row.original;
+          const busy = busyId === m.id;
+          const dirty = baseline[m.id] !== snapshot(m);
+          return (
+            <div className="min-w-[240px] max-w-[340px] space-y-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleSetDefault(m)}
+                  title={m.isDefault ? "Model default" : "Jadikan model default"}
+                  aria-label={
+                    m.isDefault
+                      ? `${m.displayName} adalah model default`
+                      : `Jadikan ${m.displayName} model default`
+                  }
+                  aria-pressed={m.isDefault}
+                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 disabled:opacity-50 ${
+                    m.isDefault
+                      ? "border-amber-200 bg-amber-50 text-amber-700"
+                      : "border-line bg-surface text-fg-faint hover:border-amber-200 hover:bg-amber-50 hover:text-amber-700"
+                  }`}
+                >
+                  <Star size={15} weight={m.isDefault ? "fill" : "regular"} />
+                </button>
+                <input
+                  aria-label="Alias tenant"
+                  type="text"
+                  value={m.displayName}
+                  onChange={(e) => patchModel(m.id, { displayName: e.target.value })}
+                  placeholder="Alias tenant"
+                  className={`${compactInputCls} font-semibold`}
+                />
+              </div>
+              <input
+                aria-label="Model asli"
+                type="text"
+                value={m.realModel}
+                onChange={(e) => patchModel(m.id, { realModel: e.target.value })}
+                placeholder="model-asli"
+                className={compactMonoCls}
+              />
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                <select
+                  aria-label="Provider"
+                  value={m.provider}
+                  onChange={(e) => patchModel(m.id, { provider: e.target.value })}
+                  className={`${compactInputCls} w-[104px] pr-6`}
+                >
+                  {PROVIDER_OPTIONS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                {m.apiKeyConfigured !== undefined && (
+                  <KeyBadge ok={m.apiKeyConfigured} env={m.apiKeyEnvName} />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAdvancedModelId(m.id)}
+                  className="inline-flex items-center gap-1 text-[10px] font-medium text-fg-muted transition-colors hover:text-fg"
+                >
+                  <Key size={11} />
+                  URL / Env Key
+                </button>
+                {dirty && <Badge tone="warning">Belum disimpan</Badge>}
+              </div>
+            </div>
+          );
+        },
+        meta: {
+          exportHeader: "Alias Tenant",
+          exportValue: (m) => m.displayName,
+        },
+      },
+      {
+        id: "providerExport",
+        accessorKey: "provider",
+        header: "Provider",
+        cell: ({ row }) => (
+          <span className="font-mono text-[11px] uppercase text-fg-muted">
+            {row.original.provider}
+          </span>
         ),
-      );
-      setBaseline((prev) => {
-        const next = { ...prev };
-        for (const x of models) {
-          if (x.id === m.id) next[x.id] = snapshot({ ...x, ...data.model!, isDefault: true });
-          else if (x.isDefault) next[x.id] = snapshot({ ...x, isDefault: false });
-        }
-        return next;
-      });
-      notify("ok", `'${m.displayName}' ditetapkan sebagai model default.`);
-    } catch {
-      notify("err", "Gagal menghubungi server");
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleDelete(m: EnrichedLlmModel) {
-    setBusyId(m.id);
-    try {
-      const res = await fetch(`/api/platform/llm-models/${m.id}`, { method: "DELETE" });
-      if (!res.ok) {
-        notify("err", "Gagal menghapus mapping");
-        return;
-      }
-      onChange((prev) => prev.filter((x) => x.id !== m.id));
-      setBaseline((prev) => {
-        const next = { ...prev };
-        delete next[m.id];
-        return next;
-      });
-      setConfirmDeleteId(null);
-      notify("ok", `Mapping '${m.displayName}' dihapus.`);
-    } catch {
-      notify("err", "Gagal menghubungi server");
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  function renderPreview(m: EnrichedLlmModel) {
-    return computePer1MPreview({
-      realInputCostPer1MUsd: m.realInputCostPer1MUsd || 0,
-      realOutputCostPer1MUsd: m.realOutputCostPer1MUsd || 0,
-      sellInputCostPer1MUsd: previewConfig.overrideIn ?? m.inputCostPer1MUsd ?? 0,
-      sellOutputCostPer1MUsd: previewConfig.overrideOut ?? m.outputCostPer1MUsd ?? 0,
-      markupPercent: previewConfig.markupPercent,
-      baseUsdToIdrRate: previewConfig.baseFx,
-      sellUsdToIdrRate: previewConfig.sellFx,
-    });
-  }
+        meta: {
+          exportHeader: "Provider",
+          exportValue: (m) => m.provider,
+        },
+      },
+      {
+        id: "realModelExport",
+        accessorKey: "realModel",
+        header: "Model Asli",
+        cell: ({ row }) => (
+          <span className="font-mono text-[11px] text-fg-muted">{row.original.realModel}</span>
+        ),
+        meta: {
+          exportHeader: "Model Asli",
+          exportValue: (m) => m.realModel,
+        },
+      },
+      {
+        id: "rates",
+        accessorFn: (m) => m.inputCostPer1MUsd,
+        header: "Tarif $/1M",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const m = row.original;
+          const missingRealCost =
+            (m.realInputCostPer1MUsd || 0) === 0 && (m.realOutputCostPer1MUsd || 0) === 0;
+          return (
+            <div className="whitespace-nowrap">
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-9 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+                    Modal
+                  </span>
+                  <CostPair
+                    ariaIn="Modal input per 1M USD"
+                    ariaOut="Modal output per 1M USD"
+                    valueIn={m.realInputCostPer1MUsd}
+                    valueOut={m.realOutputCostPer1MUsd}
+                    onChangeIn={(n) => patchModel(m.id, { realInputCostPer1MUsd: n })}
+                    onChangeOut={(n) => patchModel(m.id, { realOutputCostPer1MUsd: n })}
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-9 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+                    Jual
+                  </span>
+                  <CostPair
+                    ariaIn="Harga jual input per 1M USD"
+                    ariaOut="Harga jual output per 1M USD"
+                    valueIn={m.inputCostPer1MUsd}
+                    valueOut={m.outputCostPer1MUsd}
+                    onChangeIn={(n) => patchModel(m.id, { inputCostPer1MUsd: n })}
+                    onChangeOut={(n) => patchModel(m.id, { outputCostPer1MUsd: n })}
+                  />
+                </div>
+              </div>
+              {missingRealCost && (
+                <p className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium text-amber-800">
+                  <WarningCircle size={11} />
+                  Modal belum diisi
+                </p>
+              )}
+              {overrideActive && (
+                <p className="mt-1.5 text-[10px] text-fg-faint">Override global aktif</p>
+              )}
+            </div>
+          );
+        },
+        meta: {
+          exportHeader: "Modal/Jual ($/1M)",
+          exportValue: (m) =>
+            `Modal ${m.realInputCostPer1MUsd}/${m.realOutputCostPer1MUsd} | Jual ${m.inputCostPer1MUsd}/${m.outputCostPer1MUsd}`,
+        },
+      },
+      {
+        id: "preview",
+        accessorFn: (m) => renderPreview(m).profitInputIdr,
+        header: "Hasil (Rp/1M)",
+        enableSorting: false,
+        meta: {
+          align: "right",
+          numeric: true,
+          exportHeader: "Profit Net In/Out (Rp/1M)",
+          exportValue: (m) => {
+            const p = renderPreview(m);
+            return `In ${Math.round(p.profitInputIdr)} / Out ${Math.round(p.profitOutputIdr)}`;
+          },
+        },
+        cell: ({ row }) => {
+          const preview = renderPreview(row.original);
+          return (
+            <div className="bk-tabular inline-flex flex-col items-end gap-2 whitespace-nowrap font-mono text-[11px]">
+              <div className="text-fg">
+                <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+                  Jual Net
+                </div>
+                <div>
+                  <span className="text-fg-faint">In</span>{" "}
+                  <span className="font-medium">{fmtRp(preview.sellInputIdr)}</span>
+                </div>
+                <div>
+                  <span className="text-fg-faint">Out</span>{" "}
+                  <span className="font-medium">{fmtRp(preview.sellOutputIdr)}</span>
+                </div>
+              </div>
+              <div className="text-emerald-700">
+                <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
+                  Profit
+                </div>
+                <div className="font-semibold">In {fmtRp(preview.profitInputIdr)}</div>
+                <div>Out {fmtRp(preview.profitOutputIdr)}</div>
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "isActive",
+        header: "Aktif",
+        meta: {
+          align: "center",
+          exportHeader: "Aktif",
+          exportValue: (m) => (m.isActive ? "Ya" : "Tidak"),
+        },
+        cell: ({ row }) => {
+          const m = row.original;
+          return (
+            <Switch
+              size="sm"
+              checked={m.isActive}
+              onChange={(next) => patchModel(m.id, { isActive: next })}
+              label={`Aktifkan ${m.displayName}`}
+            />
+          );
+        },
+      },
+      {
+        id: "actions",
+        header: "Aksi",
+        enableSorting: false,
+        enableHiding: false,
+        meta: { align: "right", exportable: false },
+        cell: ({ row }) => {
+          const m = row.original;
+          const busy = busyId === m.id;
+          return (
+            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <Button
+                size="sm"
+                loading={busy}
+                onClick={() => void handleSave(m)}
+              >
+                <Check size={12} weight="bold" />
+                Simpan
+              </Button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setDeleteTarget(m)}
+                aria-label={`Hapus ${m.displayName}`}
+                title="Hapus mapping"
+                className={iconBtn}
+              >
+                <Trash size={14} />
+              </button>
+            </div>
+          );
+        },
+      },
+    ],
+    [baseline, busyId, handleSave, handleSetDefault, overrideActive, patchModel, renderPreview],
+  );
 
   return (
     <section
@@ -459,11 +730,9 @@ export function LlmModelMappingPanel({
               />
             </Field>
             <label className="flex min-h-[42px] cursor-pointer items-center gap-2.5 self-end rounded-xl border border-line bg-surface px-3 text-xs font-medium text-fg transition-colors hover:border-fg-faint/40">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={isDefaultNew}
                 onChange={(e) => setIsDefaultNew(e.target.checked)}
-                className="h-4 w-4 accent-accent"
               />
               Jadikan model default
             </label>
@@ -567,601 +836,276 @@ export function LlmModelMappingPanel({
         </form>
       )}
 
-      <div className="flex flex-col gap-3 border-t border-line-soft px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <div className="relative w-full sm:max-w-xs">
-          <MagnifyingGlass
-            size={15}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-faint"
-          />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari alias, model, atau provider"
-            aria-label="Cari model"
-            className={`${inputCls} py-2 pl-9 sm:py-2`}
-          />
-        </div>
-        <p className="bk-tabular text-[11px] text-fg-muted">
-          {search.trim()
-            ? `${filtered.length} dari ${models.length} model cocok`
-            : `${models.length} model · ${activeCount} aktif`}
-        </p>
-      </div>
-
-      {models.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 border-t border-line-soft px-6 py-12 text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/10 text-emerald-700">
-            <Robot size={24} weight="duotone" />
-          </span>
-          <div>
-            <p className="text-sm font-semibold text-fg">Belum ada model terdaftar</p>
-            <p className="mx-auto mt-1 max-w-[42ch] text-xs leading-relaxed text-fg-muted">
-              Tambahkan mapping provider dan model pertama agar fitur AI bisa memakai alias yang
-              aman untuk tenant.
-            </p>
-          </div>
-          {!addOpen && (
-            <button type="button" onClick={() => setAddOpen(true)} className={btnPrimary}>
-              <Plus size={14} weight="bold" />
-              Tambah Model
-            </button>
-          )}
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 border-t border-line-soft px-6 py-10 text-center">
-          <p className="text-sm font-semibold text-fg">Tidak ada model yang cocok</p>
-          <p className="text-xs text-fg-muted">
-            Tidak ada alias, model, atau provider yang mengandung &ldquo;{search.trim()}&rdquo;.
-          </p>
-          <button
-            type="button"
-            onClick={() => setSearch("")}
-            className="mt-1 text-xs font-semibold text-emerald-700 underline-offset-4 hover:underline"
-          >
-            Hapus pencarian
-          </button>
-        </div>
-      ) : (
-        <>
-          {/* Desktop / wide table */}
-          <div className="hidden overflow-x-auto border-t border-line-soft xl:block">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-line bg-ink-2/70 font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                <tr>
-                  <th scope="col" className="px-5 py-3 lg:px-6">
-                    Model &amp; Alias
-                  </th>
-                  <th scope="col" className="px-3 py-3">
-                    Tarif $/1M
-                  </th>
-                  <th scope="col" className="px-3 py-3 text-right">
-                    Hasil (Rp/1M)
-                  </th>
-                  <th scope="col" className="px-3 py-3 text-center">
-                    Aktif
-                  </th>
-                  <th scope="col" className="px-5 py-3 text-right lg:px-6">
-                    Aksi
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line-soft">
-                {filtered.map((m) => {
-                  const isExpanded = Boolean(expandedIds[m.id]);
-                  const busy = busyId === m.id;
-                  const dirty = baseline[m.id] !== snapshot(m);
-                  const confirming = confirmDeleteId === m.id;
-                  const missingRealCost =
-                    (m.realInputCostPer1MUsd || 0) === 0 && (m.realOutputCostPer1MUsd || 0) === 0;
-                  const preview = renderPreview(m);
-                  const overrideActive =
-                    previewConfig.overrideIn !== null || previewConfig.overrideOut !== null;
-
-                  return (
-                    <Fragment key={m.id}>
-                      <tr
-                        className={`align-top transition-colors hover:bg-ink-2/40 ${
-                          dirty ? "bg-amber-50/30" : ""
-                        }`}
-                      >
-                        <td className="px-5 py-4 lg:px-6">
-                          <div className="min-w-[220px] max-w-[340px] space-y-2">
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleSetDefault(m)}
-                                title={m.isDefault ? "Model default" : "Jadikan model default"}
-                                aria-label={
-                                  m.isDefault
-                                    ? `${m.displayName} adalah model default`
-                                    : `Jadikan ${m.displayName} model default`
-                                }
-                                aria-pressed={m.isDefault}
-                                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 disabled:opacity-50 ${
-                                  m.isDefault
-                                    ? "border-amber-200 bg-amber-50 text-amber-500"
-                                    : "border-line bg-surface text-fg-faint hover:border-amber-200 hover:bg-amber-50 hover:text-amber-500"
-                                }`}
-                              >
-                                <Star size={15} weight={m.isDefault ? "fill" : "regular"} />
-                              </button>
-                              <input
-                                aria-label="Alias tenant"
-                                type="text"
-                                value={m.displayName}
-                                onChange={(e) => patchModel(m.id, { displayName: e.target.value })}
-                                placeholder="Alias tenant"
-                                className={`${compactInputCls} font-semibold`}
-                              />
-                            </div>
-                            <input
-                              aria-label="Model asli"
-                              type="text"
-                              value={m.realModel}
-                              onChange={(e) => patchModel(m.id, { realModel: e.target.value })}
-                              placeholder="model-asli"
-                              className={compactMonoCls}
-                            />
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                              <select
-                                aria-label="Provider"
-                                value={m.provider}
-                                onChange={(e) => patchModel(m.id, { provider: e.target.value })}
-                                className={`${compactInputCls} w-[104px] pr-6`}
-                              >
-                                {PROVIDER_OPTIONS.map((p) => (
-                                  <option key={p} value={p}>
-                                    {p}
-                                  </option>
-                                ))}
-                              </select>
-                              {m.apiKeyConfigured !== undefined && (
-                                <KeyBadge ok={m.apiKeyConfigured} env={m.apiKeyEnvName} />
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => toggleExpanded(m.id)}
-                                aria-expanded={isExpanded}
-                                className="inline-flex items-center gap-1 text-[10px] font-medium text-fg-muted transition-colors hover:text-fg"
-                              >
-                                <Key size={11} />
-                                URL / Env Key
-                                <CaretRight
-                                  size={10}
-                                  className={`transition-transform ${isExpanded ? "rotate-90" : ""}`}
-                                />
-                              </button>
-                              {dirty && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-800">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                                  Belum disimpan
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-4">
-                          <div className="space-y-2">
-                            <div className="flex items-center gap-2">
-                              <span className="w-9 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-                                Modal
-                              </span>
-                              <CostPair
-                                ariaIn="Modal input per 1M USD"
-                                ariaOut="Modal output per 1M USD"
-                                valueIn={m.realInputCostPer1MUsd}
-                                valueOut={m.realOutputCostPer1MUsd}
-                                onChangeIn={(n) => patchModel(m.id, { realInputCostPer1MUsd: n })}
-                                onChangeOut={(n) => patchModel(m.id, { realOutputCostPer1MUsd: n })}
-                              />
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="w-9 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-                                Jual
-                              </span>
-                              <CostPair
-                                ariaIn="Harga jual input per 1M USD"
-                                ariaOut="Harga jual output per 1M USD"
-                                valueIn={m.inputCostPer1MUsd}
-                                valueOut={m.outputCostPer1MUsd}
-                                onChangeIn={(n) => patchModel(m.id, { inputCostPer1MUsd: n })}
-                                onChangeOut={(n) => patchModel(m.id, { outputCostPer1MUsd: n })}
-                              />
-                            </div>
-                          </div>
-                          {missingRealCost && (
-                            <p className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium text-amber-800">
-                              <WarningCircle size={11} />
-                              Modal belum diisi
-                            </p>
-                          )}
-                          {overrideActive && (
-                            <p className="mt-1.5 text-[10px] text-fg-faint">Override global aktif</p>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-4 text-right">
-                          <div className="bk-tabular inline-flex flex-col items-end gap-2.5 font-mono text-[11px]">
-                            <div className="text-fg">
-                              <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-                                Jual Net
-                              </div>
-                              <div>
-                                <span className="text-fg-faint">In</span>{" "}
-                                <span className="font-medium">{fmtRp(preview.sellInputIdr)}</span>
-                              </div>
-                              <div>
-                                <span className="text-fg-faint">Out</span>{" "}
-                                <span className="font-medium">{fmtRp(preview.sellOutputIdr)}</span>
-                              </div>
-                            </div>
-                            <div className="text-emerald-700">
-                              <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
-                                Profit
-                              </div>
-                              <div className="font-semibold">In {fmtRp(preview.profitInputIdr)}</div>
-                              <div>Out {fmtRp(preview.profitOutputIdr)}</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-3 py-4 text-center">
-                          <Switch
-                            size="sm"
-                            checked={m.isActive}
-                            onChange={(next) => patchModel(m.id, { isActive: next })}
-                            label={`Aktifkan ${m.displayName}`}
-                          />
-                        </td>
-                        <td className="whitespace-nowrap px-5 py-4 text-right lg:px-6">
-                          {confirming ? (
-                            <div className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 p-0.5 pl-2.5">
-                              <span className="text-[10px] font-medium text-rose-700">Hapus?</span>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleDelete(m)}
-                                className="rounded-full bg-rose-600 px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
-                              >
-                                Ya
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="rounded-full px-2 py-1 text-[10px] font-semibold text-fg-muted transition hover:text-fg"
-                              >
-                                Batal
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleSave(m)}
-                                className="inline-flex items-center gap-1 rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-accent-ink transition hover:bg-accent-bright active:scale-[0.97] disabled:opacity-50"
-                              >
-                                {busy ? (
-                                  <ArrowsClockwise size={12} className="animate-spin" />
-                                ) : (
-                                  <Check size={12} weight="bold" />
-                                )}
-                                Simpan
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => setConfirmDeleteId(m.id)}
-                                aria-label={`Hapus ${m.displayName}`}
-                                title="Hapus mapping"
-                                className={iconBtn}
-                              >
-                                <Trash size={14} />
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                      {isExpanded && (
-                        <tr className="bg-ink-2/50">
-                          <td colSpan={5} className="px-5 py-4 lg:px-6">
-                            <div className="grid gap-4 md:grid-cols-2">
-                              <Field label="Custom Base URL">
-                                <input
-                                  type="url"
-                                  value={m.baseUrl ?? ""}
-                                  onChange={(e) => patchModel(m.id, { baseUrl: e.target.value })}
-                                  placeholder="Default provider"
-                                  className={compactMonoCls}
-                                />
-                              </Field>
-                              <Field label="Custom API Key Env Name">
-                                <input
-                                  type="text"
-                                  value={m.apiKeyEnv ?? ""}
-                                  onChange={(e) => patchModel(m.id, { apiKeyEnv: e.target.value })}
-                                  placeholder="Default provider"
-                                  className={compactMonoCls}
-                                />
-                              </Field>
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Mobile & tablet cards */}
-          <ul className="divide-y divide-line-soft border-t border-line-soft xl:hidden">
-            {filtered.map((m) => {
-              const isExpanded = Boolean(expandedIds[m.id]);
-              const busy = busyId === m.id;
-              const dirty = baseline[m.id] !== snapshot(m);
-              const confirming = confirmDeleteId === m.id;
-              const missingRealCost =
-                (m.realInputCostPer1MUsd || 0) === 0 && (m.realOutputCostPer1MUsd || 0) === 0;
-              const preview = renderPreview(m);
-
-              return (
-                <li key={m.id} className={`space-y-4 p-5 sm:p-6 ${dirty ? "bg-amber-50/30" : ""}`}>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleSetDefault(m)}
-                        title={m.isDefault ? "Model default" : "Jadikan model default"}
-                        aria-label={
-                          m.isDefault
-                            ? `${m.displayName} adalah model default`
-                            : `Jadikan ${m.displayName} model default`
-                        }
-                        aria-pressed={m.isDefault}
-                        className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 disabled:opacity-50 ${
-                          m.isDefault
-                            ? "border-amber-200 bg-amber-50 text-amber-500"
-                            : "border-line bg-surface text-fg-faint hover:border-amber-200 hover:bg-amber-50 hover:text-amber-500"
-                        }`}
-                      >
-                        <Star size={15} weight={m.isDefault ? "fill" : "regular"} />
-                      </button>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="truncate text-sm font-semibold text-fg">
-                            {m.displayName || "Tanpa alias"}
-                          </p>
-                          {m.isDefault && (
-                            <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                              Default
-                            </span>
-                          )}
-                          {dirty && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                              Belum disimpan
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="break-all font-mono text-[11px] text-fg-muted">
-                            {m.realModel || "model-asli"}
-                          </span>
-                          <span className="rounded-full border border-line bg-ink-2 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                            {m.provider}
-                          </span>
-                          {m.apiKeyConfigured !== undefined && (
-                            <KeyBadge ok={m.apiKeyConfigured} env={m.apiKeyEnvName} />
-                          )}
-                        </div>
+      <div className="border-t border-line-soft p-5 sm:p-6">
+        <DataTable
+          tableId="platform-llm-mappings"
+          mode="client"
+          data={models}
+          columns={columns}
+          getRowId={(m) => m.id}
+          exportFilename="platform-llm-mappings"
+          exportSheetName="Mapping Model"
+          searchPlaceholder="Cari alias, model, atau provider..."
+          emptyTitle="Belum ada model terdaftar"
+          emptyDescription="Tambahkan mapping provider dan model pertama agar fitur AI bisa memakai alias yang aman untuk tenant."
+          emptyAction={
+            !addOpen ? (
+              <Button size="sm" onClick={() => setAddOpen(true)}>
+                <Plus size={14} weight="bold" />
+                Tambah Model
+              </Button>
+            ) : undefined
+          }
+          renderMobileCard={(m) => {
+            const busy = busyId === m.id;
+            const dirty = baseline[m.id] !== snapshot(m);
+            const missingRealCost =
+              (m.realInputCostPer1MUsd || 0) === 0 && (m.realOutputCostPer1MUsd || 0) === 0;
+            const preview = renderPreview(m);
+            return (
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSetDefault(m)}
+                      title={m.isDefault ? "Model default" : "Jadikan model default"}
+                      aria-label={
+                        m.isDefault
+                          ? `${m.displayName} adalah model default`
+                          : `Jadikan ${m.displayName} model default`
+                      }
+                      aria-pressed={m.isDefault}
+                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition disabled:opacity-50 ${
+                        m.isDefault
+                          ? "border-amber-200 bg-amber-50 text-amber-700"
+                          : "border-line bg-surface text-fg-faint hover:border-amber-200 hover:bg-amber-50 hover:text-amber-700"
+                      }`}
+                    >
+                      <Star size={15} weight={m.isDefault ? "fill" : "regular"} />
+                    </button>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="truncate text-sm font-semibold text-fg">
+                          {m.displayName || "Tanpa alias"}
+                        </p>
+                        {m.isDefault && <Badge tone="warning">Default</Badge>}
+                        {dirty && <Badge tone="warning">Belum disimpan</Badge>}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="break-all font-mono text-[11px] text-fg-muted">
+                          {m.realModel || "model-asli"}
+                        </span>
+                        <Badge tone="neutral">{m.provider}</Badge>
+                        {m.apiKeyConfigured !== undefined && (
+                          <KeyBadge ok={m.apiKeyConfigured} env={m.apiKeyEnvName} />
+                        )}
                       </div>
                     </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
-                      <span className="text-[10px] font-medium text-fg-muted">Aktif</span>
-                      <Switch
-                        size="sm"
-                        checked={m.isActive}
-                        onChange={(next) => patchModel(m.id, { isActive: next })}
-                        label={`Aktifkan ${m.displayName}`}
-                      />
-                    </div>
                   </div>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className="text-[10px] font-medium text-fg-muted">Aktif</span>
+                    <Switch
+                      size="sm"
+                      checked={m.isActive}
+                      onChange={(next) => patchModel(m.id, { isActive: next })}
+                      label={`Aktifkan ${m.displayName}`}
+                    />
+                  </div>
+                </div>
 
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Alias Tenant">
-                      <input
-                        aria-label="Alias tenant"
-                        type="text"
-                        value={m.displayName}
-                        onChange={(e) => patchModel(m.id, { displayName: e.target.value })}
-                        placeholder="cth: Basic LLM"
-                        className={inputCls}
-                      />
-                    </Field>
-                    <Field label="Model Asli (internal)" hint="Tidak pernah ditampilkan ke tenant.">
-                      <input
-                        aria-label="Model asli"
-                        type="text"
-                        value={m.realModel}
-                        onChange={(e) => patchModel(m.id, { realModel: e.target.value })}
-                        placeholder="cth: gemini-3.1-flash-lite"
-                        className={inputMonoCls}
-                      />
-                    </Field>
-                    <Field label="Provider">
-                      <select
-                        aria-label="Provider"
-                        value={m.provider}
-                        onChange={(e) => patchModel(m.id, { provider: e.target.value })}
-                        className={selectCls}
-                      >
-                        {PROVIDER_OPTIONS.map((p) => (
-                          <option key={p} value={p}>
-                            {p}
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
-                    <Field
-                      label="Modal ($/1M)"
-                      hint={missingRealCost ? "Modal belum diisi. Profit tidak bisa dihitung akurat." : undefined}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Alias Tenant">
+                    <input
+                      aria-label="Alias tenant"
+                      type="text"
+                      value={m.displayName}
+                      onChange={(e) => patchModel(m.id, { displayName: e.target.value })}
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field label="Model Asli (internal)">
+                    <input
+                      aria-label="Model asli"
+                      type="text"
+                      value={m.realModel}
+                      onChange={(e) => patchModel(m.id, { realModel: e.target.value })}
+                      className={inputMonoCls}
+                    />
+                  </Field>
+                  <Field label="Provider">
+                    <select
+                      aria-label="Provider"
+                      value={m.provider}
+                      onChange={(e) => patchModel(m.id, { provider: e.target.value })}
+                      className={selectCls}
                     >
-                      <MobileCostPair
-                        ariaIn="Modal input per 1M USD"
-                        ariaOut="Modal output per 1M USD"
-                        valueIn={m.realInputCostPer1MUsd}
-                        valueOut={m.realOutputCostPer1MUsd}
-                        onChangeIn={(n) => patchModel(m.id, { realInputCostPer1MUsd: n })}
-                        onChangeOut={(n) => patchModel(m.id, { realOutputCostPer1MUsd: n })}
-                      />
-                    </Field>
-                    <Field
-                      label="Jual ($/1M)"
-                      hint={
-                        previewConfig.overrideIn !== null || previewConfig.overrideOut !== null
-                          ? "Override global sedang aktif dan menggantikan tarif ini."
-                          : undefined
-                      }
+                      {PROVIDER_OPTIONS.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field
+                    label="Modal ($/1M)"
+                    hint={
+                      missingRealCost
+                        ? "Modal belum diisi. Profit tidak bisa dihitung akurat."
+                        : undefined
+                    }
+                  >
+                    <MobileCostPair
+                      ariaIn="Modal input per 1M USD"
+                      ariaOut="Modal output per 1M USD"
+                      valueIn={m.realInputCostPer1MUsd}
+                      valueOut={m.realOutputCostPer1MUsd}
+                      onChangeIn={(n) => patchModel(m.id, { realInputCostPer1MUsd: n })}
+                      onChangeOut={(n) => patchModel(m.id, { realOutputCostPer1MUsd: n })}
+                    />
+                  </Field>
+                  <Field
+                    label="Jual ($/1M)"
+                    hint={
+                      overrideActive
+                        ? "Override global sedang aktif dan menggantikan tarif ini."
+                        : undefined
+                    }
+                  >
+                    <MobileCostPair
+                      ariaIn="Harga jual input per 1M USD"
+                      ariaOut="Harga jual output per 1M USD"
+                      valueIn={m.inputCostPer1MUsd}
+                      valueOut={m.outputCostPer1MUsd}
+                      onChangeIn={(n) => patchModel(m.id, { inputCostPer1MUsd: n })}
+                      onChangeOut={(n) => patchModel(m.id, { outputCostPer1MUsd: n })}
+                    />
+                  </Field>
+                  <div className="flex items-end">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setAdvancedModelId(m.id)}
+                      className="w-full"
                     >
-                      <MobileCostPair
-                        ariaIn="Harga jual input per 1M USD"
-                        ariaOut="Harga jual output per 1M USD"
-                        valueIn={m.inputCostPer1MUsd}
-                        valueOut={m.outputCostPer1MUsd}
-                        onChangeIn={(n) => patchModel(m.id, { inputCostPer1MUsd: n })}
-                        onChangeOut={(n) => patchModel(m.id, { outputCostPer1MUsd: n })}
-                      />
-                    </Field>
-                    <div className="flex items-end">
-                      <button
-                        type="button"
-                        onClick={() => toggleExpanded(m.id)}
-                        aria-expanded={isExpanded}
-                        className={`${btnSecondary} w-full`}
-                      >
-                        <Key size={14} />
-                        {isExpanded ? "Tutup URL / Env Key" : "URL / Env Key"}
-                        <CaretRight
-                          size={12}
-                          className={`transition-transform ${isExpanded ? "rotate-90" : ""}`}
-                        />
-                      </button>
-                    </div>
+                      <Key size={14} />
+                      URL / Env Key
+                    </Button>
                   </div>
+                </div>
 
-                  {isExpanded && (
-                    <div className="grid gap-4 border-t border-line-soft pt-4 sm:grid-cols-2">
-                      <Field label="Custom Base URL">
-                        <input
-                          type="url"
-                          value={m.baseUrl ?? ""}
-                          onChange={(e) => patchModel(m.id, { baseUrl: e.target.value })}
-                          placeholder="Default provider"
-                          className={inputMonoCls}
-                        />
-                      </Field>
-                      <Field label="Custom API Key Env Name">
-                        <input
-                          type="text"
-                          value={m.apiKeyEnv ?? ""}
-                          onChange={(e) => patchModel(m.id, { apiKeyEnv: e.target.value })}
-                          placeholder="Default provider"
-                          className={inputMonoCls}
-                        />
-                      </Field>
-                    </div>
-                  )}
-
-                  <dl className="grid grid-cols-2 gap-4 border-t border-line-soft pt-4">
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-                        Jual Net /1M
-                      </dt>
-                      <dd className="bk-tabular mt-1 space-y-0.5 font-mono text-xs text-fg">
-                        <div>
-                          <span className="text-fg-faint">In</span> {fmtRp(preview.sellInputIdr)}
-                        </div>
-                        <div>
-                          <span className="text-fg-faint">Out</span> {fmtRp(preview.sellOutputIdr)}
-                        </div>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
-                        Estimasi Profit /1M
-                      </dt>
-                      <dd className="bk-tabular mt-1 space-y-0.5 font-mono text-xs font-semibold text-emerald-700">
-                        <div>In {fmtRp(preview.profitInputIdr)}</div>
-                        <div>Out {fmtRp(preview.profitOutputIdr)}</div>
-                      </dd>
-                      <dd className="bk-tabular mt-1 text-[10px] text-fg-muted">
-                        Margin In {preview.inputMarginPercent}% · Out {preview.outputMarginPercent}%
-                      </dd>
-                    </div>
-                  </dl>
-
-                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line-soft pt-4">
-                    {confirming ? (
-                      <>
-                        <p className="mr-auto text-xs font-medium text-rose-700">
-                          Hapus mapping &ldquo;{m.displayName}&rdquo;?
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className={btnSecondary}
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleDelete(m)}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-full bg-rose-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-rose-700 active:scale-[0.97] disabled:opacity-50 sm:py-2"
-                        >
-                          {busy && <ArrowsClockwise size={13} className="animate-spin" />}
-                          Ya, hapus
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => setConfirmDeleteId(m.id)}
-                          aria-label={`Hapus ${m.displayName}`}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-full border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-fg-muted transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 active:scale-[0.97] disabled:opacity-50 sm:py-2"
-                        >
-                          <Trash size={13} />
-                          Hapus
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleSave(m)}
-                          className={`${btnPrimary} flex-1 sm:flex-none`}
-                        >
-                          {busy ? (
-                            <ArrowsClockwise size={14} className="animate-spin" />
-                          ) : (
-                            <Check size={14} weight="bold" />
-                          )}
-                          Simpan
-                        </button>
-                      </>
-                    )}
+                <dl className="grid grid-cols-2 gap-4 border-t border-line-soft pt-3">
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+                      Jual Net /1M
+                    </dt>
+                    <dd className="bk-tabular mt-1 space-y-0.5 font-mono text-xs text-fg">
+                      <div>In {fmtRp(preview.sellInputIdr)}</div>
+                      <div>Out {fmtRp(preview.sellOutputIdr)}</div>
+                    </dd>
                   </div>
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
+                      Estimasi Profit /1M
+                    </dt>
+                    <dd className="bk-tabular mt-1 space-y-0.5 font-mono text-xs font-semibold text-emerald-700">
+                      <div>In {fmtRp(preview.profitInputIdr)}</div>
+                      <div>Out {fmtRp(preview.profitOutputIdr)}</div>
+                    </dd>
+                    <dd className="bk-tabular mt-1 text-[10px] text-fg-muted">
+                      Margin In {preview.inputMarginPercent}% · Out {preview.outputMarginPercent}%
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="flex items-center justify-end gap-2 border-t border-line-soft pt-3">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setDeleteTarget(m)}
+                    className="text-rose-700 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-800"
+                  >
+                    <Trash size={13} />
+                    Hapus
+                  </Button>
+                  <Button size="sm" loading={busy} onClick={() => void handleSave(m)}>
+                    <Check size={14} weight="bold" />
+                    Simpan
+                  </Button>
+                </div>
+              </div>
+            );
+          }}
+        />
+      </div>
+
       <p className="border-t border-line-soft px-5 py-3 text-[11px] leading-relaxed text-fg-faint sm:px-6">
         Jual Net = tarif jual × (1 + markup) × kurs jual. Profit = Jual Net − modal × kurs modal.
       </p>
+
+      <Dialog
+        open={Boolean(advancedModel)}
+        onOpenChange={(open) => {
+          if (!open) setAdvancedModelId(null);
+        }}
+        title={advancedModel ? `URL & Env Key — ${advancedModel.displayName}` : "URL & Env Key"}
+        description="Opsional: gunakan base URL atau nama environment variable API key khusus untuk model ini."
+        size="sm"
+        footer={
+          <Button size="sm" onClick={() => setAdvancedModelId(null)}>
+            Selesai
+          </Button>
+        }
+      >
+        {advancedModel && (
+          <div className="space-y-4">
+            <Field label="Custom Base URL">
+              <input
+                type="url"
+                value={advancedModel.baseUrl ?? ""}
+                onChange={(e) => patchModel(advancedModel.id, { baseUrl: e.target.value })}
+                placeholder="Default provider"
+                className={inputMonoCls}
+              />
+            </Field>
+            <Field label="Custom API Key Env Name">
+              <input
+                type="text"
+                value={advancedModel.apiKeyEnv ?? ""}
+                onChange={(e) => patchModel(advancedModel.id, { apiKeyEnv: e.target.value })}
+                placeholder="Default provider"
+                className={inputMonoCls}
+              />
+            </Field>
+            <p className="text-[11px] text-fg-muted">
+              Setelah mengubah nilai di atas, klik tombol <strong>Simpan</strong> pada baris model
+              untuk menyimpan perubahan ke server.
+            </p>
+          </div>
+        )}
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title="Hapus mapping model?"
+        description={
+          deleteTarget
+            ? `Mapping "${deleteTarget.displayName}" (${deleteTarget.provider} / ${deleteTarget.realModel}) akan dihapus permanen.`
+            : ""
+        }
+        confirmLabel="Ya, hapus"
+        tone="danger"
+        onConfirm={async () => {
+          if (deleteTarget) {
+            await handleDelete(deleteTarget);
+          }
+        }}
+      />
     </section>
   );
 }
