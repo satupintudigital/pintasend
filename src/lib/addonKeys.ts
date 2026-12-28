@@ -12,6 +12,9 @@ export const ADDON_KEYS = [
   "extra_ai_500",
   "extra_faq_50",
   "ai_chat_assistant",
+  "ocr_basic",
+  "ocr_standard",
+  "ocr_smart",
 ] as const;
 export type AddonKey = (typeof ADDON_KEYS)[number];
 
@@ -25,6 +28,9 @@ export const KNOWN_ADDON_KEYS = [
   "extra_ai_500",
   "extra_faq_50",
   "ai_chat_assistant",
+  "ocr_basic",
+  "ocr_standard",
+  "ocr_smart",
 ] as const;
 
 export const RANDOM_DELAY_ADDON_KEY = "random_delay" as const;
@@ -35,6 +41,31 @@ export const EXTRA_STORAGE_10GB_ADDON_KEY = "extra_storage_10gb" as const;
 export const EXTRA_AI_500_ADDON_KEY = "extra_ai_500" as const;
 export const EXTRA_FAQ_50_ADDON_KEY = "extra_faq_50" as const;
 export const AI_CHAT_ASSISTANT_ADDON_KEY = "ai_chat_assistant" as const;
+export const OCR_BASIC_ADDON_KEY = "ocr_basic" as const;
+export const OCR_STANDARD_ADDON_KEY = "ocr_standard" as const;
+export const OCR_SMART_ADDON_KEY = "ocr_smart" as const;
+
+/** Prioritas tier OCR bila tenant memiliki lebih dari satu (tidak digabung). */
+export const OCR_TIER_PRIORITY = ["smart", "standard", "basic"] as const;
+export type OcrTier = (typeof OCR_TIER_PRIORITY)[number];
+
+/** Kuota bulanan WIB per tier add-on OCR. */
+export const OCR_TIER_QUOTAS: Record<OcrTier, number> = {
+  basic: 1000,
+  standard: 500,
+  smart: 1000,
+};
+
+/** Konstanta kuota & overflow OCR khusus masa Demo 14 Hari. */
+export const DEMO_OCR_TIER: OcrTier = "basic";
+export const DEMO_OCR_DAILY_QUOTA = 10;
+export const DEMO_OCR_OVERFLOW_AI_WEIGHT = 2;
+export const DEMO_OCR_PERIOD_PREFIX = "trial:" as const;
+
+/** Bangun periodKey harian untuk pencatatan kuota OCR Demo 14 Hari. */
+export function demoOcrPeriodKey(dateKey: string): string {
+  return `${DEMO_OCR_PERIOD_PREFIX}${dateKey}`;
+}
 
 /** Tambahan kuota dari add-on AI & FAQ. */
 export const ADDON_AI_REPLIES = 500;
@@ -78,6 +109,18 @@ export const ADDON_KEY_LABELS: Record<string, { label: string; desc: string }> =
   ai_chat_assistant: {
     label: "AI Chat Assistant",
     desc: "Asisten chat AI yang membalas pelanggan otomatis 24/7 berdasarkan Knowledge Base.",
+  },
+  ocr_basic: {
+    label: "OCR Basic",
+    desc: "Analisa gambar otomatis (tier Basic, mis. bukti bayar).",
+  },
+  ocr_standard: {
+    label: "OCR Standard",
+    desc: "Analisa gambar otomatis (tier Standard).",
+  },
+  ocr_smart: {
+    label: "OCR Smart",
+    desc: "Analisa gambar otomatis 3-tahap (filter, deteksi duplikat, eskalasi).",
   },
 };
 
