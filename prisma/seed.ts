@@ -68,6 +68,9 @@ async function main() {
     { id: "10000000-0000-7000-8000-000000000006", key: "extra_ai_500", name: "Extra AI 500 balasan", tagline: "Tambah kuota 500 balasan AI otomatis per bulan.", priceMonthly: 99000 },
     { id: "10000000-0000-7000-8000-000000000007", key: "extra_faq_50", name: "Extra FAQ 50 entri", tagline: "Tambah kuota 50 entri FAQ / Knowledge Base.", priceMonthly: 49000 },
     { id: "10000000-0000-7000-8000-000000000008", key: "ai_chat_assistant", name: "AI Chat Assistant", tagline: "Asisten chat AI yang membalas pelanggan otomatis 24/7 berdasarkan Knowledge Base.", priceMonthly: null },
+    { id: "10000000-0000-7000-8000-000000000009", key: "ocr_basic", name: "OCR Basic", tagline: "Analisa gambar otomatis (tier Basic, mis. bukti bayar).", priceMonthly: null },
+    { id: "10000000-0000-7000-8000-000000000010", key: "ocr_standard", name: "OCR Standard", tagline: "Analisa gambar otomatis (tier Standard).", priceMonthly: null },
+    { id: "10000000-0000-7000-8000-000000000011", key: "ocr_smart", name: "OCR Smart", tagline: "Analisa gambar otomatis 3-tahap (filter, deteksi duplikat, eskalasi).", priceMonthly: null },
   ];
   for (const a of addons) {
     await client.query(

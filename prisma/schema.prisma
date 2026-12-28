@@ -75,6 +75,7 @@ model Tenant {
   devices              Device[]
   messages             MessageLog[]
   addons               TenantAddon[]
+  ocrQuotaCounters     OcrQuotaCounter[]
   balance              TenantBalance?
   creditLedger         CreditLedger[]
   orders               Order[]
@@ -288,6 +289,16 @@ model TenantAddon {
   updatedAt   DateTime  @updatedAt @default(now())
 
   @@unique([tenantId, key])
+}
+
+model OcrQuotaCounter {
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  periodKey String
+  used      Int      @default(0)
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@id([tenantId, periodKey])
 }
 
 // ─── SELF-SERVE BILLING ─────────────────────────────────────────────────────
