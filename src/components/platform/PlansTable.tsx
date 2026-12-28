@@ -1,9 +1,32 @@
 "use client";
 
-import { useState } from "react";
-import { CheckCircle, Plus, Warning } from "@phosphor-icons/react";
+import { useCallback, useMemo, useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { Archive, PencilSimple, Plus } from "@phosphor-icons/react";
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableColumnDef,
+} from "@/components/data-table";
+import { FormDialog } from "@/components/form/FormDialog";
+import {
+  FormField,
+  FormInput,
+  FormSelect,
+  FormSwitch,
+  FormTextarea,
+} from "@/components/form/FormFields";
+import { StatusBadge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { Select } from "@/components/ui/controls";
+import { formatNumber, formatRupiah } from "@/lib/format";
+import { notify } from "@/lib/notify";
 
-interface PlanRow {
+export interface PlanRow {
   id: string;
   name: string;
   tagline: string;
@@ -30,596 +53,859 @@ interface PlansTableProps {
   initial: PlanRow[];
 }
 
-// Edit kuota per plan secara inline (number input) → PUT /api/platform/plans/[id].
+const optionalNonNegIntString = z
+  .string()
+  .trim()
+  .refine(
+    (v) => v === "" || (/^\d+$/.test(v) && Number.isSafeInteger(Number(v))),
+    "Masukkan bilangan bulat ≥ 0 atau kosongkan",
+  );
+
+const requiredNonNegIntString = z
+  .string()
+  .trim()
+  .min(1, "Wajib diisi")
+  .refine(
+    (v) => /^\d+$/.test(v) && Number.isSafeInteger(Number(v)),
+    "Masukkan bilangan bulat ≥ 0",
+  );
+
+const planFormSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Nama plan wajib diisi")
+    .max(80, "Nama plan maksimal 80 karakter"),
+  tagline: z.string().trim().max(240, "Tagline maksimal 240 karakter"),
+  kind: z.enum(["subscription", "prepaid"]),
+  priceDisplay: z.string().trim().max(80, "Teks harga maksimal 80 karakter"),
+  priceMonthly: optionalNonNegIntString,
+  maxDevices: requiredNonNegIntString,
+  maxUsers: requiredNonNegIntString,
+  maxMessagesPerMonth: optionalNonNegIntString,
+  maxStorageMb: requiredNonNegIntString,
+  maxFaq: optionalNonNegIntString,
+  maxMonthlyActiveUsers: optionalNonNegIntString,
+  maxContacts: optionalNonNegIntString,
+  maxAiRepliesPerMonth: optionalNonNegIntString,
+  maxCampaignsPerMonth: optionalNonNegIntString,
+  maxBroadcastRecipients: optionalNonNegIntString,
+  sortOrder: requiredNonNegIntString,
+  includesDelay: z.boolean(),
+  isPublic: z.boolean(),
+  isActive: z.boolean(),
+});
+
+type PlanFormValues = z.infer<typeof planFormSchema>;
+
+const EMPTY_FORM_VALUES: PlanFormValues = {
+  name: "",
+  tagline: "",
+  kind: "subscription",
+  priceDisplay: "",
+  priceMonthly: "",
+  maxDevices: "1",
+  maxUsers: "1",
+  maxMessagesPerMonth: "",
+  maxStorageMb: "1024",
+  maxFaq: "",
+  maxMonthlyActiveUsers: "",
+  maxContacts: "",
+  maxAiRepliesPerMonth: "",
+  maxCampaignsPerMonth: "",
+  maxBroadcastRecipients: "",
+  sortOrder: "0",
+  includesDelay: false,
+  isPublic: true,
+  isActive: true,
+};
+
+function toFormValues(plan: PlanRow): PlanFormValues {
+  const opt = (v: number | null | undefined) => (v == null ? "" : String(v));
+  return {
+    name: plan.name,
+    tagline: plan.tagline ?? "",
+    kind: plan.kind === "prepaid" ? "prepaid" : "subscription",
+    priceDisplay: plan.priceDisplay ?? "",
+    priceMonthly: opt(plan.priceMonthly),
+    maxDevices: String(plan.maxDevices ?? 1),
+    maxUsers: String(plan.maxUsers ?? 1),
+    maxMessagesPerMonth: opt(plan.maxMessagesPerMonth),
+    maxStorageMb: String(plan.maxStorageMb ?? 1024),
+    maxFaq: opt(plan.maxFaq),
+    maxMonthlyActiveUsers: opt(plan.maxMonthlyActiveUsers),
+    maxContacts: opt(plan.maxContacts),
+    maxAiRepliesPerMonth: opt(plan.maxAiRepliesPerMonth),
+    maxCampaignsPerMonth: opt(plan.maxCampaignsPerMonth),
+    maxBroadcastRecipients: opt(plan.maxBroadcastRecipients),
+    sortOrder: String(plan.sortOrder ?? 0),
+    includesDelay: Boolean(plan.includesDelay),
+    isPublic: Boolean(plan.isPublic),
+    isActive: Boolean(plan.isActive),
+  };
+}
+
+function parseOptionalInt(v: string): number | null {
+  const trimmed = v.trim();
+  if (!trimmed) return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+}
+
+function parseRequiredInt(v: string, fallback = 0): number {
+  const n = Number(v.trim());
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+}
+
+function formatLimit(v: number | null | undefined): string {
+  return v == null ? "∞" : formatNumber(v);
+}
+
+function PlanFormFields({ mode }: { mode: "create" | "edit" }) {
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <FormField name="name" label="Nama Plan" required>
+          <FormInput name="name" placeholder="Contoh: Latte" />
+        </FormField>
+        <FormField name="kind" label="Skema Billing" required>
+          <FormSelect
+            name="kind"
+            options={[
+              { value: "subscription", label: "Langganan (bulanan)" },
+              { value: "prepaid", label: "Prabayar (per pesan)" },
+            ]}
+          />
+        </FormField>
+      </div>
+
+      <FormField name="tagline" label="Tagline">
+        <FormTextarea name="tagline" rows={2} placeholder="Ringkasan singkat untuk halaman harga" />
+      </FormField>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <FormField name="priceDisplay" label="Teks Harga" hint="Contoh: Rp150rb/bln">
+          <FormInput name="priceDisplay" placeholder="Rp150rb/bln" />
+        </FormField>
+        <FormField name="priceMonthly" label="Nominal (Rp/bulan)" hint="Kosongkan jika gratis">
+          <FormInput
+            name="priceMonthly"
+            type="number"
+            min={0}
+            step={5000}
+            placeholder="0"
+            className="bk-tabular"
+          />
+        </FormField>
+        <FormField name="sortOrder" label="Urutan Tampil" required>
+          <FormInput name="sortOrder" type="number" min={0} className="bk-tabular" />
+        </FormField>
+      </div>
+
+      <div className="rounded-xl border border-line-soft bg-ink-2/40 p-3.5">
+        <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-fg-muted">
+          Kuota Utama
+        </p>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <FormField name="maxDevices" label="Max Device" required>
+            <FormInput name="maxDevices" type="number" min={0} className="bk-tabular" />
+          </FormField>
+          <FormField name="maxUsers" label="Max User" required>
+            <FormInput name="maxUsers" type="number" min={0} className="bk-tabular" />
+          </FormField>
+          <FormField name="maxMessagesPerMonth" label="Pesan/bln" hint="Kosong = ∞">
+            <FormInput
+              name="maxMessagesPerMonth"
+              type="number"
+              min={0}
+              placeholder="∞"
+              className="bk-tabular"
+            />
+          </FormField>
+          <FormField name="maxStorageMb" label="Storage (MB)" required>
+            <FormInput name="maxStorageMb" type="number" min={0} className="bk-tabular" />
+          </FormField>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-line-soft bg-ink-2/40 p-3.5">
+        <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-fg-muted">
+          Kuota Fitur (Kosong = Unlimited / ∞)
+        </p>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <FormField name="maxFaq" label="Max FAQ">
+            <FormInput name="maxFaq" type="number" min={0} placeholder="∞" className="bk-tabular" />
+          </FormField>
+          <FormField name="maxMonthlyActiveUsers" label="Max MAU">
+            <FormInput
+              name="maxMonthlyActiveUsers"
+              type="number"
+              min={0}
+              placeholder="∞"
+              className="bk-tabular"
+            />
+          </FormField>
+          <FormField name="maxContacts" label="Max Kontak">
+            <FormInput
+              name="maxContacts"
+              type="number"
+              min={0}
+              placeholder="∞"
+              className="bk-tabular"
+            />
+          </FormField>
+          <FormField name="maxAiRepliesPerMonth" label="Balasan AI/bln">
+            <FormInput
+              name="maxAiRepliesPerMonth"
+              type="number"
+              min={0}
+              placeholder="∞"
+              className="bk-tabular"
+            />
+          </FormField>
+          <FormField name="maxCampaignsPerMonth" label="Kampanye/bln">
+            <FormInput
+              name="maxCampaignsPerMonth"
+              type="number"
+              min={0}
+              placeholder="∞"
+              className="bk-tabular"
+            />
+          </FormField>
+          <FormField name="maxBroadcastRecipients" label="Penerima Broadcast">
+            <FormInput
+              name="maxBroadcastRecipients"
+              type="number"
+              min={0}
+              placeholder="∞"
+              className="bk-tabular"
+            />
+          </FormField>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <FormSwitch name="includesDelay" label="Random delay gratis" size="sm" />
+        <FormSwitch name="isPublic" label="Tampil di katalog publik" size="sm" />
+        {mode === "edit" ? (
+          <FormSwitch name="isActive" label="Plan aktif" size="sm" />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function PlansTable({ initial }: PlansTableProps) {
-  const [plans, setPlans] = useState(initial);
-  const [saving, setSaving] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ id: string; ok: boolean; msg: string } | null>(null);
-  const [showCreate, setShowCreate] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const emptyDraft = {
-    name: "",
-    tagline: "",
-    priceDisplay: "",
-    priceMonthly: "",
-    kind: "subscription",
-    maxDevices: "1",
-    maxUsers: "1",
-    maxMessagesPerMonth: "",
-    maxStorageMb: "1024",
-    maxFaq: "",
-    maxMonthlyActiveUsers: "",
-    maxContacts: "",
-    maxAiRepliesPerMonth: "",
-    maxCampaignsPerMonth: "",
-    maxBroadcastRecipients: "",
-    sortOrder: "0",
-    includesDelay: false,
-  };
-  const [draft, setDraft] = useState(emptyDraft);
+  const [plans, setPlans] = useState<PlanRow[]>(initial);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [searchInput, setSearchInput] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "archived">("all");
+  const [kindFilter, setKindFilter] = useState<"all" | "subscription" | "prepaid">("all");
 
-  const num = (v: string) => {
-    const n = Number(v);
-    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
-  };
+  // Create dialog
+  const [createOpen, setCreateOpen] = useState(false);
+  const createForm = useForm<PlanFormValues>({
+    resolver: zodResolver(planFormSchema),
+    defaultValues: EMPTY_FORM_VALUES,
+  });
 
-  async function save(p: PlanRow) {
-    setSaving(p.id);
-    setFeedback(null);
+  // Edit dialog
+  const [editing, setEditing] = useState<PlanRow | null>(null);
+  const editForm = useForm<PlanFormValues>({
+    resolver: zodResolver(planFormSchema),
+    defaultValues: EMPTY_FORM_VALUES,
+  });
+
+  // Soft-archive confirm dialog
+  const [archiveTarget, setArchiveTarget] = useState<PlanRow | null>(null);
+
+  const fetchPlans = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      const res = await fetch(`/api/platform/plans/${p.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: p.name,
-          priceDisplay: p.priceDisplay,
-          priceMonthly: p.priceMonthly,
-          maxDevices: p.maxDevices,
-          maxUsers: p.maxUsers,
-          maxMessagesPerMonth: p.maxMessagesPerMonth,
-          maxStorageMb: p.maxStorageMb,
-          maxFaq: p.maxFaq,
-          maxMonthlyActiveUsers: p.maxMonthlyActiveUsers,
-          maxContacts: p.maxContacts,
-          maxAiRepliesPerMonth: p.maxAiRepliesPerMonth,
-          maxCampaignsPerMonth: p.maxCampaignsPerMonth,
-          maxBroadcastRecipients: p.maxBroadcastRecipients,
-          includesDelay: p.includesDelay,
-          isActive: p.isActive,
-          isPublic: p.isPublic,
-          sortOrder: p.sortOrder,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal menyimpan");
-      setFeedback({ id: p.id, ok: true, msg: "Tersimpan" });
-    } catch (e) {
-      setFeedback({
-        id: p.id,
-        ok: false,
-        msg: e instanceof Error ? e.message : "Gagal menyimpan",
-      });
-    } finally {
-      setSaving(null);
-    }
-  }
-
-  async function create() {
-    setCreating(true);
-    setFeedback(null);
-    try {
-      const res = await fetch("/api/platform/plans", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: draft.name,
-          tagline: draft.tagline,
-          priceDisplay: draft.priceDisplay,
-          priceMonthly: draft.priceMonthly === "" ? null : (num(draft.priceMonthly) ?? null),
-          kind: draft.kind,
-          maxDevices: num(draft.maxDevices) ?? 1,
-          maxUsers: num(draft.maxUsers) ?? 1,
-          maxMessagesPerMonth:
-            draft.maxMessagesPerMonth === "" ? null : (num(draft.maxMessagesPerMonth) ?? null),
-          maxStorageMb: num(draft.maxStorageMb) ?? 1024,
-          maxFaq: draft.maxFaq === "" ? null : (num(draft.maxFaq) ?? null),
-          maxMonthlyActiveUsers:
-            draft.maxMonthlyActiveUsers === "" ? null : (num(draft.maxMonthlyActiveUsers) ?? null),
-          maxContacts: draft.maxContacts === "" ? null : (num(draft.maxContacts) ?? null),
-          maxAiRepliesPerMonth:
-            draft.maxAiRepliesPerMonth === "" ? null : (num(draft.maxAiRepliesPerMonth) ?? null),
-          maxCampaignsPerMonth:
-            draft.maxCampaignsPerMonth === "" ? null : (num(draft.maxCampaignsPerMonth) ?? null),
-          maxBroadcastRecipients:
-            draft.maxBroadcastRecipients === "" ? null : (num(draft.maxBroadcastRecipients) ?? null),
-          sortOrder: num(draft.sortOrder) ?? 0,
-          includesDelay: draft.includesDelay,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
+      const res = await fetch("/api/platform/plans", { cache: "no-store" });
+      const data = (await res.json().catch(() => null)) as {
+        plans?: PlanRow[];
         error?: string;
-        plan?: PlanRow;
-      };
-      if (!res.ok) throw new Error(data.error ?? "Gagal membuat plan");
-      if (data.plan) {
-        setPlans((ps) => [...ps, data.plan as PlanRow]);
-        setDraft(emptyDraft);
-        setShowCreate(false);
-        setFeedback({ id: "create", ok: true, msg: `Plan '${data.plan.name}' dibuat` });
+      } | null;
+      if (!res.ok) {
+        throw new Error(data?.error ?? "Gagal memuat daftar plan");
       }
-    } catch (e) {
-      setFeedback({ id: "create", ok: false, msg: e instanceof Error ? e.message : "Gagal membuat plan" });
+      setPlans(Array.isArray(data?.plans) ? data.plans : []);
+      setLastUpdated(new Date());
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Gagal memuat daftar plan";
+      setError(message);
+      notify.error(message);
     } finally {
-      setCreating(false);
+      setLoading(false);
     }
-  }
+  }, []);
 
-  const inputCls =
-    "rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20";
+  const filteredPlans = useMemo(() => {
+    const q = searchInput.trim().toLowerCase();
+    return plans.filter((p) => {
+      if (statusFilter === "active" && !p.isActive) return false;
+      if (statusFilter === "archived" && p.isActive) return false;
+      if (kindFilter !== "all" && p.kind !== kindFilter) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.tagline ?? "").toLowerCase().includes(q) ||
+        (p.priceDisplay ?? "").toLowerCase().includes(q) ||
+        p.kind.toLowerCase().includes(q)
+      );
+    });
+  }, [plans, searchInput, statusFilter, kindFilter]);
+
+  const hasActiveFilters =
+    searchInput.trim().length > 0 || statusFilter !== "all" || kindFilter !== "all";
+
+  const handleResetFilters = useCallback(() => {
+    if (!hasActiveFilters) return;
+    setSearchInput("");
+    setStatusFilter("all");
+    setKindFilter("all");
+  }, [hasActiveFilters]);
+
+  const openCreateDialog = useCallback(() => {
+    createForm.reset(EMPTY_FORM_VALUES);
+    setCreateOpen(true);
+  }, [createForm]);
+
+  const openEditDialog = useCallback(
+    (plan: PlanRow) => {
+      editForm.reset(toFormValues(plan));
+      setEditing(plan);
+    },
+    [editForm],
+  );
+
+  const handleCreateSubmit = useCallback(
+    async (values: PlanFormValues) => {
+      createForm.clearErrors("root.serverError");
+      try {
+        const res = await fetch("/api/platform/plans", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: values.name.trim(),
+            tagline: values.tagline.trim(),
+            priceDisplay: values.priceDisplay.trim(),
+            priceMonthly: parseOptionalInt(values.priceMonthly),
+            kind: values.kind,
+            maxDevices: parseRequiredInt(values.maxDevices, 1),
+            maxUsers: parseRequiredInt(values.maxUsers, 1),
+            maxMessagesPerMonth: parseOptionalInt(values.maxMessagesPerMonth),
+            maxStorageMb: parseRequiredInt(values.maxStorageMb, 1024),
+            maxFaq: parseOptionalInt(values.maxFaq),
+            maxMonthlyActiveUsers: parseOptionalInt(values.maxMonthlyActiveUsers),
+            maxContacts: parseOptionalInt(values.maxContacts),
+            maxAiRepliesPerMonth: parseOptionalInt(values.maxAiRepliesPerMonth),
+            maxCampaignsPerMonth: parseOptionalInt(values.maxCampaignsPerMonth),
+            maxBroadcastRecipients: parseOptionalInt(values.maxBroadcastRecipients),
+            sortOrder: parseRequiredInt(values.sortOrder, 0),
+            includesDelay: values.includesDelay,
+            isPublic: values.isPublic,
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          error?: string;
+          plan?: PlanRow;
+        } | null;
+        if (!res.ok) {
+          throw new Error(data?.error ?? "Gagal membuat plan");
+        }
+        createForm.reset(EMPTY_FORM_VALUES);
+        setCreateOpen(false);
+        notify.success(`Plan "${data?.plan?.name ?? values.name.trim()}" berhasil dibuat`);
+        await fetchPlans();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Gagal membuat plan";
+        createForm.setError("root.serverError", { message });
+        notify.error(message);
+      }
+    },
+    [createForm, fetchPlans],
+  );
+
+  const handleEditSubmit = useCallback(
+    async (values: PlanFormValues) => {
+      if (!editing) return;
+      editForm.clearErrors("root.serverError");
+      try {
+        const res = await fetch(`/api/platform/plans/${editing.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: values.name.trim(),
+            tagline: values.tagline.trim(),
+            priceDisplay: values.priceDisplay.trim(),
+            priceMonthly: parseOptionalInt(values.priceMonthly),
+            kind: values.kind,
+            maxDevices: parseRequiredInt(values.maxDevices, 1),
+            maxUsers: parseRequiredInt(values.maxUsers, 1),
+            maxMessagesPerMonth: parseOptionalInt(values.maxMessagesPerMonth),
+            maxStorageMb: parseRequiredInt(values.maxStorageMb, 1024),
+            maxFaq: parseOptionalInt(values.maxFaq),
+            maxMonthlyActiveUsers: parseOptionalInt(values.maxMonthlyActiveUsers),
+            maxContacts: parseOptionalInt(values.maxContacts),
+            maxAiRepliesPerMonth: parseOptionalInt(values.maxAiRepliesPerMonth),
+            maxCampaignsPerMonth: parseOptionalInt(values.maxCampaignsPerMonth),
+            maxBroadcastRecipients: parseOptionalInt(values.maxBroadcastRecipients),
+            sortOrder: parseRequiredInt(values.sortOrder, 0),
+            includesDelay: values.includesDelay,
+            isPublic: values.isPublic,
+            isActive: values.isActive,
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        if (!res.ok) {
+          throw new Error(data?.error ?? "Gagal memperbarui plan");
+        }
+        editForm.reset(EMPTY_FORM_VALUES);
+        setEditing(null);
+        notify.success(
+          !editing.isActive && values.isActive
+            ? `Plan "${values.name.trim()}" berhasil diaktifkan kembali`
+            : `Plan "${values.name.trim()}" berhasil diperbarui`,
+        );
+        await fetchPlans();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Gagal memperbarui plan";
+        editForm.setError("root.serverError", { message });
+        notify.error(message);
+      }
+    },
+    [editing, editForm, fetchPlans],
+  );
+
+  const handleConfirmArchive = useCallback(async () => {
+    if (!archiveTarget) return;
+    const res = await fetch(`/api/platform/plans/${archiveTarget.id}`, {
+      method: "DELETE",
+    });
+    const data = (await res.json().catch(() => null)) as {
+      error?: string;
+      affectedTenants?: number;
+    } | null;
+    if (!res.ok) {
+      throw new Error(data?.error ?? "Gagal mengarsipkan plan");
+    }
+    const affected =
+      typeof data?.affectedTenants === "number" ? data.affectedTenants : null;
+    const suffix =
+      affected !== null && affected > 0
+        ? ` (${formatNumber(affected)} tenant tetap memakai plan ini)`
+        : "";
+    notify.success(`Plan "${archiveTarget.name}" diarsipkan${suffix}`);
+    setArchiveTarget(null);
+    await fetchPlans();
+  }, [archiveTarget, fetchPlans]);
+
+  const columns = useMemo<DataTableColumnDef<PlanRow>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Plan" />,
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div className="min-w-[160px] space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-fg">{p.name}</span>
+                <StatusBadge domain="planKind" value={p.kind} />
+              </div>
+              {p.tagline ? (
+                <p className="line-clamp-1 text-xs text-fg-muted" title={p.tagline}>
+                  {p.tagline}
+                </p>
+              ) : null}
+            </div>
+          );
+        },
+        meta: {
+          exportHeader: "Nama Plan",
+          exportValue: (row) => row.name,
+        },
+      },
+      {
+        id: "tagline",
+        accessorKey: "tagline",
+        header: "Tagline",
+        cell: ({ row }) => (
+          <span className="line-clamp-2 max-w-[200px] text-xs text-fg-muted">
+            {row.original.tagline || "-"}
+          </span>
+        ),
+        enableHiding: true,
+        meta: { exportHeader: "Tagline" },
+      },
+      {
+        accessorKey: "priceMonthly",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Harga/bln" />,
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div className="text-right">
+              <div className="bk-tabular font-medium text-fg">
+                {p.priceMonthly == null || p.priceMonthly === 0
+                  ? "Gratis"
+                  : formatRupiah(p.priceMonthly)}
+              </div>
+              {p.priceDisplay ? (
+                <div className="text-xs text-fg-muted">{p.priceDisplay}</div>
+              ) : null}
+            </div>
+          );
+        },
+        meta: {
+          align: "right",
+          numeric: true,
+          exportHeader: "Harga Bulanan (Rp)",
+          exportValue: (row) => row.priceMonthly ?? 0,
+        },
+      },
+      {
+        accessorKey: "maxDevices",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Device" />,
+        cell: ({ row }) => <span className="bk-tabular">{formatNumber(row.original.maxDevices)}</span>,
+        meta: { align: "right", numeric: true, exportHeader: "Max Device" },
+      },
+      {
+        accessorKey: "maxUsers",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="User" />,
+        cell: ({ row }) => <span className="bk-tabular">{formatNumber(row.original.maxUsers)}</span>,
+        meta: { align: "right", numeric: true, exportHeader: "Max User" },
+      },
+      {
+        accessorKey: "maxMessagesPerMonth",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Pesan/bln" />,
+        cell: ({ row }) => (
+          <span className="bk-tabular">{formatLimit(row.original.maxMessagesPerMonth)}</span>
+        ),
+        meta: {
+          align: "right",
+          numeric: true,
+          exportHeader: "Pesan/Bulan",
+          exportValue: (row) => row.maxMessagesPerMonth ?? "unlimited",
+        },
+      },
+      {
+        accessorKey: "maxStorageMb",
+        header: "Storage",
+        cell: ({ row }) => (
+          <span className="bk-tabular">{formatNumber(row.original.maxStorageMb)} MB</span>
+        ),
+        meta: { align: "right", numeric: true, exportHeader: "Storage (MB)" },
+      },
+      {
+        id: "quotas",
+        accessorFn: (row) => row.maxContacts ?? -1,
+        header: "Kuota Fitur",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div className="min-w-[170px] space-y-0.5 text-xs text-fg-muted">
+              <div className="bk-tabular">
+                FAQ: <span className="text-fg">{formatLimit(p.maxFaq)}</span> · MAU:{" "}
+                <span className="text-fg">{formatLimit(p.maxMonthlyActiveUsers)}</span>
+              </div>
+              <div className="bk-tabular">
+                Kontak: <span className="text-fg">{formatLimit(p.maxContacts)}</span> · AI:{" "}
+                <span className="text-fg">{formatLimit(p.maxAiRepliesPerMonth)}</span>
+              </div>
+              <div className="bk-tabular">
+                Kampanye: <span className="text-fg">{formatLimit(p.maxCampaignsPerMonth)}</span> ·
+                Penerima: <span className="text-fg">{formatLimit(p.maxBroadcastRecipients)}</span>
+              </div>
+            </div>
+          );
+        },
+        meta: {
+          exportHeader: "Kuota Fitur",
+          exportValue: (p) =>
+            `FAQ=${formatLimit(p.maxFaq)}; MAU=${formatLimit(p.maxMonthlyActiveUsers)}; Kontak=${formatLimit(p.maxContacts)}; AI=${formatLimit(p.maxAiRepliesPerMonth)}; Kampanye=${formatLimit(p.maxCampaignsPerMonth)}; Penerima=${formatLimit(p.maxBroadcastRecipients)}`,
+        },
+      },
+      {
+        accessorKey: "sortOrder",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Urutan" />,
+        cell: ({ row }) => <span className="bk-tabular">{formatNumber(row.original.sortOrder)}</span>,
+        meta: { align: "right", numeric: true, exportHeader: "Urutan" },
+      },
+      {
+        id: "flags",
+        accessorFn: (row) => `${row.isPublic ? "publik" : "privat"} ${row.includesDelay ? "delay" : ""}`,
+        header: "Atribut",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div className="flex flex-wrap gap-1">
+              <span className="rounded-full border border-line bg-ink-2/60 px-2 py-0.5 text-[11px] text-fg-muted">
+                {p.isPublic ? "Publik" : "Privat"}
+              </span>
+              {p.includesDelay ? (
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-800">
+                  Delay
+                </span>
+              ) : null}
+            </div>
+          );
+        },
+        meta: {
+          exportHeader: "Atribut",
+          exportValue: (p) =>
+            [p.isPublic ? "Publik" : "Privat", p.includesDelay ? "Random Delay" : null]
+              .filter(Boolean)
+              .join(", "),
+        },
+      },
+      {
+        accessorKey: "isActive",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />,
+        cell: ({ row }) => (
+          <StatusBadge
+            domain="tenantStatus"
+            value={row.original.isActive ? "active" : "archived"}
+            label={row.original.isActive ? "Aktif" : "Arsip"}
+          />
+        ),
+        meta: {
+          exportHeader: "Status",
+          exportValue: (row) => (row.isActive ? "Aktif" : "Arsip"),
+        },
+      },
+      {
+        id: "actions",
+        header: "Aksi",
+        enableSorting: false,
+        enableHiding: false,
+        meta: { align: "right", exportable: false },
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div className="flex items-center justify-end gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => openEditDialog(p)}
+                title={`Edit plan ${p.name}`}
+              >
+                <PencilSimple size={14} />
+                Edit
+              </Button>
+              {p.isActive ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setArchiveTarget(p)}
+                  title={`Arsipkan plan ${p.name}`}
+                  className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+                >
+                  <Archive size={14} />
+                  Arsipkan
+                </Button>
+              ) : null}
+            </div>
+          );
+        },
+      },
+    ],
+    [openEditDialog],
+  );
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <h2 className="text-sm font-semibold text-fg">Plan ({plans.length})</h2>
-        <button
-          type="button"
-          onClick={() => setShowCreate((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition-all hover:bg-accent-bright active:scale-[0.97]"
-        >
-          <Plus size={14} weight="bold" />
-          {showCreate ? "Tutup" : "Tambah plan"}
-        </button>
-      </div>
-
-      {feedback?.id === "create" && (
-        <p
-          className={`flex items-center gap-2 border-b border-line-soft px-4 py-2.5 text-xs ${
-            feedback.ok ? "text-emerald-700" : "text-red-600"
-          }`}
-        >
-          {feedback.ok ? <CheckCircle size={14} weight="fill" /> : <Warning size={14} weight="fill" />}
-          {feedback.msg}
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-fg-muted">
+          Kuota pesan/fitur kosong (∞) berarti unlimited. Arsipkan plan untuk menyembunyikannya
+          dari katalog tanpa menghapus tenant yang sudah menggunakannya.
         </p>
-      )}
-
-      {showCreate && (
-        <div className="grid grid-cols-2 gap-3 border-b border-line-soft px-4 py-4 sm:grid-cols-4">
-          <input
-            value={draft.name}
-            onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
-            placeholder="Nama plan *"
-            className={inputCls}
-          />
-          <select
-            value={draft.kind}
-            onChange={(e) => setDraft((d) => ({ ...d, kind: e.target.value }))}
-            className={inputCls}
-          >
-            <option value="subscription">subscription (bulanan)</option>
-            <option value="prepaid">prepaid (per pesan)</option>
-          </select>
-          <input
-            value={draft.priceDisplay}
-            onChange={(e) => setDraft((d) => ({ ...d, priceDisplay: e.target.value }))}
-            placeholder="Teks harga (Rp150rb/bln)"
-            className={inputCls}
-          />
-          <input
-            type="number"
-            min={0}
-            value={draft.priceMonthly}
-            onChange={(e) => setDraft((d) => ({ ...d, priceMonthly: e.target.value }))}
-            placeholder="Rp/bulan nominal"
-            className={inputCls}
-          />
-          <input
-            value={draft.tagline}
-            onChange={(e) => setDraft((d) => ({ ...d, tagline: e.target.value }))}
-            placeholder="Tagline singkat"
-            className={`${inputCls} sm:col-span-2`}
-          />
-          <input
-            type="number"
-            min={0}
-            value={draft.maxDevices}
-            onChange={(e) => setDraft((d) => ({ ...d, maxDevices: e.target.value }))}
-            placeholder="Max device"
-            className={inputCls}
-          />
-          <input
-            type="number"
-            min={0}
-            value={draft.maxUsers}
-            onChange={(e) => setDraft((d) => ({ ...d, maxUsers: e.target.value }))}
-            placeholder="Max user"
-            className={inputCls}
-          />
-          <input
-            type="number"
-            min={0}
-            value={draft.maxMessagesPerMonth}
-            onChange={(e) => setDraft((d) => ({ ...d, maxMessagesPerMonth: e.target.value }))}
-            placeholder="Pesan/bulan (kosong=∞)"
-            className={inputCls}
-          />
-          <input
-            type="number"
-            min={0}
-            value={draft.maxStorageMb}
-            onChange={(e) => setDraft((d) => ({ ...d, maxStorageMb: e.target.value }))}
-            placeholder="Storage (MB)"
-            className={inputCls}
-          />
-          <input
-            type="number"
-            min={0}
-            value={draft.maxFaq}
-            onChange={(e) => setDraft((d) => ({ ...d, maxFaq: e.target.value }))}
-            placeholder="Max FAQ (kosong=∞)"
-            className={inputCls}
-          />
-          <input
-            type="number"
-            min={0}
-            value={draft.maxMonthlyActiveUsers}
-            onChange={(e) => setDraft((d) => ({ ...d, maxMonthlyActiveUsers: e.target.value }))}
-            placeholder="Max MAU (kosong=∞)"
-            className={inputCls}
-          />
-          <input
-            type="number"
-            min={0}
-            value={draft.maxContacts}
-            onChange={(e) => setDraft((d) => ({ ...d, maxContacts: e.target.value }))}
-            placeholder="Max kontak (kosong=∞)"
-            className={inputCls}
-          />
-          <input
-            type="number"
-            min={0}
-            value={draft.maxAiRepliesPerMonth}
-            onChange={(e) => setDraft((d) => ({ ...d, maxAiRepliesPerMonth: e.target.value }))}
-            placeholder="Balasan AI/bln (kosong=∞)"
-            className={inputCls}
-          />
-          <input
-            type="number"
-            min={0}
-            value={draft.maxCampaignsPerMonth}
-            onChange={(e) => setDraft((d) => ({ ...d, maxCampaignsPerMonth: e.target.value }))}
-            placeholder="Kampanye/bln (kosong=∞)"
-            className={inputCls}
-          />
-          <input
-            type="number"
-            min={0}
-            value={draft.maxBroadcastRecipients}
-            onChange={(e) => setDraft((d) => ({ ...d, maxBroadcastRecipients: e.target.value }))}
-            placeholder="Penerima broadcast (kosong=∞)"
-            className={inputCls}
-          />
-          <input
-            type="number"
-            min={0}
-            value={draft.sortOrder}
-            onChange={(e) => setDraft((d) => ({ ...d, sortOrder: e.target.value }))}
-            placeholder="Urutan"
-            className={inputCls}
-          />
-          <label className="flex items-center gap-2 text-xs text-fg-muted">
-            <input
-              type="checkbox"
-              checked={draft.includesDelay}
-              onChange={(e) => setDraft((d) => ({ ...d, includesDelay: e.target.checked }))}
-            />
-            Termasuk random delay
-          </label>
-          <button
-            type="button"
-            onClick={create}
-            disabled={creating || !draft.name.trim()}
-            className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-ink transition-all hover:bg-accent-bright active:scale-[0.97] disabled:opacity-50"
-          >
-            {creating ? "Membuat…" : "Buat plan"}
-          </button>
-        </div>
-      )}
-
-      <div className="overflow-x-auto">
-      <table className="w-full text-left text-sm">
-        <thead>
-          <tr className="border-b border-line-soft text-xs uppercase tracking-wider text-fg-muted">
-            <th className="px-4 py-3">Plan</th>
-            <th className="px-4 py-3 text-right">Device</th>
-            <th className="px-4 py-3 text-right">User</th>
-            <th className="px-4 py-3 text-right">Pesan/bulan</th>
-            <th className="px-4 py-3 text-right">Storage (MB)</th>
-            <th className="px-4 py-3 text-right" title="Batas entri FAQ / Knowledge Base">FAQ</th>
-            <th className="px-4 py-3 text-right" title="Batas Monthly Active Users">MAU</th>
-            <th className="px-4 py-3 text-right">Kontak</th>
-            <th className="px-4 py-3 text-right" title="Balasan AI otomatis per bulan">AI/bln</th>
-            <th className="px-4 py-3 text-right" title="Kampanye broadcast per bulan">Kampanye/bln</th>
-            <th className="px-4 py-3 text-right" title="Penerima per broadcast">Penerima</th>
-            <th className="px-4 py-3 text-right">Rp/bulan</th>
-            <th className="px-4 py-3 text-center">Katalog</th>
-            <th className="px-4 py-3 text-right">Urutan</th>
-            <th className="px-4 py-3 text-center">Delay</th>
-            <th className="px-4 py-3">Aktif</th>
-            <th className="px-4 py-3 text-right">Aksi</th>
-          </tr>
-        </thead>
-        <tbody>
-          {plans.map((p) => (
-            <tr key={p.id} className="border-b border-line-soft/60 last:border-0">
-              <td className="px-4 py-3">
-                <div className="flex items-center gap-2">
-                  <input
-                    value={p.name}
-                    onChange={(e) =>
-                      setPlans((ps) =>
-                        ps.map((x) => (x.id === p.id ? { ...x, name: e.target.value } : x)),
-                      )
-                    }
-                    className="w-24 rounded-lg border border-transparent bg-transparent px-1 py-0.5 font-medium text-fg hover:border-fg-faint/40 focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-                  />
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                      p.kind === "prepaid" ? "bg-amber-500/10 text-amber-800" : "bg-accent/10 text-emerald-700"
-                    }`}
-                  >
-                    {p.kind === "prepaid" ? "per pesan" : "bulanan"}
-                  </span>
-                </div>
-                <input
-                  value={p.priceDisplay}
-                  onChange={(e) =>
-                    setPlans((ps) =>
-                      ps.map((x) => (x.id === p.id ? { ...x, priceDisplay: e.target.value } : x)),
-                    )
-                  }
-                  className="w-40 rounded-lg border border-transparent bg-transparent px-1 py-0.5 text-xs text-fg-muted hover:border-line focus:border-accent focus:bg-surface focus:text-fg focus:outline-none focus:ring-2 focus:ring-accent/20"
-                />
-              </td>
-              <td className="px-4 py-3 text-right">
-                <input
-                  type="number"
-                  min={0}
-                  value={p.maxDevices}
-                  onChange={(e) =>
-                    setPlans((ps) =>
-                      ps.map((x) =>
-                        x.id === p.id ? { ...x, maxDevices: num(e.target.value) ?? 0 } : x,
-                      ),
-                    )
-                  }
-                  className="bk-tabular w-20 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-                />
-              </td>
-              <td className="px-4 py-3 text-right">
-                <input
-                  type="number"
-                  min={0}
-                  value={p.maxUsers}
-                  onChange={(e) =>
-                    setPlans((ps) =>
-                      ps.map((x) =>
-                        x.id === p.id ? { ...x, maxUsers: num(e.target.value) ?? 0 } : x,
-                      ),
-                    )
-                  }
-                  className="bk-tabular w-20 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-                />
-              </td>
-              <td className="px-4 py-3 text-right">
-                <input
-                  type="number"
-                  min={0}
-                  value={p.maxMessagesPerMonth ?? ""}
-                  placeholder="unlimited"
-                  onChange={(e) =>
-                    setPlans((ps) =>
-                      ps.map((x) =>
-                        x.id === p.id
-                          ? {
-                              ...x,
-                              maxMessagesPerMonth:
-                                e.target.value === "" ? null : (num(e.target.value) ?? null),
-                            }
-                          : x,
-                      ),
-                    )
-                  }
-                  className="bk-tabular w-24 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-                />
-              </td>
-              <td className="px-4 py-3 text-right">
-                <input
-                  type="number"
-                  min={0}
-                  value={p.maxStorageMb}
-                  onChange={(e) =>
-                    setPlans((ps) =>
-                      ps.map((x) =>
-                        x.id === p.id ? { ...x, maxStorageMb: num(e.target.value) ?? 0 } : x,
-                      ),
-                    )
-                  }
-                  className="bk-tabular w-20 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-                />
-              </td>
-              {(
-                [
-                  "maxFaq",
-                  "maxMonthlyActiveUsers",
-                  "maxContacts",
-                  "maxAiRepliesPerMonth",
-                  "maxCampaignsPerMonth",
-                  "maxBroadcastRecipients",
-                ] as const
-              ).map((field) => (
-                <td key={field} className="px-4 py-3 text-right">
-                  <input
-                    type="number"
-                    min={0}
-                    value={p[field] ?? ""}
-                    placeholder="∞"
-                    title={p[field] == null ? "Unlimited" : undefined}
-                    onChange={(e) =>
-                      setPlans((ps) =>
-                        ps.map((x) =>
-                          x.id === p.id
-                            ? {
-                                ...x,
-                                [field]:
-                                  e.target.value === "" ? null : (num(e.target.value) ?? null),
-                              }
-                            : x,
-                        ),
-                      )
-                    }
-                    className="bk-tabular w-20 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-                  />
-                </td>
-              ))}
-              <td className="px-4 py-3 text-right">
-                <input
-                  type="number"
-                  min={0}
-                  step={5000}
-                  value={p.priceMonthly ?? ""}
-                  placeholder="gratis"
-                  onChange={(e) =>
-                    setPlans((ps) =>
-                      ps.map((x) =>
-                        x.id === p.id
-                          ? {
-                              ...x,
-                              priceMonthly:
-                                e.target.value === "" ? null : (num(e.target.value) ?? null),
-                            }
-                          : x,
-                      ),
-                    )
-                  }
-                  className="bk-tabular w-24 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg placeholder:text-fg-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-                />
-              </td>
-              <td className="px-4 py-3 text-center">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={p.isPublic}
-                  onClick={() =>
-                    setPlans((ps) =>
-                      ps.map((x) => (x.id === p.id ? { ...x, isPublic: !x.isPublic } : x)),
-                    )
-                  }
-                  title="Tampil di katalog publik (halaman harga)"
-                  className={`relative h-6 w-11 rounded-full transition-colors ${
-                    p.isPublic ? "bg-accent" : "bg-line"
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
-                      p.isPublic ? "translate-x-[22px]" : "translate-x-0.5"
-                    }`}
-                  />
-                </button>
-              </td>
-              <td className="px-4 py-3 text-right">
-                <input
-                  type="number"
-                  min={0}
-                  value={p.sortOrder}
-                  onChange={(e) =>
-                    setPlans((ps) =>
-                      ps.map((x) =>
-                        x.id === p.id ? { ...x, sortOrder: num(e.target.value) ?? 0 } : x,
-                      ),
-                    )
-                  }
-                  className="bk-tabular w-16 rounded-lg border border-fg-faint/30 bg-ink-2 px-2 py-1.5 text-right text-sm text-fg focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20"
-                />
-              </td>
-              <td className="px-4 py-3 text-center">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={p.includesDelay}
-                  onClick={() =>
-                    setPlans((ps) =>
-                      ps.map((x) =>
-                        x.id === p.id ? { ...x, includesDelay: !x.includesDelay } : x,
-                      ),
-                    )
-                  }
-                  title="Fitur random delay (anti-spam) gratis di plan ini"
-                  className={`relative h-6 w-11 rounded-full transition-colors ${
-                    p.includesDelay ? "bg-accent" : "bg-line"
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
-                      p.includesDelay ? "translate-x-[22px]" : "translate-x-0.5"
-                    }`}
-                  />
-                </button>
-              </td>
-              <td className="px-4 py-3">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={p.isActive}
-                  onClick={() =>
-                    setPlans((ps) =>
-                      ps.map((x) => (x.id === p.id ? { ...x, isActive: !x.isActive } : x)),
-                    )
-                  }
-                  className={`relative h-6 w-11 rounded-full transition-colors ${
-                    p.isActive ? "bg-accent" : "bg-line"
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
-                      p.isActive ? "translate-x-[22px]" : "translate-x-0.5"
-                    }`}
-                  />
-                </button>
-              </td>
-              <td className="px-4 py-3 text-right">
-                <div className="flex items-center justify-end gap-2">
-                  {feedback?.id === p.id &&
-                    (feedback.ok ? (
-                      <span className="flex items-center gap-1 text-xs text-emerald-700">
-                        <CheckCircle size={13} weight="fill" />
-                        {feedback.msg}
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1 text-xs text-red-600">
-                        <Warning size={13} weight="fill" />
-                        {feedback.msg}
-                      </span>
-                    ))}
-                  <button
-                    type="button"
-                    disabled={saving === p.id}
-                    onClick={() => save(p)}
-                    className="rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-accent-ink transition-all hover:bg-accent-bright active:scale-[0.97] disabled:opacity-50"
-                  >
-                    {saving === p.id ? "Menyimpan…" : "Simpan"}
-                  </button>
-                </div>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+        <Button size="sm" onClick={openCreateDialog}>
+          <Plus size={14} weight="bold" />
+          Tambah Plan
+        </Button>
       </div>
-      <p className="border-t border-line-soft px-4 py-3 text-sm leading-relaxed text-fg-muted">
-        Kuota pesan kosong = unlimited (Espresso per-pesan & Mocha). Tenant tanpa plan
-        tidak dikuota. Kolom Delay = plan menyertakan random delay kirim (3–10 dtk) gratis.
-        Kolom FAQ/MAU/Kontak/AI/Kampanye/Penerima kosong (∞) = unlimited.
-      </p>
+
+      <DataTable
+        tableId="platform-plans"
+        mode="client"
+        data={filteredPlans}
+        columns={columns}
+        getRowId={(row) => row.id}
+        exportFilename="platform-plans"
+        exportSheetName="Plans"
+        loading={loading}
+        error={error}
+        onRetry={fetchPlans}
+        onRefresh={fetchPlans}
+        lastUpdated={lastUpdated}
+        searchValue={searchInput}
+        onSearchChange={setSearchInput}
+        searchPlaceholder="Cari nama plan, tagline, atau teks harga…"
+        hasActiveFilters={hasActiveFilters}
+        onResetFilters={handleResetFilters}
+        filterControls={
+          <>
+            <Select
+              aria-label="Filter status plan"
+              value={statusFilter}
+              onChange={(e) =>
+                setStatusFilter(e.target.value as "all" | "active" | "archived")
+              }
+              className="w-[140px]"
+            >
+              <option value="all">Semua status</option>
+              <option value="active">Aktif</option>
+              <option value="archived">Arsip</option>
+            </Select>
+            <Select
+              aria-label="Filter jenis billing plan"
+              value={kindFilter}
+              onChange={(e) =>
+                setKindFilter(e.target.value as "all" | "subscription" | "prepaid")
+              }
+              className="w-[160px]"
+            >
+              <option value="all">Semua billing</option>
+              <option value="subscription">Langganan</option>
+              <option value="prepaid">Prabayar</option>
+            </Select>
+          </>
+        }
+        emptyTitle="Belum ada plan"
+        emptyDescription="Tambahkan plan baru atau ubah filter pencarian untuk melihat hasil."
+        emptyAction={
+          !hasActiveFilters ? (
+            <Button size="sm" onClick={openCreateDialog}>
+              <Plus size={14} weight="bold" />
+              Tambah Plan
+            </Button>
+          ) : undefined
+        }
+        renderMobileCard={(p) => (
+          <div className="space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="truncate font-semibold text-fg">{p.name}</span>
+                  <StatusBadge domain="planKind" value={p.kind} />
+                </div>
+                {p.tagline ? (
+                  <p className="mt-0.5 line-clamp-2 text-xs text-fg-muted">{p.tagline}</p>
+                ) : null}
+              </div>
+              <StatusBadge
+                domain="tenantStatus"
+                value={p.isActive ? "active" : "archived"}
+                label={p.isActive ? "Aktif" : "Arsip"}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+              <div>
+                <span className="text-fg-muted">Harga/bln: </span>
+                <span className="bk-tabular font-medium text-fg">
+                  {p.priceMonthly == null || p.priceMonthly === 0
+                    ? "Gratis"
+                    : formatRupiah(p.priceMonthly)}
+                </span>
+              </div>
+              <div>
+                <span className="text-fg-muted">Urutan: </span>
+                <span className="bk-tabular text-fg">{formatNumber(p.sortOrder)}</span>
+              </div>
+              <div>
+                <span className="text-fg-muted">Device/User: </span>
+                <span className="bk-tabular text-fg">
+                  {formatNumber(p.maxDevices)} / {formatNumber(p.maxUsers)}
+                </span>
+              </div>
+              <div>
+                <span className="text-fg-muted">Pesan/bln: </span>
+                <span className="bk-tabular text-fg">{formatLimit(p.maxMessagesPerMonth)}</span>
+              </div>
+              <div>
+                <span className="text-fg-muted">Storage: </span>
+                <span className="bk-tabular text-fg">{formatNumber(p.maxStorageMb)} MB</span>
+              </div>
+              <div>
+                <span className="text-fg-muted">Katalog: </span>
+                <span className="text-fg">{p.isPublic ? "Publik" : "Privat"}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-line-soft pt-2.5">
+              <Button variant="outline" size="sm" onClick={() => openEditDialog(p)}>
+                <PencilSimple size={14} />
+                Edit
+              </Button>
+              {p.isActive ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setArchiveTarget(p)}
+                  className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+                >
+                  <Archive size={14} />
+                  Arsipkan
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        )}
+      />
+
+      <FormDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        form={createForm}
+        title="Tambah Plan Baru"
+        description="Atur nama, skema billing, harga, dan kuota fitur untuk plan baru."
+        size="lg"
+        submitLabel="Buat Plan"
+        onSubmit={handleCreateSubmit}
+      >
+        {createForm.formState.errors.root?.serverError?.message ? (
+          <ErrorBanner message={createForm.formState.errors.root.serverError.message} />
+        ) : null}
+        <PlanFormFields mode="create" />
+      </FormDialog>
+
+      <FormDialog
+        open={Boolean(editing)}
+        onOpenChange={(next) => {
+          if (!next) setEditing(null);
+        }}
+        form={editForm}
+        title={editing ? `Edit Plan: ${editing.name}` : "Edit Plan"}
+        description="Perbarui kuota, harga, tampilan katalog, atau aktifkan kembali plan yang diarsipkan."
+        size="lg"
+        submitLabel="Simpan Perubahan"
+        onSubmit={handleEditSubmit}
+      >
+        {editForm.formState.errors.root?.serverError?.message ? (
+          <ErrorBanner message={editForm.formState.errors.root.serverError.message} />
+        ) : null}
+        <PlanFormFields mode="edit" />
+      </FormDialog>
+
+      <ConfirmDialog
+        open={Boolean(archiveTarget)}
+        onOpenChange={(next) => {
+          if (!next) setArchiveTarget(null);
+        }}
+        title={archiveTarget ? `Arsipkan plan "${archiveTarget.name}"?` : "Arsipkan plan?"}
+        description="Plan yang diarsipkan akan dinonaktifkan dari katalog publik. Tenant yang sudah menggunakan plan ini tidak akan dihapus dan Anda dapat mengaktifkannya kembali lewat tombol Edit."
+        confirmLabel="Arsipkan"
+        tone="danger"
+        onConfirm={handleConfirmArchive}
+      />
     </div>
   );
 }
