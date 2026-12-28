@@ -172,17 +172,17 @@ export default function OcrPage() {
   if (err || !status) {
     return (
       <div className="mx-auto max-w-2xl space-y-4 py-8">
-        <div className="flex items-start gap-2 rounded-2xl border border-red-500/30 bg-red-500/10 p-5 text-sm text-red-200">
+        <div className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">
           <WarningCircle size={20} className="mt-0.5 shrink-0" />
           <div>
             <p className="font-semibold">Gagal memuat halaman OCR</p>
-            <p className="mt-1 text-red-200/80">{err || "Status OCR tidak tersedia."}</p>
+            <p className="mt-1 text-rose-700">{err || "Status OCR tidak tersedia."}</p>
           </div>
         </div>
         <button
           type="button"
           onClick={() => void loadAll()}
-          className="rounded-xl border border-line bg-surface-1 px-4 py-2 text-sm font-medium text-fg hover:border-accent"
+          className="rounded-xl border border-line bg-surface px-4 py-2 text-sm font-medium text-fg hover:border-accent"
         >
           Coba Lagi
         </button>
@@ -221,7 +221,7 @@ export default function OcrPage() {
 
       {/* Quota Banner */}
       {!isLockedAddon && (
-        <div className="rounded-2xl border border-line bg-surface-1 p-5">
+        <div className="rounded-2xl border border-line bg-surface p-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -262,7 +262,7 @@ export default function OcrPage() {
           )}
 
           {status.source === "demo_trial" && (
-            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200">
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-800">
               <ClockCountdown size={16} className="shrink-0" />
               <span>
                 <strong>Demo 14 Hari:</strong> Kuota dasar harian{" "}
@@ -284,7 +284,7 @@ export default function OcrPage() {
 
       {/* Locked / Upgrade Card when addon_required */}
       {isLockedAddon ? (
-        <div className="rounded-2xl border border-line bg-surface-1 p-8 text-center">
+        <div className="rounded-2xl border border-line bg-surface p-8 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/15 text-accent-bright">
             <LockSimple size={24} />
           </div>
@@ -305,16 +305,16 @@ export default function OcrPage() {
           </div>
         </div>
       ) : !canUseWorkspace ? (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-6">
-          <h2 className="text-base font-semibold text-amber-200">
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6">
+          <h2 className="text-base font-semibold text-amber-800">
             {deniedReasonCopy(status.reason).title}
           </h2>
-          <p className="mt-1.5 text-sm text-amber-100/80">
+          <p className="mt-1.5 text-sm text-amber-800/90">
             {deniedReasonCopy(status.reason).description}
           </p>
           <Link
             href="/langganan"
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/20 px-4 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/30"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-100 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-200"
           >
             Buka Halaman Langganan <ArrowRight size={13} />
           </Link>
@@ -322,7 +322,7 @@ export default function OcrPage() {
       ) : (
         <>
           {status.reason === "quota_exceeded" && (
-            <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
               <WarningCircle size={18} className="mt-0.5 shrink-0" />
               <span>
                 <strong>{deniedReasonCopy("quota_exceeded").title}:</strong>{" "}
@@ -369,7 +369,7 @@ export default function OcrPage() {
                 onActivated={handleActivated}
               />
             ) : (
-              <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-5 text-sm text-red-200">
+              <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">
                 Gagal memuat konfigurasi OCR. Silakan muat ulang halaman.
               </div>
             )

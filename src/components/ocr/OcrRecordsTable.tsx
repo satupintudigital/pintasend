@@ -148,11 +148,16 @@ export function OcrRecordsTable() {
               <button
                 key={opt.value}
                 type="button"
-                onClick={() => setStatusFilter(opt.value)}
+                onClick={() => {
+                  if (opt.value !== statusFilter) {
+                    setLoading(true);
+                    setStatusFilter(opt.value);
+                  }
+                }}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                   active
                     ? "border-accent bg-accent/10 text-fg"
-                    : "border-line bg-surface-1 text-fg-muted hover:text-fg"
+                    : "border-line bg-surface text-fg-muted hover:text-fg"
                 }`}
               >
                 {opt.label}
@@ -167,7 +172,7 @@ export function OcrRecordsTable() {
             type="button"
             onClick={() => void loadRecords(statusFilter)}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-1 px-3 py-1.5 text-xs font-medium text-fg-muted hover:text-fg disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-fg-muted hover:text-fg disabled:opacity-50"
           >
             <ArrowsClockwise size={14} className={loading ? "animate-spin" : undefined} />
             Muat Ulang
@@ -176,13 +181,13 @@ export function OcrRecordsTable() {
       </div>
 
       {err && (
-        <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+        <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
           <WarningCircle size={18} className="mt-0.5 shrink-0" />
           <span>{err}</span>
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-2xl border border-line bg-surface-1">
+      <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
         {loading && rows.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-14 text-sm text-fg-muted">
             <SpinnerGap size={18} className="animate-spin" />
@@ -270,7 +275,7 @@ export function OcrRecordsTable() {
                               {row.conversationId && <span>Conv: {row.conversationId}</span>}
                             </div>
                             {summary && Object.keys(summary).length > 0 ? (
-                              <dl className="grid gap-2 rounded-xl border border-line bg-surface-1 p-3 sm:grid-cols-2 lg:grid-cols-3">
+                              <dl className="grid gap-2 rounded-xl border border-line bg-surface p-3 sm:grid-cols-2 lg:grid-cols-3">
                                 {Object.entries(summary).map(([key, value]) => (
                                   <div key={key}>
                                     <dt className="font-mono text-[10px] uppercase tracking-wider text-fg-faint">
@@ -313,7 +318,7 @@ export function OcrRecordsTable() {
           onClick={() => setPreviewRecord(null)}
         >
           <div
-            className="w-full max-w-2xl overflow-hidden rounded-2xl border border-line bg-surface-1 shadow-2xl"
+            className="w-full max-w-2xl overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-line px-4 py-3">

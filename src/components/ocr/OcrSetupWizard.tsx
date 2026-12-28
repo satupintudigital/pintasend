@@ -411,7 +411,7 @@ export function OcrSetupWizard({
   }
 
   async function handleDryRun() {
-    if (!sampleFile || testing) return;
+    if (!canManage || !sampleFile || testing) return;
     setTestError("");
     setTestResult(null);
     if (sampleFile.size > 5 * 1024 * 1024) {
@@ -493,9 +493,9 @@ export function OcrSetupWizard({
   return (
     <div className="space-y-6">
       {!canManage && (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
-          Mode baca saja. Hanya Owner, Admin Tenant, atau Supervisor yang dapat mengubah konfigurasi
-          OCR.
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+          Mode baca saja. Hanya Owner, Admin Tenant, atau Admin Platform yang dapat mengubah
+          konfigurasi OCR.
         </div>
       )}
 
@@ -513,8 +513,8 @@ export function OcrSetupWizard({
                   isCurrent
                     ? "border-accent bg-accent/10 text-fg"
                     : isDone
-                      ? "border-emerald-500/30 bg-emerald-500/5 text-fg-muted hover:text-fg"
-                      : "border-line bg-surface-1 text-fg-faint hover:text-fg-muted"
+                      ? "border-emerald-200 bg-emerald-50 text-fg-muted hover:text-fg"
+                      : "border-line bg-surface text-fg-faint hover:text-fg-muted"
                 }`}
               >
                 <span
@@ -522,7 +522,7 @@ export function OcrSetupWizard({
                     isCurrent
                       ? "bg-accent text-white"
                       : isDone
-                        ? "bg-emerald-500/20 text-emerald-400"
+                        ? "bg-emerald-100 text-emerald-700"
                         : "bg-surface-2 text-fg-faint"
                   }`}
                 >
@@ -536,20 +536,20 @@ export function OcrSetupWizard({
       </ol>
 
       {err && (
-        <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+        <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
           <WarningCircle size={18} className="mt-0.5 shrink-0" />
           <span>{err}</span>
         </div>
       )}
       {msg && (
-        <div className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+        <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           <CheckCircle size={18} className="mt-0.5 shrink-0" />
           <span>{msg}</span>
         </div>
       )}
 
       {/* Step Content */}
-      <div className="rounded-2xl border border-line bg-surface-1 p-5 sm:p-6">
+      <div className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
         {step === 1 && (
           <div className="space-y-4">
             <div>
@@ -571,7 +571,7 @@ export function OcrSetupWizard({
                     className={`rounded-xl border p-4 text-left transition-colors ${
                       selected
                         ? "border-accent bg-accent/10"
-                        : "border-line bg-ink-2 hover:border-line-strong"
+                        : "border-line bg-ink-2 hover:border-accent/40"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -596,7 +596,7 @@ export function OcrSetupWizard({
                 className={`rounded-xl border p-4 text-left transition-colors ${
                   draft.businessPreset === "custom"
                     ? "border-accent bg-accent/10"
-                    : "border-line bg-ink-2 hover:border-line-strong"
+                    : "border-line bg-ink-2 hover:border-accent/40"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -761,7 +761,7 @@ export function OcrSetupWizard({
                           disabled={!canManage}
                           onClick={() => removeField(idx)}
                           aria-label={`Hapus field ${field.label || field.key}`}
-                          className="rounded-lg p-2 text-fg-faint hover:bg-red-500/10 hover:text-red-400 disabled:opacity-40"
+                          className="rounded-lg p-2 text-fg-faint hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
                         >
                           <Trash size={15} />
                         </button>
@@ -941,7 +941,7 @@ export function OcrSetupWizard({
                       className={`rounded-xl border p-3.5 text-left transition-colors ${
                         selected
                           ? "border-accent bg-accent/10"
-                          : "border-line bg-ink-2 hover:border-line-strong"
+                          : "border-line bg-ink-2 hover:border-accent/40"
                       }`}
                     >
                       <p className="text-xs font-semibold text-fg">{opt.title}</p>
@@ -1001,7 +1001,11 @@ export function OcrSetupWizard({
                 </label>
                 <label
                   htmlFor="ocr-sample-file"
-                  className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-ink-2 px-4 py-6 text-sm text-fg-muted hover:border-accent hover:text-fg"
+                  className={`flex items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-ink-2 px-4 py-6 text-sm text-fg-muted ${
+                    canManage
+                      ? "cursor-pointer hover:border-accent hover:text-fg"
+                      : "cursor-not-allowed opacity-50"
+                  }`}
                 >
                   <UploadSimple size={18} />
                   <span className="truncate">
@@ -1013,6 +1017,7 @@ export function OcrSetupWizard({
                 <input
                   id="ocr-sample-file"
                   type="file"
+                  disabled={!canManage}
                   accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
                   onChange={(e) => {
                     const file = e.target.files?.[0] ?? null;
@@ -1032,6 +1037,7 @@ export function OcrSetupWizard({
                   <input
                     id="ocr-sample-caption"
                     type="text"
+                    disabled={!canManage}
                     value={sampleCaption}
                     onChange={(e) => setSampleCaption(e.target.value)}
                     placeholder="Contoh: Ini bukti transfer UKT semester genap"
@@ -1040,7 +1046,7 @@ export function OcrSetupWizard({
                 </div>
                 <button
                   type="button"
-                  disabled={!sampleFile || testing}
+                  disabled={!canManage || !sampleFile || testing}
                   onClick={handleDryRun}
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
                 >
@@ -1051,7 +1057,7 @@ export function OcrSetupWizard({
             </div>
 
             {testError && (
-              <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+              <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
                 <WarningCircle size={18} className="mt-0.5 shrink-0" />
                 <span>{testError}</span>
               </div>
@@ -1096,7 +1102,7 @@ export function OcrSetupWizard({
                 )}
 
                 {testResult.anomalies.length > 0 && (
-                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                     Anomali: {testResult.anomalies.join(", ")}
                   </div>
                 )}
@@ -1105,7 +1111,7 @@ export function OcrSetupWizard({
                   <p className="mb-1 text-[11px] font-medium uppercase tracking-wider text-fg-faint">
                     JSON Hasil Ekstraksi
                   </p>
-                  <pre className="max-h-72 overflow-auto rounded-lg border border-line bg-surface-1 p-3 font-mono text-xs text-fg">
+                  <pre className="max-h-72 overflow-auto rounded-lg border border-line bg-surface p-3 font-mono text-xs text-fg">
                     {JSON.stringify(testResult.extracted ?? {}, null, 2)}
                   </pre>
                 </div>
@@ -1191,7 +1197,7 @@ export function OcrSetupWizard({
           type="button"
           onClick={() => goTo(step - 1)}
           disabled={step === 1 || saving}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface-1 px-4 py-2 text-sm font-medium text-fg-muted hover:text-fg disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-4 py-2 text-sm font-medium text-fg-muted hover:text-fg disabled:opacity-40"
         >
           <ArrowLeft size={15} /> Kembali
         </button>
@@ -1202,7 +1208,7 @@ export function OcrSetupWizard({
               type="button"
               onClick={() => saveDraft(step)}
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface-1 px-4 py-2 text-sm font-medium text-fg-muted hover:text-fg disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-4 py-2 text-sm font-medium text-fg-muted hover:text-fg disabled:opacity-40"
             >
               <FloppyDisk size={15} /> Simpan Draf
             </button>
