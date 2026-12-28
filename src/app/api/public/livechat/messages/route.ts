@@ -2,7 +2,12 @@ import { verifyVisitorToken } from "@/lib/channels/livechat";
 import { recordLivechatInboundMessage } from "@/lib/channels/livechat";
 import { queryD1 } from "@/lib/d1";
 import { detectLivechatButtonsForBotMessage } from "@/lib/ai/buttonFallback";
-import { LIVECHAT_MEDIA_BLOCKED_ERROR } from "@/lib/ai/inputGuard";
+import {
+  LIVECHAT_MEDIA_BLOCKED_ERROR,
+  LIVECHAT_OCR_PENDING_PIPELINE_ERROR,
+  LIVECHAT_OCR_QUOTA_EXCEEDED_ERROR,
+} from "@/lib/ai/inputGuard";
+import { checkOcrAccess, isOcrImageMedia } from "@/lib/ocr/gate";
 import { getAiBotConfig } from "@/lib/ai/knowledgeStore";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
@@ -205,8 +210,29 @@ export async function POST(req: Request) {
           [claims.tenantId, claims.channelAccountId, claims.visitorSessionId],
         );
     if (!convCheck?.assignedAgentId) {
+      if (!isOcrImageMedia({ type: msgType, mimetype: null })) {
+        return Response.json(
+          { error: LIVECHAT_MEDIA_BLOCKED_ERROR, code: "MEDIA_BLOCKED" },
+          { status: 403, headers: corsHeaders },
+        );
+      }
+      const ocrAccess = await checkOcrAccess(claims.tenantId, {
+        media: { type: msgType, mimetype: null },
+      });
+      if (ocrAccess.allowed) {
+        return Response.json(
+          { error: LIVECHAT_OCR_PENDING_PIPELINE_ERROR, code: "OCR_PIPELINE_PENDING" },
+          { status: 403, headers: corsHeaders },
+        );
+      }
+      if (ocrAccess.reason === "quota_exceeded") {
+        return Response.json(
+          { error: LIVECHAT_OCR_QUOTA_EXCEEDED_ERROR, code: "OCR_QUOTA_EXCEEDED" },
+          { status: 403, headers: corsHeaders },
+        );
+      }
       return Response.json(
-        { error: LIVECHAT_MEDIA_BLOCKED_ERROR },
+        { error: LIVECHAT_MEDIA_BLOCKED_ERROR, code: "OCR_BLOCKED" },
         { status: 403, headers: corsHeaders },
       );
     }

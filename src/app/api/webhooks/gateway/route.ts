@@ -46,7 +46,12 @@ import {
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 import { getBotRulesCached, matchBotRule } from "@/lib/botRules";
 import { maybeRunAiAutoReply } from "@/lib/ai/autoResponder";
-import { MEDIA_BLOCKED_AI_MESSAGE } from "@/lib/ai/inputGuard";
+import {
+  MEDIA_BLOCKED_AI_MESSAGE,
+  OCR_PENDING_PIPELINE_MESSAGE,
+  OCR_QUOTA_EXCEEDED_MESSAGE,
+} from "@/lib/ai/inputGuard";
+import { checkOcrAccess, isOcrImageMedia } from "@/lib/ocr/gate";
 import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { maybeSendAutoGreeting } from "@/lib/inbox/businessHours";
 import { maybeCaptureWhatsappCsat } from "@/lib/inbox/csat";
@@ -424,7 +429,18 @@ export async function POST(req: Request) {
             const mediaGuardKey = `media-guard:${device.tenantId}:${conv.id}`;
             const inCooldown = await kvGetRaw(mediaGuardKey).catch(() => null);
             if (!inCooldown) {
-              const blockRes = await gateway.sendText(sessionId, replyChatId, MEDIA_BLOCKED_AI_MESSAGE).catch(() => null);
+              let blockMessage = MEDIA_BLOCKED_AI_MESSAGE;
+              if (isOcrImageMedia({ type: typeof d.type === "string" ? d.type : null, mimetype: inboundMimetype })) {
+                const ocrAccess = await checkOcrAccess(device.tenantId, {
+                  media: { type: typeof d.type === "string" ? d.type : null, mimetype: inboundMimetype },
+                });
+                if (ocrAccess.allowed) {
+                  blockMessage = OCR_PENDING_PIPELINE_MESSAGE;
+                } else if (ocrAccess.reason === "quota_exceeded") {
+                  blockMessage = OCR_QUOTA_EXCEEDED_MESSAGE;
+                }
+              }
+              const blockRes = await gateway.sendText(sessionId, replyChatId, blockMessage).catch(() => null);
               const blockMsgId = blockRes?.messageId ?? blockRes?.id ?? null;
               await insertMessageLog({
                 tenantId: device.tenantId,
@@ -432,7 +448,7 @@ export async function POST(req: Request) {
                 deviceLabel: device.label ?? null,
                 direction: "outgoing",
                 chatId: replyChatId,
-                body: MEDIA_BLOCKED_AI_MESSAGE,
+                body: blockMessage,
                 type: "text",
                 status: "sent",
                 messageId: blockMsgId,

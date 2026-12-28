@@ -1,6 +1,11 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { POST } from "./route";
 import { GatewayError } from "@/lib/gateway";
+import {
+  MEDIA_BLOCKED_AI_MESSAGE,
+  OCR_PENDING_PIPELINE_MESSAGE,
+  OCR_QUOTA_EXCEEDED_MESSAGE,
+} from "@/lib/ai/inputGuard";
 
 // ── Mocks ───────────────────────────────────────────────────────────────────
 // Mock fn untyped (pola queryD1Mock di health/route.test) — implementasi
@@ -46,6 +51,9 @@ const mocks = {
   attachConversationAttribution: vi.fn(),
   assignConversationToTeam: vi.fn(),
   publishRealtimeEvent: vi.fn(),
+  checkOcrAccess: vi.fn(),
+  isOcrImageMedia: vi.fn(),
+  reserveOcrSlot: vi.fn(),
 };
 
 vi.mock("@/lib/gateway", () => {
@@ -127,6 +135,11 @@ vi.mock("@/lib/cache/kv", () => ({
   kvGetRaw: (...a: unknown[]) => mocks.kvGetRaw(...a),
   kvPutRaw: (...a: unknown[]) => mocks.kvPutRaw(...a),
 }));
+vi.mock("@/lib/ocr/gate", () => ({
+  checkOcrAccess: (...a: unknown[]) => mocks.checkOcrAccess(...a),
+  isOcrImageMedia: (...a: unknown[]) => mocks.isOcrImageMedia(...a),
+  reserveOcrSlot: (...a: unknown[]) => mocks.reserveOcrSlot(...a),
+}));
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
 const deviceRow = {
@@ -207,6 +220,12 @@ beforeEach(() => {
   mocks.attachConversationAttribution.mockResolvedValue(true);
   mocks.assignConversationToTeam.mockResolvedValue(null);
   mocks.publishRealtimeEvent.mockResolvedValue({ ok: true, skipped: false });
+  mocks.checkOcrAccess.mockResolvedValue({ allowed: false, reason: "addon_required" });
+  mocks.isOcrImageMedia.mockImplementation(
+    ({ type, mimetype }: { type?: string | null; mimetype?: string | null }) =>
+      type?.toLowerCase() === "image" || mimetype?.toLowerCase().startsWith("image/") === true,
+  );
+  mocks.reserveOcrSlot.mockResolvedValue({ allowed: true, reason: "ok" });
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -826,5 +845,86 @@ describe("POST /api/webhooks/gateway — omnichannel conversation linking", () =
         chatId: "6282221692309@c.us",
       }),
     );
+  });
+});
+
+describe("POST /api/webhooks/gateway — OCR gate on unassigned media", () => {
+  it("incoming image without OCR add-on → sends MEDIA_BLOCKED_AI_MESSAGE", async () => {
+    mocks.checkOcrAccess.mockResolvedValueOnce({ allowed: false, reason: "addon_required" });
+    const imgBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: {
+        id: "wamid-ocr-1",
+        from: "62812@c.us",
+        chatId: "62812@c.us",
+        type: "image",
+        media: { mimetype: "image/jpeg" },
+      },
+    });
+    const res = await post({ "x-request-id": "req-ocr-blocked" }, imgBody);
+    expect(res.status).toBe(200);
+    expect(mocks.checkOcrAccess).toHaveBeenCalledWith("t1", {
+      media: { type: "image", mimetype: "image/jpeg" },
+    });
+    expect(mocks.gateway.sendText).toHaveBeenCalledWith("owa-1", "62812@c.us", MEDIA_BLOCKED_AI_MESSAGE);
+    expect(mocks.reserveOcrSlot).not.toHaveBeenCalled();
+  });
+
+  it("incoming image with quota_exceeded → sends OCR_QUOTA_EXCEEDED_MESSAGE", async () => {
+    mocks.checkOcrAccess.mockResolvedValueOnce({ allowed: false, reason: "quota_exceeded" });
+    const imgBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: {
+        id: "wamid-ocr-2",
+        from: "62812@c.us",
+        chatId: "62812@c.us",
+        type: "image",
+        media: { mimetype: "image/png" },
+      },
+    });
+    const res = await post({ "x-request-id": "req-ocr-quota" }, imgBody);
+    expect(res.status).toBe(200);
+    expect(mocks.gateway.sendText).toHaveBeenCalledWith("owa-1", "62812@c.us", OCR_QUOTA_EXCEEDED_MESSAGE);
+    expect(mocks.reserveOcrSlot).not.toHaveBeenCalled();
+  });
+
+  it("incoming image with allowed: true → sends OCR_PENDING_PIPELINE_MESSAGE without reserveOcrSlot", async () => {
+    mocks.checkOcrAccess.mockResolvedValueOnce({ allowed: true, reason: "ok" });
+    const imgBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: {
+        id: "wamid-ocr-3",
+        from: "62812@c.us",
+        chatId: "62812@c.us",
+        type: "image",
+        media: { mimetype: "image/jpeg" },
+      },
+    });
+    const res = await post({ "x-request-id": "req-ocr-ok" }, imgBody);
+    expect(res.status).toBe(200);
+    expect(mocks.gateway.sendText).toHaveBeenCalledWith("owa-1", "62812@c.us", OCR_PENDING_PIPELINE_MESSAGE);
+    expect(mocks.reserveOcrSlot).not.toHaveBeenCalled();
+  });
+
+  it("incoming video → sends MEDIA_BLOCKED_AI_MESSAGE without calling checkOcrAccess", async () => {
+    const vidBody = JSON.stringify({
+      event: "message.received",
+      sessionId: "owa-1",
+      data: {
+        id: "wamid-vid-1",
+        from: "62812@c.us",
+        chatId: "62812@c.us",
+        type: "video",
+        media: { mimetype: "video/mp4" },
+      },
+    });
+    const res = await post({ "x-request-id": "req-vid-blocked" }, vidBody);
+    expect(res.status).toBe(200);
+    expect(mocks.checkOcrAccess).not.toHaveBeenCalled();
+    expect(mocks.gateway.sendText).toHaveBeenCalledWith("owa-1", "62812@c.us", MEDIA_BLOCKED_AI_MESSAGE);
+    expect(mocks.reserveOcrSlot).not.toHaveBeenCalled();
   });
 });

@@ -10,6 +10,18 @@ export const MEDIA_BLOCKED_AI_MESSAGE =
 export const LIVECHAT_MEDIA_BLOCKED_ERROR =
   "Saat percakapan ditangani sistem otomatis, hanya pesan teks yang diperbolehkan. Silakan minta terhubung ke operator terlebih dahulu untuk mengirim file/media.";
 
+export const OCR_QUOTA_EXCEEDED_MESSAGE =
+  "Maaf Kak, kuota analisa gambar otomatis Anda sudah habis. Silakan ketik *Hubungi Operator* agar tim kami membantu pengecekan secara manual.";
+
+export const OCR_PENDING_PIPELINE_MESSAGE =
+  "Terima kasih, gambar Anda sudah kami terima. Fitur analisa gambar otomatis sedang disiapkan; silakan ketik *Hubungi Operator* jika memerlukan verifikasi cepat.";
+
+export const LIVECHAT_OCR_QUOTA_EXCEEDED_ERROR =
+  "Kuota analisa gambar otomatis telah habis. Silakan minta terhubung ke operator untuk mengirim gambar.";
+
+export const LIVECHAT_OCR_PENDING_PIPELINE_ERROR =
+  "Analisa gambar otomatis sedang disiapkan untuk akun ini. Silakan minta terhubung ke operator untuk mengirim gambar.";
+
 export const MALICIOUS_INPUT_BLOCKED_MESSAGE =
   "Maaf, pesan Anda mengandung format atau perintah yang tidak dapat diproses oleh sistem.";
 
