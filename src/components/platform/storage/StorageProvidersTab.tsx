@@ -164,6 +164,7 @@ export function StorageProvidersTab({
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<StorageProviderItem | null>(null);
   const [form, setForm] = useState<ProviderFormState>(EMPTY_FORM);
+  const [slugTouched, setSlugTouched] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -185,12 +186,14 @@ export function StorageProvidersTab({
   function openCreateModal() {
     setEditing(null);
     setForm(EMPTY_FORM);
+    setSlugTouched(false);
     setFormError(null);
     setModalOpen(true);
   }
 
   function openEditModal(provider: StorageProviderItem) {
     setEditing(provider);
+    setSlugTouched(true);
     setForm({
       presetId: "custom",
       slug: provider.slug,
@@ -744,7 +747,7 @@ export function StorageProvidersTab({
                   setForm((prev) => ({
                     ...prev,
                     name: val,
-                    slug: editing ? prev.slug : prev.slug || slugifyName(val),
+                    slug: editing || slugTouched ? prev.slug : slugifyName(val),
                   }));
                 }}
                 placeholder="Misal: AWS S3 Singapura"
@@ -765,9 +768,10 @@ export function StorageProvidersTab({
               <Input
                 id="provider-slug"
                 value={form.slug}
-                onChange={(e) =>
-                  setForm((prev) => ({ ...prev, slug: e.target.value.toLowerCase() }))
-                }
+                onChange={(e) => {
+                  setSlugTouched(true);
+                  setForm((prev) => ({ ...prev, slug: e.target.value.toLowerCase() }));
+                }}
                 placeholder="aws-s3-sgp"
                 className="font-mono"
                 disabled={Boolean(editing) || saving}
@@ -888,7 +892,9 @@ export function StorageProvidersTab({
                 disabled={saving}
                 className="h-4 w-4 rounded border-line accent-emerald-600"
               />
-              <span>Gunakan Path-Style (`forcePathStyle`)</span>
+              <span>
+                Gunakan Path-Style (<code className="font-mono text-xs">forcePathStyle</code>)
+              </span>
             </label>
 
             <label className="flex cursor-pointer items-center gap-2.5 text-sm text-fg">

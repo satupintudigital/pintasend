@@ -230,6 +230,8 @@ export function StorageMigrationsTab({
       }
 
       let done = false;
+      let emptyStepCount = 0;
+      let hitBusyLimit = false;
       while (!done && !stopRef.current[job.id] && mountedRef.current) {
         const res = await fetch(`/api/platform/storage/migrations/${job.id}/step`, {
           method: "POST",
@@ -237,6 +239,7 @@ export function StorageMigrationsTab({
         const data = (await res.json().catch(() => ({}))) as {
           error?: string;
           done?: boolean;
+          processed?: number;
           job?: MigrationJobItem;
         };
         if (!res.ok) {
@@ -249,11 +252,25 @@ export function StorageMigrationsTab({
         if (data.job?.status === "paused" || data.job?.status === "cancelled") {
           break;
         }
+
+        if (!done && (data.processed ?? 0) === 0) {
+          emptyStepCount += 1;
+          if (emptyStepCount >= 3) {
+            hitBusyLimit = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 2000));
+        } else {
+          emptyStepCount = 0;
+        }
       }
 
       if (mountedRef.current) {
-        if (stopRef.current[job.id]) {
-          notify.info("Migrasi dijeda");
+        if (hitBusyLimit) {
+          notify.info(
+            "Job sedang diproses oleh sesi lain",
+            "Coba lanjutkan beberapa saat lagi.",
+          );
         } else if (done) {
           notify.success("Migrasi batch selesai");
         }
@@ -554,7 +571,9 @@ export function StorageMigrationsTab({
               job.status === "running" ||
               job.status === "paused";
             const canRetry =
-              job.failedCount > 0 && !isLoopRunning && job.status !== "running";
+              job.status === "completed_with_errors" &&
+              job.failedCount > 0 &&
+              !isLoopRunning;
             const canCleanup =
               job.status === "completed" &&
               job.failedCount === 0 &&
