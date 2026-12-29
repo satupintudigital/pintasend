@@ -110,27 +110,107 @@ model Tenant {
   pollVotes                   PollVote[]
   chatAuditResults            ChatAuditResult[]
   notificationTemplates       NotificationTemplate[]
+  storageMigrationJobs        StorageMigrationJob[]
 
   @@index([archivedAt])
 }
 
-// ─── STORAGE MANAGEMENT (P0.1) ──────────────────────────────────────────────
-// Metadata objek R2 (PINTSEND_MEDIA) per tenant untuk kuota & file manager.
+// ─── STORAGE MANAGEMENT (Multi-Provider) ────────────────────────────────────
+// Registry provider penyimpanan objek (R2 binding bawaan + S3-compatible).
+model StorageProvider {
+  id                    String                @id @default(uuid(7))
+  slug                  String                @unique
+  name                  String
+  kind                  String // r2_binding | s3_compatible
+  isSystem              Boolean               @default(false)
+  isDefault             Boolean               @default(false)
+  isActive              Boolean               @default(true)
+  endpoint              String?
+  region                String                @default("auto")
+  bucket                String?
+  keyPrefix             String?
+  forcePathStyle        Boolean               @default(true)
+  accessKeyId           String?
+  secretAccessKeyEnc    String?
+  lastTestStatus        String? // ok | error
+  lastTestAt            DateTime?
+  lastTestError         String?
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @default(now()) @updatedAt
+  mediaAssets           MediaAsset[]
+  sourceMigrationJobs   StorageMigrationJob[] @relation("MigrationSourceStorage")
+  targetMigrationJobs   StorageMigrationJob[] @relation("MigrationTargetStorage")
+}
+
+// Metadata objek media per tenant untuk kuota, file manager, & multi-provider routing.
 model MediaAsset {
-  id               String   @id @default(uuid(7))
+  id               String          @id @default(uuid(7))
   tenantId         String
-  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  r2Key            String   @unique
+  tenant           Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  storageId        String
+  storage          StorageProvider @relation(fields: [storageId], references: [id], onDelete: Restrict)
+  r2Key            String          @unique
+  objectKey        String
+  legacyKey        String?
+  sha256           String?
+  sourceMessageId  String?
   filename         String
   mimeType         String
   sizeBytes        Int
   conversationId   String?
   uploadedByUserId String?
-  source           String   @default("inbox") // inbox | send | campaign | livechat
-  createdAt        DateTime @default(now())
+  source           String          @default("inbox") // inbox | send | campaign | livechat | ocr
+  createdAt        DateTime        @default(now())
 
+  @@unique([storageId, objectKey], map: "MediaAsset_storage_object_uidx")
   @@index([tenantId, createdAt])
   @@index([tenantId, sizeBytes])
+  @@index([storageId, createdAt(sort: Desc)], map: "MediaAsset_storage_created_idx")
+  @@index([legacyKey], map: "MediaAsset_legacy_key_idx")
+  @@index([tenantId, sourceMessageId], map: "MediaAsset_tenant_source_msg_idx")
+}
+
+model StorageMigrationJob {
+  id              String                 @id @default(uuid(7))
+  sourceStorageId String
+  sourceStorage   StorageProvider        @relation("MigrationSourceStorage", fields: [sourceStorageId], references: [id], onDelete: Restrict)
+  targetStorageId String
+  targetStorage   StorageProvider        @relation("MigrationTargetStorage", fields: [targetStorageId], references: [id], onDelete: Restrict)
+  filterTenantId  String?
+  filterTenant    Tenant?                @relation(fields: [filterTenantId], references: [id], onDelete: SetNull)
+  normalizeKeys   Boolean                @default(true)
+  status          String                 @default("pending") // pending | running | paused | completed | completed_with_errors | cancelled
+  totalCount      Int                    @default(0)
+  copiedCount     Int                    @default(0)
+  skippedCount    Int                    @default(0)
+  failedCount     Int                    @default(0)
+  copiedBytes     BigInt                 @default(0)
+  sourceCleanedAt DateTime?
+  lockedUntil     DateTime?
+  lastError       String?
+  createdByUserId String?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @default(now()) @updatedAt
+  finishedAt      DateTime?
+  items           StorageMigrationItem[]
+}
+
+model StorageMigrationItem {
+  id              String              @id @default(uuid(7))
+  jobId           String
+  job             StorageMigrationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  mediaAssetId    String
+  sourceStorageId String
+  sourceKey       String
+  targetStorageId String
+  targetKey       String
+  sizeBytes       Int                 @default(0)
+  status          String              @default("pending") // pending | copied | skipped | failed | source_deleted
+  error           String?
+  updatedAt       DateTime            @default(now()) @updatedAt
+
+  @@unique([jobId, mediaAssetId], map: "StorageMigrationItem_job_asset_uidx")
+  @@index([jobId, status, id], map: "StorageMigrationItem_job_status_idx")
 }
 
 model TenantBusinessHours {
@@ -331,6 +411,8 @@ model OcrFingerprint {
   tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   conversationId String?
   messageId      String?
+  mediaAssetId   String?
+  storageId      String?
   sha256         String
   referenceKey   String?
   embedding      Bytes?
