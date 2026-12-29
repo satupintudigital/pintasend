@@ -1,43 +1,49 @@
 import { getMediaObject } from "@/lib/r2";
+import { resolveMediaAssetByKey } from "@/lib/storage";
+import { isValidObjectKey } from "@/lib/storage/paths";
+import { getObjectByStorage } from "@/lib/storage/router";
+import { buildMediaProxyResponse } from "../_response";
 
-function safeAttachmentFilename(raw: string | null): string {
-  const cleaned = (raw ?? "media")
-    .replace(/[\r\n"\\/;]/g, "_")
-    .replace(/[^\x20-\x7e]/g, "_")
-    .trim();
-  return cleaned.slice(0, 140) || "media";
-}
-
-// Menyajikan objek media dari R2 berdasarkan key acak (uuidv7).
-// Publik agar widget livechat dan Gateway WhatsApp dapat mengambil media.
+// Menyajikan objek media berdasarkan key (kompatibilitas URL lama /api/media/...).
+// Prioritas: resolusi via MediaAsset (objectKey / r2Key / legacyKey) -> router
+// storage; fallback ke R2 langsung hanya bila belum ada baris MediaAsset.
 export async function GET(
   req: Request,
   context: { params: Promise<{ key: string[] }> },
 ) {
   const { key } = await context.params;
   const objectKey = (key ?? []).join("/");
-  if (!objectKey || objectKey.includes("..") || objectKey.startsWith("/")) {
+  if (!isValidObjectKey(objectKey)) {
     return new Response("Not found", { status: 404 });
   }
 
   try {
-    const media = await getMediaObject(objectKey);
-    if (!media) return new Response("Not found", { status: 404 });
-    const reqUrl = new URL(req.url);
-    const wantDownload = reqUrl.searchParams.get("download") === "1";
-    const requestedName = reqUrl.searchParams.get("filename");
-    const fallbackName = objectKey.split("/").pop() || "media";
-    const headers: Record<string, string> = {
-      "content-type": media.contentType,
-      "cache-control": "public, max-age=31536000, immutable",
-      "x-content-type-options": "nosniff",
-    };
-    if (wantDownload) {
-      headers["content-disposition"] = `attachment; filename="${safeAttachmentFilename(requestedName || fallbackName)}"`;
+    const asset = await resolveMediaAssetByKey(objectKey);
+    if (asset) {
+      const media = await getObjectByStorage(asset.storageId, asset.objectKey);
+      if (!media) {
+        return new Response("Not found", { status: 404 });
+      }
+      return buildMediaProxyResponse(req, {
+        data: media.data,
+        contentType:
+          (asset.mimeType || "").trim() ||
+          media.contentType ||
+          "application/octet-stream",
+        fallbackFilename:
+          asset.filename || objectKey.split("/").pop() || "media",
+      });
     }
-    return new Response(media.data, {
-      status: 200,
-      headers,
+
+    const media = await getMediaObject(objectKey);
+    if (!media) {
+      return new Response("Not found", { status: 404 });
+    }
+
+    return buildMediaProxyResponse(req, {
+      data: media.data,
+      contentType: media.contentType || "application/octet-stream",
+      fallbackFilename: objectKey.split("/").pop() || "media",
     });
   } catch (err) {
     console.error("api/media GET:", err);
