@@ -359,6 +359,27 @@ button, a {
   animation: bkPulse 2.4s ease-in-out infinite;
 }
 
+/* ── Live status ping ring (semantic state only) ── */
+@keyframes bkStatusPing {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  75%, 100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+.bk-status-ping {
+  animation: bkStatusPing 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+/* ── Filter chip transition feedback ── */
+.bk-chip:active {
+  transform: scale(0.97);
+}
+
 /* ── Marquee strip (duplikasi konten → translateX(-50%)) ── */
 @keyframes bkMarquee {
   to {
@@ -442,6 +463,7 @@ button, a {
   }
 
   .bk-live-dot,
+  .bk-status-ping,
   .bk-marquee-track,
   .bk-toast,
   .bk-beam,

@@ -94,6 +94,7 @@ const campaignItems: MenuItem[] = [
 
 export function SidebarNav({
   horizontal = false,
+  collapsed = false,
   canManageUsers = false,
   isOwner = false,
   isPlatformAdmin = false,
@@ -106,6 +107,7 @@ export function SidebarNav({
   canManageInbox = false,
 }: {
   horizontal?: boolean;
+  collapsed?: boolean;
   canManageUsers?: boolean;
   isOwner?: boolean;
   isPlatformAdmin?: boolean;
@@ -148,8 +150,14 @@ export function SidebarNav({
       ];
 
   const linkClass = (active: boolean) =>
-    `flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-      active ? "bg-surface-2 text-fg font-semibold" : "text-fg-muted hover:bg-surface-2/60 hover:text-fg"
+    `relative flex items-center rounded-lg text-sm font-medium transition-all duration-150 ${
+      collapsed && !horizontal
+        ? "h-10 w-10 mx-auto justify-center"
+        : "gap-2.5 px-3 py-2.5"
+    } ${
+      active
+        ? "bg-surface-2 text-fg font-semibold shadow-sm shadow-ink/5"
+        : "text-fg-muted hover:bg-surface-2/60 hover:text-fg"
     }`;
 
   const isActive = (href: string) =>
@@ -158,17 +166,27 @@ export function SidebarNav({
 
   const renderLink = (it: MenuItem) => {
     const active = isActive(it.href);
+    const isRail = collapsed && !horizontal;
     return (
       <Link
         key={it.href}
         href={it.href}
+        title={isRail ? it.label : undefined}
+        aria-label={isRail ? it.label : undefined}
         aria-current={active ? "page" : undefined}
         className={`${linkClass(active)} ${horizontal ? "shrink-0" : ""}`}
       >
-        <it.icon size={17} className={active ? "text-accent-bright" : undefined} />
-        {it.label}
-        {active && !horizontal && (
+        <it.icon
+          size={17}
+          weight={active ? "duotone" : "regular"}
+          className={active ? "text-accent-bright shrink-0" : "shrink-0"}
+        />
+        {!isRail && <span className="truncate">{it.label}</span>}
+        {active && !horizontal && !isRail && (
           <span className="bk-pop ml-auto h-1.5 w-1.5 rounded-full bg-accent" />
+        )}
+        {active && isRail && (
+          <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent" />
         )}
       </Link>
     );
@@ -179,7 +197,7 @@ export function SidebarNav({
       className={
         horizontal
           ? "flex items-center gap-1 overflow-x-auto"
-          : "mt-6 min-h-0 flex-1 space-y-5 overflow-y-auto pr-1"
+          : `mt-5 min-h-0 flex-1 overflow-y-auto ${collapsed ? "space-y-3" : "space-y-5 pr-1"}`
       }
     >
       {horizontal
@@ -189,9 +207,13 @@ export function SidebarNav({
             if (groupItems.length === 0) return null;
             return (
               <div key={group.id}>
-                <p className="px-3 pb-2 font-mono text-[10px] uppercase tracking-[0.2em] text-fg-faint">
-                  {group.label}
-                </p>
+                {collapsed ? (
+                  <div className="mx-auto mb-2 h-px w-6 bg-line-soft" aria-hidden="true" />
+                ) : (
+                  <p className="px-3 pb-2 font-mono text-[10px] uppercase tracking-[0.2em] text-fg-faint">
+                    {group.label}
+                  </p>
+                )}
                 <div className="space-y-1">{groupItems.map(renderLink)}</div>
               </div>
             );
@@ -199,12 +221,18 @@ export function SidebarNav({
       {isPlatformAdmin && (
         <Link
           href="/platform"
-          className={`flex items-center gap-2.5 rounded-lg border border-accent/25 bg-accent/10 px-3 py-2.5 text-sm font-semibold text-accent-bright transition-colors hover:bg-accent/15 ${
-            horizontal ? "shrink-0" : "mt-3"
+          title={collapsed && !horizontal ? "Panel Platform" : undefined}
+          aria-label={collapsed && !horizontal ? "Panel Platform" : undefined}
+          className={`flex items-center rounded-lg border border-accent/25 bg-accent/10 text-sm font-semibold text-accent-bright transition-colors hover:bg-accent/15 ${
+            horizontal
+              ? "shrink-0 gap-2.5 px-3 py-2.5"
+              : collapsed
+                ? "mx-auto mt-3 h-10 w-10 justify-center"
+                : "mt-3 gap-2.5 px-3 py-2.5"
           }`}
         >
           <ShieldCheck size={17} className="shrink-0 text-accent-bright" />
-          Panel Platform
+          {!(collapsed && !horizontal) && <span className="truncate">Panel Platform</span>}
         </Link>
       )}
     </nav>

@@ -6,6 +6,7 @@ import { tenantHasCampaignAddon } from "@/lib/campaigns";
 import { getTenantActivation } from "@/lib/tenantGate";
 import { SignOutButton } from "@/components/dashboard/SignOutButton";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
+import { DashboardSidebarShell } from "@/components/dashboard/DashboardSidebarShell";
 import { DashboardMainFrame } from "@/components/dashboard/DashboardMainFrame";
 import { Logo } from "@/components/Logo";
 import { ImpersonationBanner } from "@/components/dashboard/ImpersonationBanner";
@@ -62,38 +63,24 @@ export default async function DashboardLayout({
   return (
     <div className="min-h-[100dvh] bg-ink">
       <div className="md:flex min-h-[100dvh]">
-        {/* Sidebar — desktop */}
-        <aside className="sticky top-0 hidden h-[100dvh] w-64 shrink-0 flex-col overflow-hidden border-r border-line bg-surface p-5 md:flex">
-          <div className="shrink-0">
-            <Brand />
-          </div>
-          <SidebarNav
-            canManageUsers={
-              session.user.role === "owner" || session.user.role === "tenant_admin"
-            }
-            isOwner={session.user.role === "owner"}
-            isPlatformAdmin={isPlatformAdmin}
-            hasCampaign={hasCampaign}
-            pending={restricted}
-            canManageBot={principal ? hasPermission(principal, "bot:manage") : false}
-            canManageDevices={principal ? hasPermission(principal, "devices:manage") : false}
-            canManageMessages={principal ? hasPermission(principal, "messages:manage") : false}
-            canManageLabels={principal ? hasPermission(principal, "labels:manage") : false}
-            canManageInbox={principal ? hasPermission(principal, "inbox:manage") : false}
-          />
-          <div className="mt-4 shrink-0 space-y-4 border-t border-line-soft pt-5">
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-accent/20 bg-accent/5 font-display text-sm font-semibold text-accent-bright">
-                {initial}
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-fg">{name}</p>
-                <p className="truncate font-mono text-[11px] text-fg-faint">{session.user.email}</p>
-              </div>
-            </div>
-            <SignOutButton />
-          </div>
-        </aside>
+        {/* Sidebar — desktop (collapsible rail) */}
+        <DashboardSidebarShell
+          name={name ?? ""}
+          email={session.user.email ?? ""}
+          initial={initial}
+          canManageUsers={
+            session.user.role === "owner" || session.user.role === "tenant_admin"
+          }
+          isOwner={session.user.role === "owner"}
+          isPlatformAdmin={isPlatformAdmin}
+          hasCampaign={hasCampaign}
+          pending={restricted}
+          canManageBot={principal ? hasPermission(principal, "bot:manage") : false}
+          canManageDevices={principal ? hasPermission(principal, "devices:manage") : false}
+          canManageMessages={principal ? hasPermission(principal, "messages:manage") : false}
+          canManageLabels={principal ? hasPermission(principal, "labels:manage") : false}
+          canManageInbox={principal ? hasPermission(principal, "inbox:manage") : false}
+        />
 
         {/* Top bar — mobile */}
         <div className="sticky top-0 z-20 border-b border-line bg-surface px-5 py-4 md:hidden">

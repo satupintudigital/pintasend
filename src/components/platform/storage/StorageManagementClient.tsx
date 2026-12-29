@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowsLeftRight, HardDrives } from "@phosphor-icons/react";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
+import { StatusPulseDot } from "@/components/ui/StatusPulseDot";
 import { formatBytes, formatNumber } from "@/lib/format";
 import {
   StorageMigrationsTab,
@@ -162,8 +164,13 @@ export function StorageManagementClient() {
       {error ? <ErrorBanner message={error} onRetry={() => void loadAll()} /> : null}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-line bg-surface p-4">
-          <p className="font-mono text-[11px] uppercase tracking-wider text-fg-muted">
+        <div className="rounded-xl border border-line bg-surface p-4 transition-colors hover:border-accent/30">
+          <p className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-fg-muted">
+            <StatusPulseDot
+              tone={summary.defaultProvider ? "success" : "neutral"}
+              size="sm"
+              active={Boolean(summary.defaultProvider)}
+            />
             Default Aktif
           </p>
           <p className="mt-1.5 truncate text-sm font-semibold text-fg">
@@ -177,34 +184,35 @@ export function StorageManagementClient() {
                 : "-"}
           </p>
         </div>
-        <div className="rounded-xl border border-line bg-surface p-4">
+        <div className="rounded-xl border border-line bg-surface p-4 transition-colors hover:border-accent/30">
           <p className="font-mono text-[11px] uppercase tracking-wider text-fg-muted">
             Provider Aktif
           </p>
           <p className="mt-1.5 font-display text-2xl font-semibold tabular-nums text-fg">
-            {formatNumber(summary.activeCount)}
+            <AnimatedCounter value={summary.activeCount} format={formatNumber} />
             <span className="ml-1.5 text-sm font-normal text-fg-muted">
               / {formatNumber(providers.length)}
             </span>
           </p>
         </div>
-        <div className="rounded-xl border border-line bg-surface p-4">
+        <div className="rounded-xl border border-line bg-surface p-4 transition-colors hover:border-accent/30">
           <p className="font-mono text-[11px] uppercase tracking-wider text-fg-muted">
             Total Aset Media
           </p>
           <p className="mt-1.5 font-display text-2xl font-semibold tabular-nums text-fg">
-            {formatNumber(summary.totalAssets)}
+            <AnimatedCounter value={summary.totalAssets} format={formatNumber} />
           </p>
           <p className="mt-0.5 font-mono text-[11px] text-fg-muted tabular-nums">
             {formatBytes(summary.totalBytes)}
           </p>
         </div>
-        <div className="rounded-xl border border-line bg-surface p-4">
-          <p className="font-mono text-[11px] uppercase tracking-wider text-fg-muted">
+        <div className="rounded-xl border border-line bg-surface p-4 transition-colors hover:border-accent/30">
+          <p className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-fg-muted">
+            {summary.activeMigrations > 0 && <StatusPulseDot tone="info" size="sm" />}
             Job Migrasi Aktif
           </p>
           <p className="mt-1.5 font-display text-2xl font-semibold tabular-nums text-fg">
-            {formatNumber(summary.activeMigrations)}
+            <AnimatedCounter value={summary.activeMigrations} format={formatNumber} />
             <span className="ml-1.5 text-sm font-normal text-fg-muted">
               / {formatNumber(jobs.length)} job
             </span>

@@ -50,6 +50,7 @@ export interface DeviceHealthItem {
 export interface DashboardOverviewData {
   metrics: DashboardMetrics;
   trend7Days: DayTrend[];
+  heatmap28Days: DayTrend[];
   recentMessages: RecentMessageItem[];
   devices: DeviceHealthItem[];
 }
@@ -177,7 +178,7 @@ export async function getTenantDashboardOverview(tenantId: string): Promise<Dash
          COUNT(*)::int as count
        FROM "MessageLog"
        WHERE "tenantId" = $1
-         AND COALESCE("triggeredAt", "createdAt") >= (date_trunc('day', NOW() AT TIME ZONE 'Asia/Jakarta') - INTERVAL '6 days') AT TIME ZONE 'Asia/Jakarta'
+         AND COALESCE("triggeredAt", "createdAt") >= (date_trunc('day', NOW() AT TIME ZONE 'Asia/Jakarta') - INTERVAL '27 days') AT TIME ZONE 'Asia/Jakarta'
        GROUP BY 1, 2
        ORDER BY 1 ASC`,
       [tenantId]
@@ -193,9 +194,9 @@ export async function getTenantDashboardOverview(tenantId: string): Promise<Dash
     ),
   ]);
 
-  // Format 7 days timeline
+  // Format 28 days timeline (heatmap) & derive 7 days timeline
   const dayMap = new Map<string, { incoming: number; outgoing: number }>();
-  for (let i = 6; i >= 0; i--) {
+  for (let i = 27; i >= 0; i--) {
     const d = new Date(Date.now() - i * 86_400_000);
     const parts = new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Jakarta",
@@ -218,9 +219,9 @@ export async function getTenantDashboardOverview(tenantId: string): Promise<Dash
     }
   }
 
-  const trend7Days: DayTrend[] = Array.from(dayMap.entries()).map(([isoDate, counts]) => {
+  const monthNames = ["", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"];
+  const heatmap28Days: DayTrend[] = Array.from(dayMap.entries()).map(([isoDate, counts]) => {
     const [, m, d] = isoDate.split("-");
-    const monthNames = ["", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"];
     const monthLabel = monthNames[Number(m)] ?? m;
     return {
       isoDate,
@@ -230,6 +231,7 @@ export async function getTenantDashboardOverview(tenantId: string): Promise<Dash
       total: counts.incoming + counts.outgoing,
     };
   });
+  const trend7Days: DayTrend[] = heatmap28Days.slice(-7);
 
   return {
     metrics: {
@@ -247,6 +249,7 @@ export async function getTenantDashboardOverview(tenantId: string): Promise<Dash
       planName: balanceAndPlanRow?.planName ?? "Gratis",
     },
     trend7Days,
+    heatmap28Days,
     recentMessages: recentMessagesRows ?? [],
     devices: devicesList ?? [],
   };

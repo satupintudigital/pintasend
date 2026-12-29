@@ -51,7 +51,13 @@ const ITEMS: PlatformMenuItem[] = [
   { href: "/platform/settings", label: "Pengaturan", icon: GearSix, group: "sistem" },
 ];
 
-export function PlatformSidebar({ horizontal = false }: { horizontal?: boolean }) {
+export function PlatformSidebar({
+  horizontal = false,
+  collapsed = false,
+}: {
+  horizontal?: boolean;
+  collapsed?: boolean;
+}) {
   const pathname = usePathname();
 
   const isActive = (href: string) =>
@@ -60,13 +66,16 @@ export function PlatformSidebar({ horizontal = false }: { horizontal?: boolean }
 
   const renderLink = (it: PlatformMenuItem) => {
     const active = isActive(it.href);
+    const isRail = collapsed && !horizontal;
     return (
       <Link
         key={it.href}
         href={it.href}
+        title={isRail ? it.label : undefined}
+        aria-label={isRail ? it.label : undefined}
         aria-current={active ? "page" : undefined}
-        className={`group flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-all ${
-          horizontal ? "shrink-0" : ""
+        className={`group relative flex items-center rounded-lg text-sm font-medium transition-all duration-150 ${
+          horizontal ? "shrink-0 gap-2.5 px-3 py-2.5" : isRail ? "mx-auto h-10 w-10 justify-center" : "gap-2.5 px-3 py-2"
         } ${
           active
             ? "bg-surface-2 text-fg font-semibold shadow-sm shadow-accent/10"
@@ -82,7 +91,10 @@ export function PlatformSidebar({ horizontal = false }: { horizontal?: boolean }
         >
           <it.icon size={16} weight={active ? "duotone" : "regular"} />
         </span>
-        <span className="truncate">{it.label}</span>
+        {!isRail && <span className="truncate">{it.label}</span>}
+        {active && isRail && (
+          <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-accent" />
+        )}
       </Link>
     );
   };
@@ -101,16 +113,20 @@ export function PlatformSidebar({ horizontal = false }: { horizontal?: boolean }
   return (
     <nav
       aria-label="Navigasi platform"
-      className="mt-8 min-h-0 flex-1 space-y-5 overflow-y-auto pr-1"
+      className={`mt-5 min-h-0 flex-1 overflow-y-auto ${collapsed ? "space-y-3" : "space-y-5 pr-1"}`}
     >
       {GROUPS.map((group) => {
         const groupItems = ITEMS.filter((it) => it.group === group.id);
         if (groupItems.length === 0) return null;
         return (
           <div key={group.id}>
-            <p className="px-3 pb-2 font-mono text-[10px] uppercase tracking-[0.2em] text-fg-muted">
-              {group.label}
-            </p>
+            {collapsed ? (
+              <div className="mx-auto mb-2 h-px w-6 bg-line-soft" aria-hidden="true" />
+            ) : (
+              <p className="px-3 pb-2 font-mono text-[10px] uppercase tracking-[0.2em] text-fg-muted">
+                {group.label}
+              </p>
+            )}
             <div className="space-y-1">{groupItems.map(renderLink)}</div>
           </div>
         );

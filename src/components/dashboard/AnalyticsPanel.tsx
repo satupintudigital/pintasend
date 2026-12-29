@@ -12,6 +12,8 @@ import { Checkbox } from "@/components/ui/controls";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { RefreshButton } from "@/components/ui/RefreshButton";
+import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
+import { StatusPulseDot } from "@/components/ui/StatusPulseDot";
 import { formatNumber, formatTimeWib } from "@/lib/format";
 import { attributionSourceLabel } from "@/lib/inbox/attribution";
 import { formatSlaRemaining } from "@/lib/inbox/slaMath";
@@ -412,11 +414,21 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
     [],
   );
 
-  const kpis = data
+  const kpis: Array<{
+    label: string;
+    value: string;
+    numericValue?: number;
+    format?: (v: number) => string;
+    decimals?: number;
+    suffix?: string;
+    sub: string;
+  }> = data
     ? [
         {
           label: "Total Percakapan",
           value: formatNumber(data.totalConversations),
+          numericValue: data.totalConversations,
+          format: formatNumber,
           sub: `${formatNumber(data.resolvedCount)} selesai`,
         },
         {
@@ -437,11 +449,16 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
         {
           label: "SLA Compliance",
           value: data.slaCompliancePct === null ? "—" : `${data.slaCompliancePct}%`,
+          numericValue: data.slaCompliancePct ?? undefined,
+          suffix: "%",
           sub: "Respons AI & operator sesuai target",
         },
         {
           label: "Skor CSAT",
           value: data.csatAvg === null ? "—" : `${data.csatAvg.toFixed(2)} / 5`,
+          numericValue: data.csatAvg ?? undefined,
+          decimals: 2,
+          suffix: " / 5",
           sub: `${formatNumber(data.csatCount)} penilaian`,
         },
       ]
@@ -534,12 +551,21 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
             <>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
                 {kpis.map((k) => (
-                  <div key={k.label} className="rounded-2xl border border-line bg-surface p-4">
+                  <div key={k.label} className="rounded-2xl border border-line bg-surface p-4 transition-all duration-200 hover:border-accent/30 hover:shadow-sm">
                     <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-fg-faint">
                       {k.label}
                     </p>
                     <p className="mt-2 font-display text-2xl font-semibold text-fg bk-tabular">
-                      {k.value}
+                      {k.numericValue !== undefined ? (
+                        <AnimatedCounter
+                          value={k.numericValue}
+                          format={k.format}
+                          decimals={k.decimals}
+                          suffix={k.suffix}
+                        />
+                      ) : (
+                        k.value
+                      )}
                     </p>
                     <p className="mt-1 text-[11px] text-fg-muted">{k.sub}</p>
                   </div>
@@ -715,19 +741,20 @@ export function AnalyticsPanel({ canAuditChat = false }: { canAuditChat?: boolea
             <>
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
                 {[
-                  { label: "Percakapan Aktif", value: formatNumber(monitor.counts.active) },
-                  { label: "Menunggu Agen", value: formatNumber(monitor.counts.waiting) },
-                  { label: "Berisiko SLA", value: formatNumber(monitor.counts.slaRisk) },
-                  { label: "Agen Online", value: formatNumber(monitor.counts.agentsOnline) },
-                  { label: "Agen Sibuk", value: formatNumber(monitor.counts.agentsBusy) },
-                  { label: "Agen Offline", value: formatNumber(monitor.counts.agentsOffline) },
+                  { label: "Percakapan Aktif", value: monitor.counts.active, pulse: monitor.counts.active > 0 ? ("info" as const) : undefined },
+                  { label: "Menunggu Agen", value: monitor.counts.waiting, pulse: monitor.counts.waiting > 0 ? ("warning" as const) : undefined },
+                  { label: "Berisiko SLA", value: monitor.counts.slaRisk, pulse: monitor.counts.slaRisk > 0 ? ("danger" as const) : undefined },
+                  { label: "Agen Online", value: monitor.counts.agentsOnline, pulse: monitor.counts.agentsOnline > 0 ? ("success" as const) : undefined },
+                  { label: "Agen Sibuk", value: monitor.counts.agentsBusy, pulse: undefined },
+                  { label: "Agen Offline", value: monitor.counts.agentsOffline, pulse: undefined },
                 ].map((k) => (
-                  <div key={k.label} className="rounded-2xl border border-line bg-surface p-4">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-fg-faint">
-                      {k.label}
+                  <div key={k.label} className="rounded-2xl border border-line bg-surface p-4 transition-all duration-200 hover:border-accent/30 hover:shadow-sm">
+                    <p className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-fg-faint">
+                      {k.pulse && <StatusPulseDot tone={k.pulse} size="sm" />}
+                      <span>{k.label}</span>
                     </p>
                     <p className="mt-2 font-display text-2xl font-semibold text-fg bk-tabular">
-                      {k.value}
+                      <AnimatedCounter value={k.value} format={formatNumber} />
                     </p>
                   </div>
                 ))}

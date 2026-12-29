@@ -5,21 +5,20 @@ import Link from "next/link";
 import {
   ArrowRight,
   ArrowUpRight,
-  CheckCircle,
   ChatCircleText,
   CreditCard,
   Devices,
   PaperPlaneTilt,
   Plus,
-  QrCode,
   Robot,
   Users,
-  WarningCircle,
   Waveform,
 } from "@phosphor-icons/react";
-import { Spotlight } from "@/components/Spotlight";
 import { RefreshButton } from "@/components/ui/RefreshButton";
 import { StatusBadge } from "@/components/ui/Badge";
+import { KpiCard } from "@/components/ui/KpiCard";
+import { ActivityHeatmap } from "@/components/ui/ActivityHeatmap";
+import { StatusPulseDot } from "@/components/ui/StatusPulseDot";
 import { formatNumber, formatTimeWib } from "@/lib/format";
 import { MessageTrendChart } from "./MessageTrendChart";
 import { QuickSendModal } from "./QuickSendModal";
@@ -38,9 +37,22 @@ export function DashboardOverview({
   greetingText: string;
 }) {
   const [quickSendOpen, setQuickSendOpen] = useState(false);
-  const { metrics, trend7Days, recentMessages, devices } = data;
+  const { metrics, trend7Days, heatmap28Days, recentMessages, devices } = data;
 
   const todayDiff = metrics.todayMessages - metrics.yesterdayMessages;
+  const sparkline7Days = trend7Days.map((d) => ({
+    label: d.date,
+    value: d.total,
+    secondaryValue: d.incoming,
+    secondaryLabel: "Masuk",
+  }));
+  const heatmapDays = (heatmap28Days ?? trend7Days).map((d) => ({
+    isoDate: d.isoDate,
+    label: d.date,
+    count: d.total,
+    incoming: d.incoming,
+    outgoing: d.outgoing,
+  }));
 
   return (
     <div className="space-y-8">
@@ -75,122 +87,107 @@ export function DashboardOverview({
 
       {/* 6 Metrics Overview Grid */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        {/* Card 1: Devices */}
-        <Spotlight className="rounded-2xl border border-line bg-surface p-5 transition-all hover:border-accent/30">
-          <div className="flex items-center justify-between text-fg-muted">
-            <span className="text-xs font-medium">Device WhatsApp</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent/10 text-accent-bright">
-              <Devices size={16} />
-            </span>
-          </div>
-          <p className="bk-tabular mt-3 font-display text-2xl font-semibold text-fg">
-            {formatNumber(metrics.readyDevices)}
-            <span className="text-sm font-normal text-fg-faint"> / {formatNumber(metrics.totalDevices)} ready</span>
-          </p>
-          <div className="mt-2 flex items-center gap-1.5 text-xs">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                metrics.readyDevices > 0 ? "bg-accent-bright animate-pulse" : "bg-amber-400"
-              }`}
-            />
-            <span className="text-fg-faint">
+        <KpiCard
+          label="Device WhatsApp"
+          value={metrics.readyDevices}
+          format={formatNumber}
+          inlineNote={`/ ${formatNumber(metrics.totalDevices)} ready`}
+          icon={<Devices size={16} />}
+          iconClassName="border-accent/20 bg-accent/10 text-emerald-700"
+          pulseTone={metrics.readyDevices > 0 ? "success" : "warning"}
+          pulseActive={metrics.readyDevices > 0}
+          footer={
+            <span>
               {metrics.readyDevices > 0 ? "Koneksi stabil" : "Tidak ada device ready"}
             </span>
-          </div>
-        </Spotlight>
+          }
+        />
 
-        {/* Card 2: Hari Ini */}
-        <Spotlight className="rounded-2xl border border-line bg-surface p-5 transition-all hover:border-accent/30">
-          <div className="flex items-center justify-between text-fg-muted">
-            <span className="text-xs font-medium">Pesan Hari Ini</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/10 text-sky-400">
-              <Waveform size={16} />
+        <KpiCard
+          label="Pesan Hari Ini"
+          value={metrics.todayMessages}
+          format={formatNumber}
+          icon={<Waveform size={16} />}
+          iconClassName="border-sky-200 bg-sky-50 text-sky-700"
+          sparklineData={sparkline7Days}
+          sparklineLabel="Total"
+          sparklineFormat={formatNumber}
+          footer={
+            <span className="bk-tabular">
+              {todayDiff >= 0 ? `+${formatNumber(todayDiff)}` : formatNumber(todayDiff)} vs kemarin ({formatNumber(metrics.yesterdayMessages)})
             </span>
-          </div>
-          <p className="bk-tabular mt-3 font-display text-2xl font-semibold text-fg">
-            {formatNumber(metrics.todayMessages)}
-          </p>
-          <p className="mt-2 text-xs text-fg-faint">
-            {todayDiff >= 0 ? `+${formatNumber(todayDiff)}` : formatNumber(todayDiff)} vs kemarin ({formatNumber(metrics.yesterdayMessages)})
-          </p>
-        </Spotlight>
+          }
+        />
 
-        {/* Card 3: Bulan Berjalan */}
-        <Spotlight className="rounded-2xl border border-line bg-surface p-5 transition-all hover:border-accent/30">
-          <div className="flex items-center justify-between text-fg-muted">
-            <span className="text-xs font-medium">Pesan Bulan Ini</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-400">
-              <ChatCircleText size={16} />
-            </span>
-          </div>
-          <p className="bk-tabular mt-3 font-display text-2xl font-semibold text-fg">
-            {formatNumber(metrics.monthMessages)}
-            {metrics.maxMessagesPerMonth != null && (
-              <span className="text-xs font-normal text-fg-faint"> / {formatNumber(metrics.maxMessagesPerMonth)}</span>
-            )}
-          </p>
-          {metrics.maxMessagesPerMonth != null ? (
-            <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-line">
-              <div
-                className="h-full rounded-full bg-accent transition-all"
-                style={{
-                  width: `${Math.min(100, (metrics.monthMessages / metrics.maxMessagesPerMonth) * 100)}%`,
-                }}
-              />
-            </div>
-          ) : (
-            <p className="mt-2 text-xs text-fg-faint">Pemakaian bulan berjalan</p>
-          )}
-        </Spotlight>
+        <KpiCard
+          label="Pesan Bulan Ini"
+          value={metrics.monthMessages}
+          format={formatNumber}
+          inlineNote={
+            metrics.maxMessagesPerMonth != null
+              ? `/ ${formatNumber(metrics.maxMessagesPerMonth)}`
+              : undefined
+          }
+          icon={<ChatCircleText size={16} />}
+          iconClassName="border-indigo-200 bg-indigo-50 text-indigo-700"
+          footer={
+            metrics.maxMessagesPerMonth != null ? (
+              <div className="h-1.5 overflow-hidden rounded-full bg-line">
+                <div
+                  className="h-full rounded-full bg-accent transition-all duration-500 ease-out"
+                  style={{
+                    width: `${Math.min(100, (metrics.monthMessages / metrics.maxMessagesPerMonth) * 100)}%`,
+                  }}
+                />
+              </div>
+            ) : (
+              <span>Pemakaian bulan berjalan</span>
+            )
+          }
+        />
 
-        {/* Card 4: Saldo & Paket */}
-        <Spotlight className="rounded-2xl border border-line bg-surface p-5 transition-all hover:border-accent/30">
-          <div className="flex items-center justify-between text-fg-muted">
-            <span className="text-xs font-medium">Paket & Saldo</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400">
-              <CreditCard size={16} />
+        <KpiCard
+          label="Paket & Saldo"
+          displayValue={<span className="truncate text-xl">{metrics.planName}</span>}
+          icon={<CreditCard size={16} />}
+          iconClassName="border-emerald-200 bg-emerald-50 text-emerald-700"
+          footer={
+            <span className="bk-tabular font-mono text-emerald-700">
+              {formatNumber(metrics.balance)} kredit
             </span>
-          </div>
-          <p className="mt-3 truncate font-display text-xl font-semibold text-fg">
-            {metrics.planName}
-          </p>
-          <p className="mt-2 font-mono text-xs text-accent-bright">
-            {formatNumber(metrics.balance)} kredit
-          </p>
-        </Spotlight>
+          }
+        />
 
-        {/* Card 5: Kontak CRM */}
-        <Spotlight className="rounded-2xl border border-line bg-surface p-5 transition-all hover:border-accent/30">
-          <div className="flex items-center justify-between text-fg-muted">
-            <span className="text-xs font-medium">Total Kontak</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-300 bg-amber-50 text-amber-800">
-              <Users size={16} />
-            </span>
-          </div>
-          <p className="bk-tabular mt-3 font-display text-2xl font-semibold text-fg">
-            {formatNumber(metrics.totalContacts)}
-          </p>
-          <Link href="/kontak" className="mt-2 block text-xs text-fg-faint hover:text-fg">
-            Kelola buku kontak →
-          </Link>
-        </Spotlight>
+        <KpiCard
+          label="Total Kontak"
+          value={metrics.totalContacts}
+          format={formatNumber}
+          icon={<Users size={16} />}
+          iconClassName="border-amber-200 bg-amber-50 text-amber-800"
+          footer={
+            <Link href="/kontak" className="hover:text-fg">
+              Kelola buku kontak →
+            </Link>
+          }
+        />
 
-        {/* Card 6: Otomasi */}
-        <Spotlight className="rounded-2xl border border-line bg-surface p-5 transition-all hover:border-accent/30">
-          <div className="flex items-center justify-between text-fg-muted">
-            <span className="text-xs font-medium">Otomasi & Bot</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-purple-500/10 text-purple-400">
-              <Robot size={16} />
+        <KpiCard
+          label="Otomasi & Bot"
+          value={metrics.activeBotRules}
+          format={formatNumber}
+          inlineNote="bot rules"
+          icon={<Robot size={16} />}
+          iconClassName="border-purple-200 bg-purple-50 text-purple-700"
+          pulseTone={metrics.runningCampaigns > 0 ? "info" : "neutral"}
+          pulseActive={metrics.runningCampaigns > 0}
+          footer={
+            <span>
+              {metrics.runningCampaigns > 0
+                ? `${formatNumber(metrics.runningCampaigns)} campaign aktif`
+                : "Tidak ada blast berjalan"}
             </span>
-          </div>
-          <p className="bk-tabular mt-3 font-display text-2xl font-semibold text-fg">
-            {formatNumber(metrics.activeBotRules)}
-            <span className="text-xs font-normal text-fg-faint"> bot rules</span>
-          </p>
-          <p className="mt-2 text-xs text-fg-faint">
-            {metrics.runningCampaigns > 0 ? `${formatNumber(metrics.runningCampaigns)} campaign aktif` : "Tidak ada blast berjalan"}
-          </p>
-        </Spotlight>
+          }
+        />
       </div>
 
       {/* Middle Section: 7-Day Trend Chart & Developer Quickstart */}
@@ -202,6 +199,13 @@ export function DashboardOverview({
           <DeveloperQuickstart />
         </div>
       </div>
+
+      {/* 28-Day Activity Heatmap */}
+      <ActivityHeatmap
+        data={heatmapDays}
+        title="Heatmap Aktivitas Pesan (28 Hari)"
+        unitLabel="pesan"
+      />
 
       {/* Bottom Section: Device Health List & Recent Activity Feed */}
       <div className="grid gap-6 lg:grid-cols-2">
@@ -258,6 +262,17 @@ export function DashboardOverview({
                   </div>
 
                   <div className="flex items-center gap-2">
+                    <StatusPulseDot
+                      tone={
+                        d.status === "ready"
+                          ? "success"
+                          : d.status === "qr_ready"
+                            ? "warning"
+                            : "danger"
+                      }
+                      size="sm"
+                      active={d.status === "ready" || d.status === "qr_ready"}
+                    />
                     <StatusBadge domain="device" value={d.status} />
                     <Link
                       href="/devices"

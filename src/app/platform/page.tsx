@@ -4,6 +4,8 @@ import { getPlatformMetrics, getTenantStatusCounts } from "@/lib/platform";
 import { formatNumber, formatRupiah } from "@/lib/format";
 import { Spotlight } from "@/components/Spotlight";
 import { RefreshButton } from "@/components/ui/RefreshButton";
+import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
+import { StatusPulseDot } from "@/components/ui/StatusPulseDot";
 export const dynamic = 'force-dynamic';
 
 export default async function PlatformHome() {
@@ -49,11 +51,19 @@ export default async function PlatformHome() {
           <div key={s.label} className="group relative overflow-hidden rounded-2xl border border-line/60 bg-surface p-5 shadow-sm shadow-ink/5 transition-all hover:border-accent/30 hover:shadow-lg hover:shadow-accent/10">
             <div className="absolute inset-0 bg-gradient-to-br from-accent/5 via-transparent to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
             <div className="relative">
-              <p className="text-xs font-medium uppercase tracking-widest text-fg-muted">{s.label}</p>
-              <p className="bk-tabular mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-fg">
-                {formatNumber(s.value)}
+              <p className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-widest text-fg-muted">
+                {s.label === "Tenant aktif" && (
+                  <StatusPulseDot tone="success" size="sm" active={s.value > 0} />
+                )}
+                {s.label === "Suspended" && s.value > 0 && (
+                  <StatusPulseDot tone="warning" size="sm" />
+                )}
+                <span>{s.label}</span>
               </p>
-              <div className="mt-2 h-1 w-8 rounded-full bg-accent" />
+              <p className="bk-tabular mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-fg">
+                <AnimatedCounter value={s.value} format={formatNumber} />
+              </p>
+              <div className="mt-2 h-1 w-8 rounded-full bg-accent transition-all duration-300 group-hover:w-12" />
               {s.hint && (
                 <Link
                   href={s.hint.href}
@@ -66,18 +76,21 @@ export default async function PlatformHome() {
           </div>
         ))}
         {[
-          { label: "MRR", value: formatRupiah(metrics.financial.mrr) },
-          { label: "Total Revenue MTD", value: formatRupiah(metrics.financial.totalRevenueMtd) },
-          { label: "Total Paid Orders", value: formatNumber(metrics.financial.totalOrdersPaid) },
+          { label: "MRR", value: metrics.financial.mrr, isCurrency: true },
+          { label: "Total Revenue MTD", value: metrics.financial.totalRevenueMtd, isCurrency: true },
+          { label: "Total Paid Orders", value: metrics.financial.totalOrdersPaid, isCurrency: false },
         ].map((f) => (
           <div key={f.label} className="group relative overflow-hidden rounded-2xl border border-accent/40 bg-accent/5 p-5 shadow-sm shadow-ink/5 transition-all hover:border-accent/60 hover:shadow-lg hover:shadow-accent/10">
             <div className="absolute inset-0 bg-gradient-to-br from-accent/10 via-transparent to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
             <div className="relative">
               <p className="text-xs font-medium uppercase tracking-widest text-emerald-700">{f.label}</p>
               <p className="bk-tabular mt-2 font-display text-2xl sm:text-3xl font-bold tracking-tight text-fg">
-                {f.value}
+                <AnimatedCounter
+                  value={f.value}
+                  format={f.isCurrency ? formatRupiah : formatNumber}
+                />
               </p>
-              <div className="mt-2 h-1 w-8 rounded-full bg-accent" />
+              <div className="mt-2 h-1 w-8 rounded-full bg-accent transition-all duration-300 group-hover:w-12" />
             </div>
           </div>
         ))}

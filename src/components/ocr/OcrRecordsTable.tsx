@@ -11,6 +11,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { Badge } from "@/components/ui/Badge";
+import { FilterChips } from "@/components/ui/FilterChips";
 import type { BadgeTone } from "@/lib/statusMeta";
 import type { OcrFingerprintRecord, OcrFingerprintStatus } from "@/lib/ocr/fingerprint";
 
@@ -141,30 +142,18 @@ export function OcrRecordsTable() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {STATUS_OPTIONS.map((opt) => {
-            const active = statusFilter === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => {
-                  if (opt.value !== statusFilter) {
-                    setLoading(true);
-                    setStatusFilter(opt.value);
-                  }
-                }}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  active
-                    ? "border-accent bg-accent/10 text-fg"
-                    : "border-line bg-surface text-fg-muted hover:text-fg"
-                }`}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
+        <FilterChips
+          options={STATUS_OPTIONS}
+          value={statusFilter}
+          onChange={(next) => {
+            if (next !== statusFilter) {
+              setLoading(true);
+              setStatusFilter(next);
+            }
+          }}
+          ariaLabel="Filter status OCR"
+          size="sm"
+        />
 
         <div className="flex items-center gap-2">
           <span className="text-xs text-fg-faint">{total} rekaman (90 hari)</span>

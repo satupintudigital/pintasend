@@ -23,6 +23,9 @@ import { Drawer } from "@/components/ui/Dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { RefreshButton } from "@/components/ui/RefreshButton";
 import { Tooltip } from "@/components/ui/Tooltip";
+import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
+import { FilterChips } from "@/components/ui/FilterChips";
+import { InteractiveSparkline } from "@/components/ui/InteractiveSparkline";
 import { formatDate, formatDateTime, formatNumber, formatRupiah, formatTimeWib, formatUsd } from "@/lib/format";
 import { notify } from "@/lib/notify";
 import { getStatusMeta } from "@/lib/statusMeta";
@@ -1139,39 +1142,69 @@ export function AiUsagePanel({
           effectiveCanViewCost ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"
         }`}
       >
-        <div className="rounded-2xl border border-line bg-surface p-4">
+        <div className="rounded-2xl border border-line bg-surface p-4 transition-all duration-200 hover:border-accent/30 hover:shadow-sm">
           <p className="text-xs font-medium text-fg-muted">Total Panggilan AI</p>
           <p className="bk-tabular mt-1.5 font-display text-2xl font-bold tracking-tight text-fg">
-            {formatNumber(usage?.totalCalls ?? 0)}
+            <AnimatedCounter value={usage?.totalCalls ?? 0} format={formatNumber} />
           </p>
+          {usage?.dailyBreakdown && usage.dailyBreakdown.length > 0 && (
+            <div className="mt-2">
+              <InteractiveSparkline
+                data={usage.dailyBreakdown.map((d) => ({
+                  label: formatDailyBreakdownDate(d.date),
+                  value: d.calls,
+                }))}
+                height={30}
+                valueLabel="Panggilan"
+                valueFormat={formatNumber}
+                ariaLabel="Tren panggilan AI"
+              />
+            </div>
+          )}
         </div>
-        <div className="rounded-2xl border border-line bg-surface p-4">
+        <div className="rounded-2xl border border-line bg-surface p-4 transition-all duration-200 hover:border-accent/30 hover:shadow-sm">
           <p className="text-xs font-medium text-fg-muted">Total Token</p>
           <p className="bk-tabular mt-1.5 font-display text-2xl font-bold tracking-tight text-fg">
-            {formatNumber(usage?.totalTokens ?? 0)}
+            <AnimatedCounter value={usage?.totalTokens ?? 0} format={formatNumber} />
           </p>
+          {usage?.dailyBreakdown && usage.dailyBreakdown.length > 0 && (
+            <div className="mt-2">
+              <InteractiveSparkline
+                data={usage.dailyBreakdown.map((d) => ({
+                  label: formatDailyBreakdownDate(d.date),
+                  value: d.totalTokens,
+                }))}
+                height={30}
+                strokeColor="#0284c7"
+                fillColor="#38bdf8"
+                valueLabel="Token"
+                valueFormat={formatNumber}
+                ariaLabel="Tren token AI"
+              />
+            </div>
+          )}
         </div>
-        <div className="rounded-2xl border border-line bg-surface p-4">
+        <div className="rounded-2xl border border-line bg-surface p-4 transition-all duration-200 hover:border-accent/30 hover:shadow-sm">
           <p className="text-xs font-medium text-fg-muted">Token In / Out</p>
           <p className="bk-tabular mt-2 font-display text-lg font-bold tracking-tight text-fg">
-            {formatNumber(usage?.totalPromptTokens ?? 0)}
+            <AnimatedCounter value={usage?.totalPromptTokens ?? 0} format={formatNumber} />
             <span className="mx-1.5 font-normal text-fg-faint">/</span>
-            {formatNumber(usage?.totalCandidatesTokens ?? 0)}
+            <AnimatedCounter value={usage?.totalCandidatesTokens ?? 0} format={formatNumber} />
           </p>
         </div>
         {effectiveCanViewCost && (
           <div
-            className={`rounded-2xl border p-4 ${
+            className={`rounded-2xl border p-4 transition-all duration-200 hover:shadow-sm ${
               isDemo
                 ? "border-line bg-ink-2"
-                : "border-emerald-200 bg-emerald-50/60"
+                : "border-emerald-200 bg-emerald-50/60 hover:border-emerald-300"
             }`}
           >
             <p className="text-xs font-medium text-fg-muted">
               {isDemo ? "Biaya Referensi (Simulasi)" : "Est. Biaya Periode Ini"}
             </p>
             <p className="bk-tabular mt-1.5 font-display text-2xl font-bold tracking-tight text-fg">
-              {formatRupiah(usage?.estimatedCostIdr ?? 0)}
+              <AnimatedCounter value={usage?.estimatedCostIdr ?? 0} format={formatRupiah} />
             </p>
             <p className="bk-tabular mt-0.5 font-mono text-[11px] text-fg-faint">
               {formatUsd(usage?.estimatedCostUsd ?? 0, 4)}
@@ -1184,38 +1217,22 @@ export function AiUsagePanel({
       {/* Filter Bar */}
       <div className="rounded-2xl border border-line bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div
-            className="flex flex-wrap items-center gap-1.5"
-            role="group"
-            aria-label="Filter periode pemakaian AI"
-          >
-            {(
-              [
-                { id: "daily", label: "Harian" },
-                { id: "monthly", label: "Bulanan" },
-                { id: "custom", label: "Rentang Tanggal" },
-                { id: "all", label: "Semua Waktu" },
-              ] as const
-            ).map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                aria-pressed={usagePeriod === p.id}
-                onClick={() => {
-                  setUsageLoading(true);
-                  setUsagePeriod(p.id);
-                  setUsagePage(1);
-                }}
-                className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                  usagePeriod === p.id
-                    ? "bg-emerald-700 text-white"
-                    : "bg-surface-2 text-fg-muted hover:text-fg"
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
+          <FilterChips
+            options={[
+              { value: "daily" as const, label: "Harian" },
+              { value: "monthly" as const, label: "Bulanan" },
+              { value: "custom" as const, label: "Rentang Tanggal" },
+              { value: "all" as const, label: "Semua Waktu" },
+            ]}
+            value={usagePeriod}
+            onChange={(next) => {
+              setUsageLoading(true);
+              setUsagePeriod(next);
+              setUsagePage(1);
+            }}
+            ariaLabel="Filter periode pemakaian AI"
+            size="sm"
+          />
 
           <div className="flex flex-wrap items-center gap-2">
             {usagePeriod === "daily" && (

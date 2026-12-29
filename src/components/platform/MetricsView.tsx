@@ -16,6 +16,10 @@ import {
 } from "@phosphor-icons/react";
 import { StatusBadge } from "@/components/ui/Badge";
 import { RefreshButton } from "@/components/ui/RefreshButton";
+import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
+import { InteractiveSparkline, type SparklinePoint } from "@/components/ui/InteractiveSparkline";
+import { ActivityHeatmap } from "@/components/ui/ActivityHeatmap";
+import { StatusPulseDot, type PulseTone } from "@/components/ui/StatusPulseDot";
 import { formatDateTime, formatNumber, formatRupiah } from "@/lib/format";
 import type { PlatformMetrics, PlatformMetricRange } from "@/lib/platform";
 
@@ -127,24 +131,66 @@ function KpiCard({
   icon: Icon,
   label,
   value,
+  numericValue,
+  format,
+  decimals,
+  suffix,
+  inlineNote,
   hint,
+  sparklineData,
+  pulseTone,
+  pulseActive = true,
 }: {
   icon: Icon;
   label: string;
-  value: string;
+  value?: string;
+  numericValue?: number;
+  format?: (value: number) => string;
+  decimals?: number;
+  suffix?: string;
+  inlineNote?: ReactNode;
   hint?: ReactNode;
+  sparklineData?: SparklinePoint[];
+  pulseTone?: PulseTone;
+  pulseActive?: boolean;
 }) {
   return (
-    <div className="rounded-2xl border border-line bg-surface p-5 shadow-sm shadow-ink/5">
+    <div className="group rounded-2xl border border-line bg-surface p-5 shadow-sm shadow-ink/5 transition-all duration-200 hover:border-accent/30 hover:shadow-md hover:shadow-accent/5">
       <div className="flex items-start justify-between gap-3">
-        <p className="text-xs font-medium uppercase tracking-widest text-fg-muted">{label}</p>
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-accent/15 bg-accent/10 text-emerald-700">
+        <p className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-widest text-fg-muted">
+          {pulseTone && <StatusPulseDot tone={pulseTone} size="sm" active={pulseActive} />}
+          <span>{label}</span>
+        </p>
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-accent/15 bg-accent/10 text-emerald-700 transition-transform duration-200 group-hover:scale-105">
           <Icon size={16} weight="duotone" />
         </span>
       </div>
-      <p className="bk-tabular mt-2 font-display text-3xl font-bold tracking-tight text-fg">
-        {value}
-      </p>
+      <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5">
+        <p className="bk-tabular font-display text-3xl font-bold tracking-tight text-fg">
+          {numericValue !== undefined ? (
+            <AnimatedCounter
+              value={numericValue}
+              format={format}
+              decimals={decimals}
+              suffix={suffix}
+            />
+          ) : (
+            value
+          )}
+        </p>
+        {inlineNote && <span className="text-base font-medium text-fg-faint">{inlineNote}</span>}
+      </div>
+      {sparklineData && sparklineData.length > 0 && (
+        <div className="mt-3">
+          <InteractiveSparkline
+            data={sparklineData}
+            height={36}
+            valueLabel="Total"
+            valueFormat={fmtNumber}
+            ariaLabel={`Tren ${label}`}
+          />
+        </div>
+      )}
       {hint && <div className="mt-2 text-xs leading-relaxed text-fg-muted">{hint}</div>}
     </div>
   );
@@ -276,7 +322,14 @@ export function MetricsView({ initial }: { initial: PlatformMetrics }) {
         <KpiCard
           icon={Pulse}
           label={`Total pesan (${rangeDays} hari)`}
-          value={fmtNumber(summary.totalMessages)}
+          numericValue={summary.totalMessages}
+          format={fmtNumber}
+          sparklineData={dailyBreakdown.map((d) => ({
+            label: fmtDayLabel(d.day),
+            value: d.total,
+            secondaryValue: d.failed,
+            secondaryLabel: "Gagal",
+          }))}
           hint={
             <>
               <DeltaHint pct={summary.messageDeltaPct} previous={summary.previousTotalMessages} />
@@ -290,11 +343,20 @@ export function MetricsView({ initial }: { initial: PlatformMetrics }) {
         <KpiCard
           icon={Pulse}
           label="Tingkat sukses kirim"
-          value={
+          value={summary.deliverySuccessRate === null ? "—" : undefined}
+          numericValue={summary.deliverySuccessRate ?? undefined}
+          decimals={1}
+          suffix="%"
+          pulseTone={
             summary.deliverySuccessRate === null
-              ? "—"
-              : `${fmtDecimal(summary.deliverySuccessRate)}%`
+              ? "neutral"
+              : summary.deliverySuccessRate >= 95
+                ? "success"
+                : summary.deliverySuccessRate >= 80
+                  ? "warning"
+                  : "danger"
           }
+          pulseActive={summary.deliverySuccessRate !== null}
           hint={
             summary.outgoingMessages > 0 ? (
               <p>
@@ -309,7 +371,9 @@ export function MetricsView({ initial }: { initial: PlatformMetrics }) {
         <KpiCard
           icon={UsersThree}
           label="Tenant aktif"
-          value={`${fmtNumber(summary.activeTenants)}/${fmtNumber(summary.totalTenants)}`}
+          numericValue={summary.activeTenants}
+          format={fmtNumber}
+          inlineNote={`/ ${fmtNumber(summary.totalTenants)}`}
           hint={
             <p>
               {fmtNumber(summary.payingTenants)} berlangganan berbayar (non-internal) ·{" "}
@@ -320,7 +384,17 @@ export function MetricsView({ initial }: { initial: PlatformMetrics }) {
         <KpiCard
           icon={DeviceMobile}
           label="Device online"
-          value={`${fmtNumber(summary.onlineDevices)}/${fmtNumber(summary.totalDevices)}`}
+          numericValue={summary.onlineDevices}
+          format={fmtNumber}
+          inlineNote={`/ ${fmtNumber(summary.totalDevices)}`}
+          pulseTone={
+            summary.totalDevices === 0
+              ? "neutral"
+              : summary.attentionDevices > 0
+                ? "warning"
+                : "success"
+          }
+          pulseActive={summary.onlineDevices > 0}
           hint={
             <p>
               {summary.totalDevices === 0
@@ -332,6 +406,19 @@ export function MetricsView({ initial }: { initial: PlatformMetrics }) {
           }
         />
       </section>
+
+      {/* Heatmap aktivitas lintas tenant */}
+      <ActivityHeatmap
+        data={dailyBreakdown.map((d) => ({
+          isoDate: d.day,
+          label: fmtPeriodEnd(d.day),
+          count: d.total,
+          incoming: d.incoming,
+          outgoing: d.outgoing,
+        }))}
+        title={`Heatmap Aktivitas Lintas Tenant (${rangeDays} Hari)`}
+        unitLabel="pesan"
+      />
 
       {/* Grafik aktivitas harian */}
       <section className="rounded-2xl border border-line bg-surface p-5 shadow-sm shadow-ink/5 sm:p-6">
