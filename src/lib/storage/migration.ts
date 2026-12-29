@@ -813,44 +813,90 @@ export async function performStorageMigrationAction(
   }
 
   if (action === "retry_failed") {
-    const failedCountRow = await queryOne<{ cnt: number | string }>(
-      `SELECT COUNT(*)::int AS cnt
-       FROM "StorageMigrationItem"
-       WHERE "jobId" = $1 AND status = 'failed'`,
-      [id],
-    );
-    const retriedCount = Number(failedCountRow?.cnt ?? 0);
-    if (retriedCount === 0) {
+    if (existing.status === "running") {
       throw new StorageMigrationError(
-        "Tidak ada item gagal untuk dicoba ulang.",
+        "Job sedang berjalan dan tidak dapat dicoba ulang saat ini.",
+        409,
+      );
+    }
+    if (
+      existing.lockedUntil !== null &&
+      new Date(existing.lockedUntil).getTime() > Date.now()
+    ) {
+      throw new StorageMigrationError(
+        "Job sedang dikunci oleh proses lain. Coba lagi sebentar.",
+        409,
+      );
+    }
+    if (existing.status !== "completed_with_errors") {
+      throw new StorageMigrationError(
+        `Job berstatus "${existing.status}" tidak dapat dicoba ulang.`,
         409,
       );
     }
 
-    await query(
-      `UPDATE "StorageMigrationItem"
-       SET status = 'pending', error = NULL, "updatedAt" = NOW()
-       WHERE "jobId" = $1 AND status = 'failed'`,
-      [id],
-    );
-
-    const updated = await queryOne<RawJobRow>(
+    const claimed = await queryOne<RawJobRow>(
       `UPDATE "StorageMigrationJob"
-       SET status = 'pending',
-           "failedCount" = 0,
-           "lastError" = NULL,
-           "finishedAt" = NULL,
-           "lockedUntil" = NULL,
+       SET "lockedUntil" = NOW() + INTERVAL '2 minutes',
            "updatedAt" = NOW()
        WHERE id = $1
+         AND status = 'completed_with_errors'
+         AND ("lockedUntil" IS NULL OR "lockedUntil" < NOW())
        RETURNING ${SELECT_JOB_COLUMNS}`,
       [id],
     );
+    if (!claimed) {
+      throw new StorageMigrationError(
+        "Job sedang berjalan atau dikunci oleh proses lain. Coba lagi sebentar.",
+        409,
+      );
+    }
 
-    return {
-      job: updated ? normalizeJobRow(updated) : { ...existing, status: "pending", failedCount: 0 },
-      retriedCount,
-    };
+    try {
+      const failedCountRow = await queryOne<{ cnt: number | string }>(
+        `SELECT COUNT(*)::int AS cnt
+         FROM "StorageMigrationItem"
+         WHERE "jobId" = $1 AND status = 'failed'`,
+        [id],
+      );
+      const retriedCount = Number(failedCountRow?.cnt ?? 0);
+      if (retriedCount === 0) {
+        throw new StorageMigrationError(
+          "Tidak ada item gagal untuk dicoba ulang.",
+          409,
+        );
+      }
+
+      await query(
+        `UPDATE "StorageMigrationItem"
+         SET status = 'pending', error = NULL, "updatedAt" = NOW()
+         WHERE "jobId" = $1 AND status = 'failed'`,
+        [id],
+      );
+
+      const updated = await queryOne<RawJobRow>(
+        `UPDATE "StorageMigrationJob"
+         SET status = 'pending',
+             "failedCount" = 0,
+             "lastError" = NULL,
+             "finishedAt" = NULL,
+             "lockedUntil" = NULL,
+             "updatedAt" = NOW()
+         WHERE id = $1
+           AND status = 'completed_with_errors'
+         RETURNING ${SELECT_JOB_COLUMNS}`,
+        [id],
+      );
+
+      return {
+        job: updated
+          ? normalizeJobRow(updated)
+          : { ...existing, status: "pending", failedCount: 0, lockedUntil: null },
+        retriedCount,
+      };
+    } finally {
+      await releaseJobLease(id);
+    }
   }
 
   if (action === "cleanup_source") {

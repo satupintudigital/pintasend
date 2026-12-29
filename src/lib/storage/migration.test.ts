@@ -512,6 +512,50 @@ describe("storage migration engine", () => {
     expect(mockGetObjectByStorage).toHaveBeenCalledTimes(1);
   });
 
+  it("retry_failed rejects with 409 when status is running or lease is active, and retries atomically otherwise", async () => {
+    mockQueryOne.mockResolvedValueOnce(
+      makeJobRow({ status: "running", failedCount: 1 }),
+    );
+    await expect(
+      performStorageMigrationAction(JOB_ID, "retry_failed"),
+    ).rejects.toMatchObject({ status: 409 });
+
+    const futureLease = new Date(Date.now() + 60_000).toISOString();
+    mockQueryOne.mockResolvedValueOnce(
+      makeJobRow({
+        status: "completed_with_errors",
+        failedCount: 1,
+        lockedUntil: futureLease,
+      }),
+    );
+    await expect(
+      performStorageMigrationAction(JOB_ID, "retry_failed"),
+    ).rejects.toMatchObject({ status: 409 });
+
+    // Race case: SQL atomic claim returns null
+    mockQueryOne
+      .mockResolvedValueOnce(
+        makeJobRow({
+          status: "completed_with_errors",
+          failedCount: 1,
+          lockedUntil: null,
+        }),
+      )
+      .mockResolvedValueOnce(undefined);
+    await expect(
+      performStorageMigrationAction(JOB_ID, "retry_failed"),
+    ).rejects.toMatchObject({ status: 409 });
+
+    // Verify SQL WHERE clause includes status and lease guard
+    const claimCall = mockQueryOne.mock.calls.find((c) =>
+      String(c[0]).includes("status = 'completed_with_errors'"),
+    );
+    expect(String(claimCall?.[0])).toContain(
+      '("lockedUntil" IS NULL OR "lockedUntil" < NOW())',
+    );
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
   it("cleanup_source rejects with 409 when status !== completed, failedCount > 0, or already cleaned", async () => {
     mockQueryOne.mockResolvedValueOnce(makeJobRow({ status: "running" }));
     await expect(
