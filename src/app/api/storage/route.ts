@@ -27,7 +27,14 @@ export async function GET(req: Request) {
       listMediaAssets(principal.tenantId, { limit: 500, sort }),
       getStorageAutoCleanup(principal.tenantId),
     ]);
-    return Response.json({ ok: true, data: { quota, assets, autoCleanup } });
+    const sanitizedAssets = assets.map((asset) => {
+      const { storageId, objectKey, legacyKey, ...rest } = asset;
+      void storageId;
+      void objectKey;
+      void legacyKey;
+      return rest;
+    });
+    return Response.json({ ok: true, data: { quota, assets: sanitizedAssets, autoCleanup } });
   } catch (err) {
     console.error("api/storage GET:", err);
     return Response.json({ error: "Gagal memuat data storage" }, { status: 500 });

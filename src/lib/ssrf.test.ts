@@ -18,7 +18,9 @@ describe("isSafeWebhookUrl", () => {
     expect(isSafeWebhookUrl("https://user:pass@example.com/x")).toBe(false);
   });
 
-  it("tolak IP private / link-local / loopback / multicast", () => {
+  it("tolak IP private / link-local / loopback / multicast / 0.0.0.0/8", () => {
+    expect(isSafeWebhookUrl("http://0.0.0.0/wh")).toBe(false);
+    expect(isSafeWebhookUrl("http://0.1.2.3/wh")).toBe(false);
     expect(isSafeWebhookUrl("http://127.0.0.1:3000/wh")).toBe(false);
     expect(isSafeWebhookUrl("http://10.0.0.5/wh")).toBe(false);
     expect(isSafeWebhookUrl("http://172.16.0.1/wh")).toBe(false);
@@ -40,6 +42,7 @@ describe("isSafeWebhookUrl", () => {
     expect(isSafeWebhookUrl("http://[fc00::1]/wh")).toBe(false);
     expect(isSafeWebhookUrl("http://[fe80::1]/wh")).toBe(false);
     expect(isSafeWebhookUrl("http://[::ffff:127.0.0.1]/wh")).toBe(false);
+    expect(isSafeWebhookUrl("http://[::ffff:0.0.0.0]/wh")).toBe(false);
   });
 
   it("terima IP publik literal", () => {

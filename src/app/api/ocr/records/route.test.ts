@@ -70,6 +70,8 @@ describe("GET /api/ocr/records", () => {
           sha256: "abc",
           referenceKey: "TRX1",
           r2Key: "t-ocr-rec/ocr/2026-12/abc-msg-1.jpg",
+          mediaAssetId: "internal-asset-1",
+          storageId: "internal-storage-1",
           mimeType: "image/jpeg",
           status: "valid",
           confidence: 0.95,
@@ -95,7 +97,7 @@ describe("GET /api/ocr/records", () => {
 
     const json = (await res.json()) as {
       ok: boolean;
-      rows: Array<{ id: string }>;
+      rows: Array<Record<string, unknown>>;
       total: number;
       limit: number;
       offset: number;
@@ -105,5 +107,7 @@ describe("GET /api/ocr/records", () => {
     expect(json.limit).toBe(100);
     expect(json.offset).toBe(10);
     expect(json.rows[0]?.id).toBe("rec-1");
+    expect(json.rows[0]?.storageId).toBeUndefined();
+    expect(json.rows[0]?.mediaAssetId).toBeUndefined();
   });
 });

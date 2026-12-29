@@ -65,6 +65,7 @@ function isPrivateIpv4(ip: string): boolean {
   if (parts.length !== 4 || parts.some((p) => Number.isNaN(p) || p < 0 || p > 255)) return false;
   const [a, b] = parts;
   return (
+    a === 0 || // 0.0.0.0/8
     a === 10 || // 10.0.0.0/8
     a === 127 || // 127.0.0.0/8 loopback
     (a === 169 && b === 254) || // 169.254.0.0/16 link-local

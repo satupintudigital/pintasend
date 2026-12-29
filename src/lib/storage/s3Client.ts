@@ -251,6 +251,53 @@ export async function sha256Hex(data: Uint8Array | string): Promise<string> {
   return bytesToHex(digest);
 }
 
+const BUCKET_SAFE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,126}[a-zA-Z0-9]$/;
+const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+/**
+ * Validates an S3 bucket name for safe URL / virtual-hosted hostname construction.
+ */
+export function validateBucketName(
+  bucket: string,
+  forcePathStyle = true,
+): { ok: true; bucket: string } | { ok: false; error: string } {
+  const trimmed = (bucket ?? "").trim();
+  if (!trimmed) {
+    return { ok: false, error: "Nama bucket S3 wajib diisi." };
+  }
+  if (/[\s/@]/.test(trimmed) || trimmed.includes("..")) {
+    return {
+      ok: false,
+      error: "Nama bucket S3 mengandung karakter tidak valid.",
+    };
+  }
+  if (!BUCKET_SAFE_RE.test(trimmed)) {
+    return {
+      ok: false,
+      error:
+        "Nama bucket S3 harus 3-128 karakter (huruf, angka, titik, underscore, atau tanda hubung).",
+    };
+  }
+  if (!forcePathStyle) {
+    if (/[A-Z_]/.test(trimmed)) {
+      return {
+        ok: false,
+        error:
+          "Nama bucket untuk virtual-hosted style hanya boleh menggunakan huruf kecil, angka, titik, atau tanda hubung (tanpa underscore).",
+      };
+    }
+    const labels = trimmed.split(".");
+    if (labels.some((label) => !DNS_LABEL_RE.test(label))) {
+      return {
+        ok: false,
+        error:
+          "Nama bucket untuk virtual-hosted style harus memenuhi format DNS label yang valid.",
+      };
+    }
+  }
+  return { ok: true, bucket: trimmed };
+}
+
 /**
  * Builds a properly RFC 3986 encoded S3 request URL (path-style or virtual-hosted-style).
  */
@@ -264,10 +311,11 @@ export function buildS3RequestUrl(
     throw new S3ClientError(validated.error, 400, "INVALID_ENDPOINT");
   }
 
-  const bucket = (cfg.bucket ?? "").trim();
-  if (!bucket) {
-    throw new S3ClientError("Bucket S3 wajib diisi.", 400, "INVALID_BUCKET");
+  const bucketCheck = validateBucketName(cfg.bucket, cfg.forcePathStyle);
+  if (!bucketCheck.ok) {
+    throw new S3ClientError(bucketCheck.error, 400, "INVALID_BUCKET");
   }
+  const bucket = bucketCheck.bucket;
 
   const url = new URL(validated.url.toString());
   const baseSegments = url.pathname

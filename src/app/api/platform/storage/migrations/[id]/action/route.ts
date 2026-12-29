@@ -66,6 +66,9 @@ export async function POST(
         ...(result.remainingToClean !== undefined
           ? { remainingToClean: result.remainingToClean }
           : {}),
+        ...(result.stuckCount !== undefined
+          ? { stuckCount: result.stuckCount }
+          : {}),
       },
       ip: extractClientIp(req),
     });

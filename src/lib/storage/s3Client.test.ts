@@ -9,6 +9,7 @@ import {
   s3PutObject,
   sha256Hex,
   signS3Request,
+  validateBucketName,
   validateS3Endpoint,
   type S3ClientConfig,
 } from "./s3Client";
@@ -117,6 +118,29 @@ describe("s3Client", () => {
     });
   });
 
+  describe("validateBucketName", () => {
+    it("accepts valid path-style and virtual-hosted bucket names", () => {
+      expect(validateBucketName("pintasend-media", true).ok).toBe(true);
+      expect(validateBucketName("My_Bucket.01", true).ok).toBe(true);
+      expect(validateBucketName("pintasend-media.prod", false).ok).toBe(true);
+    });
+
+    it.each([
+      ["", true],
+      ["ab", true],
+      ["bad..bucket", true],
+      ["bad/bucket", true],
+      ["bad@bucket", true],
+      ["bad bucket", true],
+      ["-leading-dash", true],
+      ["UpperCase", false],
+      ["has_underscore", false],
+      ["bad.-label", false],
+    ])("rejects invalid bucket name %s (forcePathStyle=%s)", (bucket, pathStyle) => {
+      expect(validateBucketName(bucket, pathStyle).ok).toBe(false);
+    });
+  });
+
   describe("buildS3RequestUrl", () => {
     it("builds path-style URL with keyPrefix, RFC 3986 encoding, and sorted query params", () => {
       const url = buildS3RequestUrl(
@@ -162,6 +186,32 @@ describe("s3Client", () => {
     it("rejects invalid object keys containing traversal", () => {
       expect(() =>
         buildS3RequestUrl(BASE_CONFIG, "../secret.txt"),
+      ).toThrow();
+    });
+
+    it("rejects invalid bucket name before virtual-hosted hostname construction", () => {
+      expect(() =>
+        buildS3RequestUrl(
+          {
+            ...BASE_CONFIG,
+            endpoint: "https://s3.ap-southeast-1.amazonaws.com",
+            forcePathStyle: false,
+            bucket: "BAD_BUCKET",
+          },
+          "tenants/t1/a.png",
+        ),
+      ).toThrow(/virtual-hosted/i);
+
+      expect(() =>
+        buildS3RequestUrl(
+          {
+            ...BASE_CONFIG,
+            endpoint: "https://s3.ap-southeast-1.amazonaws.com",
+            forcePathStyle: false,
+            bucket: "evil.com@attacker",
+          },
+          "tenants/t1/a.png",
+        ),
       ).toThrow();
     });
   });

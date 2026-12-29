@@ -76,6 +76,7 @@ export interface StorageMigrationCleanupResult {
   job: StorageMigrationJobRow;
   deletedCount: number;
   remainingToClean: number;
+  stuckCount: number;
   sourceCleanedAt: string | null;
 }
 
@@ -84,6 +85,7 @@ export interface StorageMigrationActionResult {
   retriedCount?: number;
   deletedCount?: number;
   remainingToClean?: number;
+  stuckCount?: number;
   sourceCleanedAt?: string | null;
 }
 
@@ -635,17 +637,30 @@ export async function runStorageMigrationStep(jobId: string): Promise<{
           continue;
         }
 
-        // Atomically flip MediaAsset pointer, preserving legacyKey.
-        await query(
+        // Atomically flip MediaAsset pointer with optimistic sourceStorageId guard, preserving legacyKey.
+        const flipped = await query<{ id: string }>(
           `UPDATE "MediaAsset"
            SET "storageId" = $2,
                "objectKey" = $3,
                "legacyKey" = COALESCE("legacyKey", "r2Key"),
                "r2Key" = $3,
                "sha256" = $4
-           WHERE id = $1`,
-          [item.mediaAssetId, item.targetStorageId, item.targetKey, putRes.sha256],
+           WHERE id = $1 AND "storageId" = $5
+           RETURNING id`,
+          [
+            item.mediaAssetId,
+            item.targetStorageId,
+            item.targetKey,
+            putRes.sha256,
+            item.sourceStorageId,
+          ],
         );
+
+        if (!flipped || flipped.length === 0) {
+          await updateItemStatus(item.id, "skipped", "source_storage_changed");
+          skipped += 1;
+          continue;
+        }
 
         await updateItemStatus(item.id, "copied", null, src.data.byteLength);
         copied += 1;
@@ -944,7 +959,7 @@ export async function performStorageMigrationAction(
       const copiedItems = await query<RawItemRow>(
         `SELECT ${SELECT_ITEM_COLUMNS}
          FROM "StorageMigrationItem"
-         WHERE "jobId" = $1 AND status = 'copied'
+         WHERE "jobId" = $1 AND status = 'copied' AND error IS NULL
          ORDER BY id ASC
          LIMIT $2`,
         [id, CLEANUP_BATCH_MAX_ITEMS],
@@ -977,16 +992,22 @@ export async function performStorageMigrationAction(
         }
       }
 
-      const remainingRow = await queryOne<{ cnt: number | string }>(
-        `SELECT COUNT(*)::int AS cnt
+      const countsRow = await queryOne<{
+        remaining: number | string;
+        stuck: number | string;
+      }>(
+        `SELECT
+           COUNT(*) FILTER (WHERE error IS NULL)::int AS remaining,
+           COUNT(*) FILTER (WHERE error IS NOT NULL)::int AS stuck
          FROM "StorageMigrationItem"
          WHERE "jobId" = $1 AND status = 'copied'`,
         [id],
       );
-      const remainingToClean = Number(remainingRow?.cnt ?? 0);
+      const remainingToClean = Number(countsRow?.remaining ?? 0);
+      const stuckCount = Number(countsRow?.stuck ?? 0);
       let sourceCleanedAt: string | null = currentJob.sourceCleanedAt;
 
-      if (remainingToClean === 0) {
+      if (remainingToClean === 0 && stuckCount === 0) {
         const cleanedRow = await queryOne<RawJobRow>(
           `UPDATE "StorageMigrationJob"
            SET "sourceCleanedAt" = NOW(), "updatedAt" = NOW()
@@ -1004,6 +1025,7 @@ export async function performStorageMigrationAction(
         job: currentJob,
         deletedCount,
         remainingToClean,
+        stuckCount,
         sourceCleanedAt,
       };
     } finally {

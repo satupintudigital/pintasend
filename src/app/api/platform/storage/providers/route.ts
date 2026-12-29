@@ -4,36 +4,47 @@ import {
   createStorageProvider,
   listStorageProviders,
 } from "@/lib/storage/providers";
-import { validateS3Endpoint } from "@/lib/storage/s3Client";
+import { validateBucketName, validateS3Endpoint } from "@/lib/storage/s3Client";
 import {
   extractClientIp,
   requirePlatformAdmin,
   stripProviderSecrets,
 } from "../_auth";
 
-const createProviderSchema = z.object({
-  slug: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .regex(
-      /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/,
-      "Slug harus 3-64 karakter (huruf kecil, angka, tanda hubung).",
-    ),
-  name: z.string().trim().min(1, "Nama provider wajib diisi.").max(120),
-  endpoint: z.string().trim().min(1, "Endpoint S3 wajib diisi.").max(500),
-  region: z.string().trim().max(64).optional(),
-  bucket: z.string().trim().min(1, "Nama bucket wajib diisi.").max(128),
-  keyPrefix: z.string().trim().max(200).nullable().optional(),
-  forcePathStyle: z.boolean().optional(),
-  accessKeyId: z.string().trim().min(1, "Access Key ID wajib diisi.").max(256),
-  secretAccessKey: z
-    .string()
-    .trim()
-    .min(1, "Secret Access Key wajib diisi.")
-    .max(512),
-  isActive: z.boolean().optional(),
-});
+const createProviderSchema = z
+  .object({
+    slug: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(
+        /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/,
+        "Slug harus 3-64 karakter (huruf kecil, angka, tanda hubung).",
+      ),
+    name: z.string().trim().min(1, "Nama provider wajib diisi.").max(120),
+    endpoint: z.string().trim().min(1, "Endpoint S3 wajib diisi.").max(500),
+    region: z.string().trim().max(64).optional(),
+    bucket: z.string().trim().min(1, "Nama bucket wajib diisi.").max(128),
+    keyPrefix: z.string().trim().max(200).nullable().optional(),
+    forcePathStyle: z.boolean().optional(),
+    accessKeyId: z.string().trim().min(1, "Access Key ID wajib diisi.").max(256),
+    secretAccessKey: z
+      .string()
+      .trim()
+      .min(1, "Secret Access Key wajib diisi.")
+      .max(512),
+    isActive: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    const check = validateBucketName(data.bucket, data.forcePathStyle ?? true);
+    if (!check.ok) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["bucket"],
+        message: check.error,
+      });
+    }
+  });
 
 function mapCreateErrorStatus(err: unknown): { status: number; message: string } {
   const pgCode =

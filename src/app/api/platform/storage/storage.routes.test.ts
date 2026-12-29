@@ -305,6 +305,27 @@ describe("Platform Storage Providers API", () => {
     );
   });
 
+  it("POST rejects invalid bucket name with 400", async () => {
+    mockedAuth.mockResolvedValue(platformSession as never);
+    const req = new Request("http://x/api/platform/storage/providers", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        slug: "bad-bucket",
+        name: "Bad Bucket",
+        endpoint: "https://s3.ap-southeast-1.amazonaws.com",
+        region: "ap-southeast-1",
+        bucket: "BAD_BUCKET",
+        forcePathStyle: false,
+        accessKeyId: "AKIA1234567890",
+        secretAccessKey: "secret-value",
+      }),
+    });
+    const res = await POST_PROVIDERS(req);
+    expect(res.status).toBe(400);
+    expect(mockedCreateProvider).not.toHaveBeenCalled();
+  });
+
   it("DELETE returns 409 when provider is system/default/non-empty", async () => {
     mockedAuth.mockResolvedValue(platformSession as never);
     mockedDeleteProvider.mockResolvedValue({
@@ -312,6 +333,22 @@ describe("Platform Storage Providers API", () => {
       status: 409,
       error: "Provider masih digunakan oleh 42 objek media dan tidak dapat dihapus.",
     });
+
+    const res = await DELETE_PROVIDER(
+      new Request(`http://x/api/platform/storage/providers/${samplePublicProvider.id}`, {
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: samplePublicProvider.id }) },
+    );
+    expect(res.status).toBe(409);
+    expect(mockedAudit).not.toHaveBeenCalled();
+  });
+
+  it("DELETE maps PostgreSQL 23503 FK violation to 409", async () => {
+    mockedAuth.mockResolvedValue(platformSession as never);
+    mockedDeleteProvider.mockRejectedValue(
+      Object.assign(new Error("foreign key violation"), { code: "23503" }),
+    );
 
     const res = await DELETE_PROVIDER(
       new Request(`http://x/api/platform/storage/providers/${samplePublicProvider.id}`, {
@@ -440,6 +477,30 @@ describe("Platform Storage Migrations API", () => {
         targetId: sampleJob.id,
       }),
     );
+  });
+
+  it("POST /migrations maps PostgreSQL 23503 FK error to 400", async () => {
+    mockedAuth.mockResolvedValue(platformSession as never);
+    mockedCreateJob.mockRejectedValue(
+      Object.assign(new Error("insert or update violates foreign key"), {
+        code: "23503",
+      }),
+    );
+
+    const req = new Request("http://x/api/platform/storage/migrations", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        sourceStorageId: sampleJob.sourceStorageId,
+        targetStorageId: sampleJob.targetStorageId,
+        filterTenantId: "missing-tenant",
+      }),
+    });
+    const res = await POST_MIGRATIONS(req);
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("Tenant filter tidak ditemukan");
+    expect(mockedAudit).not.toHaveBeenCalled();
   });
 
   it("GET /migrations/[id] returns 404 when missing", async () => {

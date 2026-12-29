@@ -70,12 +70,42 @@ describe("/api/storage — akses operator (member)", () => {
     });
   });
 
-  it("member dapat melihat kuota & daftar media tenant-nya", async () => {
+  it("member dapat melihat kuota & daftar media tenant-nya tanpa membocorkan storageId/objectKey/legacyKey", async () => {
+    vi.mocked(listMediaAssets).mockResolvedValueOnce([
+      {
+        id: "asset-1",
+        tenantId: "t1",
+        r2Key: "tenants/t1/inbox/a.png",
+        storageId: "internal-storage-id",
+        objectKey: "internal/object/key",
+        legacyKey: "internal/legacy/key",
+        sha256: null,
+        sourceMessageId: null,
+        mediaUrl: "/api/media/a/asset-1",
+        filename: "a.png",
+        mimeType: "image/png",
+        sizeBytes: 10,
+        conversationId: null,
+        uploadedByUserId: "u-op1",
+        source: "inbox",
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
+    ]);
     const res = await GET(new Request("http://localhost/api/storage?sort=largest"));
     expect(res.status).toBe(200);
-    const json = (await res.json()) as { ok: boolean; data: { quota: { limitMb: number } } };
+    const json = (await res.json()) as {
+      ok: boolean;
+      data: {
+        quota: { limitMb: number };
+        assets: Array<Record<string, unknown>>;
+      };
+    };
     expect(json.ok).toBe(true);
     expect(json.data.quota.limitMb).toBe(1024);
+    expect(json.data.assets[0]?.id).toBe("asset-1");
+    expect(json.data.assets[0]?.storageId).toBeUndefined();
+    expect(json.data.assets[0]?.objectKey).toBeUndefined();
+    expect(json.data.assets[0]?.legacyKey).toBeUndefined();
     expect(listMediaAssets).toHaveBeenCalledWith("t1", { limit: 500, sort: "largest" });
   });
 

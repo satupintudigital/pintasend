@@ -2,7 +2,7 @@ import { kvDelete, kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { query, queryOne } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import { encryptStorageSecret, maskAccessKeyId } from "./crypto";
-import { validateS3Endpoint } from "./s3Client";
+import { validateBucketName, validateS3Endpoint } from "./s3Client";
 
 export const SYSTEM_R2_STORAGE_ID = "01900000-0000-7000-8000-000000000001";
 export const SYSTEM_R2_SLUG = "cloudflare-r2-default";
@@ -307,8 +307,12 @@ export async function createStorageProvider(input: {
     throw new Error(validatedEndpoint.error);
   }
 
-  const bucket = (input.bucket ?? "").trim();
-  if (!bucket) throw new Error("Nama bucket wajib diisi.");
+  const forcePathStyle = input.forcePathStyle ?? true;
+  const bucketCheck = validateBucketName(input.bucket, forcePathStyle);
+  if (!bucketCheck.ok) {
+    throw new Error(bucketCheck.error);
+  }
+  const bucket = bucketCheck.bucket;
 
   const accessKeyId = (input.accessKeyId ?? "").trim();
   if (!accessKeyId) throw new Error("Access Key ID wajib diisi.");
@@ -318,7 +322,6 @@ export async function createStorageProvider(input: {
 
   const keyPrefix = normalizeOptionalKeyPrefix(input.keyPrefix);
   const region = input.region?.trim() || "auto";
-  const forcePathStyle = input.forcePathStyle ?? true;
   const isActive = input.isActive ?? true;
 
   const secretAccessKeyEnc = await encryptStorageSecret(secretAccessKey);
@@ -408,12 +411,27 @@ export async function updateStorageProvider(
     addSet("region", input.region.trim() || "auto");
   }
 
+  const effectiveForcePathStyle =
+    input.forcePathStyle !== undefined
+      ? Boolean(input.forcePathStyle)
+      : existing.forcePathStyle;
+
   if (input.bucket !== undefined) {
     if (existing.kind === "s3_compatible") {
-      const bucket = input.bucket.trim();
-      if (!bucket) throw new Error("Nama bucket tidak boleh kosong.");
-      addSet("bucket", bucket);
+      const bucketCheck = validateBucketName(
+        input.bucket,
+        effectiveForcePathStyle,
+      );
+      if (!bucketCheck.ok) throw new Error(bucketCheck.error);
+      addSet("bucket", bucketCheck.bucket);
     }
+  } else if (
+    input.forcePathStyle === false &&
+    existing.kind === "s3_compatible" &&
+    existing.bucket
+  ) {
+    const bucketCheck = validateBucketName(existing.bucket, false);
+    if (!bucketCheck.ok) throw new Error(bucketCheck.error);
   }
 
   if (input.keyPrefix !== undefined) {
@@ -562,6 +580,20 @@ export async function deleteStorageProvider(
       ok: false,
       status: 409,
       error: `Provider masih digunakan oleh ${assetCount} objek media dan tidak dapat dihapus.`,
+    };
+  }
+
+  const jobCountRow = await queryOne<{ cnt: number | string }>(
+    `SELECT COUNT(*)::int AS cnt FROM "StorageMigrationJob" WHERE "sourceStorageId" = $1 OR "targetStorageId" = $1`,
+    [id],
+  );
+  const jobCount = Number(jobCountRow?.cnt ?? 0);
+  if (jobCount > 0) {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "Provider masih direferensikan oleh job migrasi dan tidak dapat dihapus.",
     };
   }
 

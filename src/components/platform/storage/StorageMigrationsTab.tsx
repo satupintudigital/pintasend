@@ -369,10 +369,15 @@ export function StorageMigrationsTab({
     setCleaningJobId(job.id);
 
     try {
+      const MAX_CLEANUP_CHUNKS = 200;
       let remaining = 1;
+      let stuckCount = 0;
       let totalDeleted = 0;
+      let chunks = 0;
+      let stoppedEarly = false;
 
-      while (remaining > 0 && mountedRef.current) {
+      while (remaining > 0 && chunks < MAX_CLEANUP_CHUNKS && mountedRef.current) {
+        chunks += 1;
         const res = await fetch(
           `/api/platform/storage/migrations/${job.id}/action`,
           {
@@ -385,21 +390,45 @@ export function StorageMigrationsTab({
           error?: string;
           deletedCount?: number;
           remainingToClean?: number;
+          stuckCount?: number;
         };
         if (!res.ok) {
           throw new Error(data.error ?? "Gagal membersihkan file sumber.");
         }
 
-        totalDeleted += data.deletedCount ?? 0;
+        const batchDeleted = data.deletedCount ?? 0;
+        totalDeleted += batchDeleted;
         remaining = data.remainingToClean ?? 0;
+        stuckCount = data.stuckCount ?? 0;
         await onRefresh();
+
+        if (batchDeleted === 0 || (remaining === 0 && stuckCount > 0)) {
+          stoppedEarly = remaining > 0 || stuckCount > 0;
+          break;
+        }
+
+        if (remaining > 0 && chunks < MAX_CLEANUP_CHUNKS) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
       }
 
       if (mountedRef.current) {
-        notify.success(
-          "File sumber berhasil dibersihkan",
-          `${formatNumber(totalDeleted)} objek lama dihapus dari storage sumber.`,
-        );
+        if (stuckCount > 0) {
+          notify.warning(
+            "Pembersihan selesai dengan beberapa item tertahan",
+            `${formatNumber(totalDeleted)} objek dihapus, ${formatNumber(stuckCount)} objek gagal dibersihkan dan perlu diperiksa manual.`,
+          );
+        } else if (stoppedEarly || remaining > 0) {
+          notify.warning(
+            "Pembersihan dihentikan sementara",
+            `${formatNumber(totalDeleted)} objek dihapus, masih ada ${formatNumber(remaining)} objek tersisa. Silakan coba lagi.`,
+          );
+        } else {
+          notify.success(
+            "File sumber berhasil dibersihkan",
+            `${formatNumber(totalDeleted)} objek lama dihapus dari storage sumber.`,
+          );
+        }
       }
     } catch (err) {
       if (mountedRef.current) {

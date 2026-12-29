@@ -321,6 +321,7 @@ describe("POST /api/inbox/conversations/[id]/messages/[messageId]/media", () => 
     });
     mockGetMediaAssetById.mockResolvedValue({
       id: "asset-abs-1",
+      tenantId: "tenant-1",
       r2Key: "tenants/tenant-1/attachments/2026-12/asset-abs-1-foto.png",
       objectKey: "tenants/tenant-1/attachments/2026-12/asset-abs-1-foto.png",
       mediaUrl: "/api/media/a/asset-abs-1",
@@ -380,5 +381,110 @@ describe("POST /api/inbox/conversations/[id]/messages/[messageId]/media", () => 
 
     expect(res.status).toBe(413);
     expect(mockPutObjectToDefault).not.toHaveBeenCalled();
+  });
+
+  it("does not leak cross-tenant MediaAsset metadata for /api/media/a/<id>", async () => {
+    mockQueryOne.mockResolvedValueOnce(SAMPLE_CONV).mockResolvedValueOnce({
+      ...SAMPLE_IMAGE_MSG,
+      mediaUrl: "/api/media/a/other-tenant-asset",
+    });
+    mockGetMediaAssetById.mockResolvedValueOnce({
+      id: "other-tenant-asset",
+      tenantId: "tenant-2",
+      r2Key: "tenants/tenant-2/secret.jpg",
+      objectKey: "tenants/tenant-2/secret.jpg",
+      mediaUrl: "/api/media/a/other-tenant-asset",
+      filename: "secret.jpg",
+      sizeBytes: 9999,
+    });
+
+    const res = await POST(
+      new Request("https://pintasend.test/api/inbox/conversations/conv-1/messages/msg-abc123/media", {
+        method: "POST",
+      }),
+      { params: Promise.resolve({ id: "conv-1", messageId: "msg-abc123" }) },
+    );
+
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      ok: boolean;
+      alreadySaved: boolean;
+      data: Record<string, unknown>;
+    };
+    expect(json.alreadySaved).toBe(true);
+    expect(json.data.assetId).toBeUndefined();
+    expect(json.data.objectKey).toBeUndefined();
+    expect(json.data.filename).toBeUndefined();
+    expect(json.data.sizeBytes).toBeUndefined();
+    expect(json.data.mediaUrl).toBe("/api/media/a/other-tenant-asset");
+  });
+
+  it("returns metadata for same-tenant /api/media/<key> and blocks cross-tenant key metadata", async () => {
+    mockQueryOne.mockResolvedValueOnce(SAMPLE_CONV).mockResolvedValueOnce({
+      ...SAMPLE_IMAGE_MSG,
+      mediaUrl: "/api/media/tenants%2Ftenant-1%2Finbox%2Fa.jpg",
+    });
+    mockResolveMediaAssetByKey.mockResolvedValueOnce({
+      id: "asset-same",
+      tenantId: "tenant-1",
+      r2Key: "tenants/tenant-1/inbox/a.jpg",
+      objectKey: "tenants/tenant-1/inbox/a.jpg",
+      mediaUrl: "/api/media/a/asset-same",
+      filename: "a.jpg",
+      sizeBytes: 321,
+    });
+
+    const okRes = await POST(
+      new Request("https://pintasend.test/api/inbox/conversations/conv-1/messages/msg-abc123/media", {
+        method: "POST",
+      }),
+      { params: Promise.resolve({ id: "conv-1", messageId: "msg-abc123" }) },
+    );
+    expect(okRes.status).toBe(200);
+    const okJson = (await okRes.json()) as { data: Record<string, unknown> };
+    expect(okJson.data.assetId).toBe("asset-same");
+    expect(okJson.data.sizeBytes).toBe(321);
+
+    mockQueryOne.mockResolvedValueOnce(SAMPLE_CONV).mockResolvedValueOnce({
+      ...SAMPLE_IMAGE_MSG,
+      mediaUrl: "/api/media/tenants%2Ftenant-2%2Finbox%2Fsecret.jpg",
+    });
+    mockResolveMediaAssetByKey.mockResolvedValueOnce({
+      id: "asset-other",
+      tenantId: "tenant-2",
+      r2Key: "tenants/tenant-2/inbox/secret.jpg",
+      objectKey: "tenants/tenant-2/inbox/secret.jpg",
+      mediaUrl: "/api/media/a/asset-other",
+      filename: "secret.jpg",
+      sizeBytes: 999,
+    });
+
+    const crossRes = await POST(
+      new Request("https://pintasend.test/api/inbox/conversations/conv-1/messages/msg-abc123/media", {
+        method: "POST",
+      }),
+      { params: Promise.resolve({ id: "conv-1", messageId: "msg-abc123" }) },
+    );
+    expect(crossRes.status).toBe(200);
+    const crossJson = (await crossRes.json()) as { data: Record<string, unknown> };
+    expect(crossJson.data.assetId).toBeUndefined();
+    expect(crossJson.data.objectKey).toBeUndefined();
+  });
+
+  it("returns 400 on malformed URI encoding in /api/media/a/", async () => {
+    mockQueryOne.mockResolvedValueOnce(SAMPLE_CONV).mockResolvedValueOnce({
+      ...SAMPLE_IMAGE_MSG,
+      mediaUrl: "/api/media/a/%E0%A4%A",
+    });
+
+    const res = await POST(
+      new Request("https://pintasend.test/api/inbox/conversations/conv-1/messages/msg-abc123/media", {
+        method: "POST",
+      }),
+      { params: Promise.resolve({ id: "conv-1", messageId: "msg-abc123" }) },
+    );
+
+    expect(res.status).toBe(400);
+    expect(mockGetMediaAssetById).not.toHaveBeenCalled();
   });
 });

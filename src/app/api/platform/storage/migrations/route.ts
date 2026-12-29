@@ -92,6 +92,16 @@ export async function POST(req: Request) {
     if (err instanceof StorageMigrationError) {
       return Response.json({ error: err.message }, { status: err.status });
     }
+    const pgCode =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code?: unknown }).code ?? "")
+        : "";
+    if (pgCode === "23503") {
+      return Response.json(
+        { error: "Tenant filter tidak ditemukan." },
+        { status: 400 },
+      );
+    }
     console.error("api/platform/storage/migrations POST:", err);
     return Response.json(
       { error: "Gagal membuat job migrasi storage" },

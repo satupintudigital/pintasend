@@ -4,24 +4,37 @@ import {
   deleteStorageProvider,
   updateStorageProvider,
 } from "@/lib/storage/providers";
-import { validateS3Endpoint } from "@/lib/storage/s3Client";
+import { validateBucketName, validateS3Endpoint } from "@/lib/storage/s3Client";
 import {
   extractClientIp,
   requirePlatformAdmin,
   stripProviderSecrets,
 } from "../../_auth";
 
-const updateProviderSchema = z.object({
-  name: z.string().trim().min(1, "Nama provider tidak boleh kosong.").max(120).optional(),
-  endpoint: z.string().trim().min(1).max(500).optional(),
-  region: z.string().trim().max(64).optional(),
-  bucket: z.string().trim().min(1).max(128).optional(),
-  keyPrefix: z.string().trim().max(200).nullable().optional(),
-  forcePathStyle: z.boolean().optional(),
-  accessKeyId: z.string().trim().min(1).max(256).optional(),
-  secretAccessKey: z.string().trim().max(512).optional(),
-  isActive: z.boolean().optional(),
-});
+const updateProviderSchema = z
+  .object({
+    name: z.string().trim().min(1, "Nama provider tidak boleh kosong.").max(120).optional(),
+    endpoint: z.string().trim().min(1).max(500).optional(),
+    region: z.string().trim().max(64).optional(),
+    bucket: z.string().trim().min(1).max(128).optional(),
+    keyPrefix: z.string().trim().max(200).nullable().optional(),
+    forcePathStyle: z.boolean().optional(),
+    accessKeyId: z.string().trim().min(1).max(256).optional(),
+    secretAccessKey: z.string().trim().max(512).optional(),
+    isActive: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.bucket !== undefined) {
+      const check = validateBucketName(data.bucket, data.forcePathStyle ?? true);
+      if (!check.ok) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["bucket"],
+          message: check.error,
+        });
+      }
+    }
+  });
 
 function mapUpdateErrorStatus(err: unknown): { status: number; message: string } {
   const message =
@@ -140,6 +153,19 @@ export async function DELETE(
 
     return Response.json({ ok: true, deletedId: id });
   } catch (err) {
+    const pgCode =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code?: unknown }).code ?? "")
+        : "";
+    if (pgCode === "23503") {
+      return Response.json(
+        {
+          error:
+            "Provider masih direferensikan oleh job migrasi atau aset media dan tidak dapat dihapus.",
+        },
+        { status: 409 },
+      );
+    }
     console.error("api/platform/storage/providers/[id] DELETE:", err);
     return Response.json(
       { error: "Gagal menghapus provider storage" },

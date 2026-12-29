@@ -238,7 +238,7 @@ describe("storage migration engine", () => {
 
     mockQuery
       .mockResolvedValueOnce([item]) // SELECT pending items
-      .mockResolvedValueOnce([]) // UPDATE MediaAsset pointer
+      .mockResolvedValueOnce([{ id: "asset-1" }]) // UPDATE MediaAsset pointer RETURNING id
       .mockResolvedValueOnce([]) // UPDATE item copied
       .mockResolvedValueOnce([]); // finally release lease
 
@@ -272,17 +272,20 @@ describe("storage migration engine", () => {
     // Never deletes source during copy
     expect(mockDeleteObjectByStorage).not.toHaveBeenCalled();
 
-    // Flips MediaAsset pointer while preserving legacyKey = COALESCE("legacyKey", "r2Key")
+    // Flips MediaAsset pointer with optimistic sourceStorageId guard while preserving legacyKey = COALESCE("legacyKey", "r2Key")
     const flipCall = mockQuery.mock.calls.find((c) =>
       String(c[0]).includes('UPDATE "MediaAsset"'),
     );
     expect(flipCall).toBeDefined();
     expect(String(flipCall?.[0])).toContain('COALESCE("legacyKey", "r2Key")');
+    expect(String(flipCall?.[0])).toContain('AND "storageId" = $5');
+    expect(String(flipCall?.[0])).toContain("RETURNING id");
     expect(flipCall?.[1]).toEqual([
       "asset-1",
       DST_ID,
       item.targetKey,
       "deadbeef1234",
+      SRC_ID,
     ]);
 
     // Releases lease in finally
@@ -396,6 +399,10 @@ describe("storage migration engine", () => {
 
     mockQuery
       .mockResolvedValueOnce(items)
+      .mockResolvedValueOnce([]) // asset-deleted skipped
+      .mockResolvedValueOnce([]) // asset-moved skipped
+      .mockResolvedValueOnce([]) // asset-404 failed
+      .mockResolvedValueOnce([{ id: "asset-ok" }]) // asset-ok UPDATE MediaAsset RETURNING id
       .mockResolvedValue([]);
 
     mockGetObjectByStorage
@@ -487,6 +494,7 @@ describe("storage migration engine", () => {
 
     mockQuery
       .mockResolvedValueOnce(items)
+      .mockResolvedValueOnce([{ id: "asset-big" }])
       .mockResolvedValue([]);
 
     mockGetObjectByStorage.mockResolvedValueOnce({
@@ -626,11 +634,11 @@ describe("storage migration engine", () => {
     mockQueryOne
       .mockResolvedValueOnce(completedJob) // initial read
       .mockResolvedValueOnce(completedJob) // claim lease
-      .mockResolvedValueOnce({ cnt: 0 }) // remainingToClean
+      .mockResolvedValueOnce({ remaining: 0, stuck: 0 }) // remainingToClean & stuckCount
       .mockResolvedValueOnce(cleanedJob); // mark sourceCleanedAt
 
     mockQuery
-      .mockResolvedValueOnce(copiedItems) // SELECT copied items LIMIT 25
+      .mockResolvedValueOnce(copiedItems) // SELECT copied items AND error IS NULL LIMIT 25
       .mockResolvedValue([]); // updates + lease release
 
     mockHeadObjectByStorage
@@ -642,14 +650,16 @@ describe("storage migration engine", () => {
     expect(res).toMatchObject({
       deletedCount: 2,
       remainingToClean: 0,
+      stuckCount: 0,
       sourceCleanedAt: "2026-12-29T02:00:00.000Z",
     });
+    expect(String(mockQuery.mock.calls[0]?.[0])).toContain("AND error IS NULL");
     expect(mockHeadObjectByStorage).toHaveBeenCalledTimes(2);
     expect(mockDeleteObjectByStorage).toHaveBeenCalledWith(SRC_ID, "s1");
     expect(mockDeleteObjectByStorage).toHaveBeenCalledWith(SRC_ID, "s2");
   });
 
-  it("cleanup_source skips deleting source when target HEAD is missing", async () => {
+  it("cleanup_source skips deleting source when target HEAD is missing and does not set sourceCleanedAt when stuckCount > 0", async () => {
     const completedJob = makeJobRow({
       status: "completed",
       totalCount: 1,
@@ -661,7 +671,7 @@ describe("storage migration engine", () => {
     mockQueryOne
       .mockResolvedValueOnce(completedJob)
       .mockResolvedValueOnce(completedJob)
-      .mockResolvedValueOnce({ cnt: 1 }); // still 1 remaining
+      .mockResolvedValueOnce({ remaining: 0, stuck: 1 }); // 0 remaining, 1 stuck
 
     mockQuery
       .mockResolvedValueOnce([
@@ -686,10 +696,87 @@ describe("storage migration engine", () => {
     const res = await performStorageMigrationAction(JOB_ID, "cleanup_source");
     expect(res).toMatchObject({
       deletedCount: 0,
-      remainingToClean: 1,
+      remainingToClean: 0,
+      stuckCount: 1,
       sourceCleanedAt: null,
     });
     expect(mockDeleteObjectByStorage).not.toHaveBeenCalled();
+  });
+
+  it("marks migration item skipped when optimistic storageId guard updates 0 rows", async () => {
+    const payload = new Uint8Array([1, 2, 3]);
+    const item = {
+      id: "item-race",
+      jobId: JOB_ID,
+      mediaAssetId: "asset-race",
+      sourceStorageId: SRC_ID,
+      sourceKey: "legacy/race.jpg",
+      targetStorageId: DST_ID,
+      targetKey: "tenants/t1/inbox/race.jpg",
+      sizeBytes: payload.byteLength,
+      status: "pending",
+      error: null,
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    };
+
+    mockQueryOne
+      .mockResolvedValueOnce(makeJobRow({ status: "running", totalCount: 1 }))
+      .mockResolvedValueOnce({
+        id: "asset-race",
+        storageId: SRC_ID,
+        r2Key: "legacy/race.jpg",
+        objectKey: "legacy/race.jpg",
+        legacyKey: null,
+        mimeType: "image/jpeg",
+        sizeBytes: payload.byteLength,
+        sha256: null,
+      })
+      .mockResolvedValueOnce({ cnt: 0 })
+      .mockResolvedValueOnce(
+        makeJobRow({ status: "completed", totalCount: 1, skippedCount: 1 }),
+      );
+
+    mockQuery
+      .mockResolvedValueOnce([item]) // SELECT pending items
+      .mockResolvedValueOnce([]) // optimistic UPDATE MediaAsset returns 0 rows
+      .mockResolvedValueOnce([]) // UPDATE item skipped
+      .mockResolvedValueOnce([]); // release lease
+
+    mockGetObjectByStorage.mockResolvedValueOnce({
+      data: payload,
+      contentType: "image/jpeg",
+      contentLength: payload.byteLength,
+    });
+    mockPutObjectToStorage.mockResolvedValueOnce({
+      storageId: DST_ID,
+      objectKey: item.targetKey,
+      sizeBytes: payload.byteLength,
+      sha256: "racesha",
+    });
+    mockHeadObjectByStorage.mockResolvedValueOnce({
+      contentLength: payload.byteLength,
+      contentType: "image/jpeg",
+    });
+
+    const res = await runStorageMigrationStep(JOB_ID);
+    expect(res).toMatchObject({
+      processed: 1,
+      copied: 0,
+      skipped: 1,
+      failed: 0,
+      done: true,
+    });
+
+    const skipUpdate = mockQuery.mock.calls.find(
+      (c) =>
+        String(c[0]).includes('UPDATE "StorageMigrationItem"') &&
+        c[1]?.[0] === "item-race",
+    );
+    expect(skipUpdate?.[1]).toEqual([
+      "item-race",
+      "skipped",
+      "source_storage_changed",
+    ]);
   });
 
   it("lists jobs, fetches detail, and handles runNextPendingStorageMigrationStep", async () => {

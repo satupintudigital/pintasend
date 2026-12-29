@@ -10,7 +10,7 @@ import {
   resolveMediaAssetByKey,
 } from "@/lib/storage";
 import { buildCanonicalObjectKey, buildMediaProxyUrl } from "@/lib/storage/paths";
-import { getObjectByStorage, putObjectToDefault } from "@/lib/storage/router";
+import { putObjectToDefault } from "@/lib/storage/router";
 import { uuidv7 } from "@/lib/uuidv7";
 import { loadMemberInboxAccess, requireInboxPrincipal } from "../../../../../_access";
 
@@ -150,6 +150,14 @@ function isImageCandidate(type?: string | null, mime?: string | null): boolean {
   return t === "image" || t === "sticker";
 }
 
+function safeDecodeURIComponent(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
 function parseMediaProxyPathname(
   mediaUrl: string | null | undefined,
   baseUrl: string,
@@ -157,7 +165,10 @@ function parseMediaProxyPathname(
   if (!mediaUrl) return null;
   try {
     const parsed = new URL(mediaUrl, baseUrl);
-    return parsed.pathname.startsWith("/api/media/") ? parsed.pathname : null;
+    const baseOrigin = new URL(baseUrl).origin;
+    if (parsed.origin !== baseOrigin) return null;
+    if (!parsed.pathname.startsWith("/api/media/")) return null;
+    return parsed.pathname;
   } catch {
     return null;
   }
@@ -259,10 +270,19 @@ export async function POST(
 
     const mediaProxyPath = parseMediaProxyPathname(msg.mediaUrl, req.url);
     if (mediaProxyPath) {
-      const assetId = mediaProxyPath.startsWith("/api/media/a/")
-        ? decodeURIComponent(mediaProxyPath.slice("/api/media/a/".length))
-        : null;
-      const matched = assetId ? await getMediaAssetById(assetId).catch(() => null) : null;
+      const isById = mediaProxyPath.startsWith("/api/media/a/");
+      const rawTail = isById
+        ? mediaProxyPath.slice("/api/media/a/".length)
+        : mediaProxyPath.slice("/api/media/".length);
+      const decodedTail = safeDecodeURIComponent(rawTail);
+      if (decodedTail === null) {
+        return Response.json({ error: "URL media tidak valid" }, { status: 400 });
+      }
+      const matchedRaw = isById
+        ? await getMediaAssetById(decodedTail).catch(() => null)
+        : await resolveMediaAssetByKey(decodedTail).catch(() => null);
+      const matched =
+        matchedRaw && matchedRaw.tenantId === conv.tenantId ? matchedRaw : null;
       return Response.json({
         ok: true,
         alreadySaved: true,
@@ -277,7 +297,6 @@ export async function POST(
               sizeBytes: Number(matched.sizeBytes) || 0,
             }
           : {
-              ...(assetId ? { assetId } : {}),
               mediaUrl: msg.mediaUrl,
             },
       });
@@ -299,32 +318,10 @@ export async function POST(
 
     if (msg.mediaUrl) {
       const parsed = new URL(msg.mediaUrl, req.url);
-      if (parsed.pathname.startsWith("/api/media/a/")) {
-        const assetId = decodeURIComponent(parsed.pathname.slice("/api/media/a/".length));
-        const asset = await getMediaAssetById(assetId);
-        if (asset) {
-          const obj = await getObjectByStorage(asset.storageId, asset.objectKey);
-          if (obj) {
-            bytes = obj.data;
-            mime = obj.contentType || mime;
-          }
-        }
-      } else if (parsed.pathname.startsWith("/api/media/")) {
-        const srcKey = decodeURIComponent(parsed.pathname.slice("/api/media/".length));
-        const asset = await resolveMediaAssetByKey(srcKey);
-        if (asset) {
-          const obj = await getObjectByStorage(asset.storageId, asset.objectKey);
-          if (obj) {
-            bytes = obj.data;
-            mime = obj.contentType || mime;
-          }
-        }
-      } else {
-        const fetched = await fetch(parsed.toString());
-        if (fetched.ok) {
-          bytes = new Uint8Array(await fetched.arrayBuffer());
-          mime = (fetched.headers.get("content-type") || mime).split(";")[0].trim().toLowerCase();
-        }
+      const fetched = await fetch(parsed.toString());
+      if (fetched.ok) {
+        bytes = new Uint8Array(await fetched.arrayBuffer());
+        mime = (fetched.headers.get("content-type") || mime).split(";")[0].trim().toLowerCase();
       }
     } else if (conv.channelType === "whatsapp_baileys" && msg.messageId) {
       const upstream = await gateway.getMedia(

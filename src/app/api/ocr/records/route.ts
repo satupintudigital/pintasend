@@ -55,9 +55,15 @@ export async function GET(req: Request) {
       limit,
       offset,
     });
+    const rows = result.rows.map((row) => {
+      const { storageId, mediaAssetId, ...rest } = row;
+      void storageId;
+      void mediaAssetId;
+      return rest;
+    });
     return Response.json({
       ok: true,
-      rows: result.rows,
+      rows,
       total: result.total,
       limit,
       offset,
