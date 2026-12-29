@@ -47,12 +47,20 @@ interface MediaLightboxProps {
   onClose: () => void;
   directoryHandle: FileSystemDirectoryHandle | null;
   onDirectoryHandleChange: (handle: FileSystemDirectoryHandle | null) => void;
+  onMediaArchived?: (id: string, mediaUrl: string) => void;
 }
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
 
 const emptySubscribe = () => () => {};
+
+function isAutoSaveImageItem(item: LightboxImageItem): boolean {
+  const mime = (item.mimetype ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (mime.startsWith("image/")) return true;
+  const mediaType = (item.mediaType ?? "").toLowerCase();
+  return mediaType === "image" || mediaType === "sticker";
+}
 
 export function MediaLightbox({
   items,
@@ -61,9 +69,30 @@ export function MediaLightbox({
   onClose,
   directoryHandle,
   onDirectoryHandleChange,
+  onMediaArchived,
 }: MediaLightboxProps) {
   const isOpen = activeIndex !== null && activeIndex >= 0 && activeIndex < items.length;
   const activeItem = isOpen && activeIndex !== null ? items[activeIndex] : null;
+  const attemptedAutoSaveRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!isOpen || !activeItem || !activeItem.saveToStorageUrl) return;
+    if (activeItem.url.includes("/api/media/")) return;
+    if (!isAutoSaveImageItem(activeItem)) return;
+    if (attemptedAutoSaveRef.current.has(activeItem.id)) return;
+
+    attemptedAutoSaveRef.current.add(activeItem.id);
+    let cancelled = false;
+    void saveMediaToAccountStorage(activeItem.saveToStorageUrl, { auto: true }).then((res) => {
+      if (cancelled) return;
+      if (res.ok && !res.skipped && res.mediaUrl) {
+        onMediaArchived?.(activeItem.id, res.mediaUrl);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeItem, isOpen, onMediaArchived]);
 
   return (
     <AnimatePresence>
@@ -77,6 +106,7 @@ export function MediaLightbox({
           onClose={onClose}
           directoryHandle={directoryHandle}
           onDirectoryHandleChange={onDirectoryHandleChange}
+          onMediaArchived={onMediaArchived}
         />
       )}
     </AnimatePresence>
@@ -91,6 +121,7 @@ function MediaLightboxSession({
   onClose,
   directoryHandle,
   onDirectoryHandleChange,
+  onMediaArchived,
 }: {
   items: LightboxImageItem[];
   activeItem: LightboxImageItem;
@@ -99,6 +130,7 @@ function MediaLightboxSession({
   onClose: () => void;
   directoryHandle: FileSystemDirectoryHandle | null;
   onDirectoryHandleChange: (handle: FileSystemDirectoryHandle | null) => void;
+  onMediaArchived?: (id: string, mediaUrl: string) => void;
 }) {
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -189,9 +221,12 @@ function MediaLightboxSession({
     if (!activeItem.saveToStorageUrl || savingToAccount) return;
     setSavingToAccount(true);
     setStatusNote(null);
-    const res = await saveMediaToAccountStorage(activeItem.saveToStorageUrl);
+    const res = await saveMediaToAccountStorage(activeItem.saveToStorageUrl, { auto: false });
     setSavingToAccount(false);
-    if (res.ok) {
+    if (res.ok && !res.skipped) {
+      if (res.mediaUrl) {
+        onMediaArchived?.(activeItem.id, res.mediaUrl);
+      }
       setStatusNote({
         ok: true,
         text: res.alreadySaved
@@ -204,7 +239,7 @@ function MediaLightboxSession({
         text: res.error || "Gagal menyimpan ke Storage",
       });
     }
-  }, [activeItem.saveToStorageUrl, savingToAccount]);
+  }, [activeItem.id, activeItem.saveToStorageUrl, onMediaArchived, savingToAccount]);
 
   const handleDownload = useCallback(
     async (overrideHandle?: FileSystemDirectoryHandle | null) => {

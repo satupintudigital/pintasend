@@ -220,26 +220,56 @@ export interface DownloadMediaResult {
   error?: string;
 }
 
+export interface SaveMediaToAccountResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?: string;
+  alreadySaved?: boolean;
+  assetId?: string;
+  mediaUrl?: string;
+  displayPath?: string;
+  error?: string;
+}
+
 export async function saveMediaToAccountStorage(
   saveToStorageUrl: string,
-): Promise<{ ok: boolean; displayPath?: string; alreadySaved?: boolean; error?: string }> {
+  opts?: { auto?: boolean },
+): Promise<SaveMediaToAccountResult> {
   try {
+    const auto = Boolean(opts?.auto);
     const res = await fetch(saveToStorageUrl, {
       method: "POST",
       credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ auto }),
     });
     const json = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
+      skipped?: boolean;
+      reason?: string;
       alreadySaved?: boolean;
       error?: string;
-      data?: { displayPath?: string };
+      data?: {
+        assetId?: string;
+        mediaUrl?: string;
+        displayPath?: string;
+      };
     };
     if (!res.ok || !json.ok) {
       return { ok: false, error: json.error || `HTTP ${res.status}` };
     }
+    if (json.skipped) {
+      return {
+        ok: true,
+        skipped: true,
+        reason: json.reason,
+      };
+    }
     return {
       ok: true,
       alreadySaved: Boolean(json.alreadySaved),
+      assetId: json.data?.assetId,
+      mediaUrl: json.data?.mediaUrl,
       displayPath: json.data?.displayPath,
     };
   } catch (err) {

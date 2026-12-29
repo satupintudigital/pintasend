@@ -57,14 +57,20 @@ function fmtMb(mb: number): string {
 }
 
 function getAssetFolder(r2Key: string): string {
-  return r2Key.includes("/") ? r2Key.split("/").slice(1, -1).join("/") || "inbox" : "inbox";
+  const withoutTenant = r2Key.startsWith("tenants/")
+    ? r2Key.replace(/^tenants\/[^/]+\//, "")
+    : r2Key.includes("/")
+      ? r2Key.split("/").slice(1).join("/")
+      : r2Key;
+  if (!withoutTenant.includes("/")) return "inbox";
+  return withoutTenant.split("/").slice(0, -1).join("/") || "inbox";
 }
 
 function getChannelTypeFromKey(
   r2Key: string,
 ): "livechat_web" | "whatsapp_baileys" | "inbox" {
-  if (r2Key.includes("/Livechat/")) return "livechat_web";
-  if (r2Key.includes("/WhatsApp/")) return "whatsapp_baileys";
+  if (/\/livechat\//i.test(r2Key)) return "livechat_web";
+  if (/\/whatsapp\//i.test(r2Key)) return "whatsapp_baileys";
   return "inbox";
 }
 
@@ -156,7 +162,7 @@ export function StoragePanel() {
       try {
         const res = await downloadMediaToUserStorage(
           {
-            url: `/api/media/${asset.r2Key}`,
+            url: `/api/media/a/${asset.id}`,
             originalName: asset.filename,
             mimetype: asset.mimeType,
             createdAt: asset.createdAt,
@@ -302,7 +308,7 @@ export function StoragePanel() {
         cell: ({ row }) => {
           const asset = row.original;
           return (
-            <div className="max-w-[260px]" title={asset.r2Key}>
+            <div className="max-w-[260px]" title={asset.filename}>
               <div className="truncate font-medium text-fg">{asset.filename}</div>
               <div className="truncate font-mono text-[10px] text-fg-faint">
                 {getAssetFolder(asset.r2Key)}
@@ -428,7 +434,7 @@ export function StoragePanel() {
         .filter((x) => x.mimeType.startsWith("image/"))
         .map((x) => ({
           id: x.id,
-          url: `/api/media/${x.r2Key}`,
+          url: `/api/media/a/${x.id}`,
           title: x.filename,
           caption: x.filename,
           createdAt: x.createdAt,

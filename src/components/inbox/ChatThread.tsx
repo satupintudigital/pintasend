@@ -41,6 +41,7 @@ import {
   type StructuredMediaMeta,
 } from "@/lib/inbox/mediaDownload";
 import { computeSlaMetrics, formatSlaRemaining, type SlaPolicyLike } from "@/lib/inbox/slaMath";
+import { parseAttributionJson, attributionBadgeText } from "@/lib/inbox/attribution";
 import {
   buildAgentWsUrl,
   buildRealtimeMessageItem,
@@ -941,6 +942,7 @@ export function ChatThread({
 
   async function handleAssignPatch(payload: {
     assignedAgentId?: string | null;
+    aiPersonaId?: string | null;
     status?: string;
     botPaused?: boolean;
   }) {
@@ -968,6 +970,7 @@ export function ChatThread({
               assignedAgentName: assignedAgent ? assignedAgent.name : null,
             }
           : {}),
+        ...(payload.aiPersonaId !== undefined ? { aiPersonaId: payload.aiPersonaId } : {}),
         ...(payload.status !== undefined ? { status: payload.status } : {}),
         ...(typeof json.data?.botPaused === "boolean"
           ? { botPaused: json.data.botPaused }
@@ -1124,6 +1127,7 @@ export function ChatThread({
   const sla = slaMetrics?.active ?? null;
   const trustLevel = conversation.contactTrustLevel ?? 5;
   const isAiLocked = trustLevel <= 1 && Boolean(conversation.contactAiLockedUntil);
+  const attribution = parseAttributionJson(conversation.attributionJson);
 
   return (
     <section className="relative flex h-full min-h-0 flex-col overflow-hidden bg-ink-2">
@@ -1201,6 +1205,18 @@ export function ChatThread({
               >
                 {isAiLocked ? `Lvl 1 · AI Lock 72j` : `Lvl ${trustLevel}/5`}
               </span>
+              {attribution && (
+                <span
+                  title={
+                    attribution.source === "ctwa"
+                      ? `Sumber: Iklan CTWA${attribution.headline ? ` — ${attribution.headline}` : ""}${attribution.clickId ? ` · click ${attribution.clickId}` : ""}`
+                      : `Sumber: UTM ${attribution.label}${attribution.utmSource ? ` · ${attribution.utmSource}` : ""}`
+                  }
+                  className="inline-flex max-w-[200px] items-center truncate rounded-full bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-700"
+                >
+                  {attributionBadgeText(attribution)}
+                </span>
+              )}
               {(isAiLocked || trustLevel < 5) && (
                 <button
                   type="button"
@@ -1893,6 +1909,11 @@ export function ChatThread({
         }}
         directoryHandle={storageDirHandle}
         onDirectoryHandleChange={setStorageDirHandle}
+        onMediaArchived={(msgId, mediaUrl) => {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === msgId ? { ...m, mediaUrl } : m)),
+          );
+        }}
       />
 
       <AnimatePresence>

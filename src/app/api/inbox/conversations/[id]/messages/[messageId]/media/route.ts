@@ -2,9 +2,15 @@ import { canViewConversation, forbidden } from "@/lib/abac";
 import { gateway, GatewayError } from "@/lib/gateway";
 import { changesChatD1, getChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
-import { buildStructuredFolderPath } from "@/lib/inbox/mediaDownload";
-import { getMediaObject, putMediaObject } from "@/lib/r2";
-import { checkStorageQuota, recordMediaAsset } from "@/lib/storage";
+import {
+  checkStorageQuota,
+  findMediaAssetBySourceMessage,
+  recordMediaAsset,
+  resolveMediaAssetByKey,
+} from "@/lib/storage";
+import { buildCanonicalObjectKey, buildMediaProxyUrl } from "@/lib/storage/paths";
+import { getObjectByStorage, putObjectToDefault } from "@/lib/storage/router";
+import { uuidv7 } from "@/lib/uuidv7";
 import { loadMemberInboxAccess, requireInboxPrincipal } from "../../../../../_access";
 
 interface ConversationRow {
@@ -136,8 +142,21 @@ export async function GET(
   }
 }
 
-// Menyimpan media pesan ke storage tenant (R2 PINTSEND_MEDIA + MediaAsset)
-// dengan struktur path rapi: <tenantId>/<Channel>/<Kontak>/<YYYY-MM>/<id>-<ts>_<nama>.<ext>
+function isImageCandidate(type?: string | null, mime?: string | null): boolean {
+  const normMime = (mime ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (normMime.startsWith("image/")) return true;
+  const t = (type ?? "").toLowerCase();
+  return t === "image" || t === "sticker";
+}
+
+function toDisplayPath(objectKey: string): string {
+  return objectKey.replace(/^tenants\/[^/]+\//, "").replace(/^[^/]+\//, (m) =>
+    objectKey.startsWith("tenants/") ? "" : m,
+  );
+}
+
+// Menyimpan media pesan ke storage tenant (default provider + MediaAsset)
+// dengan canonical key: tenants/<tenantId>/inbox/<channel>/<contact>/<YYYY-MM>/<assetId>-<nama>.<ext>
 export async function POST(
   req: Request,
   context: { params: Promise<{ id: string; messageId: string }> },
@@ -146,6 +165,14 @@ export async function POST(
   if (!authResult.ok) return authResult.response;
   const { principal } = authResult;
   const { id, messageId } = await context.params;
+
+  let auto = false;
+  try {
+    const body = (await req.json()) as { auto?: unknown } | null;
+    auto = Boolean(body?.auto);
+  } catch {
+    auto = false;
+  }
 
   try {
     const d1 = await getChatD1();
@@ -197,49 +224,45 @@ export async function POST(
         );
     if (!msg) return Response.json({ error: "Pesan tidak ditemukan" }, { status: 404 });
 
+    // Idempotent dedup: cek berdasarkan sourceMessageId terlebih dahulu.
+    const existing = await findMediaAssetBySourceMessage(conv.tenantId, msg.id);
+    if (existing) {
+      const existingUrl = existing.mediaUrl || buildMediaProxyUrl(existing.id);
+      return Response.json({
+        ok: true,
+        alreadySaved: true,
+        data: {
+          assetId: existing.id,
+          objectKey: existing.objectKey,
+          r2Key: existing.r2Key,
+          mediaUrl: existingUrl,
+          filename: existing.filename,
+          displayPath: toDisplayPath(existing.objectKey),
+          sizeBytes: Number(existing.sizeBytes) || 0,
+        },
+      });
+    }
+
+    if (msg.mediaUrl?.startsWith("/api/media/")) {
+      return Response.json({
+        ok: true,
+        alreadySaved: true,
+        data: {
+          mediaUrl: msg.mediaUrl,
+        },
+      });
+    }
+
+    if (auto && !isImageCandidate(msg.type, msg.mimetype)) {
+      return Response.json({ ok: true, skipped: true, reason: "not_image" });
+    }
+
     const createdAtIso =
       msg.createdAt instanceof Date
         ? msg.createdAt.toISOString()
         : typeof msg.createdAt === "string"
           ? msg.createdAt
           : null;
-
-    const folder = buildStructuredFolderPath({
-      url: msg.mediaUrl || `/api/inbox/conversations/${conv.id}/messages/${msg.id}/media`,
-      channelType: conv.channelType,
-      contactName: conv.contactName || conv.contactChatId || conv.externalThreadId,
-      contactIdentifier: conv.contactChatId || conv.externalThreadId,
-      createdAt: createdAtIso,
-      originalName: msg.body?.trim() || null,
-      mimetype: msg.mimetype ?? null,
-      mediaType: msg.type ?? null,
-    });
-    const shortId = msg.id.replace(/[^a-zA-Z0-9]/g, "").slice(-6) || "media";
-    const r2Key = `${conv.tenantId}/${folder.segments.slice(1).join("/")}/${shortId}-${folder.leafFilename}`;
-    const displayPath = `${folder.segments.slice(1).join("/")}/${shortId}-${folder.leafFilename}`;
-
-    const existing = await queryOne<{
-      id: string;
-      r2Key: string;
-      filename: string;
-      sizeBytes: number;
-    }>(
-      'SELECT id, "r2Key", filename, "sizeBytes" FROM "MediaAsset" WHERE "tenantId" = $1 AND "r2Key" = $2 LIMIT 1',
-      [conv.tenantId, r2Key],
-    );
-    if (existing) {
-      return Response.json({
-        ok: true,
-        alreadySaved: true,
-        data: {
-          r2Key: existing.r2Key,
-          mediaUrl: `/api/media/${existing.r2Key}`,
-          filename: existing.filename,
-          displayPath,
-          sizeBytes: Number(existing.sizeBytes) || 0,
-        },
-      });
-    }
 
     let bytes: Uint8Array | null = null;
     let mime = (msg.mimetype || "application/octet-stream").split(";")[0].trim().toLowerCase();
@@ -248,10 +271,13 @@ export async function POST(
       const parsed = new URL(msg.mediaUrl, req.url);
       if (parsed.pathname.startsWith("/api/media/")) {
         const srcKey = decodeURIComponent(parsed.pathname.slice("/api/media/".length));
-        const obj = await getMediaObject(srcKey);
-        if (obj) {
-          bytes = new Uint8Array(obj.data);
-          mime = obj.contentType || mime;
+        const asset = await resolveMediaAssetByKey(srcKey);
+        if (asset) {
+          const obj = await getObjectByStorage(asset.storageId, asset.objectKey);
+          if (obj) {
+            bytes = obj.data;
+            mime = obj.contentType || mime;
+          }
         }
       } else {
         const fetched = await fetch(parsed.toString());
@@ -273,30 +299,76 @@ export async function POST(
     }
 
     if (!bytes || bytes.byteLength === 0) {
+      if (auto) {
+        return Response.json({ ok: true, skipped: true, reason: "storage_error" });
+      }
       return Response.json({ error: "Media tidak tersedia untuk disimpan" }, { status: 404 });
+    }
+
+    if (auto && !isImageCandidate(msg.type, mime)) {
+      return Response.json({ ok: true, skipped: true, reason: "not_image" });
     }
 
     const quotaCheck = await checkStorageQuota(conv.tenantId, bytes.byteLength).catch(() => null);
     if (quotaCheck && !quotaCheck.ok) {
+      if (auto) {
+        return Response.json({ ok: true, skipped: true, reason: "quota_exceeded" });
+      }
       return Response.json(
         { error: quotaCheck.error, code: "STORAGE_QUOTA_EXCEEDED", quota: quotaCheck.quota },
         { status: 413 },
       );
     }
 
-    await putMediaObject(r2Key, bytes, mime);
-    await recordMediaAsset({
+    const assetId = uuidv7();
+    const objectKey = buildCanonicalObjectKey({
+      module: "inbox",
       tenantId: conv.tenantId,
-      r2Key,
-      filename: `${shortId}-${folder.leafFilename}`,
+      now: createdAtIso ? new Date(createdAtIso) : new Date(),
       mimeType: mime,
-      sizeBytes: bytes.byteLength,
-      conversationId: conv.id,
-      uploadedByUserId: principal.id,
-      source: "inbox_download",
+      originalName: msg.body?.trim() || null,
+      mediaType: msg.type ?? null,
+      assetId,
+      channelType: conv.channelType,
+      contactName: conv.contactName || conv.contactChatId || conv.externalThreadId,
+      contactIdentifier: conv.contactChatId || conv.externalThreadId,
     });
+    const leafFilename = objectKey.split("/").pop() || `${assetId}.bin`;
+    const displayPath = toDisplayPath(objectKey);
 
-    const savedUrl = `/api/media/${r2Key}`;
+    let savedUrl = buildMediaProxyUrl(assetId);
+    let storedKey = objectKey;
+    try {
+      const stored = await putObjectToDefault({
+        objectKey,
+        data: bytes,
+        contentType: mime,
+      });
+      storedKey = stored.objectKey;
+      const recorded = await recordMediaAsset({
+        id: assetId,
+        tenantId: conv.tenantId,
+        r2Key: stored.objectKey,
+        storageId: stored.storageId,
+        objectKey: stored.objectKey,
+        sha256: stored.sha256,
+        sourceMessageId: msg.id,
+        filename: leafFilename,
+        mimeType: mime,
+        sizeBytes: bytes.byteLength,
+        conversationId: conv.id,
+        uploadedByUserId: principal.id,
+        source: auto ? "inbox_preview" : "inbox_download",
+      });
+      savedUrl = recorded.mediaUrl || buildMediaProxyUrl(assetId);
+    } catch (storageErr) {
+      if (auto) {
+        console.error("inbox media auto-save storage error:", storageErr);
+        return Response.json({ ok: true, skipped: true, reason: "storage_error" });
+      }
+      throw storageErr;
+    }
+
     if (!msg.mediaUrl) {
       if (d1) {
         await changesChatD1(
@@ -317,9 +389,11 @@ export async function POST(
         ok: true,
         alreadySaved: false,
         data: {
-          r2Key,
+          assetId,
+          objectKey: storedKey,
+          r2Key: storedKey,
           mediaUrl: savedUrl,
-          filename: `${shortId}-${folder.leafFilename}`,
+          filename: leafFilename,
           displayPath,
           sizeBytes: bytes.byteLength,
         },

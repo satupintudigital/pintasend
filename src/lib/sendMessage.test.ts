@@ -57,6 +57,23 @@ vi.mock("./delay", () => ({
 }));
 vi.mock("./messageStore", () => ({ insertMessageLog: vi.fn(async () => {}) }));
 vi.mock("./r2", () => ({ putMediaObject: vi.fn(async () => {}) }));
+vi.mock("./storage/router", () => ({
+  putObjectToDefault: vi.fn(async (input: { objectKey: string; data: Uint8Array }) => ({
+    storageId: "sys-r2",
+    objectKey: input.objectKey,
+    sizeBytes: input.data.byteLength,
+    sha256: "abc123sha256",
+  })),
+}));
+vi.mock("./storage", () => ({
+  checkStorageQuota: vi.fn(async () => ({ ok: true, quota: {} })),
+  recordMediaAsset: vi.fn(async (input: { id?: string; storageId?: string; objectKey?: string }) => ({
+    id: input.id ?? "asset-send-1",
+    storageId: input.storageId ?? "sys-r2",
+    objectKey: input.objectKey ?? "key",
+    mediaUrl: `/api/media/a/${input.id ?? "asset-send-1"}`,
+  })),
+}));
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 const ctx = { tenantId: "t1", keyId: "k1", requestId: "req-test-1" };
@@ -548,5 +565,42 @@ describe("executeSendMessage — structured logging (requestId korelasi)", () =>
     expect(ev).toMatchObject({ requestId: "req-test-1", tenantId: "t1", gatewayStatus: 502 });
     // Detail internal tersedia untuk debugging (di log, bukan di respons publik).
     expect(JSON.stringify(ev)).toContain("10.0.0.5");
+  });
+});
+
+describe("executeSendMessage — canonical storage upload", () => {
+  it("stores outbound multipart media under tenants/<tenantId>/send/<YYYY-MM>/<assetId>-<filename> via putObjectToDefault", async () => {
+    const { putObjectToDefault } = await import("./storage/router");
+    const { recordMediaAsset } = await import("./storage");
+    vi.mocked(gateway.sendMedia).mockResolvedValue({ messageId: "m-img-1", status: "sent" });
+
+    const form = new FormData();
+    form.set("to", "6281234567890");
+    form.set("text", "Struk");
+    form.set("mediaType", "image");
+    form.set(
+      "file",
+      new File([new Uint8Array([1, 2, 3, 4])], "struk-bayar.png", { type: "image/png" }),
+    );
+    const req = new Request("http://x/v1/messages", { method: "POST", body: form });
+
+    const result = await executeSendMessage(req, ctx);
+    expect(result).toMatchObject({ ok: true, status: 200 });
+    expect(putObjectToDefault).toHaveBeenCalledTimes(1);
+    const putArg = vi.mocked(putObjectToDefault).mock.calls[0]?.[0];
+    expect(putArg?.objectKey).toMatch(/^tenants\/t1\/send\/\d{4}-\d{2}\/[^/]+-struk-bayar\.png$/);
+    expect(recordMediaAsset).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "t1",
+        storageId: "sys-r2",
+        objectKey: putArg?.objectKey,
+        r2Key: putArg?.objectKey,
+        sha256: "abc123sha256",
+        source: "send",
+      }),
+    );
+    const recArg = vi.mocked(recordMediaAsset).mock.calls[0]?.[0];
+    expect(recArg?.id).toBeTruthy();
+    expect(putArg?.objectKey).toContain(`/${recArg?.id}-`);
   });
 });

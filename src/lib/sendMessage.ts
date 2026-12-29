@@ -20,7 +20,8 @@ import { insertMessageLog } from "./messageStore";
 import { parseMediaPayload, MEDIA_LIMITS, type MediaPayload } from "./media";
 import { appendFootnote, resolveWatermarkFootnote } from "./watermark";
 import { MultipartError, parseMultipartForm, sanitizeFilename, type MultipartForm } from "./multipart";
-import { putMediaObject } from "./r2";
+import { buildCanonicalObjectKey, buildMediaProxyUrl } from "./storage/paths";
+import { putObjectToDefault } from "./storage/router";
 import { checkStorageQuota, recordMediaAsset } from "./storage";
 import { uuidv7 } from "./uuidv7";
 import { checkRateLimit } from "./rate-limit";
@@ -346,8 +347,9 @@ export async function executeSendMessage(
     };
   }
 
-  // 8. Upload file ke R2 — hanya setelah device ready (hindari tulis sia-sia).
+  // 8. Upload file ke storage default — hanya setelah device ready (hindari tulis sia-sia).
   let mediaKey: string | null = null;
+  let mediaUrl: string | null = null;
   if (upload) {
     const quotaCheck = await checkStorageQuota(ctx.tenantId, upload.data.byteLength).catch(
       () => null,
@@ -355,13 +357,30 @@ export async function executeSendMessage(
     if (quotaCheck && !quotaCheck.ok) {
       return { ok: false, status: 413, error: quotaCheck.error };
     }
-    const key = `${ctx.tenantId}/${uuidv7()}-${upload.filename}`;
+    const assetId = uuidv7();
+    const objectKey = buildCanonicalObjectKey({
+      module: "send",
+      tenantId: ctx.tenantId,
+      mimeType: upload.contentType,
+      originalName: upload.filename,
+      mediaType: media?.mediaType ?? null,
+      assetId,
+    });
     try {
-      await putMediaObject(key, upload.data, upload.contentType);
-      mediaKey = key;
+      const stored = await putObjectToDefault({
+        objectKey,
+        data: upload.data,
+        contentType: upload.contentType,
+      });
+      mediaKey = stored.objectKey;
+      mediaUrl = buildMediaProxyUrl(assetId);
       await recordMediaAsset({
+        id: assetId,
         tenantId: ctx.tenantId,
-        r2Key: key,
+        r2Key: stored.objectKey,
+        storageId: stored.storageId,
+        objectKey: stored.objectKey,
+        sha256: stored.sha256,
         filename: upload.filename,
         mimeType: upload.contentType,
         sizeBytes: upload.data.byteLength,
@@ -373,7 +392,7 @@ export async function executeSendMessage(
         tenantId: ctx.tenantId,
         detail: String(e),
       });
-      return { ok: false, status: 500, error: "Gagal menyimpan media (R2). Coba lagi." };
+      return { ok: false, status: 500, error: "Gagal menyimpan media (storage). Coba lagi." };
     }
   }
 
@@ -459,7 +478,7 @@ export async function executeSendMessage(
       ...(watermark.apply ? { watermark: true } : {}),
       ...(delayMs !== null ? { delayMs } : {}),
       ...(media ? { mediaType: media.mediaType } : {}),
-      ...(mediaKey ? { stored: "r2" } : {}),
+      ...(mediaKey ? { stored: "r2", ...(mediaUrl ? { mediaUrl } : {}) } : {}),
     };
 
     logEvent("info", "send_success", ctx.requestId, {

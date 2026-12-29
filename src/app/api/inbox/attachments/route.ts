@@ -1,7 +1,8 @@
-import { putMediaObject } from "@/lib/r2";
 import { MultipartError, parseMultipartForm, sanitizeFilename } from "@/lib/multipart";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { checkStorageQuota, recordMediaAsset } from "@/lib/storage";
+import { buildCanonicalObjectKey, buildMediaProxyUrl } from "@/lib/storage/paths";
+import { putObjectToDefault } from "@/lib/storage/router";
 import { uuidv7 } from "@/lib/uuidv7";
 import { requireInboxPrincipal } from "../_access";
 
@@ -89,11 +90,27 @@ export async function POST(req: Request) {
     }
 
     const filename = sanitizeFilename(file.filename || "file");
-    const key = `${principal.tenantId}/inbox/${uuidv7()}-${filename}`;
-    await putMediaObject(key, file.data, mime);
-    await recordMediaAsset({
+    const assetId = uuidv7();
+    const objectKey = buildCanonicalObjectKey({
+      module: "attachments",
       tenantId: principal.tenantId,
-      r2Key: key,
+      mimeType: mime,
+      originalName: file.filename || filename,
+      mediaType: mediaTypeOf(mime),
+      assetId,
+    });
+    const stored = await putObjectToDefault({
+      objectKey,
+      data: file.data,
+      contentType: mime,
+    });
+    await recordMediaAsset({
+      id: assetId,
+      tenantId: principal.tenantId,
+      r2Key: stored.objectKey,
+      storageId: stored.storageId,
+      objectKey: stored.objectKey,
+      sha256: stored.sha256,
       filename: file.filename || filename,
       mimeType: mime,
       sizeBytes: file.data.byteLength,
@@ -101,12 +118,14 @@ export async function POST(req: Request) {
       source: "inbox",
     }).catch((e) => console.error("attachments recordMediaAsset:", e));
     const origin = new URL(req.url).origin;
+    const proxyUrl = buildMediaProxyUrl(assetId);
 
     return Response.json(
       {
         ok: true,
         data: {
-          url: `${origin}/api/media/${key}`,
+          assetId,
+          url: `${origin}${proxyUrl}`,
           type: mediaTypeOf(mime),
           filename: file.filename || filename,
           mimetype: mime,
