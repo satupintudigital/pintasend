@@ -28,6 +28,7 @@ const EMPTY_SHA256 =
 const DEFAULT_TIMEOUT_MS = 15_000;
 const PUT_TIMEOUT_MS = 30_000;
 const MAX_ERROR_SNIPPET = 240;
+const MAX_ERROR_REDACT_INPUT = 4096;
 
 const textEncoder = new TextEncoder();
 
@@ -191,9 +192,9 @@ async function buildHttpError(
   }
   const code = bodyText ? extractXmlTag(bodyText, "Code") : undefined;
   const xmlMessage = bodyText ? extractXmlTag(bodyText, "Message") : undefined;
-  const rawSnippet = (xmlMessage || bodyText).slice(0, MAX_ERROR_SNIPPET);
-  const safeSnippet = rawSnippet
-    ? redactSecrets(rawSnippet, cfg, authorization).slice(0, MAX_ERROR_SNIPPET)
+  const rawBody = (xmlMessage || bodyText).slice(0, MAX_ERROR_REDACT_INPUT);
+  const safeSnippet = rawBody
+    ? redactSecrets(rawBody, cfg, authorization).slice(0, MAX_ERROR_SNIPPET)
     : "";
   const safeCode = code ? redactSecrets(code, cfg, authorization).slice(0, 64) : undefined;
   const baseMessage = `S3 ${operation} gagal (HTTP ${res.status}${safeCode ? ` ${safeCode}` : ""})`;
@@ -417,6 +418,7 @@ async function executeSignedFetch(
       method,
       headers: signed.headers,
       body,
+      redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
     return { res, authorization: signed.authorization };

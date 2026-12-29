@@ -305,5 +305,49 @@ describe("s3Client", () => {
       expect(s3Err.message).not.toContain("AWS4-HMAC-SHA256");
       expect(s3Err.message.length).toBeLessThanOrEqual(320);
     });
+
+    it("redacts secrets starting near char 230 before truncating to 240 chars", async () => {
+      const padding = "x".repeat(230);
+      const xml = `<Error><Code>AccessDenied</Code><Message>${padding}${BASE_CONFIG.secretAccessKey} tail</Message></Error>`;
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(new Response(xml, { status: 403 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      let caught: unknown;
+      try {
+        await s3ListOne(BASE_CONFIG);
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(S3ClientError);
+      const s3Err = caught as S3ClientError;
+      expect(s3Err.status).toBe(403);
+      // Zero partial prefix of the secret should survive truncation
+      expect(s3Err.message).not.toContain(
+        BASE_CONFIG.secretAccessKey.slice(0, 8),
+      );
+      expect(s3Err.message).toContain("[REDACTED]");
+    });
+
+    it("uses redirect: 'manual' and throws S3ClientError on 302 redirect", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(null, {
+          status: 302,
+          headers: { location: "http://169.254.169.254/latest/meta-data/" },
+        }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      await expect(s3ListOne(BASE_CONFIG)).rejects.toMatchObject({
+        name: "S3ClientError",
+        status: 302,
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(init.redirect).toBe("manual");
+    });
   });
 });
