@@ -8,6 +8,7 @@ import {
   ClipboardText,
   DeviceMobile,
   GearSix,
+  HardDrives,
   House,
   Invoice,
   Megaphone,
@@ -46,6 +47,7 @@ const ITEMS: PlatformMenuItem[] = [
   { href: "/platform/invoices", label: "Invoice", icon: Invoice, group: "komersial" },
   { href: "/platform/workers", label: "Workers", icon: Pulse, group: "sistem" },
   { href: "/platform/audit", label: "Audit", icon: ClipboardText, group: "sistem" },
+  { href: "/platform/storage", label: "Storage", icon: HardDrives, group: "sistem" },
   { href: "/platform/settings", label: "Pengaturan", icon: GearSix, group: "sistem" },
 ];
 
