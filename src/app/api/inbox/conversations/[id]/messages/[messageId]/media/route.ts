@@ -5,6 +5,7 @@ import { query, queryOne } from "@/lib/db";
 import {
   checkStorageQuota,
   findMediaAssetBySourceMessage,
+  getMediaAssetById,
   recordMediaAsset,
   resolveMediaAssetByKey,
 } from "@/lib/storage";
@@ -149,6 +150,19 @@ function isImageCandidate(type?: string | null, mime?: string | null): boolean {
   return t === "image" || t === "sticker";
 }
 
+function parseMediaProxyPathname(
+  mediaUrl: string | null | undefined,
+  baseUrl: string,
+): string | null {
+  if (!mediaUrl) return null;
+  try {
+    const parsed = new URL(mediaUrl, baseUrl);
+    return parsed.pathname.startsWith("/api/media/") ? parsed.pathname : null;
+  } catch {
+    return null;
+  }
+}
+
 function toDisplayPath(objectKey: string): string {
   return objectKey.replace(/^tenants\/[^/]+\//, "").replace(/^[^/]+\//, (m) =>
     objectKey.startsWith("tenants/") ? "" : m,
@@ -243,13 +257,29 @@ export async function POST(
       });
     }
 
-    if (msg.mediaUrl?.startsWith("/api/media/")) {
+    const mediaProxyPath = parseMediaProxyPathname(msg.mediaUrl, req.url);
+    if (mediaProxyPath) {
+      const assetId = mediaProxyPath.startsWith("/api/media/a/")
+        ? decodeURIComponent(mediaProxyPath.slice("/api/media/a/".length))
+        : null;
+      const matched = assetId ? await getMediaAssetById(assetId).catch(() => null) : null;
       return Response.json({
         ok: true,
         alreadySaved: true,
-        data: {
-          mediaUrl: msg.mediaUrl,
-        },
+        data: matched
+          ? {
+              assetId: matched.id,
+              objectKey: matched.objectKey,
+              r2Key: matched.r2Key,
+              mediaUrl: matched.mediaUrl || buildMediaProxyUrl(matched.id),
+              filename: matched.filename,
+              displayPath: toDisplayPath(matched.objectKey),
+              sizeBytes: Number(matched.sizeBytes) || 0,
+            }
+          : {
+              ...(assetId ? { assetId } : {}),
+              mediaUrl: msg.mediaUrl,
+            },
       });
     }
 
@@ -269,7 +299,17 @@ export async function POST(
 
     if (msg.mediaUrl) {
       const parsed = new URL(msg.mediaUrl, req.url);
-      if (parsed.pathname.startsWith("/api/media/")) {
+      if (parsed.pathname.startsWith("/api/media/a/")) {
+        const assetId = decodeURIComponent(parsed.pathname.slice("/api/media/a/".length));
+        const asset = await getMediaAssetById(assetId);
+        if (asset) {
+          const obj = await getObjectByStorage(asset.storageId, asset.objectKey);
+          if (obj) {
+            bytes = obj.data;
+            mime = obj.contentType || mime;
+          }
+        }
+      } else if (parsed.pathname.startsWith("/api/media/")) {
         const srcKey = decodeURIComponent(parsed.pathname.slice("/api/media/".length));
         const asset = await resolveMediaAssetByKey(srcKey);
         if (asset) {

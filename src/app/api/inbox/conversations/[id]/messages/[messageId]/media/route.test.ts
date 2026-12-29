@@ -11,6 +11,7 @@ const {
   mockCheckStorageQuota,
   mockRecordMediaAsset,
   mockFindMediaAssetBySourceMessage,
+  mockGetMediaAssetById,
   mockResolveMediaAssetByKey,
   mockGatewayGetMedia,
 } = vi.hoisted(() => ({
@@ -24,6 +25,7 @@ const {
   mockCheckStorageQuota: vi.fn(),
   mockRecordMediaAsset: vi.fn(),
   mockFindMediaAssetBySourceMessage: vi.fn(),
+  mockGetMediaAssetById: vi.fn(),
   mockResolveMediaAssetByKey: vi.fn(),
   mockGatewayGetMedia: vi.fn(),
 }));
@@ -58,6 +60,7 @@ vi.mock("@/lib/storage", () => ({
   checkStorageQuota: mockCheckStorageQuota,
   recordMediaAsset: mockRecordMediaAsset,
   findMediaAssetBySourceMessage: mockFindMediaAssetBySourceMessage,
+  getMediaAssetById: mockGetMediaAssetById,
   resolveMediaAssetByKey: mockResolveMediaAssetByKey,
 }));
 
@@ -102,6 +105,7 @@ describe("POST /api/inbox/conversations/[id]/messages/[messageId]/media", () => 
     mockCanViewConversation.mockReturnValue(true);
     mockCheckStorageQuota.mockResolvedValue({ ok: true, quota: {} });
     mockFindMediaAssetBySourceMessage.mockResolvedValue(null);
+    mockGetMediaAssetById.mockResolvedValue(null);
     mockResolveMediaAssetByKey.mockResolvedValue(null);
     mockPutObjectToDefault.mockImplementation(
       async (input: { objectKey: string; data: Uint8Array }) => ({
@@ -308,6 +312,46 @@ describe("POST /api/inbox/conversations/[id]/messages/[messageId]/media", () => 
     expect(mockGatewayGetMedia).not.toHaveBeenCalled();
     expect(mockPutObjectToDefault).not.toHaveBeenCalled();
     expect(mockRecordMediaAsset).not.toHaveBeenCalled();
+  });
+
+  it("recognizes absolute /api/media/a/<assetId> URL as already saved without fetching gateway", async () => {
+    mockQueryOne.mockResolvedValueOnce(SAMPLE_CONV).mockResolvedValueOnce({
+      ...SAMPLE_IMAGE_MSG,
+      mediaUrl: "https://pintasend.test/api/media/a/asset-abs-1",
+    });
+    mockGetMediaAssetById.mockResolvedValue({
+      id: "asset-abs-1",
+      r2Key: "tenants/tenant-1/attachments/2026-12/asset-abs-1-foto.png",
+      objectKey: "tenants/tenant-1/attachments/2026-12/asset-abs-1-foto.png",
+      mediaUrl: "/api/media/a/asset-abs-1",
+      filename: "asset-abs-1-foto.png",
+      sizeBytes: 1234,
+    });
+
+    const res = await POST(
+      new Request("https://pintasend.test/api/inbox/conversations/conv-1/messages/msg-abc123/media", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ auto: true }),
+      }),
+      { params: Promise.resolve({ id: "conv-1", messageId: "msg-abc123" }) },
+    );
+
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      ok: boolean;
+      alreadySaved: boolean;
+      data: { assetId: string; mediaUrl: string; sizeBytes: number };
+    };
+    expect(json.ok).toBe(true);
+    expect(json.alreadySaved).toBe(true);
+    expect(json.data.assetId).toBe("asset-abs-1");
+    expect(json.data.mediaUrl).toBe("/api/media/a/asset-abs-1");
+    expect(json.data.sizeBytes).toBe(1234);
+    expect(mockGetMediaAssetById).toHaveBeenCalledWith("asset-abs-1");
+    expect(mockResolveMediaAssetByKey).not.toHaveBeenCalled();
+    expect(mockGatewayGetMedia).not.toHaveBeenCalled();
+    expect(mockPutObjectToDefault).not.toHaveBeenCalled();
   });
 
   it("manual save (auto: false) preserves HTTP 413 on quota exceeded", async () => {
