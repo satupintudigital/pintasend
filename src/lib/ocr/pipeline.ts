@@ -87,6 +87,8 @@ export interface RunOcrPipelineInput {
   fetchBytes: () => Promise<{ bytes: Uint8Array; contentType?: string | null }>;
   preReservedPeriodKey?: string | null;
   preSavedR2Key?: string | null;
+  preSavedMediaAssetId?: string | null;
+  preSavedStorageId?: string | null;
   isRetry?: boolean;
   allowReschedule?: boolean;
   tier?: OcrTier | null;
@@ -109,6 +111,8 @@ export interface RunOcrPipelineResult {
   reason?: string;
   fingerprintId?: string | null;
   r2Key?: string | null;
+  mediaAssetId?: string | null;
+  storageId?: string | null;
   internalNote: string;
   replyText: string | null;
   replyMode: OcrReplyMode | null;
@@ -583,8 +587,10 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
 
   // 5-10 dibungkus try/catch agar slot kuota yang sudah direservasi (!isRetry) tidak bocor saat exception tak terduga.
   try {
-  // 5. Simpan binary ke R2 PINTSEND_MEDIA (soft-skip jika penuh/error)
+  // 5. Simpan binary ke default StorageProvider (soft-skip jika penuh/error)
   let r2Key: string | null = input.preSavedR2Key ?? null;
+  let mediaAssetId: string | null = input.preSavedMediaAssetId ?? null;
+  let storageId: string | null = input.preSavedStorageId ?? null;
   let storageSkippedReason: OcrStorageSkipReason | null = null;
   if (!r2Key) {
     const stored = await putOcrBinary({
@@ -597,6 +603,8 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
       now,
     });
     r2Key = stored.r2Key;
+    mediaAssetId = stored.mediaAssetId ?? null;
+    storageId = stored.storageId ?? null;
     storageSkippedReason = stored.skippedReason;
   }
 
@@ -610,6 +618,8 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
       messageId: input.messageId ?? null,
       sha256,
       r2Key,
+      mediaAssetId,
+      storageId,
       mimeType: detectedMime,
       status: "duplicate",
       confidence: 1,
@@ -630,6 +640,8 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
       reason: "sha256_duplicate",
       fingerprintId,
       r2Key,
+      mediaAssetId,
+      storageId,
       internalNote: formatOcrInternalNote({
         status: "duplicate",
         tier,
@@ -698,6 +710,8 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
               sha256,
               embedding: imageEmbedding,
               r2Key,
+              mediaAssetId,
+              storageId,
               mimeType: detectedMime,
               status: "non_document",
               confidence: sim,
@@ -718,6 +732,8 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
               reason: "low_anchor_similarity",
               fingerprintId,
               r2Key,
+              mediaAssetId,
+              storageId,
               internalNote: formatOcrInternalNote({
                 status: "non_document",
                 tier,
@@ -837,6 +853,8 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
         deviceId: input.deviceId ?? null,
         messageId: input.messageId ?? null,
         r2Key,
+        mediaAssetId,
+        storageId,
         mimeType: detectedMime,
         tier,
         periodKey,
@@ -1028,6 +1046,8 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
     referenceKey: evaluated.referenceKey,
     embedding: imageEmbedding,
     r2Key,
+    mediaAssetId,
+    storageId,
     mimeType: detectedMime,
     status,
     confidence: evaluated.confidence,
@@ -1068,6 +1088,8 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
     reason: reasonText ?? undefined,
     fingerprintId,
     r2Key,
+    mediaAssetId,
+    storageId,
     internalNote,
     replyText,
     replyMode: cfg.replyMode,

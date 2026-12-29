@@ -94,12 +94,16 @@ async function deliverOcrRetryReply(
 
 export async function runOcrRetryBatch(limit = 20): Promise<ProcessOcrRetrySummary> {
   return processDueOcrRetryJobs(limit, async (job) => {
-    const binary = await getOcrBinary(job.r2Key);
+    const binary = await getOcrBinary({
+      mediaAssetId: job.mediaAssetId ?? null,
+      storageId: job.storageId ?? null,
+      r2Key: job.r2Key,
+    });
     if (!binary) {
       return {
         handled: false,
         retryable: false,
-        error: "OCR binary not found in R2",
+        error: "OCR binary not found in storage",
       };
     }
 
@@ -117,6 +121,8 @@ export async function runOcrRetryBatch(limit = 20): Promise<ProcessOcrRetrySumma
       }),
       preReservedPeriodKey: job.periodKey,
       preSavedR2Key: job.r2Key,
+      preSavedMediaAssetId: job.mediaAssetId ?? null,
+      preSavedStorageId: job.storageId ?? null,
       isRetry: true,
       allowReschedule: job.retryCount + 1 < OCR_MAX_RETRIES,
       tier: job.tier as OcrTier,

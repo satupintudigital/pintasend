@@ -1,7 +1,16 @@
-import { inferMediaExtension } from "@/lib/inbox/mediaDownload";
-import { currentMonthKey } from "@/lib/quotaCounter";
-import { deleteMediaObject, getMediaObject, putMediaObject } from "@/lib/r2";
-import { checkStorageQuota, recordMediaAsset } from "@/lib/storage";
+import {
+  checkStorageQuota,
+  getMediaAssetById,
+  recordMediaAsset,
+  resolveMediaAssetByKey,
+} from "@/lib/storage";
+import { buildCanonicalObjectKey } from "@/lib/storage/paths";
+import { SYSTEM_R2_STORAGE_ID } from "@/lib/storage/providers";
+import {
+  deleteObjectByStorage,
+  getObjectByStorage,
+  putObjectToDefault,
+} from "@/lib/storage/router";
 
 export type OcrStorageSkipReason = "quota_exceeded" | "storage_error";
 
@@ -16,24 +25,21 @@ export interface PutOcrBinaryInput {
 }
 
 export interface PutOcrBinaryResult {
+  mediaAssetId: string | null;
+  storageId: string | null;
   r2Key: string | null;
   skippedReason: OcrStorageSkipReason | null;
 }
 
-function sanitizeSegment(raw: string, fallback: string): string {
-  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, "_");
-  return cleaned || fallback;
-}
+export type OcrBinaryRef =
+  | string
+  | {
+      mediaAssetId?: string | null;
+      storageId?: string | null;
+      r2Key?: string | null;
+    };
 
-function resolveOcrExtension(mimeType: string): string {
-  const normMime = (mimeType || "image/jpeg").split(";")[0]?.trim().toLowerCase() || "image/jpeg";
-  const inferred = inferMediaExtension(null, normMime, "image");
-  if (normMime === "image/heic" && inferred === "jpg") return "heic";
-  if (normMime === "image/heif" && inferred === "jpg") return "heif";
-  return inferred;
-}
-
-/** Bentuk key objek R2 terstruktur: `<tenantId>/ocr/<YYYY-MM>/<sha12>-<recordId>.<ext>`. */
+/** Bentuk key objek kanonik: `tenants/<tenantId>/ocr/<YYYY-MM>/<sha12>-<recordId>.<ext>`. */
 export function buildOcrStorageKey(
   tenantId: string,
   sha256: string,
@@ -41,32 +47,29 @@ export function buildOcrStorageKey(
   mimeType: string,
   now = new Date(),
 ): string {
-  const safeTenant = sanitizeSegment(tenantId, "tenant");
-  const monthKey = currentMonthKey(now);
-  const sha12 =
-    sha256
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-f0-9]/g, "")
-      .slice(0, 12) || "000000000000";
-  const safeRecordId = sanitizeSegment(recordId, "record");
-  const ext = resolveOcrExtension(mimeType);
-  return `${safeTenant}/ocr/${monthKey}/${sha12}-${safeRecordId}.${ext}`;
+  return buildCanonicalObjectKey({
+    module: "ocr",
+    tenantId,
+    sha256,
+    recordId,
+    mimeType,
+    now,
+  });
 }
 
 /**
- * Simpan binary gambar OCR ke R2 `PINTSEND_MEDIA` dengan cek kuota storage.
- * Soft-skip jika kuota penuh atau R2 bermasalah agar pipeline OCR tetap berjalan.
+ * Simpan binary gambar OCR ke default StorageProvider dengan cek kuota storage.
+ * Soft-skip jika kuota penuh atau storage bermasalah agar pipeline OCR tetap berjalan.
  */
 export async function putOcrBinary(input: PutOcrBinaryInput): Promise<PutOcrBinaryResult> {
   try {
     const quotaCheck = await checkStorageQuota(input.tenantId, input.bytes.byteLength);
     if (!quotaCheck.ok) {
-      return { r2Key: null, skippedReason: "quota_exceeded" };
+      return { mediaAssetId: null, storageId: null, r2Key: null, skippedReason: "quota_exceeded" };
     }
   } catch (err) {
     console.error("ocr storage quota check:", err);
-    return { r2Key: null, skippedReason: "storage_error" };
+    return { mediaAssetId: null, storageId: null, r2Key: null, skippedReason: "storage_error" };
   }
 
   const r2Key = buildOcrStorageKey(
@@ -76,36 +79,81 @@ export async function putOcrBinary(input: PutOcrBinaryInput): Promise<PutOcrBina
     input.mimeType,
     input.now,
   );
-  const filename = r2Key.split("/").pop() ?? `${sanitizeSegment(input.recordId, "ocr")}.jpg`;
+  const filename = r2Key.split("/").pop() ?? "ocr.jpg";
 
+  let storageId: string;
+  let objectKey: string;
+  let computedSha: string;
   try {
-    await putMediaObject(r2Key, input.bytes, input.mimeType);
+    const stored = await putObjectToDefault({
+      objectKey: r2Key,
+      data: input.bytes,
+      contentType: input.mimeType,
+    });
+    storageId = stored.storageId;
+    objectKey = stored.objectKey;
+    computedSha = stored.sha256;
   } catch (err) {
-    console.error("ocr storage putMediaObject:", err);
-    return { r2Key: null, skippedReason: "storage_error" };
+    console.error("ocr storage putObjectToDefault:", err);
+    return { mediaAssetId: null, storageId: null, r2Key: null, skippedReason: "storage_error" };
   }
 
-  await recordMediaAsset({
-    tenantId: input.tenantId,
-    r2Key,
-    filename,
-    mimeType: input.mimeType,
-    sizeBytes: input.bytes.byteLength,
-    conversationId: input.conversationId ?? null,
-    source: "ocr",
-  }).catch((err) => {
+  let mediaAssetId: string | null = null;
+  try {
+    const asset = await recordMediaAsset({
+      tenantId: input.tenantId,
+      storageId,
+      objectKey,
+      r2Key: objectKey,
+      sha256: input.sha256 || computedSha,
+      filename,
+      mimeType: input.mimeType,
+      sizeBytes: input.bytes.byteLength,
+      conversationId: input.conversationId ?? null,
+      source: "ocr",
+    });
+    mediaAssetId = asset.id;
+  } catch (err) {
     console.error("ocr storage recordMediaAsset:", err);
-  });
+  }
 
-  return { r2Key, skippedReason: null };
+  return { mediaAssetId, storageId, r2Key: objectKey, skippedReason: null };
 }
 
-/** Ambil binary gambar OCR dari R2 `PINTSEND_MEDIA`; kembalikan `null` jika tidak ditemukan. */
+/** Ambil binary gambar OCR melalui MediaAsset & StorageRouter; kembalikan `null` jika tidak ditemukan. */
 export async function getOcrBinary(
-  r2Key: string,
+  ref: OcrBinaryRef,
 ): Promise<{ data: Uint8Array; contentType: string } | null> {
-  if (!r2Key) return null;
-  const obj = await getMediaObject(r2Key);
+  let storageId: string | null = null;
+  let objectKey: string | null = null;
+
+  if (typeof ref === "string") {
+    if (!ref) return null;
+    const asset = await resolveMediaAssetByKey(ref).catch(() => null);
+    storageId = asset?.storageId || SYSTEM_R2_STORAGE_ID;
+    objectKey = asset?.objectKey || asset?.r2Key || ref;
+  } else if (ref) {
+    if (ref.mediaAssetId) {
+      const asset = await getMediaAssetById(ref.mediaAssetId).catch(() => null);
+      if (asset) {
+        storageId = asset.storageId || SYSTEM_R2_STORAGE_ID;
+        objectKey = asset.objectKey || asset.r2Key;
+      }
+    }
+    if (!objectKey && ref.r2Key) {
+      if (ref.storageId) {
+        storageId = ref.storageId;
+        objectKey = ref.r2Key;
+      } else {
+        const asset = await resolveMediaAssetByKey(ref.r2Key).catch(() => null);
+        storageId = asset?.storageId || SYSTEM_R2_STORAGE_ID;
+        objectKey = asset?.objectKey || asset?.r2Key || ref.r2Key;
+      }
+    }
+  }
+
+  if (!storageId || !objectKey) return null;
+  const obj = await getObjectByStorage(storageId, objectKey);
   if (!obj) return null;
   return {
     data: new Uint8Array(obj.data),
@@ -113,8 +161,27 @@ export async function getOcrBinary(
   };
 }
 
-/** Hapus binary gambar OCR dari R2 `PINTSEND_MEDIA`. */
-export async function deleteOcrBinary(r2Key: string): Promise<void> {
-  if (!r2Key) return;
-  await deleteMediaObject(r2Key);
+/** Hapus binary gambar OCR melalui StorageRouter. */
+export async function deleteOcrBinary(
+  ref: string | { storageId?: string | null; r2Key?: string | null },
+): Promise<void> {
+  if (typeof ref === "string") {
+    if (!ref) return;
+    const asset = await resolveMediaAssetByKey(ref).catch(() => null);
+    await deleteObjectByStorage(
+      asset?.storageId || SYSTEM_R2_STORAGE_ID,
+      asset?.objectKey || asset?.r2Key || ref,
+    );
+    return;
+  }
+  if (!ref?.r2Key) return;
+  if (ref.storageId) {
+    await deleteObjectByStorage(ref.storageId, ref.r2Key);
+    return;
+  }
+  const asset = await resolveMediaAssetByKey(ref.r2Key).catch(() => null);
+  await deleteObjectByStorage(
+    asset?.storageId || SYSTEM_R2_STORAGE_ID,
+    asset?.objectKey || asset?.r2Key || ref.r2Key,
+  );
 }

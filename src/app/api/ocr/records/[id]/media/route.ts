@@ -25,11 +25,15 @@ export async function GET(
     if (row.tenantId !== principal.tenantId) {
       return forbidden("Akses ditolak.");
     }
-    if (!row.r2Key) {
+    if (!row.r2Key && !row.mediaAssetId) {
       return Response.json({ error: "Media tidak tersedia" }, { status: 404 });
     }
 
-    const binary = await getOcrBinary(row.r2Key);
+    const binary = await getOcrBinary({
+      mediaAssetId: row.mediaAssetId ?? null,
+      storageId: row.storageId ?? null,
+      r2Key: row.r2Key,
+    });
     if (!binary) {
       return Response.json({ error: "Media tidak ditemukan" }, { status: 404 });
     }

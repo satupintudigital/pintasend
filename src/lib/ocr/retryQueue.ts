@@ -24,6 +24,8 @@ export interface OcrRetryJobRow {
   deviceId: string | null;
   messageId: string | null;
   r2Key: string;
+  mediaAssetId?: string | null;
+  storageId?: string | null;
   mimeType: string;
   tier: string;
   periodKey: string;
@@ -53,6 +55,8 @@ export interface EnqueueOcrRetryJobInput {
   deviceId?: string | null;
   messageId?: string | null;
   r2Key: string;
+  mediaAssetId?: string | null;
+  storageId?: string | null;
   mimeType: string;
   tier: string;
   periodKey: string;
@@ -88,9 +92,9 @@ export async function enqueueOcrRetryJob(
   await queryChatD1(
     'INSERT INTO "OcrRetryJob" (' +
       '"id", "tenantId", "conversationId", "channelType", "externalThreadId", "deviceId", "messageId", ' +
-      '"r2Key", "mimeType", "tier", "periodKey", "lastStatusCode", "lastError", "status", "retryCount", ' +
+      '"r2Key", "mediaAssetId", "storageId", "mimeType", "tier", "periodKey", "lastStatusCode", "lastError", "status", "retryCount", ' +
       '"scheduledAt", "createdAt", "updatedAt"' +
-      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)",
+      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)",
     [
       id,
       input.tenantId,
@@ -100,6 +104,8 @@ export async function enqueueOcrRetryJob(
       input.deviceId ?? null,
       input.messageId ?? null,
       input.r2Key,
+      input.mediaAssetId ?? null,
+      input.storageId ?? null,
       input.mimeType,
       input.tier,
       input.periodKey,

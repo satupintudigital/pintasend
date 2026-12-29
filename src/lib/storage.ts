@@ -7,7 +7,9 @@ import { ADDON_STORAGE_MB } from "@/lib/addonKeys";
 import { kvDelete, kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
-import { deleteMediaObject } from "@/lib/r2";
+import { buildMediaProxyUrl } from "@/lib/storage/paths";
+import { SYSTEM_R2_STORAGE_ID } from "@/lib/storage/providers";
+import { deleteObjectByStorage } from "@/lib/storage/router";
 import { uuidv7 } from "@/lib/uuidv7";
 
 export const DEFAULT_STORAGE_MB = 1024;
@@ -27,6 +29,12 @@ export interface MediaAssetRow {
   id: string;
   tenantId: string;
   r2Key: string;
+  storageId: string;
+  objectKey: string;
+  legacyKey: string | null;
+  sha256: string | null;
+  sourceMessageId: string | null;
+  mediaUrl: string;
   filename: string;
   mimeType: string;
   sizeBytes: number;
@@ -35,6 +43,10 @@ export interface MediaAssetRow {
   source: string;
   createdAt: string;
 }
+
+const SELECT_MEDIA_ASSET_COLS =
+  'id, "tenantId", "r2Key", "storageId", "objectKey", "legacyKey", "sha256", "sourceMessageId", ' +
+  'filename, "mimeType", "sizeBytes", "conversationId", "uploadedByUserId", source, "createdAt"';
 
 export type StorageQuotaCheck =
   | { ok: true; quota: StorageQuota }
@@ -46,10 +58,25 @@ function toIso(v: unknown): string {
   return "";
 }
 
-function toAsset(row: MediaAssetRow): MediaAssetRow {
+function toAsset(row: Partial<MediaAssetRow> & Pick<MediaAssetRow, "id" | "tenantId" | "r2Key" | "filename" | "mimeType" | "sizeBytes" | "source" | "createdAt">): MediaAssetRow {
+  const storageId = row.storageId?.trim() || SYSTEM_R2_STORAGE_ID;
+  const objectKey = row.objectKey?.trim() || row.r2Key;
   return {
-    ...row,
+    id: row.id,
+    tenantId: row.tenantId,
+    r2Key: row.r2Key,
+    storageId,
+    objectKey,
+    legacyKey: row.legacyKey ?? null,
+    sha256: row.sha256 ?? null,
+    sourceMessageId: row.sourceMessageId ?? null,
+    mediaUrl: buildMediaProxyUrl(row.id),
+    filename: row.filename,
+    mimeType: row.mimeType,
     sizeBytes: Number(row.sizeBytes) || 0,
+    conversationId: row.conversationId ?? null,
+    uploadedByUserId: row.uploadedByUserId ?? null,
+    source: row.source,
     createdAt: toIso(row.createdAt),
   };
 }
@@ -114,26 +141,43 @@ export async function checkStorageQuota(
 }
 
 export async function recordMediaAsset(input: {
+  id?: string;
   tenantId: string;
   r2Key: string;
+  storageId?: string;
+  objectKey?: string;
+  legacyKey?: string | null;
+  sha256?: string | null;
+  sourceMessageId?: string | null;
   filename: string;
   mimeType: string;
   sizeBytes: number;
   conversationId?: string | null;
   uploadedByUserId?: string | null;
   source?: string;
-}): Promise<void> {
-  const id = uuidv7();
+}): Promise<{ id: string; storageId: string; objectKey: string; mediaUrl: string }> {
+  const id = input.id?.trim() || uuidv7();
+  const storageId = input.storageId?.trim() || SYSTEM_R2_STORAGE_ID;
+  const objectKey = input.objectKey?.trim() || input.r2Key;
+  const legacyKey = input.legacyKey ?? null;
+  const sha256 = input.sha256 ?? null;
+  const sourceMessageId = input.sourceMessageId ?? null;
   const source = input.source ?? "inbox";
   const nowIso = new Date().toISOString();
+  const mediaUrl = buildMediaProxyUrl(id);
   try {
     await query(
-      'INSERT INTO "MediaAsset" (id, "tenantId", "r2Key", filename, "mimeType", "sizeBytes", "conversationId", "uploadedByUserId", source, "createdAt") ' +
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW()) ON CONFLICT (\"r2Key\") DO NOTHING",
+      'INSERT INTO "MediaAsset" (id, "tenantId", "r2Key", "storageId", "objectKey", "legacyKey", "sha256", "sourceMessageId", filename, "mimeType", "sizeBytes", "conversationId", "uploadedByUserId", source, "createdAt") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW()) ON CONFLICT DO NOTHING",
       [
         id,
         input.tenantId,
         input.r2Key,
+        storageId,
+        objectKey,
+        legacyKey,
+        sha256,
+        sourceMessageId,
         input.filename.slice(0, 255),
         input.mimeType.slice(0, 128),
         Math.max(0, Math.trunc(input.sizeBytes)),
@@ -149,12 +193,17 @@ export async function recordMediaAsset(input: {
     const d1 = await getChatD1();
     if (d1) {
       await queryChatD1(
-        'INSERT OR IGNORE INTO "MediaAsset" (id, "tenantId", "r2Key", filename, "mimeType", "sizeBytes", "conversationId", "uploadedByUserId", source, "createdAt") ' +
-          "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        'INSERT OR IGNORE INTO "MediaAsset" (id, "tenantId", "r2Key", "storageId", "objectKey", "legacyKey", "sha256", "sourceMessageId", filename, "mimeType", "sizeBytes", "conversationId", "uploadedByUserId", source, "createdAt") ' +
+          "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         [
           id,
           input.tenantId,
           input.r2Key,
+          storageId,
+          objectKey,
+          legacyKey,
+          sha256,
+          sourceMessageId,
           input.filename.slice(0, 255),
           input.mimeType.slice(0, 128),
           Math.max(0, Math.trunc(input.sizeBytes)),
@@ -169,6 +218,42 @@ export async function recordMediaAsset(input: {
   } catch {
     /* D1 opsional — Neon tetap sumber kuota */
   }
+  return { id, storageId, objectKey, mediaUrl };
+}
+
+export async function getMediaAssetById(assetId: string): Promise<MediaAssetRow | null> {
+  const id = assetId.trim();
+  if (!id) return null;
+  const row = await queryOne<MediaAssetRow>(
+    `SELECT ${SELECT_MEDIA_ASSET_COLS} FROM "MediaAsset" WHERE id = $1 LIMIT 1`,
+    [id],
+  );
+  return row ? toAsset(row) : null;
+}
+
+export async function findMediaAssetBySourceMessage(
+  tenantId: string,
+  sourceMessageId: string,
+): Promise<MediaAssetRow | null> {
+  const msgId = sourceMessageId.trim();
+  if (!tenantId || !msgId) return null;
+  const row = await queryOne<MediaAssetRow>(
+    `SELECT ${SELECT_MEDIA_ASSET_COLS} FROM "MediaAsset" WHERE "tenantId" = $1 AND "sourceMessageId" = $2 ORDER BY "createdAt" DESC LIMIT 1`,
+    [tenantId, msgId],
+  );
+  return row ? toAsset(row) : null;
+}
+
+export async function resolveMediaAssetByKey(key: string): Promise<MediaAssetRow | null> {
+  const target = key.trim();
+  if (!target) return null;
+  const row = await queryOne<MediaAssetRow>(
+    `SELECT ${SELECT_MEDIA_ASSET_COLS} FROM "MediaAsset" ` +
+      'WHERE "objectKey" = $1 OR "r2Key" = $1 OR "legacyKey" = $1 ' +
+      'ORDER BY CASE WHEN "objectKey" = $1 THEN 1 WHEN "r2Key" = $1 THEN 2 ELSE 3 END LIMIT 1',
+    [target],
+  );
+  return row ? toAsset(row) : null;
 }
 
 export async function listMediaAssets(
@@ -183,7 +268,7 @@ export async function listMediaAssets(
         ? '"createdAt" ASC'
         : '"createdAt" DESC';
   const rows = await query<MediaAssetRow>(
-    'SELECT id, "tenantId", "r2Key", filename, "mimeType", "sizeBytes", "conversationId", "uploadedByUserId", source, "createdAt" ' +
+    `SELECT ${SELECT_MEDIA_ASSET_COLS} ` +
       `FROM "MediaAsset" WHERE "tenantId" = $1 ORDER BY ${order} LIMIT $2`,
     [tenantId, limit],
   );
@@ -195,16 +280,19 @@ export async function deleteMediaAsset(
   assetId: string,
 ): Promise<{ ok: true; asset: MediaAssetRow } | { ok: false; reason: "not_found" }> {
   const row = await queryOne<MediaAssetRow>(
-    'SELECT id, "tenantId", "r2Key", filename, "mimeType", "sizeBytes", "conversationId", "uploadedByUserId", source, "createdAt" ' +
+    `SELECT ${SELECT_MEDIA_ASSET_COLS} ` +
       'FROM "MediaAsset" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
     [assetId, tenantId],
   );
   if (!row) return { ok: false, reason: "not_found" };
 
   try {
-    await deleteMediaObject(row.r2Key);
+    await deleteObjectByStorage(
+      row.storageId ?? SYSTEM_R2_STORAGE_ID,
+      row.objectKey ?? row.r2Key,
+    );
   } catch (err) {
-    console.error("storage deleteMediaObject (R2):", err);
+    console.error("storage deleteObjectByStorage:", err);
   }
   await query('DELETE FROM "MediaAsset" WHERE id = $1 AND "tenantId" = $2', [assetId, tenantId]);
   try {
@@ -228,7 +316,7 @@ export async function cleanupOldMedia(
 ): Promise<{ deletedCount: number; freedBytes: number }> {
   const days = Math.min(365, Math.max(1, Math.trunc(olderThanDays)));
   const rows = await query<MediaAssetRow>(
-    'SELECT id, "tenantId", "r2Key", filename, "mimeType", "sizeBytes", "conversationId", "uploadedByUserId", source, "createdAt" ' +
+    `SELECT ${SELECT_MEDIA_ASSET_COLS} ` +
       'FROM "MediaAsset" WHERE "tenantId" = $1 AND "createdAt" < NOW() - ($2::int * INTERVAL \'1 day\') LIMIT 1000',
     [tenantId, days],
   );
@@ -243,9 +331,12 @@ export async function cleanupOldMedia(
   let freedBytes = 0;
   for (const row of rows) {
     try {
-      await deleteMediaObject(row.r2Key);
+      await deleteObjectByStorage(
+        row.storageId ?? SYSTEM_R2_STORAGE_ID,
+        row.objectKey ?? row.r2Key,
+      );
     } catch (err) {
-      console.error("storage auto-cleanup R2:", err);
+      console.error("storage auto-cleanup deleteObjectByStorage:", err);
     }
     freedBytes += Number(row.sizeBytes) || 0;
   }

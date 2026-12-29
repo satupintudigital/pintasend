@@ -33,6 +33,8 @@ export interface OcrFingerprintRecord {
   sha256: string;
   referenceKey: string | null;
   r2Key: string | null;
+  mediaAssetId: string | null;
+  storageId: string | null;
   mimeType: string | null;
   status: OcrFingerprintStatus;
   confidence: number | null;
@@ -51,6 +53,8 @@ export interface InsertOcrFingerprintInput {
   referenceKey?: string | null;
   embedding?: ArrayLike<number> | null;
   r2Key?: string | null;
+  mediaAssetId?: string | null;
+  storageId?: string | null;
   mimeType?: string | null;
   status: OcrFingerprintStatus;
   confidence?: number | null;
@@ -68,6 +72,8 @@ interface DbFingerprintRow {
   sha256: string;
   referenceKey: string | null;
   r2Key: string | null;
+  mediaAssetId?: string | null;
+  storageId?: string | null;
   mimeType: string | null;
   status: string;
   confidence: number | string | null;
@@ -109,6 +115,8 @@ function hydrateFingerprintRow(row: DbFingerprintRow): OcrFingerprintRecord {
     sha256: row.sha256,
     referenceKey: row.referenceKey ?? null,
     r2Key: row.r2Key ?? null,
+    mediaAssetId: row.mediaAssetId ?? null,
+    storageId: row.storageId ?? null,
     mimeType: row.mimeType ?? null,
     status: normalizeStatus(row.status),
     confidence: conf,
@@ -285,9 +293,9 @@ export async function insertOcrFingerprint(input: InsertOcrFingerprintInput): Pr
   await query(
     'INSERT INTO "OcrFingerprint" (' +
       'id, "tenantId", "conversationId", "messageId", "sha256", "referenceKey", ' +
-      '"embedding", "r2Key", "mimeType", "status", "confidence", "summaryJson", ' +
+      '"embedding", "r2Key", "mediaAssetId", "storageId", "mimeType", "status", "confidence", "summaryJson", ' +
       '"reason", "tier", "modelUsed", "createdAt"' +
-      ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())",
+      ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NOW())",
     [
       id,
       input.tenantId,
@@ -297,6 +305,8 @@ export async function insertOcrFingerprint(input: InsertOcrFingerprintInput): Pr
       referenceKey,
       embeddingBuf,
       input.r2Key ?? null,
+      input.mediaAssetId ?? null,
+      input.storageId ?? null,
       input.mimeType ?? null,
       input.status,
       confidence,
@@ -312,7 +322,7 @@ export async function insertOcrFingerprint(input: InsertOcrFingerprintInput): Pr
 
 const SELECT_FINGERPRINT_COLS =
   'id, "tenantId", "conversationId", "messageId", "sha256", "referenceKey", ' +
-  '"r2Key", "mimeType", "status", "confidence", "summaryJson", "reason", ' +
+  '"r2Key", "mediaAssetId", "storageId", "mimeType", "status", "confidence", "summaryJson", "reason", ' +
   '"tier", "modelUsed", "createdAt"';
 
 /** Ambil daftar rekaman `OcrFingerprint` tenant dengan pagination dan filter status opsional. */

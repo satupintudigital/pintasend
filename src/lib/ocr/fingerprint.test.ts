@@ -207,9 +207,9 @@ describe("ocr/fingerprint", () => {
       expect(params[5]).toBe("INV-001");
       expect(Buffer.isBuffer(params[6])).toBe(true);
       expect((params[6] as Buffer).byteLength).toBe(vec.length * 4);
-      expect(typeof params[11]).toBe("string");
-      expect((params[11] as string).length).toBe(4000);
-      expect(params[13]).toBe("smart");
+      expect(typeof params[13]).toBe("string");
+      expect((params[13] as string).length).toBe(4000);
+      expect(params[15]).toBe("smart");
     });
 
     it("menyimpan embedding null bila tidak diberikan dan menserialisasi summaryJson objek", async () => {
@@ -226,7 +226,7 @@ describe("ocr/fingerprint", () => {
 
       const [, params] = mockQuery.mock.calls[0] as [string, unknown[]];
       expect(params[6]).toBeNull();
-      expect(params[11]).toBe('{"extracted":{"nominal":100000},"note":"ok"}');
+      expect(params[13]).toBe('{"extracted":{"nominal":100000},"note":"ok"}');
     });
   });
 
