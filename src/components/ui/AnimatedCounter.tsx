@@ -1,12 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { formatNumber, formatRupiah } from "@/lib/format";
+
+export type AnimatedCounterFormatKind = "number" | "rupiah";
 
 export interface AnimatedCounterProps {
   value: number;
   /** Duration of the count-up animation in milliseconds. Defaults to 650ms. */
   duration?: number;
-  /** Custom formatter for the animated number (e.g. formatNumber, formatRupiah). */
+  /** Serializable formatter kind safe to pass from Server Components. */
+  formatKind?: AnimatedCounterFormatKind;
+  /** Custom formatter for Client Components (e.g. formatNumber, formatRupiah). */
   format?: (value: number) => string;
   /** Number of decimal places to preserve when interpolating. Defaults to 0. */
   decimals?: number;
@@ -22,6 +27,7 @@ function easeOutExpo(t: number): number {
 export function AnimatedCounter({
   value,
   duration = 650,
+  formatKind,
   format,
   decimals = 0,
   prefix = "",
@@ -83,10 +89,14 @@ export function AnimatedCounter({
 
   const formatted = format
     ? format(display)
-    : display.toLocaleString("id-ID", {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-      });
+    : formatKind === "rupiah"
+      ? formatRupiah(display)
+      : formatKind === "number"
+        ? formatNumber(display)
+        : display.toLocaleString("id-ID", {
+            minimumFractionDigits: decimals,
+            maximumFractionDigits: decimals,
+          });
 
   return (
     <span className={`bk-tabular ${className}`}>

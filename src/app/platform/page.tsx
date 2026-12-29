@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, ChartLineUp, Stack, UsersThree } from "@phosphor-icons/react/ssr";
 import { getPlatformMetrics, getTenantStatusCounts } from "@/lib/platform";
-import { formatNumber, formatRupiah } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
 import { Spotlight } from "@/components/Spotlight";
 import { RefreshButton } from "@/components/ui/RefreshButton";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
@@ -61,7 +61,7 @@ export default async function PlatformHome() {
                 <span>{s.label}</span>
               </p>
               <p className="bk-tabular mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-fg">
-                <AnimatedCounter value={s.value} format={formatNumber} />
+                <AnimatedCounter value={s.value} formatKind="number" />
               </p>
               <div className="mt-2 h-1 w-8 rounded-full bg-accent transition-all duration-300 group-hover:w-12" />
               {s.hint && (
@@ -87,7 +87,7 @@ export default async function PlatformHome() {
               <p className="bk-tabular mt-2 font-display text-2xl sm:text-3xl font-bold tracking-tight text-fg">
                 <AnimatedCounter
                   value={f.value}
-                  format={f.isCurrency ? formatRupiah : formatNumber}
+                  formatKind={f.isCurrency ? "rupiah" : "number"}
                 />
               </p>
               <div className="mt-2 h-1 w-8 rounded-full bg-accent transition-all duration-300 group-hover:w-12" />
