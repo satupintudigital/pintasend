@@ -880,7 +880,6 @@ export async function performStorageMigrationAction(
              "failedCount" = 0,
              "lastError" = NULL,
              "finishedAt" = NULL,
-             "lockedUntil" = NULL,
              "updatedAt" = NOW()
          WHERE id = $1
            AND status = 'completed_with_errors'
