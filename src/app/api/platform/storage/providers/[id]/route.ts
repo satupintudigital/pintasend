@@ -46,7 +46,7 @@ function mapUpdateErrorStatus(err: unknown): { status: number; message: string }
     return { status: 409, message };
   }
   if (
-    /tidak valid|tidak boleh kosong|HTTPS|endpoint|SSRF|kredensial|localhost|privat|loopback/i.test(
+    /tidak valid|tidak boleh kosong|HTTPS|endpoint|SSRF|kredensial|localhost|privat|loopback|bucket|virtual-hosted|wajib diisi|DNS label/i.test(
       message,
     )
   ) {
