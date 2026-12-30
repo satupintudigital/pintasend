@@ -6,6 +6,13 @@ import { uuidv7 } from "./uuidv7";
 import { markWorkSignal } from "./workSignal";
 import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
+import {
+  formatOutreachSkipReason,
+  getTenantOutreachSettings,
+  loadPausedContactMap,
+  recordOutreachSentBatch,
+  type TenantOutreachSettings,
+} from "./outreachGate";
 
 const POLL_DISPATCH_CACHE_TTL_S = 3600;
 
@@ -349,22 +356,24 @@ export async function recordPollDispatch(input: {
   pollTemplateId: string;
   deviceId?: string | null;
   conversationId?: string | null;
+  contactId?: string | null;
   chatId: string;
   pollMessageId?: string | null;
   sentByUserId?: string | null;
-  status: "pending" | "sent" | "failed";
+  status: "pending" | "sent" | "failed" | "skipped";
   scheduledFor?: Date | null;
 }): Promise<string> {
   const id = uuidv7();
   await query(
-    'INSERT INTO "PollDispatch" (id, "tenantId", "pollTemplateId", "deviceId", "conversationId", "chatId", "pollMessageId", "sentByUserId", status, "scheduledFor", "sentAt") ' +
-      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+    'INSERT INTO "PollDispatch" (id, "tenantId", "pollTemplateId", "deviceId", "conversationId", "contactId", "chatId", "pollMessageId", "sentByUserId", status, "scheduledFor", "sentAt") ' +
+      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     [
       id,
       input.tenantId,
       input.pollTemplateId,
       input.deviceId ?? null,
       input.conversationId ?? null,
+      input.contactId ?? null,
       input.chatId,
       input.pollMessageId ?? null,
       input.sentByUserId ?? null,
@@ -522,18 +531,25 @@ export async function scheduleGroupPollDispatches(
   tenantId: string,
   pollTemplateId: string,
   options?: { groupId?: string | null; deviceId?: string | null; scheduledAt?: string | null },
-): Promise<{ queued: number }> {
+): Promise<{ queued: number; skippedByGate: number }> {
   const tpl = await getPollTemplateById(tenantId, pollTemplateId);
   if (!tpl) throw new Error("Template poll tidak ditemukan");
 
   const groupId = options?.groupId ?? tpl.scheduleTargetGroupId;
   if (!groupId) throw new Error("Grup kontak target wajib dipilih");
 
+  const settings = await getTenantOutreachSettings(tenantId);
   const tagPattern = `%"${groupId.trim().replace(/["\\]/g, "")}"%`;
-  const contacts = await query<{ chatId: string }>(
-    'SELECT "chatId" FROM "Contact" WHERE "tenantId" = $1 AND "optedOut" = false AND "chatId" IS NOT NULL AND tags ILIKE $2 LIMIT 500',
+  const contacts = await query<{ id: string; chatId: string }>(
+    'SELECT id, "chatId" FROM "Contact" WHERE "tenantId" = $1 AND "optedOut" = false AND "chatId" IS NOT NULL AND tags ILIKE $2 LIMIT 500',
     [tenantId, tagPattern],
   );
+  const pausedMap = settings.enabled
+    ? await loadPausedContactMap(
+        tenantId,
+        contacts.map((c) => c.id),
+      )
+    : new Map<string, { noResponseCount: number; outreachPausedUntil: string }>();
 
   const scheduledFor = options?.scheduledAt
     ? new Date(options.scheduledAt)
@@ -543,13 +559,19 @@ export async function scheduleGroupPollDispatches(
   const safeSchedule = Number.isNaN(scheduledFor.getTime()) ? new Date() : scheduledFor;
 
   let queued = 0;
+  let skippedByGate = 0;
   for (const c of contacts) {
     const targetChat = c.chatId;
     if (!targetChat) continue;
+    if (pausedMap.has(c.id)) {
+      skippedByGate += 1;
+      continue;
+    }
     await recordPollDispatch({
       tenantId,
       pollTemplateId: tpl.id,
       deviceId: options?.deviceId ?? tpl.scheduleDeviceId ?? null,
+      contactId: c.id,
       chatId: targetChat,
       status: "pending",
       scheduledFor: safeSchedule,
@@ -565,22 +587,25 @@ export async function scheduleGroupPollDispatches(
     [queued > 0 ? "scheduled" : "completed", groupId, safeSchedule.toISOString(), tpl.id, tenantId],
   );
 
-  return { queued };
+  return { queued, skippedByGate };
 }
 
-export async function processDuePollDispatches(limit = 20): Promise<{ processed: number; sent: number; failed: number }> {
+export async function processDuePollDispatches(
+  limit = 20,
+): Promise<{ processed: number; sent: number; failed: number; skipped: number }> {
   const due = await query<{
     id: string;
     tenantId: string;
     pollTemplateId: string;
     deviceId: string | null;
     conversationId: string | null;
+    contactId: string | null;
     chatId: string;
     question: string;
     optionsJson: string;
     allowMultipleAnswers: boolean;
   }>(
-    'SELECT pd.id, pd."tenantId", pd."pollTemplateId", pd."deviceId", pd."conversationId", pd."chatId", ' +
+    'SELECT pd.id, pd."tenantId", pd."pollTemplateId", pd."deviceId", pd."conversationId", pd."contactId", pd."chatId", ' +
       'pt.question, pt."optionsJson", pt."allowMultipleAnswers" ' +
       'FROM "PollDispatch" pd JOIN "PollTemplate" pt ON pt.id = pd."pollTemplateId" ' +
       'WHERE pd.status = \'pending\' AND (pd."scheduledFor" IS NULL OR pd."scheduledFor" <= NOW()) ' +
@@ -588,9 +613,49 @@ export async function processDuePollDispatches(limit = 20): Promise<{ processed:
     [limit],
   );
 
+  const contactIdsByTenant = new Map<string, string[]>();
+  for (const d of due) {
+    if (!d.contactId) continue;
+    let list = contactIdsByTenant.get(d.tenantId);
+    if (!list) {
+      list = [];
+      contactIdsByTenant.set(d.tenantId, list);
+    }
+    if (!list.includes(d.contactId)) list.push(d.contactId);
+  }
+
+  const tenantSettings = new Map<string, TenantOutreachSettings>();
+  const pausedMaps = new Map<string, Map<string, { noResponseCount: number; outreachPausedUntil: string }>>();
+  const sentContactsByTenant = new Map<string, string[]>();
+
   let sent = 0;
   let failed = 0;
+  let skipped = 0;
   for (const d of due) {
+    if (d.contactId) {
+      let settings = tenantSettings.get(d.tenantId);
+      if (!settings) {
+        settings = await getTenantOutreachSettings(d.tenantId);
+        tenantSettings.set(d.tenantId, settings);
+      }
+      if (settings.enabled) {
+        let pausedMap = pausedMaps.get(d.tenantId);
+        if (!pausedMap) {
+          pausedMap = await loadPausedContactMap(d.tenantId, contactIdsByTenant.get(d.tenantId) ?? []);
+          pausedMaps.set(d.tenantId, pausedMap);
+        }
+        const paused = pausedMap.get(d.contactId);
+        if (paused) {
+          await query(
+            'UPDATE "PollDispatch" SET status = \'skipped\', "errorMessage" = $1 WHERE id = $2',
+            [formatOutreachSkipReason(paused.noResponseCount, paused.outreachPausedUntil), d.id],
+          );
+          skipped += 1;
+          continue;
+        }
+      }
+    }
+
     try {
       const dev = d.deviceId
         ? await queryOne<{ sessionId: string }>(
@@ -616,6 +681,14 @@ export async function processDuePollDispatches(limit = 20): Promise<{ processed:
         'UPDATE "PollDispatch" SET status = \'sent\', "pollMessageId" = $1, "sentAt" = NOW() WHERE id = $2',
         [extId, d.id],
       );
+      if (d.contactId) {
+        let list = sentContactsByTenant.get(d.tenantId);
+        if (!list) {
+          list = [];
+          sentContactsByTenant.set(d.tenantId, list);
+        }
+        list.push(d.contactId);
+      }
       if (extId) {
         await cachePollDispatchMapping(d.tenantId, extId, { id: d.id, pollTemplateId: d.pollTemplateId });
       }
@@ -661,6 +734,15 @@ export async function processDuePollDispatches(limit = 20): Promise<{ processed:
       );
     }
   }
+  for (const [tenantId, contactIds] of sentContactsByTenant) {
+    const settings = tenantSettings.get(tenantId);
+    if (!settings || contactIds.length === 0) continue;
+    try {
+      await recordOutreachSentBatch(tenantId, contactIds, settings);
+    } catch (err) {
+      console.warn("polls: recordOutreachSentBatch failed", err);
+    }
+  }
   try {
     const next = await queryOne<{ nextAt: Date | string | null }>(
       'SELECT MIN("scheduledFor") AS "nextAt" FROM "PollDispatch" WHERE status = \'pending\'',
@@ -672,5 +754,5 @@ export async function processDuePollDispatches(limit = 20): Promise<{ processed:
       await markWorkSignal("poll-dispatch", Date.now() + 30 * 24 * 3600 * 1000);
     }
   } catch {}
-  return { processed: due.length, sent, failed };
+  return { processed: due.length, sent, failed, skipped };
 }
