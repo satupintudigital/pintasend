@@ -535,4 +535,92 @@ describe("processDuePollDispatches outreach gate", () => {
     expect(loadPausedContactMap).not.toHaveBeenCalled();
     expect(recordOutreachSentBatch).not.toHaveBeenCalled();
   });
+
+  it("skips gate calls when disabled and flushes Tenant A even if Tenant B loadPausedContactMap throws", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // Part 1: disabled tenant skips both loadPausedContactMap and recordOutreachSentBatch
+      query.mockReset().mockResolvedValue([]);
+      queryOne.mockReset();
+      vi.mocked(gateway.sendPoll).mockReset();
+      getTenantOutreachSettings.mockReset().mockResolvedValue({ ...settings, enabled: false });
+      loadPausedContactMap.mockReset();
+      recordOutreachSentBatch.mockReset();
+
+      query.mockResolvedValueOnce([
+        {
+          id: "pd-disabled",
+          tenantId: "t-disabled",
+          pollTemplateId: "pt1",
+          deviceId: "d1",
+          conversationId: null,
+          contactId: "c-disabled",
+          chatId: "6285@c.us",
+          question: "Q?",
+          optionsJson: '["Ya","Tidak"]',
+          allowMultipleAnswers: false,
+        },
+      ]);
+      queryOne
+        .mockResolvedValueOnce({ sessionId: "sess-d" })
+        .mockResolvedValueOnce({ nextAt: null });
+      vi.mocked(gateway.sendPoll).mockResolvedValueOnce({ messageId: "m-dis" } as never);
+
+      const disabledSummary = await processDuePollDispatches(20);
+      expect(disabledSummary).toEqual({ processed: 1, sent: 1, failed: 0, skipped: 0 });
+      expect(loadPausedContactMap).not.toHaveBeenCalled();
+      expect(recordOutreachSentBatch).not.toHaveBeenCalled();
+
+      // Part 2: Tenant A sends, Tenant B loadPausedContactMap throws -> Tenant A still flushes, no rejection
+      query.mockReset().mockResolvedValue([]);
+      queryOne.mockReset();
+      vi.mocked(gateway.sendPoll).mockReset();
+      getTenantOutreachSettings.mockReset().mockResolvedValue(settings);
+      loadPausedContactMap
+        .mockReset()
+        .mockResolvedValueOnce(new Map())
+        .mockRejectedValueOnce(new Error("Neon timeout"));
+      recordOutreachSentBatch.mockReset().mockResolvedValue(1);
+
+      query.mockResolvedValueOnce([
+        {
+          id: "pd-a",
+          tenantId: "t-a",
+          pollTemplateId: "pt1",
+          deviceId: "d1",
+          conversationId: null,
+          contactId: "c-a",
+          chatId: "6286@c.us",
+          question: "Q?",
+          optionsJson: '["Ya","Tidak"]',
+          allowMultipleAnswers: false,
+        },
+        {
+          id: "pd-b",
+          tenantId: "t-b",
+          pollTemplateId: "pt2",
+          deviceId: "d2",
+          conversationId: null,
+          contactId: "c-b",
+          chatId: "6287@c.us",
+          question: "Q?",
+          optionsJson: '["Ya","Tidak"]',
+          allowMultipleAnswers: false,
+        },
+      ]);
+      queryOne
+        .mockResolvedValueOnce({ sessionId: "sess-a" })
+        .mockResolvedValueOnce({ nextAt: null });
+      vi.mocked(gateway.sendPoll).mockResolvedValueOnce({ messageId: "m-a" } as never);
+
+      const multiSummary = await processDuePollDispatches(20);
+      expect(multiSummary).toEqual({ processed: 2, sent: 1, failed: 0, skipped: 0 });
+      expect(gateway.sendPoll).toHaveBeenCalledTimes(1);
+      expect(recordOutreachSentBatch).toHaveBeenCalledTimes(1);
+      expect(recordOutreachSentBatch).toHaveBeenCalledWith("t-a", ["c-a"], settings);
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

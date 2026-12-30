@@ -631,116 +631,129 @@ export async function processDuePollDispatches(
   let sent = 0;
   let failed = 0;
   let skipped = 0;
-  for (const d of due) {
-    if (d.contactId) {
-      let settings = tenantSettings.get(d.tenantId);
-      if (!settings) {
-        settings = await getTenantOutreachSettings(d.tenantId);
-        tenantSettings.set(d.tenantId, settings);
-      }
-      if (settings.enabled) {
-        let pausedMap = pausedMaps.get(d.tenantId);
-        if (!pausedMap) {
-          pausedMap = await loadPausedContactMap(d.tenantId, contactIdsByTenant.get(d.tenantId) ?? []);
-          pausedMaps.set(d.tenantId, pausedMap);
+  try {
+    for (const d of due) {
+      if (d.contactId) {
+        let shouldSkip = false;
+        try {
+          let settings = tenantSettings.get(d.tenantId);
+          if (!settings) {
+            settings = await getTenantOutreachSettings(d.tenantId);
+            tenantSettings.set(d.tenantId, settings);
+          }
+          if (settings.enabled) {
+            let pausedMap = pausedMaps.get(d.tenantId);
+            if (!pausedMap) {
+              pausedMap = await loadPausedContactMap(
+                d.tenantId,
+                contactIdsByTenant.get(d.tenantId) ?? [],
+              );
+              pausedMaps.set(d.tenantId, pausedMap);
+            }
+            const paused = pausedMap.get(d.contactId);
+            if (paused) {
+              await query(
+                'UPDATE "PollDispatch" SET status = \'skipped\', "errorMessage" = $1 WHERE id = $2',
+                [formatOutreachSkipReason(paused.noResponseCount, paused.outreachPausedUntil), d.id],
+              );
+              shouldSkip = true;
+            }
+          }
+        } catch (err) {
+          console.warn("polls: outreach gate check failed; deferring dispatch", d.id, err);
+          continue;
         }
-        const paused = pausedMap.get(d.contactId);
-        if (paused) {
-          await query(
-            'UPDATE "PollDispatch" SET status = \'skipped\', "errorMessage" = $1 WHERE id = $2',
-            [formatOutreachSkipReason(paused.noResponseCount, paused.outreachPausedUntil), d.id],
-          );
+        if (shouldSkip) {
           skipped += 1;
           continue;
         }
       }
-    }
 
-    try {
-      const dev = d.deviceId
-        ? await queryOne<{ sessionId: string }>(
-            'SELECT "sessionId" FROM "Device" WHERE id = $1 AND "tenantId" = $2 AND status = \'ready\' LIMIT 1',
-            [d.deviceId, d.tenantId],
-          )
-        : await queryOne<{ sessionId: string }>(
-            'SELECT "sessionId" FROM "Device" WHERE "tenantId" = $1 AND status = \'ready\' ORDER BY "updatedAt" DESC LIMIT 1',
-            [d.tenantId],
-          );
-      if (!dev) throw new Error("Tidak ada device WhatsApp aktif");
+      try {
+        const dev = d.deviceId
+          ? await queryOne<{ sessionId: string }>(
+              'SELECT "sessionId" FROM "Device" WHERE id = $1 AND "tenantId" = $2 AND status = \'ready\' LIMIT 1',
+              [d.deviceId, d.tenantId],
+            )
+          : await queryOne<{ sessionId: string }>(
+              'SELECT "sessionId" FROM "Device" WHERE "tenantId" = $1 AND status = \'ready\' ORDER BY "updatedAt" DESC LIMIT 1',
+              [d.tenantId],
+            );
+        if (!dev) throw new Error("Tidak ada device WhatsApp aktif");
 
-      const opts = parsePollOptions(d.optionsJson);
-      if (opts.length < 2) throw new Error("Opsi poll kurang dari 2");
+        const opts = parsePollOptions(d.optionsJson);
+        if (opts.length < 2) throw new Error("Opsi poll kurang dari 2");
 
-      const res = await gateway.sendPoll(dev.sessionId, d.chatId, {
-        name: d.question,
-        options: opts,
-        allowMultipleAnswers: Boolean(d.allowMultipleAnswers),
-      });
-      const extId = res?.messageId ?? res?.id ?? null;
-      await query(
-        'UPDATE "PollDispatch" SET status = \'sent\', "pollMessageId" = $1, "sentAt" = NOW() WHERE id = $2',
-        [extId, d.id],
-      );
-      if (d.contactId) {
-        let list = sentContactsByTenant.get(d.tenantId);
-        if (!list) {
-          list = [];
-          sentContactsByTenant.set(d.tenantId, list);
+        const res = await gateway.sendPoll(dev.sessionId, d.chatId, {
+          name: d.question,
+          options: opts,
+          allowMultipleAnswers: Boolean(d.allowMultipleAnswers),
+        });
+        const extId = res?.messageId ?? res?.id ?? null;
+        await query(
+          'UPDATE "PollDispatch" SET status = \'sent\', "pollMessageId" = $1, "sentAt" = NOW() WHERE id = $2',
+          [extId, d.id],
+        );
+        if (d.contactId) {
+          let list = sentContactsByTenant.get(d.tenantId);
+          if (!list) {
+            list = [];
+            sentContactsByTenant.set(d.tenantId, list);
+          }
+          list.push(d.contactId);
         }
-        list.push(d.contactId);
-      }
-      if (extId) {
-        await cachePollDispatchMapping(d.tenantId, extId, { id: d.id, pollTemplateId: d.pollTemplateId });
-      }
+        if (extId) {
+          await cachePollDispatchMapping(d.tenantId, extId, { id: d.id, pollTemplateId: d.pollTemplateId });
+        }
 
-      const logBody = `📊 Poll: ${d.question}\n${opts.map((o, i) => `${i + 1}. ${o}`).join("\n")}`;
-      if (d.conversationId) {
-        const now = new Date();
-        const localId = await insertMessageLog({
-          tenantId: d.tenantId,
-          direction: "outgoing",
-          chatId: d.chatId,
-          body: logBody,
-          type: "poll",
-          status: "sent",
-          messageId: extId,
-          sentAt: now,
-          conversationId: d.conversationId,
-          senderType: "bot",
-          externalMessageId: extId,
-          quotaCount: 1,
-        }).catch(() => "");
-        await publishRealtimeEvent({
-          tenantId: d.tenantId,
-          type: "message.created",
-          payload: {
-            id: localId || undefined,
-            conversationId: d.conversationId,
-            messageId: extId,
+        const logBody = `📊 Poll: ${d.question}\n${opts.map((o, i) => `${i + 1}. ${o}`).join("\n")}`;
+        if (d.conversationId) {
+          const now = new Date();
+          const localId = await insertMessageLog({
+            tenantId: d.tenantId,
+            direction: "outgoing",
+            chatId: d.chatId,
             body: logBody,
             type: "poll",
-            direction: "outgoing",
+            status: "sent",
+            messageId: extId,
+            sentAt: now,
+            conversationId: d.conversationId,
             senderType: "bot",
-            createdAt: now.toISOString(),
-          },
-        }).catch(() => {});
+            externalMessageId: extId,
+            quotaCount: 1,
+          }).catch(() => "");
+          await publishRealtimeEvent({
+            tenantId: d.tenantId,
+            type: "message.created",
+            payload: {
+              id: localId || undefined,
+              conversationId: d.conversationId,
+              messageId: extId,
+              body: logBody,
+              type: "poll",
+              direction: "outgoing",
+              senderType: "bot",
+              createdAt: now.toISOString(),
+            },
+          }).catch(() => {});
+        }
+        sent += 1;
+      } catch (err) {
+        failed += 1;
+        await query(
+          'UPDATE "PollDispatch" SET status = \'failed\', "errorMessage" = $1 WHERE id = $2',
+          [err instanceof Error ? err.message : "Gagal mengirim poll", d.id],
+        );
       }
-      sent += 1;
-    } catch (err) {
-      failed += 1;
-      await query(
-        'UPDATE "PollDispatch" SET status = \'failed\', "errorMessage" = $1 WHERE id = $2',
-        [err instanceof Error ? err.message : "Gagal mengirim poll", d.id],
-      );
     }
-  }
-  for (const [tenantId, contactIds] of sentContactsByTenant) {
-    const settings = tenantSettings.get(tenantId);
-    if (!settings || contactIds.length === 0) continue;
-    try {
-      await recordOutreachSentBatch(tenantId, contactIds, settings);
-    } catch (err) {
-      console.warn("polls: recordOutreachSentBatch failed", err);
+  } finally {
+    for (const [tenantId, contactIds] of sentContactsByTenant) {
+      const settings = tenantSettings.get(tenantId);
+      if (!settings || !settings.enabled || contactIds.length === 0) continue;
+      await recordOutreachSentBatch(tenantId, contactIds, settings).catch((err) => {
+        console.warn("polls: recordOutreachSentBatch failed", err);
+      });
     }
   }
   try {
