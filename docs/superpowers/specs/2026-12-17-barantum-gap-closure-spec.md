@@ -1,11 +1,12 @@
-# Spec Penutupan Gap Fitur: PintaSend vs Barantum, Mekari Qontak, Cekat.AI & SleekFlow
+# Spec Penutupan Gap Fitur: PintaSend vs Barantum, Mekari Qontak, Cekat.AI, SleekFlow & WATI
 
-**Date:** 2026-12-17 (Unified 4-Competitor Benchmark) — diperbarui 2026-12-18 (Optimasi Jalur Panas D1/KV) — diperbarui 2026-12-22 (Demo Gratis 14 Hari, AI Setup Wizard, Prompt Generator, Whitelabel `/bot`, UUIDv7, Platform Metrics 7/30/90 Hari & Katalog Paket Tanpa Harga)  
+**Date:** 2026-12-17 (Unified 4-Competitor Benchmark) — diperbarui 2026-12-18 (Optimasi Jalur Panas D1/KV) — diperbarui 2026-12-22 (Demo Gratis 14 Hari, AI Setup Wizard, Prompt Generator, Whitelabel `/bot`, UUIDv7, Platform Metrics 7/30/90 Hari & Katalog Paket Tanpa Harga) — diperbarui 2026-12-22 (Benchmark WATI: +18 baris gap baru §2.1, fase P2.5–P2.10 & P3.5–P3.7)  
 **References:**
 - **Barantum Omnichannel:** `https://www.barantum.com/id/pricing?tab=omnichannel`
 - **Mekari Qontak:** `https://qontak.com`
 - **Cekat.AI:** `https://cekat.ai/fitur`
 - **SleekFlow:** `https://sleekflow.io/en-id/pricing`
+- **WATI:** `https://www.wati.io/id/pricing-comparison/?billing_period=annual`
 - **OpenWA Gateway:** `https://github.com/rmyndharis/OpenWA`
 
 **Status:** Living Spec (Ready for Phased Implementation)
@@ -30,7 +31,7 @@
 - [x] **Tenant Billing & Invoice Center (`/billing`):** Daftar terpadu `Order` & `Invoice` (Lunas / Belum Dibayar / Kedaluwarsa), filter status/jenis/search, pagination, aksi **Bayar**, modal **Detail & Cetak PDF**, serta tab **Penggunaan & Biaya AI** khusus `owner` & `tenant_admin`.
 - [x] **Campaign, Billing & Cloudflare Edge:** Broadcast massal, D1 hot-path (`pintasend-chat`), KV cache, cron sync 2 jam ke Neon (`chat-sync-pintasend`), maintenance cron (`maintenance-pintasend`), self-serve Tripay, dan Platform Admin Console.
 - [x] **Kirim Transkrip Chat via WhatsApp:** Tombol **Transkrip** di Inbox WhatsApp (nomor tujuan default nomor kontak, bisa diubah; tetap bisa dipakai saat percakapan selesai) dan opsi kirim transkrip saat akhir sesi Livechat standalone/widget. Transkrip dikirim sebagai pesan WhatsApp lewat device siap tenant, tanpa email. Spec: `docs/superpowers/specs/2026-12-21-whatsapp-transcript-design.md`.
-- [x] **Demo Gratis 14 Hari:** Registrasi via tab `/register` / `/register?mode=demo` (`demo: true` → redirect `/home`), plan "Demo 14 Hari" + `Tenant.trialEndsAt`, kuota demo (3 user, 500 pesan/bulan, 200 kontak, 100 MAU, 1 campaign/bulan maks 50 penerima, 100 MB storage, 50 balasan AI/hari, 10 Knowledge Base, 2 device WhatsApp, 1 livechat), gate `TENANT_TRIAL_EXPIRED` saat trial habis (operasi & AI diblokir, menu operasional disembunyikan, banner upgrade), serta info demo di landing (Pricing, CTA, Footer). Spec: `docs/superpowers/specs/2026-12-21-demo-trial-14-hari-design.md`.
+- [x] **Demo Gratis 14 Hari:** Registrasi via tab `/register` / `/register?mode=demo` (`demo: true` → redirect `/home`), plan "Demo 14 Hari" + `Tenant.trialEndsAt`, kuota demo (1 user, tanpa batas chat bulanan, 50 kontak, 100 MAU, 1 campaign/bulan maks 50 penerima, 100 MB storage, 50 balasan AI/hari dengan fallback ke bot auto-reply biasa/keyword, 10 Knowledge Base, 2 device WhatsApp, 1 livechat), gate `TENANT_TRIAL_EXPIRED` saat trial habis (operasi & AI diblokir, menu operasional disembunyikan, banner upgrade), serta info demo di landing (Pricing, CTA, Footer). Spec: `docs/superpowers/specs/2026-12-21-demo-trial-14-hari-design.md`.
 - [x] **AI Bot Setup Wizard (`/bot/setup`):** Wizard 5 langkah (Profil Usaha → Periksa & Aktifkan AI → Knowledge Base → Uji Simulasi → Selesai) dengan progres tersimpan di tabel `TenantAiSetup` dan endpoint `GET/PATCH /api/bot/ai-setup`; tenant dengan izin `bot:manage` yang belum selesai dialihkan dari `/bot` ke wizard. Spec: `docs/superpowers/specs/2026-12-21-ai-setup-wizard-design.md`.
 - [x] **AI System Prompt Generator:** Tombol **Buat dengan AI** di Pengaturan AI memanggil `POST /api/bot/ai-config/generate-prompt` untuk menyusun draf Nama Persona + System Prompt dari profil usaha dan Knowledge Base aktif, lengkap dengan rate limit, Spend Cap, dan pencatatan `AiUsageLog` fitur `system_prompt_generate`. Spec: `docs/superpowers/specs/2026-12-21-ai-system-prompt-generator-design.md`.
 - [x] **Polish & Whitelabel `/bot` + Livechat:** Header `/bot` baru (ikon Robot, tombol Setup Wizard), panel AI & Knowledge Base ditulis ulang (strip metrik, tab scroll + badge, kartu terpisah, toggle modern, KB/playground gaya bubble chat, leads table berlabel Indonesia), serta penghapusan istilah vendor/LLM (Gemini/LLM) dari seluruh teks dan pesan error yang terlihat tenant; standalone Livechat di-polish responsif & dinamis.
@@ -41,6 +42,8 @@
 ---
 
 ## 2. Matriks Perbandingan Fitur: Barantum vs Mekari Qontak vs Cekat.AI vs SleekFlow vs PintaSend
+
+> Benchmark **WATI** (2026-12-22) tidak ditambahkan sebagai kolom di matriks ini — lihat **§2.1 Gap Baru dari Benchmark WATI** di bawah matriks (baris 37–56) agar matriks 4-kompetitor yang ada tetap utuh.
 
 > Legenda Status PintaSend: **`[x] Go Live`** · **`[~] Parsial`** · **`[ ] Gap`**
 
@@ -82,6 +85,35 @@
 | 34 | **Demo Gratis 14 Hari (Self-Serve Trial)** | — | — | — | — | `[x] Go Live` (`/register?mode=demo` + kuota demo + gate trial habis + info landing) | — |
 | 35 | **Platform Admin Cross-Tenant Metrics (Rentang 7/30/90 Hari)** | ✓ | ✓ | ✓ | ✓ | `[x] Go Live` (`/platform/metrics` + `GET /api/platform/metrics?days=`) | — |
 | 36 | **UUIDv7 Time-Ordered IDs (Semua Tabel)** | — | — | — | — | `[x] Go Live` (generator app + default DB Neon + migrasi data v4→v7 Neon/D1) | — |
+
+### 2.1 Gap Baru dari Benchmark WATI (2026-12-22)
+
+> Sumber: `https://www.wati.io/id/pricing-comparison/?billing_period=annual` (paket WATI: Growth / Pro / Business, tagihan tahunan). Kolom competitor diringkas per baris; kolom PintaSend menunjukkan status saat ini. Fitur WATI yang **sudah** dimiliki PintaSend (shared inbox, auto-routing, jam operasional, chatbot bertingkat, broadcast, CSAT, dsb.) tidak diulang di sini.
+
+| No | Area Fitur | WATI (Growth/Pro/Business) | PintaSend | Prioritas Gap |
+| :- | :--- | :--- | :--- | :-: |
+| 37 | **Smart Audience Segments (Tanpa Filter Manual)** | ✓ Segmen audiens cerdas bawaan, meningkatkan engagement & deliverability | `[ ] Gap` (`Contact.tags` ada, belum ada segmen dinamis berbasis perilaku/atribut) | **P2** |
+| 38 | **Atribut Kontak Kustom & Impor/Ekspor Kontak** | ✓ Atribut kontak khusus + impor/ekspor kontak | `[~] Parsial` (impor CSV/Excel ada; atribut kustom = P2.1 Custom Fields) | **P2** |
+| 39 | **Perutean Berbasis Kata Kunci & Webhook Chatbot/Konektor** | ✓ Routing chat berbasis kata kunci; webhook chatbot & konektor pihak ketiga (Pro+) | `[~] Parsial` (`BotRule` keyword 1-step; belum routing berbasis kata kunci ke antrean/agen & webhook keluar untuk chatbot) | **P2** |
+| 40 | **Pengayaan Data Chatbot (Chatbot Data Enrichment)** | ✓ Chatbot dapat memperkaya data kontak saat percakapan | `[ ] Gap` (belum ada enrichment otomatis dari balasan chatbot) | **P3** |
+| 41 | **Chatbot Saling Terhubung (Multi-Flow Handoff)** | ✓ Chatbot dapat memanggil/menyerahkan ke chatbot lain | `[ ] Gap` (baru 1 level `BotRule` + fallback menu) | **P3** |
+| 42 | **Agen AI Bertingkat + Kredit AI Bulanan** | ✓ Astra AI agent 1/1/2/tak terbatas + kredit Wati AI bulanan (2k–20k) per paket | `[~] Parsial` (AI agent ada; belum tiering per paket & belum model kuota kredit AI sebagai unit monetisasi) | **P2** |
+| 43 | **Terjemahan AI di Inbox (In-Chat Translation)** | ✓ Terjemahkan pesan instan & balas dalam bahasa sendiri tanpa keluar inbox (Beta) | `[ ] Gap` | **P3** |
+| 44 | **Visibilitas Chat Operator (Scoped Agent Access)** | ✓ Batasi akses operator hanya ke percakapan yang ditugaskan | `[~] Parsial` (RBAC granular ada; belum mode "hanya percakapan saya" per agen) | **P3** |
+| 45 | **Tahapan Lead & Pemilik Kontak (Lead Stages + Contact Owner)** | ✓ Tahapan lead + tetapkan pemilik kontak | `[~] Parsial` (`MarketingLead` status; belum stage pipeline & contact owner) → dirangkum P2.1 | **P2** |
+| 46 | **Template Karousel, Penawaran Waktu Terbatas & Kupon Katalog** | ✓ Template karousel, limited-time offer, template katalog & kupon | `[ ] Gap` (rich messaging UI ada; belum template karousel/flash-sale) | **P3** |
+| 47 | **Retargeting Broadcast (Baca & Balasan) + Urutan Siaran + Asisten Template AI** | ✓ Retargeting untuk baca/balas, retargeting balasan cepat tertentu, urutan siaran (broadcast sequence), asisten template AI | `[~] Parsial` (broadcast & penjadwalan ada; belum retargeting/sequence & AI template generator untuk broadcast — canned response generator sudah ada) | **P2** |
+| 48 | **Pelacakan Klik URL & ROI Kampanye (Shopify)** | ✓ Lacak klik URL per broadcast; ROI kampanye untuk pengguna aplikasi Shopify | `[ ] Gap` (URL tracking klik campaign belum ada) | **P2** |
+| 49 | **Kanal SMS & RCS** | ✓ SMS (Business) + RCS (biaya penyiapan mungkin berlaku) | `[ ] Gap` | **P3** |
+| 50 | **Formulir Lead Generation WhatsApp** | ✓ Formulir 2/10 + formulir generasi lead WhatsApp | `[ ] Gap` (widget livechat ada; belum form lead terstruktur via WhatsApp) | **P3** |
+| 51 | **Dasbor Analitik Lengkap & Laporan Terjadwal** | ✓ Dasbor dasar→semua analitik inbox, ringkasan kampanye, metrik ketersediaan operator, efisiensi tiket, balasan cepat siaran, laporan terjadwal, ekspor laporan on-demand | `[~] Parsial` (`/analytics` KPI+CSAT+export; belum laporan terjadwal/email, metrik agen lanjutan) | **P2** |
+| 52 | **Manajemen Pesanan & Pembayaran WhatsApp (Order Mgmt, WhatsApp Pay, Checkout Katalog)** | ✓ Manajemen pesanan, Shoflo/PayTab/pembayaran lain, API WhatsApp Pay, checkout katalog, aplikasi checkout pihak ketiga | `[ ] Gap` (P2.4 In-Chat Payment Link menutup sebagian; belum order management & katalog checkout) | **P2** |
+| 53 | **Konektor E-Commerce (Shopify, WooCommerce, dll.) & Sinkronisasi Katalog** | ✓ Shopify (+$4.9/bln), WooCommerce, Zoho, Hubspot, Salesforce, Twilio, Google Sheets, Zapier; sync katalog dua arah, event Shopify di aturan otomasi, sinkronisasi segmen Shopify, profil pelanggan dua arah | `[~] Parsial` (P2.4 e-commerce triggers; belum katalog sync & konektor native) | **P2** |
+| 54 | **Keamanan Enterprise: IP Allowlist, Hosting Khusus, Penghapusan Chat Otomatis, Peran Terperinci, Domain Khusus** | ✓ IP allowlist, dedicated hosting, auto chat deletion, detailed roles, custom domain, verifikasi Meta Business | `[ ] Gap` (audit log tenant = P3.4; belum IP allowlist per key, retensi/auto-delete chat, domain khusus) | **P2** |
+| 55 | **API & Webhook WhatsApp Publik + Batas Kuota API** | ✓ API kontak/pesan/penugasan/status tiket/mulai chatbot/atribut massal; batas API 10K–20M/bln, rate limit 30–100 calls/10s, webhook 2–4 | `[x] Go Live` (public API v1 + API keys + rate limit KV; belum kuota API per paket & endpoint tiket/status) | **P3** |
+| 56 | **Dukungan Berjenjang (CSM, Onboarding Terpandu, Dukungan Prioritas)** | ✓ Email 24/5→24/7, chat, prioritas, CSM khusus, onboarding terpandu, setup khusus | `[ ] Gap` (bukan fitur produk; catat sebagai jalur monetisasi layanan) | **P3** |
+
+**Fitur WATI yang sudah setara/unggul di PintaSend (tidak perlu gap closure):** shared team inbox, assign/claim/note, balasan cepat, tag/filter/ekspor chat, chatbot menu & keyword (1-step), jam operasional + OOO, penugasan round robin, penyamaran nomor & nama operator, broadcast massal + penjadwalan + kecepatan tinggi (OpenWA pacing), multi nomor WhatsApp, widget chat situs, katalog produk WA, CTWA (OpenWA 0.38 `adReferral` — tinggal attribution, baris 24), analitik inbox dasar, ekspor CSV, billing & kuota per paket.
 
 ---
 
@@ -149,6 +181,18 @@ Menutup gap pengelolaan penyimpanan (*Cloud Storage*) sekaligus menjaga pemakaia
   - **In-Chat Payment Link:** Agen atau AI dapat membuat link pembayaran instan (via Tripay/payment gateway tenant) dan mengirimkannya langsung ke chat pelanggan, lengkap dengan notifikasi status lunas otomatis ke thread Inbox.
   - **E-Commerce Triggers:** Endpoint webhook siap pakai untuk Shopify / WooCommerce / toko custom agar otomatis mengirim konfirmasi order & nomor resi via WhatsApp.
 
+### Fase P2.5 — Gap WATI: Segmentasi, Routing Lanjut & Monetisasi AI (2026-12-22)
+- **P2.5.1 Smart Audience Segments:** Mesin segmen dinamis berbasis atribut/Tags/perilaku (mis. "kontak yang membaca broadcast tapi belum balas", "lead terbuka > 7 hari"), cache KV, reusable sebagai audiens Campaign & Poll; ekspor segmen CSV.
+- **P2.5.2 Keyword Routing & Webhook Chatbot:** Perluas `BotRule` menjadi routing antrean/agen berbasis kata kunci (dispatch ke `Team` tertentu), plus **webhook keluar** saat chatbot butuh aksi eksternal (menutup paritas "webhook chatbot dan konektor pihak ketiga" WATI; beririsan dengan P2.2 AI Tool Calling).
+- **P2.5.3 Tiering AI Agent + Kuota Kredit AI:** Model monetisasi "kredit AI" per paket (unit kredit bulanan, burn per fitur AI: reply, generate prompt, quality audit) — extends `Plan.maxAiRepliesPerDay` & Spend Cap menjadi sistem kredit; tampilkan sisa kredit di `/bot` & `/ai-usage`.
+- **P2.5.4 Broadcast Intelligence:** Retargeting (pengirim ulang ke kontak yang **baca tapi tidak balas**, dan ke yang balas cepat dengan pesan lanjutan), **broadcast sequence** (urutan bertenggat), **URL click tracking** per broadcast (link pendek + pencatatan klik di `MessageLog`/event), dan **Asisten Template AI** untuk broadcast (generator template kampanye, extends `AiFeature` + Prompt Generator yang sudah ada).
+- **P2.5.5 Keamanan Enterprise Tenant:** **IP allowlist per API key/device** (extends `ApiKey` + gate di `src/lib/apiKeys.ts`), **retensi/auto-delete chat** per tenant (cron maintenance, paritas "penghapusan chat otomatis"), dan **domain khusus** untuk livechat widget (custom domain + TLS via Cloudflare for SaaS).
+
+### Fase P2.6 — Gap WATI: Commerce & Katalog (2026-12-22)
+- **P2.6.1 Manajemen Pesanan:** Tabel `Order` tenant (id eksternal, status, item, total) + endpoint sinkron dari webhook e-commerce (P2.4) dan input manual agen; panel pesanan di sidebar Inbox.
+- **P2.6.2 Katalog Checkout & Kupon:** Perluas `catalog/products` (OpenWA rich messaging) menjadi alur checkout in-chat (pilih item → keranjang → link bayar P2.4 → konfirmasi), template **kupon** & **penawaran waktu terbatas** (limited-time offer) sebagai tipe pesan baru via OpenWA.
+- **P2.6.3 Sinkronisasi Katalog E-Commerce:** Konektor Shopify/WooCommerce (API resmi tenant) untuk sinkronisasi katalog dua arah + event order/stok sebagai pemicu aturan otomasi (paritas "event Shopify dalam aturan otomasi" & "sinkronisasi profil pelanggan dua arah" WATI).
+
 ---
 
 ### Fase P3 — Marketplace, Ads Attribution, Call AI Summary & Mobile Experience
@@ -158,6 +202,20 @@ Menutup gap pengelolaan penyimpanan (*Cloud Storage*) sekaligus menjaga pemakaia
 - **P3.4 Tenant Audit Log, MAC Meter & PWA Push Notification:**
   - Halaman **Audit Log Aktivitas Tim** untuk Owner/Admin tenant + meter **Monthly Active Contacts (MAC)**.
   - `manifest.webmanifest` + Service Worker + Web Push (VAPID) untuk notifikasi real-time di HP & Desktop.
+
+### Fase P3.5 — Gap WATI: Kanal & Formulir Tambahan (2026-12-22)
+- **P3.5.1 Kanal SMS & RCS:** Adapter SMS (provider Indonesia: Tokocabang/Voucher/Infobip) & RCS (via BSP) sebagai `ChannelAccount` tipe baru; masuk ke unified inbox & campaign.
+- **P3.5.2 Formulir Lead Generation WhatsApp:** Widget/formulir terstruktur (nama, kebutuhan, dropdown) yang otomatis membuat `MarketingLead` + pesan balasan ke WhatsApp pelanggan (paritas "formulir generasi lead WhatsApp" WATI).
+
+### Fase P3.6 — Gap WATI: AI Inbox Experience (2026-12-22)
+- **P3.6.1 Terjemahan AI di Inbox:** Tombol terjemahkan per pesan & mode auto-translate balas (paritas "Terjemahan AI" WATI); model teks murah, dicatat sebagai `AiFeature` `chat_translation` dengan Spend Cap.
+- **P3.6.2 Scoped Agent Visibility:** Mode "hanya percakapan saya" per agen (extends `_access.loadMemberInboxAccess` + filter list).
+- **P3.6.3 Chatbot Data Enrichment & Multi-Flow Handoff:** Chatbot menulis atribut kontak saat percakapan (enrichment) dan kemampuan chatbot memanggil/menyerahkan ke chatbot/flow lain (extends `BotFlow` state machine).
+
+### Fase P3.7 — Gap WATI: Analitik Lanjut & Kuota API (2026-12-22)
+- **P3.7.1 Laporan Terjadwal & Metrik Agen Lanjut:** Cron email/WA laporan analitik (inbox, kampanye, SLA, ketersediaan operator, efisiensi tiket); extends `/analytics` + maintenance worker.
+- **P3.7.2 Kuota API per Paket & Endpoint Manajemen:** Batas panggilan API bulanan per `Plan` (extends `quota.ts`), endpoint API status tiket/penugasan untuk otomasi eksternal, dan rate limit per key yang bisa dikonfigurasi per paket.
+- **P3.7.3 Dukungan Berjenjang (Non-Produk):** SLA dukungan & onboarding terpandu sebagai bagian paket Business — dicatat untuk strategy monetisasi, bukan implementasi kode.
 
 ---
 
@@ -227,7 +285,7 @@ DDL: `prisma/d1-migrations/2026-12-18-credit-d1.sql` (sudah diterapkan ke D1 rem
 
 ### 6.1 Demo Gratis 14 Hari
 - **Skema & migrasi:** `Plan.maxAiRepliesPerDay` (kuota balasan AI harian WIB bila terisi), `Tenant.trialEndsAt` (Neon `TIMESTAMPTZ`, D1 `pintasend-auth` `TEXT`), baris `Plan` "Demo 14 Hari" (`id 00000000-0000-7000-8000-000000000104`, `isPublic=false`, `priceMonthly=0`, `kind='subscription'`, `maxAiRepliesPerDay=50`). Migrasi: `prisma/migrations/2026-12-21-demo-trial.sql`, `prisma/d1-migrations/2026-12-21-tenant-trial-ends-at.sql` (keduanya sudah diterapkan ke Neon & D1).
-- **Limit demo:** 3 user, 500 pesan/bulan, 200 kontak, 100 MAU, 1 campaign/bulan (maks 50 penerima), 100 MB storage, 50 balasan AI/hari, 10 Knowledge Base, 2 device WhatsApp, 1 livechat. Telegram diabaikan untuk demo.
+- **Limit demo:** 1 user, tanpa batas chat bulanan (`maxMessagesPerMonth = NULL`), 50 kontak, 100 MAU, 1 campaign/bulan (maks 50 penerima), 100 MB storage, 50 balasan AI/hari (saat tercapai beralih ke bot auto-reply biasa/keyword & menu fallback non-LLM), 10 Knowledge Base, 2 device WhatsApp, 1 livechat. Telegram diabaikan untuk demo. Migrasi terbaru: `prisma/migrations/2026-12-26-demo-trial-remove-monthly-cap.sql`.
 - **Alur registrasi:** Landing (Hero) CTA ke `/register?mode=demo`; `/register` punya tab **Paket Berbayar** / **Coba Demo Gratis 14 Hari**; `POST /api/auth/register` dengan `demo: true` memanggil `registerTenantOwner(input, { demo: true })` → plan Demo, `activatedAt=now`, `trialEndsAt=now+14 hari`, clone D1 berisi `trialEndsAt`, redirect `/home`.
 - **Gate trial habis:** `getTenantActivation` mengisi `trialEndsAt`/`trialExpired`; `assertTenantCanOperate` mengembalikan `TENANT_TRIAL_EXPIRED`; device/kirim pesan/AI otomatis diblokir, menu operasional disembunyikan, banner upgrade di layout & halaman Langganan. Upgrade berbayar (subscription maupun top-up Espresso dari plan Demo) mengosongkan `trialEndsAt`.
 - **Info landing:** Kotak Demo di `Pricing.tsx` (batas demo, tanpa kartu kredit, data tetap tersimpan, tombol `/register?mode=demo`), tautan di `CtaSection.tsx` dan `Footer.tsx`, serta tautan CTA di `Hero.tsx`.

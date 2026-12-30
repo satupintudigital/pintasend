@@ -1,0 +1,1212 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Surat Penawaran PintaSend untuk Kampus — PT. Satu Pintu Digital</title>
+<style>
+  :root {
+    --navy: #092540;
+    --ink: #1d293b;
+    --muted: #5a6d7f;
+    --line: #e2e7f0;
+    --soft: #f7fafb;
+    --blue: #0183c7;
+    --blue-soft: #f0f9ff;
+    --blue-border: #b9e6fd;
+    --amber: #91400d;
+    --amber-border: #f2c48d;
+    --amber-bg: #fffdf5;
+  }
+
+  * { box-sizing: border-box; }
+
+  @page { size: A4 portrait; margin: 0; }
+
+  html, body { margin: 0; padding: 0; }
+
+  body {
+    background: #e9edf3;
+    color: var(--ink);
+    font-family: "Times New Roman", Times, serif;
+    font-size: 10.2pt;
+    line-height: 1.48;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* ---------- Toolbar (screen only) ---------- */
+  .toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px 20px;
+    background: var(--navy);
+    color: #fff;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .toolbar strong { color: #8fd6ff; }
+  .toolbar-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+  .toolbar button {
+    border: 0;
+    border-radius: 6px;
+    padding: 8px 14px;
+    background: var(--blue);
+    color: #fff;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .toolbar button:hover { background: #019ae8; }
+  .toolbar button.secondary {
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, .55);
+  }
+  .toolbar button.secondary:hover { background: rgba(255, 255, 255, .14); }
+
+  /* ---------- Page ---------- */
+  .page {
+    width: 210mm;
+    min-height: 297mm;
+    margin: 10mm auto;
+    padding: 12mm 16mm 8mm;
+    background: #fff;
+    box-shadow: 0 2px 16px rgba(9, 37, 64, .16);
+    display: flex;
+    flex-direction: column;
+  }
+  .page-content { flex: 1 1 auto; }
+
+  /* ---------- Letterhead ---------- */
+  .letterhead {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10mm;
+    padding-bottom: 3.2mm;
+    border-bottom: 1.6px solid var(--navy);
+  }
+  .letterhead img { height: 12.5mm; width: auto; display: block; }
+  .company-info {
+    text-align: right;
+    font-size: 8.6pt;
+    line-height: 1.42;
+    color: var(--ink);
+  }
+  .company-info strong {
+    display: block;
+    margin-bottom: .6mm;
+    color: var(--navy);
+    font-size: 9.6pt;
+    letter-spacing: .03em;
+  }
+
+  /* ---------- Running header (pages 2+) ---------- */
+  .running-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6mm;
+    padding-bottom: 2.4mm;
+    margin-bottom: 4.5mm;
+    border-bottom: 1px solid var(--line);
+    font-size: 8.2pt;
+    letter-spacing: .03em;
+    color: var(--navy);
+  }
+  .running-head .run-title { font-weight: 700; text-transform: uppercase; }
+  .running-head .run-ref {
+    flex: none;
+    color: var(--muted);
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 8pt;
+    letter-spacing: 0;
+  }
+
+  /* ---------- Page 1 blocks ---------- */
+  .date-line { text-align: right; margin: 4.5mm 0 3.5mm; font-size: 10pt; }
+
+  .meta { margin-bottom: 4mm; }
+  .meta-row {
+    display: grid;
+    grid-template-columns: 16mm 3.5mm 1fr;
+    align-items: baseline;
+    margin-bottom: .5mm;
+  }
+  .meta-value { font-weight: 700; }
+  .meta-value.normal { font-weight: 400; }
+
+  .recipient { margin: 0 0 4.2mm 0; line-height: 1.5; }
+  .recipient p { margin: 0; }
+  .recipient p + p { margin-left: 17mm; }
+  .recipient .yth { font-weight: 700; margin-left: 0; }
+  .recipient .campus { font-weight: 700; }
+
+  .letter p { margin: 0 0 3mm; text-align: justify; }
+  .letter p:last-child { margin-bottom: 0; }
+
+  /* ---------- Section heading ---------- */
+  .section-title {
+    display: flex;
+    align-items: center;
+    gap: 2.2mm;
+    margin: 5.5mm 0 2.4mm;
+    color: var(--navy);
+    font-size: 10.8pt;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: .02em;
+    text-transform: uppercase;
+  }
+  .section-title::before {
+    content: "";
+    flex: none;
+    width: 0.9mm;
+    height: 5.2mm;
+    background: var(--blue);
+    border-radius: 1px;
+  }
+  .section-title:first-child { margin-top: 0; }
+
+  .lead { margin: 0 0 2.6mm; text-align: justify; }
+
+  /* ---------- Tables ---------- */
+  .table-wrap {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow: hidden;
+    margin-bottom: 3.2mm;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9.4pt;
+    line-height: 1.4;
+  }
+  th, td {
+    padding: 1.8mm 2.8mm;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--line);
+  }
+  tr:last-child > td, tr:last-child > th { border-bottom: 0; }
+  thead th {
+    background: #fafafd;
+    color: var(--navy);
+    font-size: 8.4pt;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    vertical-align: middle;
+  }
+
+  .compare-table td:first-child { width: 47%; }
+  .compare-table tbody tr:nth-child(even) { background: var(--soft); }
+
+  /* Package table */
+  .plan-table { font-size: 8.8pt; line-height: 1.32; }
+  .plan-table th, .plan-table td { padding: 1.55mm 2.4mm; }
+  .plan-table thead th { vertical-align: top; padding-top: 2mm; padding-bottom: 2mm; }
+  .plan-table thead th:first-child { width: 24%; }
+  .plan-table thead th:not(:first-child) { width: 25.33%; text-align: center; }
+  .plan-table .th-sub {
+    display: block;
+    margin-top: .7mm;
+    font-size: 7.4pt;
+    font-weight: 400;
+    letter-spacing: .02em;
+    text-transform: none;
+    opacity: .82;
+  }
+  .plan-table td { text-align: center; }
+  .plan-table td.row-label {
+    text-align: left;
+    font-weight: 700;
+    color: var(--navy);
+    font-size: 8.7pt;
+  }
+  .plan-table thead th.rec {
+    background: var(--navy);
+    color: #fff;
+  }
+  .plan-table td.rec { background: #f4fbff; }
+  .plan-table tbody tr:nth-child(even) td.rec { background: #ebf7ff; }
+  .plan-table td.rec { font-weight: 700; }
+  .plan-table .price-row td {
+    padding-top: 2mm;
+    padding-bottom: 1.2mm;
+    border-top: 2px solid var(--navy);
+    font-weight: 700;
+    font-size: 9.1pt;
+  }
+  .plan-table .price-row td.row-label { font-size: 8.7pt; }
+  .plan-table .price-row .sub,
+  .plan-table .term-row .sub {
+    display: block;
+    margin-top: .3mm;
+    font-size: 7.7pt;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .plan-table .price-row td.rec .sub,
+  .plan-table .term-row td.rec .sub { color: #3d5a73; }
+  .plan-table .term-row td {
+    padding-top: 1.2mm;
+    padding-bottom: 1.2mm;
+    font-weight: 700;
+    font-size: 9.1pt;
+  }
+  .plan-table .term-row td.row-label { font-size: 8.7pt; }
+  .plan-table .term-row td.rec { background: #dff1fe; }
+  .plan-table .term-row.best td { background: #eaf6fe; }
+  .plan-table .term-row.best td.rec { background: #d3ecfd; }
+
+  .table-note {
+    margin: -1.6mm 0 3.4mm;
+    color: var(--muted);
+    font-size: 8pt;
+    line-height: 1.4;
+  }
+
+  /* ---------- Boxes & callouts ---------- */
+  .box {
+    padding: 2.7mm 4mm;
+    margin-bottom: 3.2mm;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--soft);
+    font-size: 9.4pt;
+    line-height: 1.45;
+  }
+  .box-title { margin-bottom: 1.4mm; color: var(--navy); font-weight: 700; }
+  .box ul { margin: 0; padding-left: 4.4mm; }
+  .box li { margin-bottom: 1.1mm; }
+  .box li:last-child { margin-bottom: 0; }
+
+  .callout {
+    padding: 2.7mm 4mm;
+    margin-bottom: 3.2mm;
+    border-radius: 6px;
+    font-size: 9.3pt;
+    line-height: 1.46;
+  }
+  .callout strong { display: block; margin-bottom: .5mm; }
+  .callout.amber {
+    background: var(--amber-bg);
+    border: 1px solid var(--amber-border);
+    border-left: 3px solid #d97705;
+    color: var(--amber);
+  }
+  .callout.blue {
+    background: var(--blue-soft);
+    border: 1px solid var(--blue-border);
+    border-left: 3px solid var(--blue);
+    color: var(--ink);
+  }
+  .callout.blue strong { display: inline; color: var(--navy); }
+
+  /* Bundle grid */
+  .bundle-box {
+    padding: 2.7mm 3.4mm;
+    margin-bottom: 3.2mm;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--soft);
+  }
+  .bundle-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4mm;
+    margin-bottom: 2.2mm;
+    color: var(--navy);
+    font-size: 9.3pt;
+  }
+  .bundle-head span { color: var(--muted); font-size: 8.2pt; }
+  .bundle-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1.8mm;
+  }
+  .bundle-grid .cell {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2mm;
+    padding: 1.7mm 2.4mm;
+    background: #fff;
+    border: 1px solid #e4ebf3;
+    border-radius: 4px;
+    font-size: 8.4pt;
+    line-height: 1.3;
+  }
+  .bundle-grid .cell span { color: var(--ink); }
+  .bundle-grid .cell b { flex: none; color: var(--navy); }
+  .bundle-grid .cell.total {
+    background: var(--navy);
+    border-color: var(--navy);
+    color: #fff;
+  }
+  .bundle-grid .cell.total span,
+  .bundle-grid .cell.total b { color: #fff; }
+  .bundle-grid .cell.wide { grid-column: span 2; }
+
+  /* Value cards */
+  .value-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2.4mm;
+    margin-bottom: 3.4mm;
+  }
+  .value-card {
+    padding: 2.8mm 3.4mm;
+    border: 1px solid #dde6ef;
+    border-radius: 6px;
+    background: #fff;
+  }
+  .value-card h3 {
+    margin: 0 0 1.1mm;
+    color: var(--navy);
+    font-size: 9.8pt;
+    line-height: 1.3;
+  }
+  .value-card p { margin: 0; font-size: 9.2pt; line-height: 1.42; }
+
+  /* Add-on helper */
+  .addon-table td:first-child { width: 21%; font-weight: 700; color: var(--navy); }
+  .addon-table td:last-child { width: 27%; }
+  .addon-table .rec { color: var(--blue); }
+
+  /* Methodology */
+  .method-table td:first-child { width: 23%; font-weight: 700; color: var(--navy); }
+  .method-table td:nth-child(2) { width: 62%; }
+  .method-table td:last-child { width: 15%; white-space: nowrap; }
+  .method-table tbody tr:nth-child(even) { background: var(--soft); }
+
+  /* Closing */
+  .closing { margin-top: 2mm; }
+  .closing p { margin: 0 0 3mm; text-align: justify; }
+  .signature { margin-top: 4mm; }
+  .signature p { margin: 0; }
+  .signature .company-name { margin-top: .6mm; font-weight: 700; color: var(--navy); }
+  .sign-space { height: 22mm; }
+  .signature .signer-name { font-weight: 700; color: var(--navy); }
+  .signature .signer-title { margin-top: .2mm; font-size: 9.4pt; color: var(--muted); }
+
+  /* ---------- Footer ---------- */
+  .page-footer {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 8mm;
+    margin-top: 4mm;
+    padding-top: 2mm;
+    border-top: 1px solid var(--line);
+    font-size: 7.6pt;
+    line-height: 1.4;
+  }
+  .footer-title { color: var(--navy); font-weight: 700; }
+  .footer-note { margin-top: .5mm; color: #8493a3; font-size: 7.2pt; }
+  .page-number { flex: none; color: var(--navy); font-weight: 700; font-size: 8pt; }
+
+  /* Placeholder marker (only visible on screen) */
+  .ph { background: #fff3bf; border-radius: 2px; padding: 0 1px; }
+  .ph.is-filled { background: transparent; padding: 0; }
+
+  /* ---------- Form panel (screen only) ---------- */
+  .form-panel {
+    max-width: 210mm;
+    margin: 10mm auto 0;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 12px;
+    color: var(--ink);
+  }
+  .form-panel details {
+    background: #fff;
+    border: 1px solid #d7e0ea;
+    border-radius: 8px;
+    box-shadow: 0 2px 10px rgba(9, 37, 64, .08);
+    overflow: hidden;
+  }
+  .form-panel summary {
+    list-style: none;
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 11px 16px;
+    background: #f4f8fb;
+    border-bottom: 1px solid #d7e0ea;
+    color: var(--navy);
+    font-weight: 700;
+  }
+  .form-panel summary::-webkit-details-marker { display: none; }
+  .form-panel summary span { color: var(--muted); font-weight: 400; font-size: 11px; }
+  .form-panel details:not([open]) summary { border-bottom: 0; }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 14px;
+    padding: 14px 16px;
+  }
+  .form-grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: var(--navy);
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .form-grid label.wide { grid-column: span 2; }
+  .form-grid input {
+    width: 100%;
+    padding: 7px 9px;
+    border: 1px solid #cbd6e2;
+    border-radius: 5px;
+    background: #fff;
+    color: var(--ink);
+    font: inherit;
+    font-weight: 400;
+  }
+  .form-grid input:focus { outline: 2px solid #9fd8f7; border-color: var(--blue); }
+  .number-row { display: flex; gap: 6px; }
+  .number-row input { flex: 1; min-width: 0; }
+  .number-row button {
+    flex: none;
+    padding: 0 10px;
+    border: 1px solid var(--blue);
+    border-radius: 5px;
+    background: var(--blue);
+    color: #fff;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .number-row button:hover { background: #019ae8; }
+  .number-row button:disabled { opacity: .6; cursor: wait; }
+  .number-hint { color: var(--muted); font-size: 10px; font-weight: 400; }
+  .form-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 18px;
+    padding: 10px 16px 13px;
+    border-top: 1px dashed #d7e0ea;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .filename-preview strong { color: var(--navy); }
+  .draft-status { color: var(--muted); }
+  .draft-status.is-ok { color: #0b6b3a; font-weight: 600; }
+  .draft-status.is-error { color: #b42318; font-weight: 600; }
+  @media screen and (max-width: 760px) {
+    .form-grid { grid-template-columns: 1fr 1fr; }
+    .form-grid label.wide { grid-column: span 2; }
+  }
+
+  /* ---------- Print ---------- */
+  @media print {
+    html, body { background: #fff; }
+    .no-print { display: none !important; }
+    .page {
+      width: 210mm;
+      height: 297mm;
+      margin: 0;
+      box-shadow: none;
+      page-break-after: always;
+      break-after: page;
+    }
+    .page:last-of-type { page-break-after: auto; break-after: auto; }
+    .ph { background: transparent !important; padding: 0; }
+    .value-card, .callout, .box, .bundle-box, .table-wrap { page-break-inside: avoid; break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+
+<div class="toolbar no-print">
+  <div>
+    <strong>Template Penawaran PintaSend Kampus</strong> — isi data di panel bawah; nama file PDF mengikuti otomatis. Cetak dengan A4, margin <em>None</em>, dan <em>Background graphics</em> aktif.
+  </div>
+  <div class="toolbar-actions">
+    <button type="button" class="secondary" id="save-draft">Simpan Draft</button>
+    <button type="button" class="secondary" id="clear-draft">Hapus Draft</button>
+    <button type="button" onclick="window.print()">Cetak / Simpan PDF</button>
+  </div>
+</div>
+
+<div class="form-panel no-print">
+  <details open>
+    <summary>Data Surat &amp; Calon Pelanggan <span>Panel ini hanya tampil di layar dan tidak ikut tercetak</span></summary>
+    <div class="form-grid">
+      <label>Tanggal Surat<input type="date" data-bind="tanggal"></label>
+      <label>Kota Surat<input type="text" data-bind="kotaSurat" value="Medan"></label>
+      <label>Nomor Surat
+        <span class="number-row">
+          <input type="text" data-bind="nomor" placeholder="SPD/QTE-PTS/2026/12/0154">
+          <button type="button" id="generate-nomor">Generate Nomor</button>
+        </span>
+        <span class="number-hint" id="nomor-status">Ambil nomor berikutnya dari client portal.</span>
+      </label>
+      <label>Penerima (Yth.)<input type="text" data-bind="penerima" value="Bapak / Ibu Rektor"></label>
+      <label class="wide">Penerima Baris Kedua<input type="text" data-bind="penerima2" value="atau Wakil Rektor Bidang Kemahasiswaan &amp; Humas / Kepala UPT Teknologi Informasi"></label>
+      <label class="wide">Perihal<input type="text" data-bind="perihal" value="Penawaran Paket PintaSend untuk Kampus"></label>
+      <label>Nama Universitas / Kampus<input type="text" data-bind="kampus" placeholder="Contoh: Universitas Contoh Indonesia"></label>
+      <label>Alamat Kampus<input type="text" data-bind="alamat" placeholder="Jalan, kelurahan, kecamatan"></label>
+      <label>Kota, Kode Pos<input type="text" data-bind="kotaPos" placeholder="Contoh: Medan, 20111"></label>
+      <label>Telepon / WhatsApp<input type="text" data-bind="telepon" value="082243543715"></label>
+      <label>Email<input type="email" data-bind="email" value="mhd.iqbal@satupintudigital.co.id"></label>
+      <label>Nama Penandatangan (opsional)<input type="text" data-bind="penandatangan" placeholder="Kosongkan jika tidak dicantumkan"></label>
+      <label>Jabatan Penandatangan (opsional)<input type="text" data-bind="jabatan" placeholder="Contoh: Account Executive"></label>
+    </div>
+    <div class="form-foot">
+      <span class="draft-status" id="draft-status">Draft akan tersimpan otomatis di browser ini.</span>
+      <span class="filename-preview">Nama file PDF: <strong id="pdf-name">Surat Penawaran PintaSend - Calon Pelanggan.pdf</strong></span>
+      <span>Nama ini dipakai otomatis saat memilih "Simpan sebagai PDF" di dialog cetak.</span>
+    </div>
+  </details>
+</div>
+
+<!-- ==================== PAGE 1 ==================== -->
+<section class="page">
+  <div class="page-content">
+    <header class="letterhead">
+      <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAkMAAAC8CAYAAAB7Yqp+AAB+jElEQVR4nO2dB5wdVdn/n+fMzC17tySBZEMRlE6CqC9YKEqCDSxgy4ogRRRQRAMir4jKZhVE/woWsIAgBALIBhUERUBIgor4CjZIaKEJkkqSbbfNnPP8P885M3Pnlm3JZrNJzlcvuTt37szcc+fO+c1TEbZusPLvEcI8nUYAC+X47PsIxzxdogCAwofFYrFYLJatUExsTccbCp8hRQ/CTjtlm4LJrRkHJ0uC6aBgMghqI0UZQJgMgJOBCNERKSRIR0JGgcqDAiLAghDUC4QbCMUGIFiPKnglcFIvDawKNgAsKzfYrzDHZsWRxWKxWCxbC1uDGIoEBouVWvGDzc377ABZb1901GuEhH1A4KsB8DUA1K6IpgnEJkT09EfFxEemIUaAapaTWZmIpALqFSj+A4peJpRPEYp/IOAyp1R4av36Z3uqN3SEGwojflgsFovFYpmA4AQXQEFy4dSpU5tLTvt+RPJAAfAmQOe1pNS+iDAFhYjUTiheKNQwsedKxapmdO6s0BqF5l/EcC/RYgBSUhLASoH4oJL0RyT15561T/wzIYJE+IbxcN9ZLBaLxWLZSsVQGINTLYAmt+8/UxEdBugcCkiHA8HuKIQLhKHgiUJ1SFZEDor6mKIxISGm4h2zInIw1EoslkhJHwAfBqVuE+jetX71o48mjoOPzYoii8VisVgmCBNBDEXCJXYlTW7f7wCl8Gh08GgiOBSFk65Ye5LCR4uesRY8myCSKAykRhf50LQwUmVAup0kXt27Zuk94fp83Dbg2mKxWCyWCcCWFBCciRVlYUFmpxm7pQk+ggDvI8JDUQgtgMjoCzmIxWciw245FQsjs2ixkvit3jVL706MgbUSWSwWi8WyBdkComKOA7AwFkGTdtr/raTwNAJ4vxDOpIQAChKWn61B/AwGhaJIIArUli2EG0GVL+xZ/fSzoZXIBlhbLBaLxbKFwC1lCZrUPvP9gPgFAjoCgUWCTrraVgTQYLAVCFE4gki9RATn9a5a+gvrNrNYLBaLZcsxHoIjEjba+jFp2oxjQIizAWA2/11xg1XF/2zjUAAoXM5LI0U/7Fm99OxEQr8t3GixWCwWyziC4+AS0zExufaZsz3ECwFgFv9NpMKMrDigZntDq0AhHEeSuq53JZ0BsMwPX7OCyGKxWCyWcWJzCREB0ClYCE2avv/uk6bPvNYFuJ+FEJFSunahyUPfXoUQw5/dUSrwBYpT2trp52Zx57bqIrRYLBaLZUKyOSbdOEOqbacZpwNhJ6LYmZSMAonDfl6WChSg8Fylgu/3rlp2TtKiZrFYLBaLZesSQ1oITZny2l1lSl2BKI7VMUGkOCbIiqDBYaEoUbgsiI7rXfX4LTbLzGKxWCyWrUsMxZWVJ0/f/z2KnB+jwN1JBdtZYPQmobjXBwGscIPgja+88uSKcLmNH7JYLBaLZTMyFjE7UTVl2do+43wC8VtAioQQW4OsEBrhOBIoiULsHLjOV8Mx3Z5jqiwWi8ViGRc2VaiEBQP3SrdOT18uAE/jAOnEa5bREVmB+knhG3rXLH3GpttbLBaLxbJ5EZtaRDHXvse0tvbUrwWK04hkkHCZWUYPcoAVCqcFEd5vFs2xY2mxWCwWy2ZkYydaEx80ecZuHmR+j0IcTSrg6tGudYttKqg7kgDSR4zg1K1LLBaLxWKxTCAxpF1jTVNnTJcp+A0I5w2kpB8KIctYfCck2br22rb2fV+VqExtsVgsFotlAoghLYTadnvtZA/xDoHidaFFyNscB7cdQ4iihZS7T/i3dZVZLBaLxbKZGM0kiwBzEOAIl0ryZ+iIg02MkLUIbYa4Ic7EQ0Ta3Sw6wlqGLBaLxWLZ8mKIA3kXyrb2NZcL4Xw4ESNk2UygonY7uBaLxWKxTAwxpNtDtE2bcToK8emwhpAVQpvbPuQ6WfPHNFt40WKxWCyWzYQ70hYbbTvtdxCQuJR0f43tusHq+EAAGMiC+WO1dZNZLBaLxbKZGE7U8CRMsNdeaVDOlQjQrHut2uymcQERXhmfPVksFovFsv0yEjGk2vpSFyKKg4hk1GvMsnlxABRJpOXmzyXWTWaxWCwWy2ZCDJdG39o+402AeJ4VQuMGAQgkRWskpv4VLrOFFy0Wi8ViGWcxFMWoOIBwGeo6QsTLbOzKZocU59SDgCUDq/69OtEI12KxWCwWyziKIW0Vapk64+MCxWFE0gZNjx/I0UIUqF+ZP7m2k8VisVgsls0FDrZsypS9WlQq9U8AfDURsWXCxgptdkghOIJAPZVScNCaNcsGohc2/74tFovFYtk+aSRwtFtGud4nAJ3XECmOV7FCaHwgE7IOX12zZll/nM1nsVgsFotls9FI5EiAg5oI8LPGIoTWTTMuUIDoOqTUb3vWLFsYuSrHZ98Wi8VisWy/iAYFFqFtWv5dIMReQNK6x8YHiShcAPmMFOVPWIuQxWKxWCxbTgxpSwQJZy5H8VoXzXhAEhEdAlhFgfPR/pXL11gxZLFYLBbLlhFDOlaobcf934BEhxIpdpFpS5Flc7rGHAcIV5CP7+tZ++gjAHN4zK17zGKxWCyWLSSGABz8MAqRYovFeB3EdojUmWPCdYHo7wLp7b2vPPZw1BB3Sx+cxWKxWCzbqxiSADNSBHCM7sVq225sDpRxiwkH0RGk1E+xXDhy3cqlj0cNcTfLXi0Wi8VisQzbtV5PxJOniYMI6QBbV2hMIWNlQwdRCE7OI1IPEVBX76plv0+IUiuELBaLxWLZgmJIo4iORhAIEAQAWPWaZVgoIX74uYm5QsZhdxgveFCQWrBhJV0DsKycaLVhY4QsFovFYtlCRIJHF1YkQUegmdO399pCDYRNTHJswqQ7/R/9HJH/FaY8EykgohcVqHuJ8Fd9qx67KyF8rFvMYrFYLJbNCem+qoPDvUBDMaSL+2Wn7LULABxoOm/g9lRxmmpEDysZ7c7S0oaJ9U6Dd4Y6iUgFBKoICp9HpOVE9C+HnD/Lkni4t+fR9ZU3cbbYQhZE1i1m2VoZTdNma/W0WCxbjlDsDIcbXdTSXvr1gDiJdKHFbb7qNIsfvkjzZ3XZkVWx5hALmyIRvUJAaxHhRSRcK0m9jIQFQOrh9yFhUQkoCSkHuK0qKHzJVcHqdev8tQAvFGv25wDMAZMpZrPFLFs9tdZSi8VimZDkrl8+TVI2AzJPANnqF/0NOBNmrnjkDPRdgCMQYAmQkm9B1+NLHFssttF4oUgAcTaX4Hge/tyKiJYD0j9J0r9RqCcCEE+kff/FdeuWF3i4NmJHAuAIAbAkigdiEbQZPo/FMu5gW/s+r5a+lxnyjosIUUjZNyl4AZYvL43rEVoslu0bInbsUPamF3YWyv2zEGIHcJtkxdDDhg+Q2PKqzJPl1ecBwI9dgCVh1WmxPxoXGWybViDO5nJMNpdSPaTgj0DBEiXgj31e37/hpZdY+MRE7eLNgMwRAKsbDMw0Soic5N2yisbVYtlG0O701qkz9gTAhxxXtQIgl4oY5IKBknvttfY5J/cC/MLGyFkslvFGBZQGAdNROBlQHNYbXa4QKPAJM02Ifn46hBYgnrQ9BNxP5zuF/cm2nZR24aJwHFJScko7EvwCke7YsOrxFxpbc7TASQob/tvG91gsbOIMKO160AqInhmQwW6eSAGiQBU0m7+1m9iOocViGTdQpBQglUHJNCjuqhFdsNhwhAEEgYuE2vuj3WGZSfvvTESv1olQ2wRaBDkoHJeUXA9Kzlekbulb/cT/JQI6EeAIJ7TghO4sa82xWIYCtWsMAwDia8dQpmRjNUIR2BG1WCxbOuFDX6x0fLBZROzKN39jLIayntiVBGXDytOwFaM/gLEEqfWg1LVAzo82rH702coqR7BrkC09BLDEXqgtlk3LJsNh1tmqLygjgD+fMJavkaAzSW3wucUyXhgVxPIn/OWZHvQm4rHyU9RiSAHthOBwsUVdbwi2SrjNheOwq48U3SQz4hv9Lz72hP7gp5/uwfr1ChbyhcgKIIvFMnYXHpsgYbFMdEIhlLg1qzVrazFEQFPDhVujGNLxPShchxT9jZT8au+aJ+6pevmqq0xGWLfuCA/QYe/OLBbLJqFvLydP3qMN0ulDiUTkNhx0fYko3VL+z+vXP9sT355aLJbNDsVVAyvyp9ZkrcUQCtpl6/xpsl9PCPb7KaUu6830fwVe0DV+cNLdF72PXJquCFe6qJ5dv/yl56Djqnz81kWdLszqksZ2ZrFYLKNC9xMMnNThDrp3Dn/xJHA4kzWVPQYA7rD9CC2WcUL3hmCfUVxGGRJL4tXCekK4I2ytbjGiV5RSc3tXL7vR1BbocKb8bkZOOnSVyGWm40CJ0+tKbXvu8gLd2/UAEd7RXJR/WDG7ywij7m4HOjpstpjFYtm4KxGX7Sc1nFVdISgBYMMULZZxZwR1pMMfr2iN3gJbjRByWQg9KkDO0kKISwIs7BCcBh946X1R0TS1rl9SsUygVBpJ7CNSqU8J17l9oMl9sPX38z6za/c5WS2EWER1dm5t7kGLxbLFMUkqo3hYLJZxD6RhK1A1tX9HAqBp63EWUWDig9Rfy0Fw1PpVTzwWWriMdYc/swr2hJQrdGqvYNs0EJV9pfoLAeSLCgleh9n0j3t3mPJQyz3zTtSVdLu6VBxTZLFYBgH5F8ap9cM8onW2nivLJrK9fE6LZavDSKEwiDoUR8neokkxtJXcsVCA6LhKyQeVK99beOXJl8Mikcb2PHWGzp9DpF1BayFOlKukvyKgy00CqFRW1JuXKNWBwvOub73n67e23f6V10DHQqndZhaLpfEv0JPcyqYZ0XURXS/8t8HDSaPwXCJIb8NDyeGKexoLvNVCFstEpfITHfx3qrvWI0JznIw/oV1jwiWih5UIju1/+alXqkr8s6uLn3dDMwlxEpT8itjTbUZ01lxUYUDwDS6VfAUlnzCX+TDlMm9uueOrn+17f8dvgMLO8ja42mKJf4D8HzdTeEkVnK8poFYEHDLWDqEs3AAfMH/pDM5tCX0pQYTDtpp7SYtlu4XCSGocLoB6wsMGHYcAViqpju9f9dTaul5HHC/UsVC23dP1v5hJvZZ6BiQghlaeUAKFqxq/mY4sF9pa1lcIIOXtip73y5bfzzu/D+ddCtQpoBNQu88slolDGHvCrWMidENgLiiamJXjyupjZbLQ2+l54YUNAHDRxr5/8xY+jD5/1DNwzMcj3N4MD2BZuXXXGXthAO8mJbkq90SNOawZm0HPl6ip9JYycXFJYIB58xBmzqwc19KlBPPmEUwk85u58QaYBwgzF07sYx10nBPHPmcOHzeExz5xjrvROOtj1cvCCX2kx6tTymqX1P0tJk2feS8AHknDZ0RsCfjui8OfCorU2/tWPf5XAG25qQghI/Co7c5LJoNXXgaI7RAExNWHKuvUWofMMMYjqfizI2JrFlVJfrPvqAu/opfbbDPL2BCfdkOd64nXa3/kkft2tJmPTtgXbKwmOgQ4yAVoHsG2+hHgET7ewW4oRmtSqdmnvg5Ek/gI2Zj31H8nufYDp7kQ/AoRDzPXzWHFkEJEARQcs2HVk3eOoHHtpnxXYZ/FjS0wq6v08/iozT7ZLVxoxm0kGb06hGEO/1+N+6TdSQJgsYB5s+SI9s3HunQqjnj90RzHrMUCFjd4bRY/Btkfv28mIHQMbc3VdC5yAWYp6OJGzOOM/nzAjxGOM5nrYu05EXatzyx4eXcP6VEUooWk0v03Eu04AtE8xaWBDZ29J0z/+lYghkihcIRS6vO9q5Zd3vAiQt0OYIdsu2feJzCd+jkNFCVQZBWqVJ7kDNhoUeLNiZaseg2F2bSjpLwDA3lu3/svelpbiViNWiuRZfzh87giZHbdNduab30tejCTiHYiEmlErhNGCoj+i4gFpcQKB+DfG9b0Pwmg6241aEWzVSOSVp5c+x7TUpg+OFC0D4JoI6AdEaiJCF5GEHly1MtCin/1rFm2FAD8RtsY6X5bW2dMojS9Vwi8AFHsRyRHIoQYhSgEKP/YDauf/E24/7GebKLjiLc7bdoB7UWHXo+SdidF0wjBQ8RdQJAgCS8icpA7rgESz6WB/rVmzbKVQ21vTEVQUgBdeaXXkpnaKtHbVRJONQsdcHx6RQz0v9S/bmkPdHWVq8XGUpP4svlA6CZRJyC+c3cu0yp2gKbs7g5RBryUOQY/WCV68iv61ro90DU7qD7WObTFxIW2ooRCobNTtOzxnsmSsq9G4U4Bh+0MjkIqv5xSmZfXnbhP75Df02aBELqhfpwvfTCb2Xnqjp6T3VUoN8ehwYEiBQGtdkq9L/e2LeupOjYWRpEoSoohYDHktHCNHR06HO8WAmyZ7NJAz9YghkjqPmNS3dWzetl7AeaIhne4oc+r7Z6v/xZT7lE0UOR4H/6aK7Uko/9oy1skihKbCV9CLhlCSmFTkwBQK5QvO/vf+/Wf6XWslcgyevSk1zZ95hcRxXuAZLnx5KkvVuy2/o/j+59/5ZUn+5OF+Vqn7vcuEM5HEOjtALA7u421Ob52KtenN5/DMgAQz4NS96EQd25YRfewaydcazirRCP0lrM77Ltz2nV/BDrOkC/uoSm7YUFUh4//og0rH32gZvLXz1vbZ7xJoHOxWXew7ehxYcnR1bf6sb8AHOQBPMKCBtt2OuADpOh4JJqNAnfQw9pwPHhIpA8ITwmFd5RRLRhY9fjSEYyFOc7p+7xRQOoiItUCBHuhEFO1jdk0cxzp9ZKvRmzBXgoE/0EEr16I6c/K4QCryVVn9b60bN0IK1VHaft6fCe373eAUngUojhagfofIcSk+JRrtCW9BwWKaAMC/AtA3aUc77a+lx99MjFGY2NZTF5Db7ihtZla3y0VvBOF82YK1C6I1AqO58UHFgQBIfSi460gJf+K4CyBEt2bP+PoFZXtzWFBOrYCv/paj80LHjhUBcE7wE0dhkrtT0q28QTLP8MICoIyEfYJz/0vKfUwgfMnUnRP4ZRD/9tQmIwKMzs13/jw4QDitYqgnIj8CJ1frudScVHfiW96UpeKYXdj+Blabvz3IaTww+DAW0mqPZBoMropc/C6TFZQBHTWo3CfVNJf4ojU73pP2Pf/Nv24h4EFTEIEtfzixbeQDI4UwjlUKZgJJHdAxGZ0PIyPNZBlQOwF130RpPyrErjYVfKenhN2X18riipiSLSAlPwZYn8ZEQRiKxFD+qtGgg1K4Rt71yx9puHdVKgA266dOwl2mfIo3zuDr334LA/1KlrgVG85FEKV60xVoLkOJCIJrnAw7QH58nYsyXN7P3TxM3E9ImslsowMPdm2ts+8zXHcY0npebzxmjxhKVUKAnx9/yvcVw+grX3mbAD8EiK9m09/TpA05y4NZeERvDH2ykTnuE48QLqib+WyBeHkP1pBpH97ufb9DvDAfXT4uYevOy5ICj7du3LZldWubfO8Zfr+H3fRu4F/akOBwoVAyrl9qx67go+hpX3/NzvofAsQZvEcYTSJ/tEOMmFr0zhnwelroVKyAIA3CEEXr1+x7D+Dj4U5ztadZx4nyL2ZKwWY64R2i0VjMioqTbIHGz/zmgzkvn1rn3hqBBak+Ngn7bj/W5WDcxHgfSictBHFcR7xUGKGr7R8zhgvAsclKMlFaW8FSd/vWfv4P8L1Ns2aRcRfgGq+8Tc7SuWchUAnoXBeA44L5PsASgLI6FDNYfHxkOMAr4Ou0UhUKq0BR/wiyAdXlE9/71PJbW/0sVWOEXWMCltxurtTTf6ux6GA0yCQh2ImI0BKID8wx6o1fMK1zcKIzzHXBXBSZhxL+VdAuLcrFfy0cOJhf2skAEYEC5IuVM03P/YbbG17P/X3mP1F1xIlAVt3AFq78sL+E1//DVhELszGoPnGfx4OwjsPlHofZpoE+GUWbeHxa3NBeOwCQIRj7KaAinkJwrmbAv+ygRNn3pc8hk0e42iczResoLM71TLzrccjwilULh+OTc0O8L1c4ANJydfE+NTVAc/CAeJ7QccFcNP6UqjK/gtCwC2YL/yk5xOveT4SRJkbV+zGYghYuGrLUEUM1VqGJnAANSldYVrKS3rXLHumLk4oggPueOVdp+wvJOzCJ2voFEuk0yVqDETou+qK2yycMhJRG+iAr4j8osLmzLEEcEjznRde0P++rmv0e7gmEafiWywjOZsBBogjbYeyJhAbNKE/RaU+gE4xqX3hpYBwtn5JX7gCqc9LcwIPVwKCdxXOLOgg4sEOOte1TT/gTAl4Xn/FWjMqVxH6jiSXBthIFE6MQ1iGJF9ii4Nui6BMfLs2ZMwNu/+kcPTVG9Sk6TNPIoKfcG00UubHHr4XhxkTPR5m/DGLQpyuFB09adqMszasXsZuK74WNoyxQcXHqbg4K39ed1OCpc3+a+7EEi9rCwBiXghvJPE+Wgi1Tdt7D8DURQTwMcFhSST5Tp/dX5EaHm5sKkenq2nrNkdNKMRJBKqjbfrMH/SspAtDy+LGWBWNpQVRZq+77RgF7qUildqLigVQ5QLHUpnfBEeHGjFWievQylBPiETlko7rBMedil7mc26mdLK34N4fD2xYfzEg9m+yIOqM30/ZBYs/JKT7VXSdN+gJOSgD9Zd5TMOA9HBOjY9Vn6oEiq0srOjK7LbmKhM7QCp9qlOkk3I3/e0GqcpdxQ58YaO9DEoWqK9XUnFAYuI7JQKJjuuoyA28eKFo+cXSr5NSF6DjOVTuJ+rvqZwT8ThHwoBIi4/AJ4ACX4hcTKXfg4Dvabll+Y/7Nmy4AM7AnjERnYlxbu3+z1GE7kUonIPM9xwA9W/gc78yziYLDGMNpXic+bLgE5SK/HsSwk3vDunc/xI6J7fcsvqbfR34Q14/feNKR1HUdau67mltAOdEsQLVogCFUJKeTwHyhQ8HTc2duUx/HlfSbph2w9vE6utzXXmB2DJUvTweqmgZfwGIDvUXJQRyGnrO1S13XHhby63n7W1qEs1x4oh3i2Uo+CJiJpLo39qHXs4XtcDzdmmbfutvQLhnmxlcT/p8RXBHUck4upjo9+jtqEAiwJscUPe37TTz6wnXxyiuA/p8H+pzJD4P8ucZatvRJC2G245AWNU2bf93AOB80PFAfOvI79XvH+14kBYLSK8Cgbe1TZvxhVAIDSYYkp95U3/vw50HDrcxI1LD7UeLkknTZhwDIrUEhfiYETMsmPXtnbsRx5sYIz5jWFBRBlF8qa1d/EGLLiOERjdvhBN/0w13XihS6dtByr30xBz4nCXME6MLbLbjIi/6f2EKtPknNFeB0CZCzhCWAcFAb4AqaIVU+vymyVMW566+4wA9wW5snTh+H1s9fvb7Kbmb/vhz4WZ+CQreQAP9EkosDrTxzOzfzAtxnnb0J1aW68+EQjjaNTPQF4D0XUylPuE66T9l5z90rBZCG3GsJEigQEcLIcEPoR+oj4tNJizEAHL7zrgJ0rmvgV8WVBgIzCiiy0H84XjGQig6doPg7bvaApPvl8DGgFTmzObW1j9krl66u7Hk6GsZbNI43/BQa3P3f68BEHch0UE00COpNKDCY3FNGACXBmSMf7lyaoSYvqS8roCgTNC3gc+pdpHO/qBl4Su/arv2uUmB7O8HTBxvXAu+vnHrBBVDLKn5lwE/WLNmWb+JFRrk7nUOZ8oASAem6BAF7ddMVJo0AQPJbTe+Iau1HBnzsnnOJ1qgiPoLEjxxLGQyf2r6zVdO1IKI92cLNVrG5rzn/7Ug4G0I+F4WL5EYGIONh+KE7fx8Cy6+Nql95q/b2l43KRRFE/RawOUvOGYS30UA14S/Sb7h2RSrthGWxOYGjh8Vl06aOuNkM9FvFVXojUVo+oxzAPE2Dg0wwiUWl2NxgxaJby2KEPGtILx7WqfO2GtU50skhK771Vchk+miAt9Y+gqEFhYNgt6qLr7xlbvqA5np0dXWov6eQFsVmnL3NF1390EbJTLCY0zNv3efXFPuPnTTn9BCoFxUWnBof/OgQ6ptaeH/6g82Olb+qH09kqTc1Umnbmu64cELwlZQo/7dDWrGZbccwobmG//9Nae57cPU+4ofisqq38qIzcBCxyUK6l0XCC99sJf17sre8NSuWsxsjBFAuwc7ZMuNy/du9na+T3ipU6lYUFTK8/kQjvPQRzmoGTsaZxmQ6l0nhZf+oEpn7wHMvBZIlFifNpr1qz4uTDw464KzuZ5zgtLPh7QKMYuXGmOOhCZtVtWXN0Ps9qoaycR3mDQOJfVT4k2xy91oVG0lokBNcxz3+ubffPWm7A3/u6v5AVorkWWTCO8ygd1PO4Xxe5thYjaTpZ48hfgAZYLbW1r222HiCqKwsAbAaYi4m3EXjtVx6osvm0AUOfijtp32Oyh0xU/AcYjRrYfapu13NqJzGfu0Qmv45gp50KKIKPARxZ6IeHvrrjOmNPAy1MPxlSyE5v/qfZjKfAP6ejlYRcez1c1EitjFJMOwhsg0FLpGSLLFNHmDGq7GlgyXLR+k1E7ouXfmFvz2tfp6PFLrBYuRjg6Zu+6+mZ6XvRcc8XrtpolFUGU2CdfX2Qk6bsyE3GiDBddx0W5p0oFl+jWzavQWTmQSjhaCpbwSmeaLm+f/5WvG0tI58u+Ohy8+9ji+lf9iCxA4Cs4CJS9QvWu1qysKGQlXj9ygprSEdqPrgEIwii68HYvmwmg5Clfle31IZ/Z3BN0C3Q9mdZbZaAQRfx8dKJtvfG4/SGXvFp53MPWuZ4sVByuZ80Hvtz6+1xw3nyDaTc1jGx9x8tvRf+lTwnGo7xUpPO+NwhG/AqCciTsKvWXxuCW+14n5o+crn+Dz65Z165b3DmkVYtbMNGeCoB7isAJdcagSblX/xvDECAciEkzxevEgVe+1EnPNsUSSqFBU6Lkfcyal/5S77cvHWSuRZewYywl/iAlOBYEQ4m2Yc27ZddddswCd4WsTkXgmHOvj44s61x/JgRI/hL32itqHTMRx4HMiaGnf770o3O+EMVOha2tExFPBaGPFANAjJQN0cAb6eEU4w+HQgcjzCK7sbgNyLtXeO10PrtYaxDEgpMD1EHI5BxyXJ7syKFUGUmUQnsRczsFMlkMSWDDFN8bxB2CLQKnIVvrpFLi3tl27aBJX5Rt2smaxhqgyC/68O3jenQC0Gwxw4LCoFyc8USglwXERcy0OZJsFeB7Hq/igqAyOF2C6CbG5xQXXE0bYVbkkokgxwacbDfRKyOa+3nz9Q5+Erq4grpczLDqusB4eV78M4KUOAE73l9LEYFVUDbs8EVwHwUsheJ7QY86uDS3uaJg4IPRooCfApuZDc/4UY9Ua6W+Ex7kLVevNL+yJXordYq+h/t7EONdMtGaszHib7ArUx+qlBXqeQD5+dqFp8amC8AapRhQJRxXz7GtuBYR0GI9Z/Ylq/p6AYgiFjgdQqju0Co3sbQQbTCZCogVHVep84q6iPlwosaD++62LOdIOVRTabRao3dH1bm66/YIF2Rs+l7ASTciLqWXrYLhzJzqZo8J4G1ldmQWRDASKt/f6LT8A4JotQ0xwW5bBYqXGYhwcFhYonEPb+ryPT1ArmQ64bp7++qkI4icANJr4MZ60o6DUpNUFw+VqFOeLBBQfa2k/4D3mfBnEesmWA0TKplIfg0x6H/JLnCKfWDfUtRwclW3ieKEXoVj4mnLF4QHi6wJXvj7A9OtI0OGqUPwcBfI+SKcRMlkjNOJthAjhUDEfYFPTPr4ILtLZvpwVNrRYA7jy4SaHyjeD476aCgVJDnJpg9q5g2OGEJtbHUJcA+XyjVAsnihc9zAg5w2Y8l7npp23yKB8jCoVLwOAJ7G5xQGXY1iNSaL6Y5sYKHYPked9v2nBX1+vs8tG6DKLJ/y6rwcB/JKx+OhdhFnRjofY3OaCcAmlWguknoVAPUtSrgDEMuZaHczm+KZAW10G3zM6NNCjhHDOzXU/81pt1RrumMNx3uHqx1sI1M2I4tU6homtZHVumxAT8YzY1OLwsQE6Pki1GqR8lvi4g+BFIMhr8ZmbxOJTp4gmv7RwmAVxzJZWVvW1bGs/6ETLJuP+Yw4R3duzdtk/o2VDvmPOUmMZUvJxWYYSCkzXfZ81f1elcdTa5BotT65cJYrYShQQ+T6J5uwJ0NZ2ePZXF8wtfOibt+vXbcaZZWzhE5DNnzoGIQoBNC9E4l+/PhprQWghck5raZ/xl75VXddudMbQ+JLMlEvU2o/TyXkcRhFAbKqyEuBnYffdb4QXXihVj2EljqXxm0dz3MO8xrVA6jepa04J5X9VOM6rwmyx4a7fJjCAA0z1TaaOkSoBKM4K4+KLGRSuG9alGmnxSF3SRgB9CeCge8IK4/XM4do/+rbxeB3wXJV2ZbbCaUGc7k0kbyepPls45RhTj6eehwDgiqab734XSPUNbGl5E/X363ZLyWu5DrrN9yt0UqflFtx75cDH8dFBs5/CYoJN1933DcjkDqG+ngAdztWONxaOIClIZVgolKhQuEzJ/E/ypx714iDH+QgA3LHDt2+bV9xp2sngOF+BdGo6lApsBakSjXzOcjYUeulmIPwxXNrN9cNKUamYwUefvSbR+NUSlnuoFNdTwGKiVFgJ+fy14OFv5dr1z+QB+qfCVCilB1IyPWlnKAy8BTzvBMzmZlG5qLsxaCFRF1SDCFIqzLZkRaH/8wBwGixMtCNpRDjO5Zue+Q5mmt9IfetYCIXjjA2yu0mxAKJisaykfzdKus1BfDgoFldkC+UCwFQIvH4naE5No6C8Dyh5FCB8BFsmTaeBPv7p6OSr+KzgY+YhrR6jhiM4wcSQuVsgRXeYP3TF3KFTTLFLf+r1K198pnXnPZ4BATPA9xv/sGOLEMVlUuqsPomF+mjibHvjS61L0zdWIoTegoSUu7tw8Lbcr7/6M8znL+jvuGytFkRzbNNXy5g0KtbFNciYj7no3Goi8gkhxcWGEaCdc3mNW137jEdoekeH72AF4Hcn7zTjvvUrlr24mSokjxV8py506Q0li0TwIpBaxxc+IjUdAV+F6HKwuFl3ZMKQM7j4snlgSyH7+j49AS8NRSHHD6f5as1p9Ym3RJbm0XibTJDJYK+G2+MaUVQrhFp23G8fQDqZrXkjaf+hpwIh2A3yGCnVTYT3CSFfdgMoS094UspdEPFIJPgYCncGKTmCseIgfN3W4LCWqcU39q2BB+vOlXBCT/+sey8geh2UfZ7qRF2VRy8llPSXFgp0PJxxTJ6rUMPLL9eIKy79b9pg5BHvgevv/nNTsXwpNjWdAfkCWxA4ozAqo8cTuY9N6TQV8l1A9OGGH2GOCZhO37BoFgpnLgz0md9WPANFQkgpSDUJAlquEE8qnvzWv1S1BeHymfr4wuPk/llLp+IrX5rdx+Itfd2f7nI9uBWbcq+nfF5yFljVZIyOgGI+EM2thzRPe81J/YhXhsHfg9+ICFWZrmqyoWpQmGkWyg+uUcXgwsKnDno5+eKaylMu7PkYAFzd/IsnPgVu+jJUQQv4ZUKhtWZyZ2yBE1Ts5zP+I03dj30t33HAykEFXDjOTTcufw963uk6Fosz8syHTxgltKuUuDg0ZluFKpd/53hwYU/HLiwuY7gKbYIeAHgaAH6bvemFS1KlgTPJ9c4FFBnicg3C1YKoMkS1HvYJ36jVuMiQnL+av3V/nOEgY4GZX8S75v0JsqkZ3Ik+oY6ju77EP6aao3Yt6lunqDJ19XviGzRzfxU+T9QiosR6Ah3yAwW861z2NGpuemvTr84/L/+hb3EfIlu92rKxGAkuXEeReo6C4HoQcJdbLj2xfv2zfH3Q8UVtba9tAS94tRLyGEQ8AYW7t6l3Yn5Yw+xDp96jcKZIpb4KAKdPQDdRrfX4ZUXyChfh9nW47nlYsULXM5oyZa/mspM60BF0PCCeYYJ1R1pMVo+BIxS931gjpurrj0Ra7Eo6FlC7m8J5VwnkXzvCkeA4545gHxwLyeN8qZDyfhLgAYr66xvpCNn+XXakl3pWh+8zlfdBOOIwFG6bLr1kakgNJni1WART26qzCdf/ZMXqFVxEsZYXAODBqVNnfN8H2Ykovjiywru6urgjhHwPvz/sg1b5LKbfmATX21W4biuVSzoOtNooBIReCqhQuBLOONYIoTPOiFqlJOgyn6cryvp690Ae4NNN1/9eYlPuTE591w23+WsSjgu5prQql/IgxPNwxlUuXHV67c00QvccBVc97DnU801Al0Ma2MpULS349+BlBCn/ORnQO0ufmP08LFrkhr2/5CDHGb0ZYRE4pdn4TMsND7+nKNVdmM6+Tk/SVRlTGsHjQ6jOmXrFohvXdMweaFiBquoDDOMHJpKYbXbAL180cMKBX6vqN8aVpGvr9M2aJWDxYtV/3H5XN9/42BMkvDvQ9dp0f0+RaF8R7V5KJbItkzAov5PriMPixXwOBo1jxh5ucgAv0rrDWOkqq0RPuG6Qw5n0niLf/2L/x3b9flU/uEbHHZ9nc6DQgS8XAL7asnDtHUS0ANO5vaCki0YOeTM4kS1D5gdMtLxnrXwsXjYS5swI3bzyaij6p+iAuliwhKIl7E2mhVBckTqy8CStPaF/MRlYpCPqG7vLkrlr5vgRqE9bifZDIe7I3nr+z5yega/0d3SssVYiyygJ0yN0+axLwKXv9q18fF2j305Pz6Ncip4f/2hr2/0HMtt0vqMnN75zjov8DQEKtgwg4McnTZ35ow1rlv5r4lmHjFghRX+CYnBib8+Tz9euYZIu4E/8mDT9gFsU0fUCxW5GPIzMnUUEBya7u/eveGotAHBhxjpyO+xbcFkMjWCz+naKyr9fv/bpPwy3ciiE9PuibNqeVQM3N+/UssEhOhNRvCO0ZkUuwejCT6GLY6VU8JH+Ncv+3FPdfLUmevkIsWbNEhbV501q399BdM4xVsUhMxlNUVuCw8xz3e+uwRytMmEML3/26qbZfA/JpZ5c59mwB9bw55nOEuM+kfMg/8O7vpCbXPofTKfeTIFEbGp2qTjQA6XCDX5B/dQ//eiw3coZ1dvoXMRZYkHzdYuOpVT6EMjzpMmW0eR9A1spuMqxGFCB/7HSJ440Qmh2ot/YkCDBbAhYvK3tOHhF+po/fsjNpP8PHXcKKMkBPaJqzigV2TW0b7EN2JI1Hy5c5Fb1NqsaUoA41LrKrRHerLOLq6nFIel397MQ4sBstmB1YVCn2aKtRN0UrnzY6z/hgD+13LD0c5BO3wAy4B9NmIVUsZkRlyF1HIRi8FYthhqxEAR0dcnmG0/+OGaa3kD9G6rFSVT8midQx2F3oaRS8dS+E/dcUNPLTQ1y3IwRpXz+LAanbzb+dfLPXzpSZr3fQ6ZpBhR1yr5291XsUInYoRq3kJhYFadZC8Gfw0qnIz827OL0RNH7nm/8DUjdjTnt4w1TMWvakfH/kmazONDMWIhiIZSIxkj+U/tn5fBjn2dsJaKir0TaO40mNf85e+uX3m8yztiStZGFwSzbE1F8SkEpdXzPyqUXmF5VRySL6dU+uFu529Pzwoa+lY+fDwQfQIQNFR/CkOgTGIXIkqDTK8smDIoLApFSf4OiOKZHCyHuU9ZwLHiZu2HlY0tQyg8C0frQjD/MGGg3G/+zR3v7gbnwYhtuk+sPJR8z2DXpCM5CGzH6ZozX599/qn6b0aNOiITH/UKxf8Vjv+5ZtfSdStJRROp2U/PDjZpS62BoIsxLKY/rX7P0z+H5woIlCpROxj6pcDmPl/AUXkikntGxkMPYJvR1lPvBtR/YNNi67O6rfIBEyG90zdVCiZywi8DI4Imb41TmvqckSX2BvDQS4AoYyH9bQung/Inv/pwWQlHbpFq4izwQKqE+HR9S1TU9nKBN64rvFk468q/aajViIVQj3hYtckuffCsLvksg3YTG8FYbkIqcOUVKOMeb4148hDBMhATVYiwsgvzyBlf2/q/+MEYIjeyG5oyDfbYg9Z04cwEVS7/VGXNxsLo51jAUSYDvI7ju/toVNnt2vaVsDqi9fkdpAHU6cUHEOIuwKjCd/1SYbhJQKp2rhdCVD3t63EbT9oN/27Mx4BYk60/d9UWlgg8DwRoOHNcZ+eEvL/oMgzGBxFAcsfaw+ZdNr6OAXbdEKMvyy+QHG8DRQVT6dtBYgiJ3Wex4qM44S1qR9HvC7VZlZ0a1tcx2omEeJK5SX2CovxCQgr2FEL9p+uWXf5L72efbbcaZZQSYwFdFn+1dvezmYSa12smN7/jdDauW3klKfQJ1Q9VBg38T6CBbPq2PbdlZ1x4aefrs5iUK2yuCUJ8JrWBu2LC10VjwsoDFUs/aJ/5OSBebIOJhrVxhTSNqL6G/Y7zMWGdk9WMZjw1bZEZnOTPBvOF7Fw7yGCp4XYsl7F2z9O6eVcs+IKU6gkBn3gaIjsuWMyS6pH/tE0uMWNTnw3BCWAHMQVPgFu8zHqMhU62jmiXTmqTXOvhK3IhPXyjjjmwafd1FQjYUKDo0tEyMvJq/TusmLJ589F8o3/9BSsObBz7x7vNLJx27XN9o6lTuBt3sTRsI8q77/QwEOBSKhapEgzBkQscyQbnwolMu/VAfU10c0yhgtxoROgV5LZTy/wU3pUs5VNsL0aFykd1Ph7TtcvTu+tgHE3PsX0x8AVWwsMg2czuQmzd8/DBu+TH6XmIzZ+mO70j4Uy2uMPmdhKHbfIJInz/GbvCOyc1mYkysx9YoRFrR88zh6HoHQWnAWMAS2zAfhaS2YpWLt/WeuMfl2pV3xkGjF50RLIg6ye0/YZcnJAVzMZ2piXWp3n9dfDhMHNi3z1aV55Mm6lFZhxZ2iIFjL1pKgZqLmRTqr5Tvk6IwqZou9VXP41iiRMBVFEEdrxcVBQ8zF82OGwZg682Y0uEuB3RToazQdT5Nk3MPNC08/30VK9FWUfHWMq6QRG3epZt61iy7NpFIMNLfBJn1D/J6Vj9+m1LyMhRcnn24WiIme0Gg2IUCeJtZpOt8TQD3mODb57t6VjzxSCgIRnDR1JlOAgrOz5WUL4WupOEnB4SMFHxXOxHRYomilh79ax9/oGfl0o8S4qGK6FaQ8mGPiGMuEOCRRmMUCQAnFNhhxeqF5haRiMcJRnSuEXhKFt26WYZdHLxhJ7UWpCyFcSfV2+M4n0Ke0E19Jjf/tndARwd3IiddgNAUTBzOrau3V/jEe28rfuyoF7UI4ku9tio0EELMTLPNFHpHQTqb1Y2wdKODaJN820CEGX6Jbuo97ah1Oh6ma17o6duIB29+4ULRe9qh68hx7tLbBlERV1GxAymlSGdb/IyYZV6YNejvbtBsMgHIVWlQOPcYcWK6M4yKOabbO2bVg1AurtHiTcfK1e6bgKRqzjpTBrWMIuCxHBdW9XkrEBssSPpFBY4ucAbzZrFZdnTzfi1dQtdsGlj2k1tUufiAyLRoL9GguXcJJsCFTmNkh6KiQ16Utjj6QdH9wrqdvvd2Xa8KxbMxk+b+LXHthOoP30DBRFlmDWKD6pbVLY/+TrwYPTXtsoWOJVJqH0C4o+nW83/aMv+zO1R6nE2IO3DLlkeXqiVSPUDia6E1aCPjdrQYQCx5l5CSL5qU02F/V1rpO+AcCRMK/fO4f5SWKhNrw5Ykgr9xnba6OhsNdgIEGRVMVDEUoxvXRhbo3pVL/9a7aukcR8ojjYVHE7r3YtEDCcuZDAV2KK52T7W17/MahbhnVF12o4+si6+iCFPWlp8gqZZjKsV/J8Y9bLzJLqPAb1VO+pe5+b89dzIXaOQChMaaYcIJIpEzGEkRNGRKejjR692Lw4yFJQwOju5czXOhCgWplMttTgBms1tNf56NfABF4hC4VhKXaYqLPJmbdGOREkTmfuV1Q36GRE3sxB23Oa8dV1Cp0O8Xi//WYxF93tGA7HVE6O04YB25qX8LN6WNK2GDsKqQG7514kI2ddvgmkmdi1wEOBx8X49pg8w3idkWBD/45cDxr/p3onnrJhIeDgtici/Vlt7IuhVV4AjHzSydeNlkYaaFWrU+KP4nXrYxhL1p+t7f8YPW277SBrl0Fw2UuMy7M6TAqXqpQRuPQZcn3WrVlqfYnBkt5kA9zjjjLyiXPUM2t74t9Yvzvlju+M7v9Osb28nYsg2hrSAOKfhtz+pHn93Emj/s/nB6ehaub03P+JkQ4uumkedQKfem1zECHcq1aAAWRsX6tiAc3K04Oe5foctqFNeGOXxrzoal57f4x9g8RBMIZ9bgK68s7E+cMzxWNavvmp08LbcXQeo1BLIdEP4HAfcmhOlEaneB0BwWI94UizVB9y3OSx0dhez8236LrjeTiiUOZk2uYQQRN2tVqhWy2e+WRO7T2fm/WSgcce/AinX/Bx0dA9XZSZy1tFhBly6nYs6BkV8vTfr31be1UOAfZHqA1t4fa0GBQLKHZN8K6OxOQetCB9zfbdoknbnDgc7ugALZi4K7wrPlq/ZcJAEcUO65rzduvgZxOA1JBAXr9l7OmlK5kMic3whuuUXPQwjqOc7yCl3B1YaTwUJwQhflDnvtvmdZqX1JcrmusBJ2EqUcdrWhcBaYAPox/HGyGAOAPnfV71v8HZdhKjuD/BJXox7S+DNBxFBsFlkJrzzZFy/cWEzWgdv7ga6vt9x5YQ5bm/6XevqDOMusZt+RN2ywHUb1K6vDixpZlsJnNTFi1aug0AbUvoLEjLu/6zi/Fbecd6W7QX61v6PD1iWyaC83IP16bESIngxRkP8bUngBAKarr6B16D5BJKA9N+2AKQOrH1u1hcVQdKxlcPGVjd2GQgomihl8MyASLjRGAuyemdye3Uuhs69SalcU8HoBuDsR7KIIdkeh0jpOuiq8lIXwpnkpYpaaYrgK8adYKp0JrtvEmU4V20ZkiRFsISIayCvwvL1EJvdlKJW+3NS+w5M0/7d/IqL7EOiBAiIXZKy4/Ti+hIOhh7MGxet3IouolNO2Cwg5hYVHxeIUe/EQlOS5YLJI5ZY07dWSjzsaVDmIknBniOi5SFZ4qloH9mIPRTCNlPbYJO6gK0YLthoB4lRo3pN9aQMN6/foMqO1995VRjcJRRZcm45S5sNXYmMT9Zxqdhszk4Phu8AX8Gp03CYqFTgzL4oHrgSoeykkv/xyXz7/f/ozDtsOZGOawmIZbnr5fvAyM3TTXdOsOlwhqjVIE00MGRB1IaWxoavLWIje1/Gllt9d2IqtuU9Tz4ARRA2sOpXzqlrUxJK2yuhTrZxMyn6DE3QwKxLDGWclXzdM0VaiSTi7acEXzs13XBbWJeLaSfHFzbIduciAVEH6sGxkQc/Dol0OG9zWpyepwvOEuF944RlC4OgQiSke0XQA2NJiKIZ7Om3pY5hgRG5PPZFkpu+/e5rg7QCCXZxvVkCvQsC0LqxspIk2xpg+orqvUxR8nmjPMUbftXZTkCghPpe59tffELnct6mvz6/U2YmEQFycWjcxJV0wF1xIpfcVqdS+QPRJVS6uy87/3V+FovtI4P35O6/9t049j2oPcbXr4UTRzJn6c3ki2BUcL0elImdOVq1SmfP5KMXu2pKlfymJsKLEf6Ml1QOGAMlahbHoY0XuhIInGcUb+g/43OafJWHT5NadXM4QaEzU07S6YGDlSjGGvxGR0IrhTqLkoUGvSksX67UVBHui1wxULkmsKlYaHiT3F5PqaTjtgPXm9Buzow6PIwoTFv+KI+Cqn9TdEU6Qm6VQoyHqwmlj9IMkmNOhgDpF31/xs6pYXgCtTVx6Xleii/LLqi039dae6J4pdp8l/hls0eButqQmCmtM8H0FV69WtA953h2ZX3zx8snfOr0tin+aKBORZVwwkfkEL6Wg/FK8bFO3yefQikfyiujlMFNouLgZnlyyCuW0xDLLxCIKBqe29pmz2qbPvCmtxCMo3GsQxQmIsBcApLnNBqlAEgXc0FKFRRXDIi+6IjJPVDoYezN8z3zHL4q5my5VhfwvsbXN041Ntfmp4a44bsSNemxxQUXKDygknCJSqaOhKfddIPpr0zGnPdh0w93nZa++Z+c4VmjYciVhMDHhdPBctriYGjo1aDXIh+eXCUolBUFJQbmsoFxS+pj8sgL94L/NcwqXs5CrPC/VPXQRw3rTUmXHOo6Jsj64XDICRh1APRGYOct8Oin3DK81deJRu92EA8ov/SdyqW5y4HTdcRhXukh7LwK3GKlUZ6o6Eph4YihWFJGLbGy+aW3WMe06+gceP4VK/gJszjqguB7HMLuIMsJqhU0D91hCOA+y1Zqg6toA6yiWqFSW6LpnFXZvW5K+4dxZoT/cZpxtP5iSWEhrwuKBg106R4v+nSPg2pH9tCKxJKaafzciK8WyOdExQblp+762bfoBtyPCIgTxMUDYIRQ+koVPeEUSFdFjgq3HbSaNajvN6VbFYvmTqpC/HZpbvTDgN3R5DXIobLbh66JAAUqSbqI60BuAIg8FvglTmf+HafWP3Pzff6Pl8l/tEMWKDndIRDL2htTuOY6n1Q8dVGRuVnUAcPjcOMXqnofOsgavJx5Re7YqbVCxirClx0zILUN8gii1fhxQ4b+JiO04Znu49wpjwhp0PjS5HE/qP6dOHfuPE7lp/dJ/yC+WwtYiVUdEE1MMRbnq1FMJehwjIj/XnG7Vf93jp5AfLBStWReVCio24doO99F/dNmReB0dlJ5s25Eo7GvyJ6JtVX2yyqkbC6wa46qpxmnSXfuL7FR+nRCwKH3jF7+7w9Wntlgr0fbGGN8lVRjpdvVZzk3HN9NxWDYO404CkG3TXnu6g+6fEOEY7i9rAuP1hcTZjJaejTji8Fw+o6OneMcNH6Zi6RvgedxdXjeIjQpFVs2yNW6psJ0b92tw9SW5VFTU3ytR0TRoyn1V7tD2QPN1d79tRIJIF4IMr75RJla872i/sT+lkhE2xHMuZhP+ZqqXcxoTJy1h4rmeRaKZJJ5RuKYYKwR+X8GD9Q3akoQkQ69xqM+w6QiR2HxVNln991Q/zpwap0Vlwvkau8r0rIzCKYdlBGDM4VYgOshMce2sUhzYFU/AUZtrnHBiyDDSYLiN8V9zldPubtU30HeyKvp3QnPWJanM3UnSzVolhCKvhSkzETrWEpa/qHBj4u1V20r8dhKZato9XBX8lqhVxHdDpbKCQCpMuecONE1+IH3dObOtlWj7gYi8MbQKVbYL5I1si+FVTmFvIgjbsuXRYbZt0/a/BAVciUCtpmmrnp02xqUeXaA4WIXFVFTDaIyPWgfI6utv4aT3XUjSP5xK/m3guMRtNMD1TCFCosDEs1VfHfUmElvTTXr5OiklUd+GAKSaQSn3D9n5vztzWEGk07cbfcRkIEQYx2QsOeZfI8gaPjfl5xqsE8dimXz18I4/sU7idRZpXEtLOMH6bDgvDcLmulOqQ7e/g407CJMG0jiOhIWfjqEiLkK0WXEhw0Uh0/r0qvl1TFTL0OYnKsTV8b1C/6ri8ars/x+yIFIqqL4Rr7TkiKMrtF5JrKNTz6Jq1NEVhX/LSXdYpJiSWYXmmhB3BojuJ5KCSb9N6NsE4LpEhK9HF+9P/+K8r8Olc7LWSrRNwxdFvk7uMm3aAWMZr2MyKRB3qvfh16EdtzrYA2DFGOzbMoYxQq3tM85H4Z7PMUDhrD3SJJik6OFUKhNEr1vfCcEtPXT1alOMaeyJ9ACRKJzyof/Ln/z+DyqEw2SpdAUQPQleGiHX7GI6a+wR3AZCiyOekqM2EImekKHpRVuLOCanVHJFJvej3I33nqAFEbeJaBDYi0Tl+Ma0wYSuL81sRSAoA5EfxjglHqrhcyLlU81yAn4o/a/ejv6b1008otc5XtZxfFDqX/DMg4VBO8FzNlnVgkGCU8cAFc5dyUf1rhvsLxxn/d1Fh9TosKSur7iHfr5mNKUyRohpFsw1NXdDL5UGklGr9ZjaE31CZZNtdkyFUwGf6uqj7i8eSzJ9NzZlDqR8UWeZJZuuGo2SuC+pErqRwKmsX31ORhNO9COOnoXLEvc98dSUqEsUv853P+Uw4yzlfS3d/qp3ievPnVvo6Pirft1mnG1r8FWYBGJ7SQa7JDK5NuViod/f0rLfFATcJTwjh7kJ4ttd2hCkiPc/rjejloboLvAtU2ceighfJ9IpSSO0BGlrD19BhHE38SkWXYc4GIdY8D4HXFNGqT8SOO9GIT7C5YXD+JexhS0zYauJ4snH/AUA/jL1iu7m3rbmQ0WxcCgIdxYIcRBm0836sH0fyC/z4Zpq4roBQDSthVdP09RScYYYuO7lqfl3/r188vseD7ukq7i6cRdwHZ8XKSjrz6ZvexNhDKS7vTc5VMwvctzsZxQGKRDOGKR8p0b0OrmEbr7vpdiTMQjRzXelU0ayEPBY/lQp8U804yXmwqHeifBcpQlWZe4zLxLHgYHwMiyGED5q2quMaXjAVBNqo8B/lfByAOUSnz9hWmVlHk6aKrYvMRSnfHaKPHatzNz6lWPcILgbs6l9Vb4kQQjHGH1qjbNJq1Di5Kgy/SVOkqSQqvp669ukYM3zurOBY+p4oa5L5L2ZQD2QWfCFbxaffvES6FhYDgVRbfc/y1YLVzwULqHzFgD4+6ZbhridxkKFWfgfRNiNo0uG3aZp2dqLfRDV9Rn+PZbNCR0EB3nLsfgtBPSIZ5Lhg0PMNK8bgPFZJQcI4HEkeJGU4rIN/yIHnweXnul5aen6aP1J02ZOB8SPaMP35rbSc9XhmQtxTUcHF4q8J3xAav5v93HLpUMRxZGk6E3opfaFVNqhUgnAD7iEs1PvPEPBr2EqO9lD+n9lomO4u31M+Nwv038dV/WBwDbUvbeqGiuZS7Tjun0nHm6CeydcyEhYzHk8fo4ijuyODqoq9IeGyCYjt2k5+GUWGxzDllghNNDJMiuVveHH/54EZx7IFeLH9iOtCc9/qQ6s/qlUx6Ml2f7EUNTHrHuOU/zIxS+0dZ97dOCl78Jsel8olDhNM64SEZtmIxIWnTqZVGM5isRScuirCpoN0ietzgwQudHYSlT0+UKQglx6XnrPVx0lrv3cOYWOyx/S61kr0baDcVQdDwBXjpHIJUTnw8YqEIRl2wZdVSEIh0A91du7bF3ilLRiaIvA7TQWymd2HDgUhHOYSY0f6vuL0P4vLiX0W0JcQAoe6Vu77LnBe7rNSAFMVQpfaTN3X5sB3XNsXkUMxU1EOZ5ooYClS7kwYlA++b1PlQGeAoDr4Dt355qn4cGyWHwPOuIEaG7eBfL9KlnqMC4ZydfIwoACxzu66aZF/5Pv6nokruof7rPU7/+3qc1diW6qTafPJ8SQVhpBmX8sM5tuuGun/PKHVun6RGFm0rjAgb9Dxc4Kk02mqZJx0WQzhgHUKpEpnRymulqVCZaawGUh1ItQ9rkvXbriAIneh8hjj+ncLi1tLYf0Ed0FC431c8wOXrcEeSwFKN6OfjFqiZVYwcQAJxOZtk8xxIQ9wXo6Ln0u3X3u0S6m78dM6tVULEsEdEyYUOL2aLAb6pH+TIYVQmE80WDbNrt3tGmvrygxk3qLAnexN/+cb/nPrvsWdMwvWivRtgA6XBtGoDi0Zcf939239vHfRRPiRmxMv69lh333RaCP6kJ7I3F9aCsn/iVhWbLFPwdlNEXueFxrKv2NEHLFBzm2x8QKDfkd8hWev+cBRXRa7+plt9S8LgCOEADTorYm4WOZzupCmLnzmOtedouxZabSe6pmGkWCjsREyOuHRRKh490D/QBLuHN30w13fR/84AL0MmdpIWMuitUmMqUImzIOFPId3JyvKm2btzv3PSW8cfFD6Hr7kt5GfAzG8CEDhemmKUrhm6Cr6zfQTQhdHWNXHZldRDwWgzWT7eJKkqOh1uoxhrpNDKGt9K4avBh+rn7oX94isk+A474OykUjOqs8KY4E13NRBh8FxN9Bd/dYV5+WLfvt8C7hevtTqcB104b93W0/AdSDCaLOI9xSx6XPoRLvAVIvouc53I8X6k6r+kDnSpnykETMUcWLZgKr6yxICaoCrKMFNZloVfFFXL2arURlmRYptzO1x+RF7tVzDwkrVtu6RNsEiOiIi2DXt2TDSWu0v9W4a7XwnEtBiElhxeFhZjqOv1CBlOoP5u/NENy4DeG40F/feKkRJjVVgTjA/H3ECBWHdoHz2w8Krx3DnAfEadoClOrsXbX0FtOklcV0nFSsTINWfa1IutcJdti3BUC92TRGGIMcbZ742RrEEySiyt7wmzd6190+M77zGwxen605/OD1eBvd3U7+xKNX5D/+zs8RBV+BdCZK762O0TWnL8dd83ghzOJGq+E5Hwos8v0HtZW+NoTB/KMrUwtFnzILxzCT0gRFc281pSfsjayoPl4B1MDdvIbcJA3+vXccUCYUD+iu9brked1KDhUHiITzgdSNy/eGjjm6YvmmHzTGLYiA6Aucodegd1a8ZpLtWwwxXUsC/qH1f+iix2WgPkwurgOHy2PqiSOhR0Jpk2zm2kAImayyxOIhzluzrTAcbpAVa0OPYp2k/eZEOpZI4FtECu9PLTjnq9B5csZmnG3tcAtrqYQQb2jze74XTlpqFM0zw/UWytb2A76D4LyXlI4zGeb9xG5iTt95rD/T9rfK5GlpNFj8H+Ur7l8VNbKkYTMFgd6fuO4ONxnqO7Addti3hSgKfh8uE1AIpain5JduNftZokLhU3PBqoLPC2p2vHcgOnuaVJ9NmBtM7ZBw4keVmf+rQ7LX3XYtovOQJ/BquPJKT2f7jEQMsMuI3Wmm3yS/R+SXP/Qt8suPQirFWbdxqrz+gEhIfsAqdTf44YKWMIPNbIvbdmjjUeouKpXW6+t8dKcaXVgRHSoMEAj3qOZr7j18pMUch4WPHZFabvzrIenuR/bSbpyocnYYUD4iVMKJmTzu5PMxQonkZsNhTMbLDrarsOkq+eoOHfwO3IckOuAYY4VzU61p9C7W1sF5i6Po/o2nU7n8neUWvNSBqcxsle9TpD0qiTI4yTFLHJMVQwyf8Is63cKHv/U36csPgeMMgMM9onT77rpGrXXB07EQqrrBqKtBlHh34udbK5LqlRQNvh7qWKKCL6EUcOPFb6ReM/l+97pz3mTrEm3tcKd2KRGdM9raZ17Z3t6eC33qaO729QQWVRQ2BTvNcl2LhpdNap/xPYH4RZN9NDIhZSJN4GZ46aGCcZFZhoLSokexV2AE3ydnaKEQb540deYJxjoTfZdzar5L/bd+E/9HCKcdESbFv/khd6PTide6GadQY/kZ4h1Au8PuGQfUV8ZkMg3T6HPzb3tH9rrbuwWJP2ImcwqUigBe6i1Zd8fP6OvTVVeNLkyDLSoLF3JcEcdN/QFctjrUNPjUQkyyEXTHbNskU8o5yswKU/uLpx7xIiDcA5mmqvdXwj2JO5S6lE5fBtcuysCcOUNbsoaDrUBdXSp17aL9FDp3uWX519yChy7KzP/jbnE8E4uiEe5jzAuQDQdVnlTpiCG7xiO0Ftb/GQJ/GaSadCxizcZC4dkn0UvPablx+Sd0v7krNyF0R48zBpmbX3qV8FKXQcANa2stnEOEY230jrc1ZncF3Om++KFLlpAvjwPPzWtBJFWN0mkshKJ1wiTNeutlKKurxWiNGbLmQmTuA4cXTBwdq+88+wscYH2IUPKB1LVnfw1OP92LYqNsAOxWCccPSURxegl2WDJ5+oyjzGI9kUZujughw+XQPHXG4W3tM+8DdM4ehRDiLDZBUq32pbzBnC+hi8bSCP3znOK1/weI/hOG8QwzR/FsrIgcuKJt2ozTQstN0mUVPqpjtAJBaUD0RnpURMTCGUZQhTq6Lqie9twlKJyDCHSA9sbNC6GFI33dr/ZsWnDHPYR4r0h5c0hKhwb6A315LBUVprMXZa/95VvgjDN8WLRo9JMfewIVhdWLG2A+cVn4DYoXspgyq1wFAWemVU+WeqLnFiClgkQv88YmV1ymLVzzwLjrNjJ+Ba5dNMnzsjcgQhsE/hRMN33FEal/NC94+PLm+X/ZP+6xNiyRx2kc5JDahH10K2fFGQfnFYorMZVmc/NgPjVB5YKCVNMPW69/7ig4A33oXOSOaqxZRC4il8e5ufupqR56t6Jwdwa/xKWowu97qPAUgxVDSbq6ArYQ5ed8604VBMeB6+TBcQC5GodeoZEPtTZVLxGB34CobYd+1FmBEjmLySz8KotUveWIv2i9Pc6E41iiQKbBc77uvSWzxL3mzDfbWKKtPaCaL9riIAJxV1v7zAda22d8uW3a/m9vmzrj9W077v8GfrROO+CdrdP2v2DS9APudwT8ERGPIJ05NlLXGilTh0Zdll/7xIoRuH22d3Qc1wsvLCkC4iPmyjCsWcX8VAlaUYir2tpn/KWlfcbFk6btf+zkafsd0rbjfgdx09WWaTOO2VXHipnx9wfkKlDUE97kDumKYycQIraDdA43woqDpausiLUWRNU2beY3AcXZpqXHptQWMunr5EOKlJzNjUmpWPBNjWXh6vMrCBBJtaCbvjV31cKZMHu2vgkdlXuEtyDgEK3bEg0qwmsgoeNxVvjLA3lvg36hy/Sn1IRxSAMnvf1+kME9mM2xB0C7h6OWE6YwtHAo3yeFl/pM8/VLLtWuOn6wuBmJW0vHORkhlLv+z9NybuY29FIHU7HAXdwJBvoCBJoC6fRZ5Dh/bf7F3y9v/dmDe5lWB0OMRdzdImqJEYZ3JZ+PESLZiyw5PlWtOQZhDqs2woGm0rVUHHhCF9PU7uREJprZCLvLOLusmTLphS03v3iithDpse52KhazqjExY8RjzMKJReRsDHI3rTwQVevdwku9CYr9XCpH1yGI05JqWpfUtuPYfrPJhrIQXXm6V/jIt+9o/sX5p1DauVlnG5uSFBXp3jBuLfTpD5Y5lnxDraUnGZ2fUEFVtYeiYmORnTL5PNo7W4lYu/UVFWa9Q0C6S1LXfO6b5X74NnRcXuKAcR0nZdnKBJEJfkYUh/ODrc664m34kxZIri5GHLlsTQq2GLkQclyl6J9ZSF3RYyZNaxUaMeouAPfkka9vuokhioMdxIP5u+R28uAAW3Y9Aej3lvr2B4BnWLz0939sXWuue5UAERXNHALTQMhB5yfNO752Xf/aJQ/Ur8PJWQCt02e+ERVdhEK8K1HIceMJJ7Byx4ceb7rutquwKXcmDfRHs46BW05wB/h0ehfKNt2due6244unfOAB4IqIPLGBLo4Y2dijkxm1ZWYWCJ700tfeNUs4zlugXGDhV3OOo0LHRVUqvcCZY7oS9ULd8LpqJX3Su3ihkMGR4DguZ6FpJVWdsc7xQwqbWr6Qu+GPMxFKX+jvQK7RZOCJemlNk9GZa8i4vkzmXPOCBw8jx7sKhTOD8gMShYjG2OV2IjDQJ5FkC06ZdpaSrzwGgMthsbaWDXqNpvHKJoMhtjWcx5aH0ox9H9349IXoet3g68KHiSZhkSgSqF1aRM3oZa5v/cVL7yS/fHFfxx7VtZ74PFJcVSHqbKKPQrVd+9wklWk6DQRcgOhMUvm+xDgP3lW2NgLPiqFGnHGVzxai/tldC3O3fCkNKfcGLPnKZCZHBTUTKiXUP5G7uTLasWKpFiws/mveH9cTSsQJ1dlvGxZ2NNUao8y28KaCSzU6UChzcHUasukuLxe8G35y1pn+Z674l970vM7Q927ZShCxyNFxDnriil0nuphi5c4+eowE3VySCMpKwVmr1vx7wFqFRowRqMXU3SobPI8odg9jUIYb+9AwXPVdmu/M/M5LlVUPEgBdPsJMnoTfULnSDL5tfS4gTnccdW9r+8ybEem3oJz1REqQoxxQsI9AfC8QzULheBysP4rg/KHh+Bo2Ofnl7zmIJ4HjNIXJKJUx4Tt2FkRuahfhuH/I3nDnZam+nm/3nDl7feNPFPYv6gKVufa3hwnPnQ+kUsRp9FVaiCfLsFOY5y3Wi2Y06IjObq/ubqfQMfvh7Pz7viWacp3U3+cjgFe3MruOB/olNuXeTT79ten6B64hVywo/PoH/wjjMuvp7HSzr37HwcJ1TgeCk1EpQcUiX4urx5hNLEoJjl1Sa1f8c6C3eGMYeC4nRMyQGKI9/UgOgkUoJyd17L2w5cZnb8Jc2/HUvyHgqpZ1m+CsLy6IXsoTNrWcCETHNt/04q8AxG/8wP9n6ZlrX9SeG30udIqW+R+d7LiTDpBAs5XrfBy99J5QGABQJQ4rcIbPNbBFF0dnIerudgY6OhY0dZ+3E2bT/w8GShI4tM6omVB8JG9gYFAhFMf/mJ6viSjqxHrJOKEqi1CNEIoDtpNWqOSGYzORoy+M/QUFGe9Q8MQDqZ+dNa+MV3wfoEtZK9FWCRvKoxkgecbxlWsjbm5IonBdpfy5/Wue+PMm1DTaHuHxd3p6/rWhJTvjCoHud4n80biakt8lY0QDX2PqdqTuQHA+PsIaQFxtkY8tJdA5GZBO5mJ95p0CgBuK6+wg1mJaQI+NENJ7Rp0iXUJcnrnul10im/sO9fUFKLjfYuiw0NcsISDwFRd+wKbcl/yWyR9smn/njUrhfU296x5dt255JSi9ec9sZqcpBwlyjgNOeSfpUblMYBoGJK+hhI4QqlTsk8XCb/RL82ZJNjrVwZllLIjWt13cBL1vxVzLkdTfE4Bw3Ep8SXg95VImhTy7XZpFNjeXSvkzc8ee/Qi8f+6TRP5SAGelWZ92QSe1PwDuBzI4CNMZh/L9AEHApQV0jbhKYKnpVApCsPqRgYvnwlmz+2GJzlwb/PfHuXNOsh1H4nqf7I05Big+vLoSMsmsrBHsi8eZCOmmJ+dSyTlIpHP7UnFAgnC4hE2NJDJ+M2JrmeO0YiZ3Cig6xVNBT2r/05/F7jPXgRBlpYJJEMhXKYRdMJNDKhWA+jewq1OwezPanp6mjQmdDYiJGJcw2367b8exEVlm+dld32n6xZfS2JL5BvUWQlMfJUJ+amRyjXiJ+pxp8TKMRSjeUjJgqEYIxRVXawsoRNsOdVF4gHweOFQMJAhshax3mXflZzm9d65/xo8etVairZpNCRDgk0MK4bqkgst6Vz3xo6hI4xge3/aAFjBuqXi1SmU+iejsvwkupwbf5yPa+uT6/u+lJ55GxL1o5NYn0nFjYUhh/IpxuZoMt/rjTF6dNg7TYFEU5827LPPq171VtLQdQ/29fnUQuJ4IjSrr71eQTu2DmUyXKBU7i5Mm/adp8ptWA6LJuFPUDhJfg+k0UiEPIKXS1qVaSElobnWxkP9p6fRjn9NurMGsLCazTNc/oqvvORHc8t3Y1HIA5QcCEDU3FWbOdrTlYqCP3+NhSrwFUu5bEDKVG99ovg2kLvTOkzpblrSdvv5g+T0SW9pc6Ov9aunkQ+6Pq2UPiWnHMXhk6lgGDWG4yU3tB0qiv2u/tbmbnv4wYNP9mMpMI7/IY9P4N8LzlWIXYq+xvDpeGwrxBnPfYBKo2bNCQRmgT7fRQk65rJ8/lUI3LbR2k0GdQ7Fut5vwMbcjC9EcJ3/cty9ShdIl0JJhE1wcG98weyyZhx+L9WrRE7+WVEGhe6zyWlLxR9uumJWqLVHVl7Fk9ey4LpFSRH1FCZ4zmxznj+41nz9H75fdZRxLZJkoaF/4Zty8TrlG4bhKqss3rHr8i1FX9M23z20W/TNbv/7ZHqngdCIo6AkwTiUek+2LdeuW9xJRVzjjjrQXIV8JuDeU6QRfefCyRhmmYVHOTZ1QQ7fWvHlUTKU4pf6PmGv1TOf2xKFFT3h2831F/X0SgkAAOq9Gx3kTCvdQFO4hKMQeHGTL7iodh9ComjCpALM5V+ULjw0UNlysg5zDukLDNO7Gwqfe9bIK8L2k5GOYa+b4Ia7aWH+oJnJY12TiqsYsnPiYKd+viOvZ8HN+cMVjrVcajLHO3eOLM0psneyqQuHy/pMPudgIoWGON5FNVu/O0/vjzOIiTEsbQbWpskiF/yZu+pPx2iMmDDwfOH7vpVTMfxBcby1mchzbmoiLqtliNNYselVAnHFGxT4eZ0nFAQWBbqWi604kravx2CgKINPC2eBPEajlaMowVLmYa39AVgyNBG6E2j3HKXz0OxdQsXwJ5NIOAgWxybfWPZYUMtF5Wrs8adKMrDlRF+WKf6z6OMLXjC0xEWJYm2EW7VdHg1SFIhoFXfAlBqoN3dRl3tXn3J266gv76KBqvoCMpgCYZTPBofrxhDrGEZEU8LZ1awclz+9ZvfTz4Wu22e/Go2Nu+tcs+xOBPAU5+NV8f2OVqCA5TqJ39bIblVLXofDccNtjeG6Y84J1HRGxVUYv3OjNsdDg+j4nvG+9Q8EHqVy4TzSzINKzeeSzSwbSCn1t4v0GZaJSSWnBwQ/fDyc+5NfjHKDY3EXkYzrLAckvCy84Ds7o6ImPYTjCGj/Fk9/6H5DqXRD4D2DLJL4xZPeKrpeT+FCVJ2asXHNM5vekk1fMZ9AmjEr2Vawg2KARoOchZrIOFfPfyp9w8Of1NVcLoREcb5w7lxyE0FMg9P5KsGLDmAhxkdh8dQZZInttpHB5gW5y+k7a+0Ehi+8AwKeweZJrxjg8H6Isr3g3cRYY8sSlz894vM2JoAPE4qFAEzCnVCB421I+jYBHCzf9GKYyxoWb3E9NNpmd+EYGJQWRKgXfg+asyzboqrO34ak8zPmdNPrULqyzIjXa5KAvhEtql4Vqmi9JA2UJjvdO8tw/etd96VP6wqCtRJzqatkCGC82qf8QqbsRXa5ai2Mw8WkRZFymnkuET0mQ7+lZtezbicDZcYnJ3IbR9Zx6Vz3ejYH6AAD+l2OxEmO/ieOr08NFb6rlTKWCX6LwvLHZNk9GpMJjfQakegcgPmjm8020bplrieg7+UOvFNY//14oFb8LqbSAdFqA4sqIg2zfzLwi8Wg87fJESqSwucUjgGepVHjPwPFHL9VZTKNJDjHp9iJ/4hErBp56/Ggom+PETJPpRED6ux1+jAcTB7otAbC1CaGpxQXHW0mqfPzA8Qd/OexVFt62jgkIravGzlU2loSCaMNxe/wrWN8zS5ULN2OuzQE3xRYcfR5u9LZNiexAa6a2HV3yS39C9N/dc8L0Z4GoFXjzw2DF0EYIouJx/+8L4Ps/xpasq3/UiVXqntYWoh6kSWu8bvRn3XrmF5XcR5XQiV8yO6xOaotejOybOm7TWImKZQmBmgaO+zP36i/dkfrJV/fWUfvWSrQl4FRhngye71m17Cgg+XkgXKsnKiOK+IKhG2oOcXGOvmwOtTTNNzV6sisqFfwggPxb+1Y+flcohEZ2oa8OTJMjfwy57VFtK1nZYiMY3XFv3L60IFrPzXUVvo1IdfPvTI+9mdBD8UKNimaq+PvFhgG05nt96aFC76plx5GSXVwUiksihFGt0TZpFOcGeyIcboJHSt0oyqUjetY+8Xckiu7YR/L9jkgQwdy5pYET338eBPLdAPA3yDU7mMmahg88ibEwMsEH1WGQyWM3rTNYuBg3FouVdEaQX16oSr2z8p98/7+0u6k+lX542GrAx9l1Rr7/hLedB1K9XSm1GJuaBVtxjIFfH6f53qrShmvuZM1rHMGu1yceYna/Oa5P5eL1fj5/2MDxb7k5jGlSoznXUAGPE4+B1P9GD/4u9PIxdHVjaB2r3Rd/B4okmrHYCEHU7eTPmLGi/7jdjwe//DEU4glsmeygl+WeekbUmOj+hudDGAzHJ054fEoCx703t7ngpXqonL+od8Xf3tHTsdNzHK9EQD6xGtKfQ1Ue0WcL92EtAKODYM5C/aPJP7Z4bmbmm6aJlsxHqK8QBt3VZJjFdYGidxtBErnDoiBnkw6fUE81f8Yh08m+aLVxSDoesCrHvyokyZxJ4amUrJjFgkhyEbAiYa7pfcqjN3vXfe2r/ildV+nXRxTUZxljdKDphlXLLm+dOuMuIPgcIX5ACHe3WBhXGvkmL37my9WmZq2q9M2OIvkSgPylQ/Ka9auffDRcd+islcEOzA1cEl5u+NxaclDwnKpS9a+FzS8JPRRuFL8yNAhZNyhFAbijuPM1+xKELgquoMq5OEO/Xfcy8osbsa+KIOpZ/eizAPDRtvaZPyWkTxLRbIG4s04rrvthxrAVhH+7LaS7ZNYfWng8smfV0nlTpu33+wDEeUjwXnTcdFzl3vybdJibT1VzbhDJgAjuI0Hf61259O7oGEhAs0CHv5Mhxoq1gWzJAmFxuBExVhqE7m6R7zjmHujsXNy0x8Enk+ucCI5zGGaaXAgC0HHn/OAJMbyQmUujQs4c4/Yb6LgOeB5QsaBQBfeQUj/In3TU783oEI/fxl+r9HESQvdCMdBxxP0AtCh744PHClKfBnTejk1NHE8EIPlYAz7WMCFKl6bQUUI6mJfvO7jGpOeZRmLl0hoql+5wBfy454Q3P7Jx11VT0BI8Nwe5Ngc5BtRkqBuUcjCbA8j3Z+F5GBPIdZuweZIDiqr2pUM+HA+oMNBGPZyaOEqiBrzz5mHvcbv+YvKVD99VbtvxJIHuiZjKvBHSGRd8X48znxc61lVEglH/PgS4LmoB5Kb1ZU6V8q9guXQTOHB530emPq1XDYte4sL1Wf4cxMI/jtnmri2Bgy0ZUIVe/VvnU01Mmj7zXgA8MizstgWsRRTw3S+R+lHPyqVnTfj03qhC6A8/n8pOT98Oburd0J/nGghuJIRMOaIqk1CcOTa0lSixPBZCfOGpMvVUMszCy2O838GsUFoAheVnqkRRlN2ri3xKcB0HMhkgP7hTKPWF8qkXPR3HEdm6RBuDFh0t02bc7DjOcdwQfojJX9fIUKQe7F217LDwZkXfwbfsvN8OGLhHgaB3cAdzJNgVBE6O8gqjE0ZPhQrWIMJ/gOBvhLRYCXl//4qn1iaOZ2Pig/TJ29b2ukmQ8T8oYehy+fpsQicFUv2hd82y5clEj+j5pOn7764UHE0I5WGL5xjpdFvvS8vW1WxrRMc9uX2/AyS5hxPKoffF2dl8t552f93zn0fXj3JftfvV4bLR9+cE4jAi2hcEvhYBdyagNkJICUBFRL0AuJ6AnkeCpS2p3gUvvfRSYYj9x2J2cvuBBygK3gmI7yKC/RBoOgrkIInkB9OpZQSwSqB4Wil1Pwj8fe/KpdyQl4m+T9U6dea7AdVr9PfSqJO4zsRCngX7prWWf7V8+fLSiMepWgRgZv7vDhNUfjs43hEk1Z5I1I6el+bMe/0z4WsYe6r8sg9CrAR0nyIZ/Ik8997ix9/9Z70Vvj6xq2nTLIf1x/nRj/Kkrf9sumHJ/yhFs4TjHYFK7kukdhau1wKC74HDcda2IJ+UUuvQ9V4CUg8D0GJKe3/Id7zZpN+b8dzoY811P3YkKrU3+r7PCePR18ad70hBSoH3Qv7jM9nqu/GQrnVEzb9YfhhQcCAGpPtaVK+EglzMDxS8X8InXjOsHh62XQnTucht23/vWUEQzHbc1Cwl/d0QYDp6aTfOAeB7P8nZen4vOd4KQHgEAf8QeN69hQ/v+FJlm5GFDKntphVHEop9ibDEtbbiT+AKhcJJqf7i4v5P7PKEFUMbizapfl3Blae1ZVrbbkXPfQf1F7Qgahzzk3BvJQKrabi+Y4O43qpNRzVJ9jSYEIqMBZEYSi6LTjZtmlKQa3JI0SoI1LzgE50/3XQrkT7IkQU1bltsihgKv6g53CcsOe7elCl7T1Op9F6gVJtCbEIkqUjkXUEbfCo91b9yOYuG5Ht0FozNGBt3YpHR4LWo2CJ/L8GYbHung5omF/Ovka7YBV3MkaI0IpQFiIJCWC2KA8s58y2xjejiMJ43n9pKVHctuaK7OdeUew15uBMp1UwoUkhYRsQ8yGBlpnf9s+vmnthbNWkvXFi/nbGEr3mclZa8bv3gd+l0NrezmxN7KoVNhJBFFAqVyDsk10u5/tn8X/77Clx1RiV7TscGhZlVlmq0lWixo9twJOfXKUc3Z6futI/reVNJyiYB6JFw80LCABQLz/T0Pr5CVxmPYBG0dB5t7E27FUObLIi6FFx5elu2te1X4DpHUn+R6/lw2mDiy048qQ1+HsySE7+vJp6odhtxPFElBK/aIpUUQEmrUEUIhb14KuVIeJkCCa7rUDbNd2a3Yyk4r3zqhU/rpq/c/HWk8AnKfWqiiwmf+IsXOzBr1sbGZWxvYihhTeEu8gtHI2iczZApFh7H6hG6j5YMFTfEXdtHUY9nyG0Nhwj7dI3HvoYZtyXR91G7/fBHegSvE4z+s43mmLmUhj6OQUQaH8NwTKNNtuDrhpyLRdVEODQInYsc07ZjHIWFto7PErqI40ivWyykYI7p0zVW1zotqhYPfh5H7UDGgs7wuxl0X7MotuqMFVGLk5GeD9ExDvW98JgtBgGLTVHyKmbNApjFbXBMCUvrJhsDQdQy/7M7+F72d+iIN1G+xINbucg3CIaOng/tMqtp4xEHQw++XiVmKSRh9TG1v3QtithSZLJGRLisRiTpMCQkbMoJpeRK9IO5/ilf6R6RINKmVn0A5miuXZSBcouAMw7OJ9ZhH/+2fqc0VmIIGlU+MVajqviY5CS7PYjNrZlqP9bYbTOyKMIg58bEPC/COBKYObNeiC1dqusWTYwbqNDKzVYpzZxKHNzSOQTzTM2fCTvOWwsU9qSbubD+XNbWOn4+dueDDaDeVOL00a5Xctef+36p5P2YTc/UgqjWQgSDCSEYVgjViZwaUVW/qWSgtHlUCtFWXjNVsU21hoplKA6u1sU9qFAM0HGnY6bpFvf6/zc16PjfHw0piEKfMz/1Fi0/Dkh8FAJ/PyByYNGz/0Gp7iz3+9cAYt92IojGmoTYCS/Clq2RzTFZJsTOVnZuRD3IBqOrUV+NLQE3CtVPGl//Jsphbu3gMOfDGGNT68cCXbhrjjNw0qWrVVl8kJR6DtIeR+Gbol1Ren2ipUsigqju+07evlVcY1VJplWB2PG6yQ0nS5PFhWcTGWU1wkdbhuIYOfM8LvnOcVBKKSqUpUilrxA3fe9jWgg1KtCohZAg+OU/p3n3PX0nuumbEfEDiLgfCrE3Er0dMpnvpVrTf/Z+98yBYS+jiVkXw2KxWCzbBVYMjRUsDrrnOOVTv/O0kqX3EcDLkHK5aJeskiy1wdI11p7aWkLxWyNZFDdpDddvaF5KxAdViZ/IBVabYp9wkdW+pxJvpIOLqCzJIbw8s+A7u8O8Li5nX9M2GhAeezTltWZvwGzuvdCzTkK+X4JfUlAuEhTyCnrWc2bIazEl78ze8/jO4QezgshisVgsWwQrhsYSbS05wi2fePkyVfbfS4gvQtZzOAI5DKAZnITgidpoJF5IUB1Ggg21UI0AapRNNliGWVyE3QRWm+OO19OVQjGd3kGCd672rM1cVvlgixbpImLey+IkzDa/C9a94nN3YhM/pTsKR5VlPeDGjZmmV/kEXdocGvvfLRaLxWIZX+wENNZwj6/uOY7/iR/8E4oDs8hXfwcvJYgFUVU8UH1QtakolKCun1klHT/uOVbZQON0+QZxQlXLow4vca+7ihBqlIaPQggqcqkW8WGYf/kOYdyQORTOEFu0yEUQJ0G5RNxtaNBx4mKPA70kgD4Ai56bHhfislgsFotlnLFiaHPAAmFRp1v65E+eVUp9kkgVw4ji0MfVaM43IcyRJ02vmKxzlYglS6bQV8UJxUKnVsSEQiYWORWLkVnWKPW+2rKUsBAhSO4C4Ex1087eerednVwV0nzEvpZJhGIP8Mv8cYY6vwRwYpXjTXaLebMdax2yWCwWyxbAiqHNxWLQQdWuDFaDpLLOtYyiqJMZZbptRth2J+5Nloi4DtczIincRMMdJgKga/+NA6LDQOmabDLdxaMmloh1TPRaJR3fvN/0BhYuBZTVC5OpsEJy0UlvZEkAeh2HCMKWDcn0SYvFYrFYxgcrhjYHURpWx0KpHPd/Me1x11xV5wVLlkiodFSotgiFQdWxSArLV1TVG0pmgjUKjg4FjamoXrNulHUW/xu9L5GRVvM+4j5BgAMOuiviGiDRIa9L9wGItSCc4WqCkI4hUqog0ilTqn6prcthsVgslvHH1hkaayJZ0NWl0jd84QcA8HnKFznGJhSekbUndHlV9R0LSysmW3c0zCzTHV4TxpdI0yZ7j9UESofWnvq4oQYusqoA65rgau6KnEk54KvHyt6Up0P3mNLFNXS7jtcPwO8fXwS55hlQ4mrc0eeuHSdSkG0SUC7/2/defrKyHYvFYrFYxhdrGRpbEOZ16qqZmevPuQYz3uexpCsOV4oNJQSNyQuLRFH032rxE0XrGBtLQkhFoiiZEdawhtAg4qcmmyzcyyBiqirVnhtw8uJLddBzR0flHJozR6s5H9zvQ6m4AVJprk/UoKw6cYVuMF2HnYth9uwAOrbxc9EIvRE+rCi0WCyW8WTbnoDGF9N8sKtLZfY65wrIeKdSz0BAQE7jiuHVwdBmUU2GWTK+KBZMte6x6iywSMgYEVXdpZ7dZPVZYtGyWHZV3h+KJP0+fg+RD62trvLlTeXjP3OrrjG0MFGFmid8HoOj9l4OUp0KXqoAuRbXiDduPa0UKEWQyjjQ3OZAqdRZfsc+d+gq1AvHuMfNhIO4maNAFF74b6OHhyatL7elj9ZisVi2J6ybbKzo7OSO7kH6unMugXTqM9SXDwCF27h1RnVj1eFabVRWS1qO6tPj691cDaxCNVliI7AEhYdHEltbPcoXHwgGxOe0EOJeQbUl8k2KvCgj/tq9a9nbMZv5OqbSbwPXS+lNBoEE4TxK+YFv+Uftd8t20I5Df2EC8DGl1J4AqggUK9i6dQlEShD9fXwP0WKxWLZvrBgaC3SsTEeQuubs8yHlnk99BXaNhUKotn9YFAxd22qjWixF/62vJVRTVLEqyDl6XgldinWNSdyvvD92s9VkkiUzzfR67NISApubXVUu3xEM9J8Cp527TouhwQKkWdx0kgiOxr8AwDu9u597PZTL+3GvNkqnng/+cfvDMHduSXcc3raFEKM/X8+qpRcCwNdH0HGehVLkWrSNHi0Wi2UcsGJoU+nsdLVF6OefPxMz7iVUKHLMh7nzr2nSGgdD1zVjrRdCVS/XtvEY1CJUGwTdoLhimDJf/16oTbnnOpEKsjkHgIrgy28GHz3jG+HnGj7YuUv3HOMDIB/xnwDAjwrd5EDHtu4aq6NB/FQd27o4tFgslgmHFUObwqJOF2Z3Belr5n4G0u6PoFhWYRlpUxAoQRwoPWidoGi9Bk+q3lDrzmrgLhuBKKrNNKvaDgEHODvY0uJQIP9MEs72jz/t4bhC9NAp8xUiwcQWoJmAYRkhEwiF250QYqpKKwyBtQhZLBbLOGLF0KZYhFgI/XzuGZh2f0xlX5HSFpM6IZRsqVH1yiBxQvU5ZRFDZIxVGqrWiJzqh3GfJYKqw2XRv6BAYjbtEGERiLr8DY9cCmdc5WtX4MYKGLYSWWq/cYvFYrFMEKwY2gSLUObnnz+eUu6PoRwolISEaHpumFib6jCfRG0gbSVKtuSIhVClJYcWRHGRRWjcJwxDl1dNgHS1wKm04ojWqUiucH3enkKJAgU05xwI5MMUwOf8j532kMmSm8MxUdujJcdisVgs2wE2tX4jhVDqmrlHQyZ1HZZ9JMlN6U2/C11VOhJCcT+xZA+xRgHTTFh8sar+YjLQeQTFEhNuMpOhXXlNC7QqK1LifZIkZNIOuJ4iX16yQ8+qI4ITz3xIW4P4CEwzVovFYrFYtkmsZWhjLELzv3A4uc4CKvsud+li5aGtPbF4iXxdoVkndJsZLVQjhBJBRFqbRLUZk8FFdb3GzPNKQlh1NpnpH5YwPiX6ilVloREofdStzQ758hFSdE5wwpl/XFHJkLMiyGKxWCzbPNYyNFI6j9BCyLvh7P8hV/wSpJwCgWQlpAvxmG6nUZh02Hg1/p9ZZgj/iuoNJXq3GsNQ5COrcY/Vucmir69RDFEkfJJWo5ogagUS0mkBqZSicvBN/5U1s4ITP//H0BqEVghZLBaLZXvBWoZGKoS6lmghJBz3TpBqGpTLiuvv1IqcZJC0ifuJNlLdc4yDi3SGeih+InFUlV7fqI9YrbhpEEsUrW88d7UuNp26jdDS7FDZ/wcQnR2cMPcBvT9rDbJYLBbLdoi1DA0HBw+zELp27utZCKFUO0EpEkIMK5mK+8oYZsL29IOljsVdNpJWohoaVoUO91f3qGmmGr6XakUSF1BMpwW6KQKpvhm87L81+Pg5D1hrkMVisVi2Z6xlaCh0FtVCmZr/hX3QxdtZCFHJl4jCqa4HVB0MjQ3ba9SvnxRM1e+p6TcWFUuM4oNiy08klngzoq7XmNlq2GleW4NyDvrq70LKLxQ//rkl5jPa2CCLxWKxbN9Yy9BgcLuJjoWy6dozp6MDtyHgbsBCiFtKVK04kjYajcvLVPVlTbrTkrE9yWwwcBLLjOWHGliAYmGUsAZBKkWqHHx78n9ffFvx5HOXWGuQxWKxWCwGaxkaTAh1dSm4/LM7SDd9BwqxP+VLRghRvZKJnpq456iWkH6lzirErydjiepqDiV7jMX9xRIZYMmeY/FqonqBiUFS3HQem5sd5Qd/BxDnyBPOeWAVr2KtQRaLxWKxxFjL0GBC6Nq5kzJtqVvRdQ+mfFnqJqM1sdKV5wnrz2BtNKJMsSodFdmQkiHXjWoHJV8bJHi6QaYYeSmiIPhWsL73CBsbZLFYLBZLY6xlqJEQ+t7cSRnX+RV47iwaKAQg0K0kjdU7ycKqPtUiZxAhVNWbrC5zrCZgunbZYP3GKg9uEgvY0uSoQP4TAnF28PFzbWyQxWKxWCxDYMVQRNSJ/Tsfz6V2FL+ElDub+goBCnSr9U910cSw9GGlhUb4vBrjGqtdVr3N2irSQ1SdrhNFmgBTKReEAzJQl8r1/fPgrK7+0CWmbN0gi8VisVgaY8VQJITmzUO49uR0xttxAaScI6HXCKFqC09Nenzk5gqLLZrssIQqqlVGDS1H9SnxVVYhDvyJe4pVi6OwNxn3AgFobnKVVMtEWX5RnnL+XXrTNjbIYrFYLJZhsTFDrCoWdmj3WMbd8SeQ9j4AfewaE251IHSNqMGEEIq6WySFEBMHPCcb2ZuA6URlonqXV5V1KFondMclX1Mk0XOFjg/ygx8HAwNvLbMQ4pIAtoq0xWKxWCwjYnu3DHFHdp1Cn7rx3B+C55xCvQMBoBFCcdpXXWNVUz06aQWqjgNKrBfppqrMsTiCKKF3ajPGKs/jnmKxECKuGwTU3OyAose5blD5pAt+r7djrUEWi8VisYyK7dkyFAuh9A1nf0t47ueorygR0Y19XHEn1GRjVRMBlIwVqrMchS9UddhomDlW0z0+2U8sdpnVxAtxppjrCchm2Rr088w6+dYSCyEWQXxgtrmqxWKxWCyjYnu1DFUJIUylv0T9hQAQTEHFweKEEhHStTqpirhha/3yyrZqWmgk3WTa71YjkoiUXt7c5JBUzwrf/5J/yoW39vG2rDXIYrFYLJaNZvu0DHV26jYb6evPuRjT6S/BQDFALQy5tekQhO3l2e2lXV/Vpp9wHf6PiQnS68WRP8nCis4g8UFJq1C1NQi9lIBMRlCg5qd6yoeVT7nwVl0KgP111hpksVgsFstGs/1ZhowVJcjMP/t8SHsXQH9Bhn0uAOv6YyQETGNTTwMhVL887kjPxKnwcTZY2E8syhaL+r/qfevYIGjOOUrRMyKQ57M1KKh8DgldXZs8JBaLxWKxbM9sX2JoUacLszuC9HWf/wSk3EsgX5K6kRciciZYxetVU2q6roBitLCRn2yI4os19YOMESl6XlNskWODPM9BzwUl/eu9DerLhc91vQxz5jjQ3a0AkUWcxWKxWCyWTWT7EUNXnu7B7C4/e+3cOZRyr6aSr0CRFkKReqEhrDrJfmKVlROyqC5OqEYk4fCp83GmGL+1OedAoJ4DSf8bnNJZbQ0a2plnsVgsFotlFGwfMUOdnS6ccZWfnX/2sZTy5kNZIkiFTL3ZxwiNunqJQxVfTBZdrLw7kTg2iBDSLrNEsUUCiW7KZIpJNd8rlmxskMVisVgsmxl3+3CNdQXZa8/6ALnOTeAHWZKKAAVGHeZjEvWETA+xYZqvhssatuGoqzBdU1yxuhGr0m/I5ThT7Dko++cHn7yo28YGWSwWi8Wy+RHbgxBquu7sd1E6exMEMgtKaZNQlBUW0+B5sl+8WV7jnorz62sbsCbXq0mZT9YXStYNymQFBcENXtE/zP/kRd02U8xisVgslvHB3daFkLvgi4cpF38BpSALUnFXdxFVha7on5p+YmGAUFRgurJOwqvWUDyFlanjjSdcYLElKOwrZlYlyDU5RPQsKvnl4BRrDbJYLBaLZbzZNsUQ9+aa3RV413/+AOFANwRqMgSBAhShEIqaYUSZX4mssFDI6PXiVhuNW3Lo/0YaKao9FAuhWldYsqcYSPJczhRDFQQLvGL+/MJnvvdfmylmsVgsFsv4s+2JIS5E2NEl09d9cU9w6LcoaWcolRUJwYV8jACqsgKFSoaJRFCiE30lTqimN1lUlyh+O283sa0o4yv5L7+NK0lzppikFRTQucEnL77ZZopZLBaLxbLlcLc5ITSvi9L7nL0HKvk7AGc3KpUloHCigOiqGkAVJVOxAOkO85HbrIFFCBPNVpOR03WFFWsCpxXpukGQTjsUyF85Dn6xdMrFz2kr1hxbN8hisVgsli3FtiWGGDb9XIffgVx6H+or+CDQizPDagsgJgKHKqE+ifghvVrifbVpY43ih2pba5CODtKxQUDwMvj+14JTv/3zKmtQstK1xWKxWCyWccXdpqxCXV0qM3/uIeDg+6GvIBHAq80Mo0FqBVUyxpIbTViO4te0oy3ORKsutVjbXBUkOo5DmTRSIG9zguALpdMvfQ6ILVgAtqeYxWKxWCxbnm1HDM1cZvSMECdCyvOgHARJE8/gLTKql0fvqARXV15O1iCq31ZVkDRrJAXZDPcUW49KnR+c+u2rYmsQsjXIYrFYLBbLRGBbEUPIXejh26e2gIKjoOjzMqe+aGLDVmINu7AOVnE6DieqFUKRRYhAgiMcFkJQDu7GYnCuf9b3l2rLFWM7zFssFovFMqHYNsQQdSJgF6V3mvQWcPA1VPQ5sas+EKfO5VVrNQqXNWjMqjeWdI0lA6ujTDHuK9aUdUjROigH84JPffdy/ToHSXd0WWuQxWKxWCwTkG1DDM3T5ZwVAOwDrgNAZUUonGrxU9tGtZGvrFYIVYunhqn2YWwQOI4DmYxD5eAeEeA55c9cuqxiDbJCyGKxWCyWicq2IYZCUMoZHDMNWF1futYNxsldDfuJ1ZBsvtqoo73J1QcFuYxDkq1Bfldw2vd+qF+z1iCLxWKxWLYKtg0xNHNZpGsmIXHHDc724hDokBpdFPccqy8oPeR6VVoosgZlMw6VgnuxXD7HP+vHidggaw2yWCwWi2VrYNsQQxUUhwrp/mCDxgmZPvNRS47KOthYGSVFEq+idAi1gia2BsF68FVncPr3TWxQ5xEudHXppDGLxWKxWCxbB9uGGJo6wygZgudMQrxpl1Ef86NlUKIlR6KPWKI3GYuputR6fp2rSAvOFEs7VFb3YEDn+mf+8LHYGmSFkMVisVgsWx3bhhhaM9NImpR4AhT7x0jEPcFi41CjVhu1vckq/rCa1HrTUyybckhpa9C84PQfmNggaw2yWCwWi2WrZtsQQ3M6OJMMoFz8I6HXA8JpBaUqvq+wn1hVk1ZdG6g2y8zEGbELLV7K1iAHHciwNcj/AwKd7Z+eiA2y1iCLxWKxWLZqtg0xxBqme45T7PjJi+lr594NmVQHDBQDQHArgdAN3F4NeotVhV0rpa1BoGg9FeXXg0//6Pv6FZspZrFYLBbLNoOxbmwLzJmhjTpKqm+BH+RBoDA+MUbXAqquwjhYSw7zj9SmpOasA4F6AMr+24JPX/59HUzEFiGudm2xWCwWi2WbYNsRQ9iloHuO8D91+T/IV/OgOSNCUdO4pHTiT/MfE2FNkiSlXQc8p0AyuMC/d9WR/pk/fUzHBnH9oq4u45KzWCwWi8WyTbDtiCGmYyELIqf8qR98RxVKl0Jz1iUFioOfjdypqR4dokOEiAIOK8LmDJew/htJeURw6uWXQHe30tagriU2Zd5isVgslm2QbSNmqAJpQdTZKfxTur7oXTuXsDn9RSgFAGVfASILIxM5zQrI5M8LcBwBac8FX+bJl9/zX3zum9B1Z17HBiHKoetUWywWi8Vi2ZrZ1sQQw64sbt4qfOw6z7tu7t/RFReik9qPhCNARV4uAkQBEARAUv2HAnkXqOCn/uk//mclSNrGBlksFovFsq2zLYohhriLfWghuhm+feqdqWktb6dScTYKsRMhppBkkXz1FHrO331fLoEzr1ifEEHKCiGLxWKxWLYPtlUxZOBgZy1uft5XBrgNzKMxvN7SGWR7ilksFovFsn2xbYshxri6kDPNYOlqBJiVzAYTusnrnIUK0LrELBaLxWLZHtn2xVAlsDqsDbQkudymyVssFovFsp2zbaXWWywWi8VisYwSK4YsFovFYrFs11gxZLFYLBaLZbsmFEO6l7vFYrFYLBbLdimGuBTzBGk1QbYBqsVisVgslvEXQwqgx/R0j7q8bwG4q7yCdeYPToG3WCwWi8ViGS83GcpHgft0bTkEqyGF9ESD9HeLxWKxWCyWzSuGSNIfgBRuoYBqtgkhkepxnPKD4TLrLrNYLBaLxTIusPjBvjVP/h8R/Q3R4Xbu4yxESKJwEBAXrH/5mRcBwLFd4i0Wi8VisYynGOJHIFGdR8RCSIfrjJfLTCEKl0iuBgq+q9tmjN++LRaLxWKxWLQQYkuQ07/yiSVE6kIUjmNiqjd3qwotvARxVr+Ez/asevL5UJjZFhkWi8VisVjGjShGSAui3tWPf5OUvAjRdQCRg5qDzWCpUdo1hsIBwKJS6tSeNctuDd1jNlbIYrFYLBbLuFKbwq4FSdv0GR9BEBcD4j7ERiJSoaWIBZJ+z2hS31lMUWhtcnRcEnJokvqHVPLMvtVPPGSFkMVisVgsli1FI1GjXVW59gOnuSDPAoCTEHH3UMAAmVJEkbihobdrxJM2Mun3EyiCvwPiNTlMXbdixSN5K4QsFovFYrFsSQax8MxxABZql1XbbrtNpmLzUULgu4jozQCwFyJ6RueEcii5lehvLZMUkKI8IT6BoB5GEHdsWFW6F2B5KVzbusYsFovFYrFsUYZydyHAHBGJImZXeEu2sFP/7mWSeyDAbqBgRyCYhELkEEAQqRIRlEHQWpTuanLVy0jBkz2rdnoRYElQI7aGsixZLBaLxWKxTBgQ4AjXCJhNgd+vt2FbbVgsFovFYoGJwv8HI2zO5T8U4DMAAAAASUVORK5CYII=" alt="PintaSend">
+      <div class="company-info">
+        <strong>PT. SATU PINTU DIGITAL</strong>
+        Komplek Green View Sunggal Blok D No. 38<br>
+        Deli Serdang, Sumatera Utara, Indonesia 20351
+      </div>
+    </header>
+
+    <div class="date-line"><span class="ph" data-field="kotaSurat" data-placeholder="Medan">Medan</span>, <span class="ph" data-field="tanggal" data-placeholder="[TANGGAL]">[TANGGAL]</span></div>
+
+    <div class="meta">
+      <div class="meta-row"><span>Nomor</span><span>:</span><span class="meta-value"><span class="ph" data-field="nomor" data-placeholder="[NOMOR SURAT]">[NOMOR SURAT]</span></span></div>
+      <div class="meta-row"><span>Lampiran</span><span>:</span><span class="meta-value normal">—</span></div>
+      <div class="meta-row"><span>Perihal</span><span>:</span><span class="meta-value"><span class="ph" data-field="perihal" data-placeholder="[PERIHAL]">Penawaran Paket PintaSend untuk Kampus</span></span></div>
+    </div>
+
+    <div class="recipient">
+      <p class="yth">Yth. <span class="ph" data-field="penerima" data-placeholder="Bapak / Ibu Rektor">Bapak / Ibu Rektor</span></p>
+      <p data-field="penerima2" data-optional="penerima2">atau Wakil Rektor Bidang Kemahasiswaan &amp; Humas / Kepala UPT Teknologi Informasi</p>
+      <p class="campus"><span class="ph" data-field="kampus" data-placeholder="[NAMA UNIVERSITAS]">[NAMA UNIVERSITAS]</span></p>
+      <p><span class="ph" data-field="alamat" data-placeholder="[ALAMAT KAMPUS]">[ALAMAT KAMPUS]</span></p>
+      <p><span class="ph" data-field="kotaPos" data-placeholder="[KOTA, KODE POS]">[KOTA, KODE POS]</span></p>
+    </div>
+
+    <div class="letter">
+      <p>Dengan hormat,</p>
+      <p>Seiring meningkatnya kebutuhan layanan komunikasi akademik — penerimaan mahasiswa baru (PMB), informasi beasiswa, layanan administrasi, dan komunikasi kemahasiswaan — kecepatan serta ketepatan respons menjadi bagian penting dari pengalaman calon mahasiswa dan orang tua. Ketersediaan kanal komunikasi yang responsif, konsisten, dan terukur menjadi prasarana vital bagi operasional kampus modern.</p>
+      <p>Dalam praktiknya, pengelolaan komunikasi kampus dengan banyak unit kerap menghadapi tantangan yang serupa: pertanyaan yang sama masuk berulang di beberapa nomor WhatsApp, respons di luar jam kerja menjadi lambat, riwayat percakapan tersebar di perangkat yang berbeda, pengumuman PMB dikirim manual satu per satu, hingga kualitas layanan yang sulit diukur. Untuk kebutuhan tersebut, kami dari <strong>PT. Satu Pintu Digital</strong> mengajukan layanan <strong>PintaSend</strong> — platform WhatsApp gateway dengan balasan AI yang mengacu pada FAQ kampus, satu inbox bersama untuk beberapa agen, broadcast tertarget, serta pemantauan layanan yang terukur. Solusi ini dapat diterapkan pada unit PMB, Humas, Kemahasiswaan, maupun layanan administrasi kampus secara bertahap.</p>
+      <p>Sebagai bahan pertimbangan, bersama surat ini kami lampirkan gambaran masalah operasional yang diselesaikan, nilai strategis layanan, <strong>tiga pilihan paket Kampus</strong> (Starter, Pro, dan Enterprise), add-on AI Wallet dan verifikasi OCR, ketentuan kontrak, serta metodologi implementasi. Besar harapan kami solusi ini dapat menghadirkan layanan komunikasi kampus yang cepat, konsisten, dan terukur bagi <span class="ph" data-field="kampus" data-placeholder="[NAMA UNIVERSITAS]">[NAMA UNIVERSITAS]</span>.</p>
+    </div>
+  </div>
+
+  <footer class="page-footer">
+    <div>
+      <div class="footer-title">PT. Satu Pintu Digital — Dokumen Penawaran Resmi PintaSend untuk Kampus</div>
+      <div class="footer-note">Dokumen ini bersifat rahasia dan hanya ditujukan untuk pihak/perusahaan yang tercantum dalam penawaran ini.</div>
+    </div>
+    <div class="page-number">Halaman <span class="page-no"></span> dari <span class="page-total"></span></div>
+  </footer>
+</section>
+
+<!-- ==================== PAGE 2 ==================== -->
+<section class="page">
+  <div class="page-content">
+    <header class="running-head">
+      <div class="run-title">Penawaran PintaSend — <span class="ph" data-field="kampus" data-placeholder="[NAMA UNIVERSITAS]">[NAMA UNIVERSITAS]</span></div>
+      <div class="run-ref">Ref: <span class="ph" data-field="nomor" data-placeholder="[NOMOR SURAT]">[NOMOR SURAT]</span></div>
+    </header>
+
+    <h2 class="section-title">1. Masalah Operasional yang Diselesaikan</h2>
+    <p class="lead">Perbandingan sederhana antara kondisi yang umum terjadi pada layanan komunikasi kampus dengan kondisi setelah menggunakan PintaSend:</p>
+
+    <div class="table-wrap">
+      <table class="compare-table">
+        <thead>
+          <tr>
+            <th>Kondisi yang Umum Terjadi</th>
+            <th>Dengan PintaSend</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Pertanyaan PMB yang sama masuk berulang di beberapa nomor WhatsApp</td>
+            <td>AI Agent menjawab dari FAQ / Knowledge Base kampus secara otomatis, 24/7, dan dapat dialihkan ke agen manusia saat diperlukan</td>
+          </tr>
+          <tr>
+            <td>Respons lambat di luar jam kerja dan saat puncak pendaftaran</td>
+            <td>Balasan otomatis di luar jam operasional; percakapan dibagi ke agen melalui claim, assign, dan auto-routing tim</td>
+          </tr>
+          <tr>
+            <td>Nomor WhatsApp tersebar di beberapa perangkat; riwayat percakapan sulit dilacak</td>
+            <td>Inbox omnichannel dalam satu layar: WhatsApp multi-perangkat, livechat, dan webchat, lengkap dengan catatan internal</td>
+          </tr>
+          <tr>
+            <td>Informasi PMB, beasiswa, dan pengumuman dikirim manual satu per satu</td>
+            <td>Broadcast &amp; campaign ke segmen kontak, polling terpusat + rekap suara, dan random delay bawaan</td>
+          </tr>
+          <tr>
+            <td>Verifikasi bukti transfer UKT masih manual dan rawan keliru</td>
+            <td>Add-on OCR Smart: menyaring gambar non-dokumen, menandai indikasi resi duplikat, dan memeriksa selisih nominal/cicilan</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout amber">
+      <strong>PintaSend bukan sekadar pengiriman pesan massal:</strong>
+      Nilai layanan ini terletak pada balasan AI yang mengacu pada FAQ kampus, inbox bersama multi-agen, broadcast tertarget, dan layanan yang terukur — semuanya dalam satu langganan.
+    </div>
+
+    <h2 class="section-title">2. Nilai Strategis bagi Layanan Akademik &amp; Manajemen</h2>
+
+    <div class="value-grid">
+      <div class="value-card">
+        <h3>1. Respons Cepat 24/7</h3>
+        <p>AI Agent menjawab pertanyaan umum PMB dan administrasi kapan saja, mengacu pada FAQ / Knowledge Base yang dikelola kampus.</p>
+      </div>
+      <div class="value-card">
+        <h3>2. Satu Inbox untuk Semua Tim</h3>
+        <p>WhatsApp multi-perangkat, livechat, dan webchat dalam satu layar. Agen dapat claim, assign, mencatat, dan memakai balasan cepat.</p>
+      </div>
+      <div class="value-card">
+        <h3>3. Informasi Tepat Sasaran</h3>
+        <p>Broadcast &amp; campaign ke segmen kontak, polling terpusat + rekap suara, dengan random delay bawaan untuk pengiriman yang lebih wajar.</p>
+      </div>
+      <div class="value-card">
+        <h3>4. Terukur &amp; Terkendali</h3>
+        <p>Target SLA internal, kepuasan pengguna (CSAT 1–5), analitik + export CSV, Multi-Persona (s.d. 20 unit), Trust Level 1–5 (auto-lock 72 jam), Prompt-Injection Guard, dan Monthly AI Spend Cap.</p>
+      </div>
+    </div>
+
+    <div class="callout blue">
+      <strong>Kendali tetap di tangan kampus:</strong> Nomor WhatsApp kampus terhubung melalui perangkat kampus sendiri. Isi FAQ, gaya bahasa AI (termasuk multibahasa ID/EN), jam operasional, dan hak akses tim diatur dari dashboard PintaSend dengan RBAC (hak akses berbasis peran).
+    </div>
+  </div>
+
+  <footer class="page-footer">
+    <div>
+      <div class="footer-title">PT. Satu Pintu Digital — Dokumen Penawaran Resmi PintaSend untuk Kampus</div>
+      <div class="footer-note">Dokumen ini bersifat rahasia dan hanya ditujukan untuk pihak/perusahaan yang tercantum dalam penawaran ini.</div>
+    </div>
+    <div class="page-number">Halaman <span class="page-no"></span> dari <span class="page-total"></span></div>
+  </footer>
+</section>
+
+<!-- ==================== PAGE 3 ==================== -->
+<section class="page">
+  <div class="page-content">
+    <header class="running-head">
+      <div class="run-title">Penawaran PintaSend — <span class="ph" data-field="kampus" data-placeholder="[NAMA UNIVERSITAS]">[NAMA UNIVERSITAS]</span></div>
+      <div class="run-ref">Ref: <span class="ph" data-field="nomor" data-placeholder="[NOMOR SURAT]">[NOMOR SURAT]</span></div>
+    </header>
+
+    <h2 class="section-title">3. Rincian Paket &amp; Perbandingan Investasi (3 Pilihan)</h2>
+    <p class="lead">Tersedia tiga pilihan paket sesuai skala unit — perbedaannya terletak pada kapasitas pesan, kuota AI, storage, kelengkapan add-on, dan tingkat pendampingan:</p>
+
+    <div class="table-wrap">
+      <table class="plan-table">
+        <thead>
+          <tr>
+            <th>Perbandingan Paket</th>
+            <th>Starter<br><span class="th-sub">Mocha</span></th>
+            <th class="rec">Pro ★<br><span class="th-sub">Mocha Plus · Rekomendasi Kami</span></th>
+            <th>Enterprise<br><span class="th-sub">Mulai Rp 2.499.000</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="row-label">Paling cocok untuk</td>
+            <td>1 unit / 1 prodi / fakultas kecil</td>
+            <td class="rec">Tim PMB atau 2–3 unit utama</td>
+            <td>1 kampus penuh / multi-fakultas</td>
+          </tr>
+          <tr>
+            <td class="row-label">User / perangkat WA</td>
+            <td>5 user, 2 WA</td>
+            <td class="rec">5 user, 2 WA</td>
+            <td>Kustom (10+ user, 4+ WA)</td>
+          </tr>
+          <tr>
+            <td class="row-label">Pesan keluar* / kontak / pengguna aktif per bulan</td>
+            <td>25.000* / 2.000 / 3.000</td>
+            <td class="rec">25.000* / 2.000 / 3.000</td>
+            <td>Kustom (contoh: 50.000 pesan)</td>
+          </tr>
+          <tr>
+            <td class="row-label">Kuota AI / bulan**</td>
+            <td>2.000 kredit AI**</td>
+            <td class="rec">2.500 kredit AI** (+500)</td>
+            <td>Kustom (contoh: 5.000)</td>
+          </tr>
+          <tr>
+            <td class="row-label">Storage media</td>
+            <td>2 GB</td>
+            <td class="rec">7 GB (+5 GB)</td>
+            <td>Kustom (contoh: 20 GB)</td>
+          </tr>
+          <tr>
+            <td class="row-label">FAQ / Knowledge Base</td>
+            <td>30 FAQ</td>
+            <td class="rec">80 FAQ (+50)</td>
+            <td>Kustom</td>
+          </tr>
+          <tr>
+            <td class="row-label">Remove watermark</td>
+            <td>Add-on Rp 149.000</td>
+            <td class="rec">Termasuk</td>
+            <td>Termasuk</td>
+          </tr>
+          <tr>
+            <td class="row-label">Random delay</td>
+            <td>Termasuk</td>
+            <td class="rec">Termasuk</td>
+            <td>Termasuk</td>
+          </tr>
+          <tr>
+            <td class="row-label">Layanan pendampingan</td>
+            <td>Self-serve</td>
+            <td class="rec">Onboarding + setup awal KB/FAQ PMB</td>
+            <td>Onboarding + pelatihan admin + prioritas</td>
+          </tr>
+          <tr class="price-row">
+            <td class="row-label">3 bulan<span class="sub">Minimal · tanpa diskon</span></td>
+            <td>Rp 2.997.000<span class="sub">≈ Rp 999.000/bln</span></td>
+            <td class="rec">Rp 4.497.000<span class="sub">≈ Rp 1.499.000/bln</span></td>
+            <td>Mulai Rp 7.497.000<span class="sub">≈ Rp 2.499.000/bln</span></td>
+          </tr>
+          <tr class="term-row">
+            <td class="row-label">6 bulan<span class="sub">Bayar 5 bulan, gratis 1</span></td>
+            <td>Rp 4.995.000<span class="sub">≈ Rp 832.500/bln</span></td>
+            <td class="rec">Rp 7.495.000<span class="sub">≈ Rp 1.249.167/bln</span></td>
+            <td>Mulai Rp 12.495.000<span class="sub">≈ Rp 2.082.500/bln</span></td>
+          </tr>
+          <tr class="term-row best">
+            <td class="row-label">12 bulan<span class="sub">Bayar 10 bulan, gratis 2</span></td>
+            <td>Rp 9.990.000<span class="sub">≈ Rp 832.500/bln · hemat 17%</span></td>
+            <td class="rec">Rp 14.990.000<span class="sub">≈ Rp 1.249.167/bln · hemat 17%</span></td>
+            <td>Mulai Rp 24.990.000<span class="sub">≈ Rp 2.082.500/bln · hemat 17%</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="table-note">Tarif langganan minimal 3 bulan, dengan pilihan 3, 6, atau 12 bulan di muka. Pilihan 6 bulan bayar 5 bulan (gratis 1) dan 12 bulan bayar 10 bulan (gratis 2) — hemat sekitar 17%. Harga Enterprise mengikuti konfigurasi user, perangkat, pesan, dan kuota AI.</p>
+
+    <div class="bundle-box no-print">
+      <div class="bundle-head">
+        <b>Rincian nilai bundling Paket Pro</b>
+        <span>+Rp 500.000 dari Starter — bukan markup kosong</span>
+      </div>
+      <div class="bundle-grid">
+        <div class="cell"><span>Remove Watermark</span><b>Rp 149.000</b></div>
+        <div class="cell"><span>Extra AI 500</span><b>Rp 99.000</b></div>
+        <div class="cell"><span>Extra Storage 5 GB</span><b>Rp 75.000</b></div>
+        <div class="cell"><span>Extra FAQ 50 entri</span><b>Rp 49.000</b></div>
+        <div class="cell"><span>Onboarding &amp; setup KB/FAQ PMB</span><b>Rp 128.000</b></div>
+        <div class="cell total"><span>Total nilai katalog</span><b>Rp 500.000</b></div>
+      </div>
+    </div>
+
+    <div class="box">
+      <div class="box-title">Ketentuan &amp; Transparansi Kuota:</div>
+      <ul>
+        <li><b>Cakupan dasar semua paket:</b> inbox omnichannel (WhatsApp multi-perangkat, livechat, webchat), multi-agen, AI Agent multibahasa + Knowledge Base, Multi-Persona (s.d. 20), broadcast &amp; campaign, polling terpusat, storage media, API v1 + webhook, serta billing &amp; invoice.</li>
+        <li><b>*Pesan 25.000/bln:</b> hanya menghitung <b>pesan keluar yang berhasil terkirim</b>. Seluruh <b>pesan masuk gratis</b> dan tidak memotong kuota.</li>
+        <li><b>**Kredit AI 2.000 / 2.500/bln:</b> untuk model standar (<i>Basic/Medium</i>, bobot 1×), <b>1 kredit = 1 balasan AI</b> (s.d. 2.500 balasan/bln di paket Pro). Model lanjutan mengikuti bobot <code>aiWeight</code> atau jalur BYOK. Saat kuota habis, layanan otomatis memakai Saldo AI Wallet (tarif −35%) atau beralih ke menu tombol/keyword.</li>
+        <li><b>Termin &amp; add-on:</b> langganan minimal 3 bulan; pilihan 3, 6, atau 12 bulan (bayar 10, gratis 2). Add-on AI Wallet, OCR, BYOK, dan Remove Watermark (Starter) dapat ditambahkan tanpa mengganti paket.</li>
+      </ul>
+    </div>
+
+    <div class="callout blue">
+      <strong>Rekomendasi kami:</strong> paket Pro Rp 1.499.000/bln adalah nilai terbaik — sudah mencakup 7 GB storage untuk brosur/PDF, 80 FAQ info PMB, 2.500 kredit AI, remove watermark, serta onboarding + setup awal KB/FAQ PMB.
+    </div>
+  </div>
+
+  <footer class="page-footer">
+    <div>
+      <div class="footer-title">PT. Satu Pintu Digital — Dokumen Penawaran Resmi PintaSend untuk Kampus</div>
+      <div class="footer-note">Dokumen ini bersifat rahasia dan hanya ditujukan untuk pihak/perusahaan yang tercantum dalam penawaran ini.</div>
+    </div>
+    <div class="page-number">Halaman <span class="page-no"></span> dari <span class="page-total"></span></div>
+  </footer>
+</section>
+
+<!-- ==================== PAGE 4 ==================== -->
+<section class="page">
+  <div class="page-content">
+    <header class="running-head">
+      <div class="run-title">Penawaran PintaSend — <span class="ph" data-field="kampus" data-placeholder="[NAMA UNIVERSITAS]">[NAMA UNIVERSITAS]</span></div>
+      <div class="run-ref">Ref: <span class="ph" data-field="nomor" data-placeholder="[NOMOR SURAT]">[NOMOR SURAT]</span></div>
+    </header>
+
+    <h2 class="section-title">4. Add-On AI, Verifikasi OCR &amp; BYOK</h2>
+    <p class="lead">Di luar kuota paket tersedia add-on AI, verifikasi pembayaran, dan model AI lanjutan:</p>
+
+    <div class="table-wrap">
+      <table class="addon-table">
+        <thead>
+          <tr>
+            <th>Add-On</th>
+            <th>Kegunaan</th>
+            <th>Harga</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>AI Wallet</td>
+            <td>Saldo AI di luar kuota paket, top-up 1:1; tarif lebih hemat 35% dari pay-per-use (±Rp 236–353/balasan), dilindungi Monthly AI Spend Cap.</td>
+            <td>Contoh: Rp 99.000 = saldo Rp 99.000</td>
+          </tr>
+          <tr>
+            <td class="rec">OCR Smart ★</td>
+            <td>Verifikasi bukti transfer UKT: saring gambar non-dokumen, tandai indikasi resi duplikat, dan cek selisih nominal/cicilan.</td>
+            <td>Rp 399.000/bln<br>1.000 gambar; lebih Rp 1.500/gambar</td>
+          </tr>
+          <tr>
+            <td>OCR Basic</td>
+            <td>Pembacaan nominal, referensi, dan selisih pada bukti pembayaran standar.</td>
+            <td>Rp 149.000/bln<br>1.000 gambar; lebih Rp 250/gambar</td>
+          </tr>
+          <tr>
+            <td>OCR Standard</td>
+            <td>Pembacaan bukti pembayaran dengan pengenalan catatan tambahan (misalnya keterangan cicilan).</td>
+            <td>Rp 299.000/bln<br>500 gambar; lebih Rp 1.000/gambar</td>
+          </tr>
+          <tr>
+            <td>BYOK</td>
+            <td>Bring Your Own Key: gunakan API key LLM milik kampus untuk model AI lanjutan; tagihan token langsung ke penyedia.</td>
+            <td>Rp 249.000/bln</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout amber" style="margin-bottom:3.6mm;">
+      <strong>Catatan add-on &amp; TCO WhatsApp:</strong> Add-on ditagihkan terpisah; kuota OCR terpisah dari kredit AI paket. Remove Watermark Rp 149.000/bln sudah termasuk di Pro &amp; Enterprise. Pada jalur perangkat tertaut PintaSend tidak ada biaya per pesan Meta (Rp 0/pesan), sedangkan platform Cloud API resmi membebankan biaya Meta Indonesia (+62) terpisah di luar langganan (±Rp 356,65 Utility/Auth/Service setelah kuota gratis 1.000/bln; ±Rp 586,33 Marketing, sebelum PPN 11%).
+    </div>
+
+    <h2 class="section-title">5. Metodologi Implementasi</h2>
+    <p class="lead">Implementasi dilakukan bertahap agar layanan dapat segera digunakan tanpa mengganggu periode PMB (jadwal menyesuaikan kesiapan data, nomor kampus, dan verifikasi Meta apabila memilih jalur Cloud API opsional):</p>
+
+    <div class="table-wrap">
+      <table class="method-table">
+        <thead>
+          <tr>
+            <th>Tahap</th>
+            <th>Aktivitas</th>
+            <th>Waktu</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>1. Discovery &amp; Setup Awal</td>
+            <td>Pemetaan kebutuhan unit (PMB, Humas, Keuangan), inventarisasi FAQ dan materi informasi, finalisasi paket dan kuota.</td>
+            <td>Minggu 1</td>
+          </tr>
+          <tr>
+            <td>2. Onboarding &amp; Koneksi WhatsApp</td>
+            <td>Koneksi nomor resmi WhatsApp kampus (jalur perangkat tertaut via scan QR), pengaturan user &amp; peran (RBAC), inbox bersama, jam operasional, dan template balasan. <i>(Verifikasi Meta Business Suite hanya diperlukan bila memilih opsi tambahan Cloud API.)</i></td>
+            <td>Minggu 1–2</td>
+          </tr>
+          <tr>
+            <td>3. Konfigurasi AI &amp; Knowledge Base</td>
+            <td>Unggah FAQ sesuai paket, uji jawaban AI, penyesuaian gaya bahasa, dan pengaturan Monthly AI Spend Cap.</td>
+            <td>Minggu 2</td>
+          </tr>
+          <tr>
+            <td>4. Uji Terima &amp; Peluncuran</td>
+            <td>Uji alur pesan dan broadcast, cek kualitas nomor/template, serah terima dokumentasi/panduan admin, pelatihan sesuai paket, lalu operasi penuh.</td>
+            <td>Minggu 3–4</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout blue">
+      <strong>Pendampingan sesuai paket:</strong> Starter bersifat self-serve dengan panduan penggunaan; Pro mencakup onboarding dan setup awal KB/FAQ PMB; Enterprise mencakup onboarding, pelatihan admin, dan dukungan prioritas.
+    </div>
+  </div>
+
+  <footer class="page-footer">
+    <div>
+      <div class="footer-title">PT. Satu Pintu Digital — Dokumen Penawaran Resmi PintaSend untuk Kampus</div>
+      <div class="footer-note">Dokumen ini bersifat rahasia dan hanya ditujukan untuk pihak/perusahaan yang tercantum dalam penawaran ini.</div>
+    </div>
+    <div class="page-number">Halaman <span class="page-no"></span> dari <span class="page-total"></span></div>
+  </footer>
+</section>
+
+<!-- ==================== PAGE 5 ==================== -->
+<section class="page">
+  <div class="page-content">
+    <header class="running-head">
+      <div class="run-title">Penawaran PintaSend — <span class="ph" data-field="kampus" data-placeholder="[NAMA UNIVERSITAS]">[NAMA UNIVERSITAS]</span></div>
+      <div class="run-ref">Ref: <span class="ph" data-field="nomor" data-placeholder="[NOMOR SURAT]">[NOMOR SURAT]</span></div>
+    </header>
+
+    <h2 class="section-title">6. Ketentuan Kontrak &amp; Pembayaran</h2>
+
+    <div class="box">
+      <ul>
+        <li><b>Masa Berlaku Penawaran:</b> Penawaran berlaku 30 hari kalender sejak tanggal diterbitkan.</li>
+        <li><b>Termin Pembayaran:</b> Langganan minimal 3 bulan, dengan pilihan 3, 6, atau 12 bulan dibayar di muka. Pilihan 6 bulan: bayar 5 bulan, gratis 1 bulan. Pilihan 12 bulan: bayar 10 bulan, gratis 2 bulan (hemat sekitar 17%).</li>
+        <li><b>Cakupan Paket:</b> Fitur inti dan kuota mengikuti tabel paket. Add-on AI Wallet, OCR, BYOK, dan Remove Watermark (untuk Starter) ditagihkan terpisah.</li>
+        <li><b>Kuota AI &amp; Kelebihan:</b> Kampus dapat menambah Saldo AI Wallet (top-up 1:1, tarif saldo di muka lebih hemat 35%) atau memilih pay-per-use yang dilindungi Monthly AI Spend Cap (batas biaya AI bulanan).</li>
+        <!-- Disembunyikan: sudah dijelaskan pada bagian paket/add-on dan metodologi implementasi.
+        <li><b>Add-on OCR:</b> Kuota gambar per bulan sesuai tier; kelebihan gambar ditagih sesuai tarif tier (Rp 250–Rp 1.100/gambar).</li>
+        <li><b>Hak Akses Tim:</b> Setiap agen memakai akun sendiri; akses menu dan data diatur dengan RBAC (hak akses berbasis peran).</li>
+        <li><b>Implementasi:</b> Onboarding dan konfigurasi awal mengikuti paket pilihan; jadwal menyesuaikan kesiapan data, nomor WhatsApp kampus, dan proses verifikasi Meta.</li>
+        -->
+        <li><b>Syarat Nomor WhatsApp (Jalur Perangkat Tertaut Saat Ini):</b> gunakan nomor resmi kampus dengan kode negara/area yang tidak sedang diblokir; nomor tetap aktif di HP kampus dan dihubungkan melalui pemindaian QR.</li>
+        <li><b>Verifikasi Meta &amp; Cloud API (Opsional / Terpisah):</b> untuk jalur resmi WhatsApp Business Platform (Cloud API), nomor wajib dapat menerima OTP SMS/telepon, belum aktif di aplikasi WhatsApp pribadi/Business, serta terdaftar dan terverifikasi di Meta. Detail persyaratan, batas kirim, dan centang biru (OBA) dijelaskan tim saat onboarding.</li>
+        <li><b>Target Uptime &amp; SLA Dukungan:</b> target ketersediaan dashboard/API <b>99,5%/bulan</b> (<i>best-effort</i>, di luar pemeliharaan terjadwal atau gangguan pihak ketiga seperti WhatsApp/Meta &amp; ISP). Waktu respons tiket dukungan jam kerja: Starter <b>≤ 1 hari kerja</b> (panduan &amp; WA); Pro <b>≤ 4 jam kerja</b> (WA &amp; email); Enterprise <b>≤ 2 jam kerja</b> (grup WA prioritas).</li>
+        <li><b>Kepatuhan Broadcast:</b> kirim hanya ke kontak yang sudah opt-in; pesan di luar jendela 24 jam pada jalur Cloud API wajib memakai template yang disetujui Meta, dan hindari spam agar nomor tetap aman.</li>
+        <li><b>Transparansi Jalur Koneksi:</b> PintaSend saat ini memakai gateway WhatsApp perangkat tertaut; pendaftaran Cloud API resmi (berikut biaya per pesan Meta) belum termasuk paket dan dapat dibahas terpisah sesuai kebutuhan kampus.</li>
+      </ul>
+    </div>
+
+    <div class="closing">
+      <p>Demikian surat penawaran ini kami sampaikan. Besar harapan kami PintaSend dapat menjadi mitra komunikasi kampus yang andal dalam menghadirkan layanan informasi yang cepat, konsisten, dan terukur bagi <span class="ph" data-field="kampus" data-placeholder="[NAMA UNIVERSITAS]">[NAMA UNIVERSITAS]</span>.</p>
+      <p>Langkah selanjutnya, kami siap memfasilitasi demo daring tanpa biaya dengan data contoh kampus, menyiapkan draf Perjanjian Kerja Sama sesuai paket pilihan, serta mendampingi penyiapan FAQ PMB pada tahap onboarding.</p>
+      <p>Untuk koordinasi teknis maupun pembahasan lebih lanjut, Bapak/Ibu dapat menghubungi kami melalui Telepon/WhatsApp di <strong data-field="telepon" data-placeholder="082243543715">082243543715</strong> atau email <strong data-field="email" data-placeholder="mhd.iqbal@satupintudigital.co.id">mhd.iqbal@satupintudigital.co.id</strong>. Atas perhatian dan kerja sama yang baik, kami ucapkan terima kasih.</p>
+    </div>
+
+    <div class="signature">
+      <p>Hormat kami,</p>
+      <p class="company-name">PT. Satu Pintu Digital</p>
+      <div class="sign-space"></div>
+      <p class="signer-name" data-field="penandatangan" data-placeholder="[Nama Penandatangan]">[Nama Penandatangan]</p>
+      <p class="signer-title" data-field="jabatan" data-placeholder="[Jabatan]">[Jabatan]</p>
+    </div>
+  </div>
+
+  <footer class="page-footer">
+    <div>
+      <div class="footer-title">PT. Satu Pintu Digital — Dokumen Penawaran Resmi PintaSend untuk Kampus</div>
+      <div class="footer-note">Dokumen ini bersifat rahasia dan hanya ditujukan untuk pihak/perusahaan yang tercantum dalam penawaran ini.</div>
+    </div>
+    <div class="page-number">Halaman <span class="page-no"></span> dari <span class="page-total"></span></div>
+  </footer>
+</section>
+
+<script>
+  (function () {
+    var pages = document.querySelectorAll('.page');
+    pages.forEach(function (page, index) {
+      var no = page.querySelector('.page-no');
+      var total = page.querySelector('.page-total');
+      if (no) no.textContent = index + 1;
+      if (total) total.textContent = pages.length;
+    });
+
+    var bulan = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    function todayISO() {
+      var d = new Date();
+      var m = String(d.getMonth() + 1).padStart(2, '0');
+      var day = String(d.getDate()).padStart(2, '0');
+      return d.getFullYear() + '-' + m + '-' + day;
+    }
+    function formatTanggal(iso) {
+      if (!iso) return '';
+      var parts = iso.split('-');
+      if (parts.length !== 3) return iso;
+      var y = parseInt(parts[0], 10), m = parseInt(parts[1], 10), day = parseInt(parts[2], 10);
+      if (!y || !m || !day || m < 1 || m > 12) return iso;
+      return day + ' ' + bulan[m - 1] + ' ' + y;
+    }
+    function sanitizeName(s) {
+      return String(s || '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').replace(/-+/g, '-').replace(/^[-\s]+|[-\s]+$/g, '').trim();
+    }
+
+    var inputs = document.querySelectorAll('[data-bind]');
+    var pdfName = document.getElementById('pdf-name');
+    var draftStatus = document.getElementById('draft-status');
+    var draftKey = 'pintasend-quote-draft-v1';
+    var savedDraft = null;
+    var defaults = {};
+
+    inputs.forEach(function (input) {
+      defaults[input.getAttribute('data-bind')] = input.defaultValue || '';
+    });
+
+    function getValue(key) {
+      var el = document.querySelector('[data-bind="' + key + '"]');
+      if (!el) return '';
+      if (key === 'tanggal') return formatTanggal(el.value);
+      return el.value.trim();
+    }
+
+    function update() {
+      inputs.forEach(function (input) {
+        var key = input.getAttribute('data-bind');
+        var value = getValue(key);
+        document.querySelectorAll('[data-field="' + key + '"]').forEach(function (el) {
+          if (value) {
+            el.textContent = value;
+            el.classList.add('is-filled');
+            el.style.display = '';
+          } else if (el.hasAttribute('data-optional')) {
+            el.textContent = '';
+            el.style.display = 'none';
+          } else {
+            el.textContent = el.getAttribute('data-placeholder') || '';
+            el.classList.remove('is-filled');
+          }
+        });
+      });
+
+      var kampus = sanitizeName(getValue('kampus')) || 'Calon Pelanggan';
+      var nomor = sanitizeName(getValue('nomor'));
+      var title = 'Surat Penawaran PintaSend - ' + kampus;
+      if (nomor) title += ' - ' + nomor;
+      document.title = title;
+      if (pdfName) pdfName.textContent = title + '.pdf';
+    }
+
+    function setDraftStatus(text, tone) {
+      if (!draftStatus) return;
+      draftStatus.textContent = text;
+      draftStatus.classList.remove('is-ok', 'is-error');
+      if (tone) draftStatus.classList.add('is-' + tone);
+    }
+
+    function collectDraft() {
+      var values = {};
+      inputs.forEach(function (input) {
+        values[input.getAttribute('data-bind')] = input.value;
+      });
+      return values;
+    }
+
+    function formatSavedAt(iso) {
+      try {
+        var d = new Date(iso);
+        if (isNaN(d.getTime())) return '';
+        return d.toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      } catch (err) {
+        return '';
+      }
+    }
+
+    function saveDraft(manual) {
+      try {
+        var stamp = new Date().toISOString();
+        localStorage.setItem(draftKey, JSON.stringify({ savedAt: stamp, values: collectDraft() }));
+        if (manual) setDraftStatus('Draft tersimpan di browser ini (' + formatSavedAt(stamp) + ').', 'ok');
+        else setDraftStatus('Draft tersimpan otomatis di browser ini.', 'ok');
+        return true;
+      } catch (err) {
+        setDraftStatus('Draft tidak dapat disimpan: penyimpanan browser tidak tersedia.', 'error');
+        return false;
+      }
+    }
+
+    try {
+      var rawDraft = localStorage.getItem(draftKey);
+      if (rawDraft) {
+        var parsed = JSON.parse(rawDraft);
+        if (parsed && parsed.values) {
+          inputs.forEach(function (input) {
+            var key = input.getAttribute('data-bind');
+            if (Object.prototype.hasOwnProperty.call(parsed.values, key) && parsed.values[key] !== null && parsed.values[key] !== undefined) {
+              input.value = parsed.values[key];
+            }
+          });
+          savedDraft = parsed;
+        }
+      }
+    } catch (err) {
+      savedDraft = null;
+    }
+
+    var portalApiBase = new URLSearchParams(window.location.search).get('portal_api') || 'https://portal-api.satupintudigital.co.id';
+    var nomorFromQuery = new URLSearchParams(window.location.search).get('nomor');
+    var nomorInput = document.querySelector('[data-bind="nomor"]');
+    if (nomorFromQuery && nomorInput) nomorInput.value = nomorFromQuery;
+
+    var tanggalInput = document.querySelector('[data-bind="tanggal"]');
+    if (tanggalInput && !tanggalInput.value) tanggalInput.value = todayISO();
+
+    if (savedDraft) {
+      var savedAtText = formatSavedAt(savedDraft.savedAt);
+      setDraftStatus('Draft dipulihkan dari browser' + (savedAtText ? ' (disimpan ' + savedAtText + ')' : '') + '.', 'ok');
+    } else {
+      setDraftStatus('Draft akan tersimpan otomatis di browser ini.', '');
+    }
+
+    var generateBtn = document.getElementById('generate-nomor');
+    var nomorStatus = document.getElementById('nomor-status');
+    if (generateBtn) {
+      generateBtn.addEventListener('click', async function () {
+        generateBtn.disabled = true;
+        if (nomorStatus) nomorStatus.textContent = 'Mengambil nomor...';
+        try {
+          var res = await fetch(portalApiBase + '/api/portal/public/next-quotation-number?product=pintasend', { cache: 'no-store' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          var data = await res.json();
+          if (!data || !data.number) throw new Error('Nomor tidak tersedia');
+          if (nomorInput) {
+            nomorInput.value = data.number;
+            nomorInput.dispatchEvent(new Event('input'));
+          }
+          if (nomorStatus) nomorStatus.textContent = 'Nomor diambil dari client portal: ' + data.number;
+        } catch (err) {
+          if (nomorStatus) nomorStatus.textContent = 'Gagal mengambil nomor: ' + (err && err.message ? err.message : 'coba lagi');
+        } finally {
+          generateBtn.disabled = false;
+        }
+      });
+    }
+
+    var saveDraftBtn = document.getElementById('save-draft');
+    if (saveDraftBtn) {
+      saveDraftBtn.addEventListener('click', function () {
+        saveDraft(true);
+      });
+    }
+
+    var clearDraftBtn = document.getElementById('clear-draft');
+    if (clearDraftBtn) {
+      clearDraftBtn.addEventListener('click', function () {
+        if (!window.confirm('Hapus draft tersimpan? Semua isian akan dikembalikan ke data awal.')) return;
+        try {
+          localStorage.removeItem(draftKey);
+        } catch (err) {}
+        inputs.forEach(function (input) {
+          var key = input.getAttribute('data-bind');
+          input.value = defaults[key] || '';
+        });
+        if (tanggalInput) tanggalInput.value = todayISO();
+        savedDraft = null;
+        update();
+        setDraftStatus('Draft dihapus. Form dikembalikan ke data awal.', '');
+      });
+    }
+
+    inputs.forEach(function (input) {
+      input.addEventListener('input', function () {
+        update();
+        saveDraft(false);
+      });
+      input.addEventListener('change', function () {
+        update();
+        saveDraft(false);
+      });
+    });
+    update();
+  })();
+</script>
+</body>
+</html>
