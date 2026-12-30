@@ -14,6 +14,7 @@ vi.mock("@/lib/cache/kv", () => ({ kvGetRaw, kvPutRaw, kvDelete }));
 
 import {
   DEFAULT_OUTREACH_SETTINGS,
+  clampOutreachSettings,
   deriveOutreachStatus,
   evaluateOutreachSendOutcome,
   formatOutreachSkipReason,
@@ -197,5 +198,74 @@ describe("helpers & caching", () => {
     expect(count).toBe(1);
     expect(query).toHaveBeenCalledTimes(1);
     expect(queryD1).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves D1 mirror intact and returns false when Neon UPDATE throws in recordContactResponseIfActive", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    queryD1One.mockResolvedValueOnce({ hit: 1 });
+    query.mockRejectedValueOnce(new Error("Neon timeout"));
+    const reset = await recordContactResponseIfActive("t1", "c1", new Date("2026-12-30T02:00:00Z"));
+    expect(reset).toBe(false);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(queryD1).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
+  });
+
+  it("does not cache defaults to KV when Neon queryOne throws in getTenantOutreachSettings", async () => {
+    kvGetRaw.mockResolvedValueOnce(null);
+    queryOne.mockRejectedValueOnce(new Error("Neon unavailable"));
+    const cfg = await getTenantOutreachSettings("t1");
+    expect(cfg).toEqual(DEFAULT_OUTREACH_SETTINGS);
+    expect(kvPutRaw).not.toHaveBeenCalled();
+  });
+
+  it("returns fallback in clampOutreachSettings for null, empty string, and booleans", () => {
+    const clamped = clampOutreachSettings({
+      maxNoResponse: null as unknown as number,
+      cooldownDays: "" as unknown as number,
+      minGapHours: true as unknown as number,
+    });
+    expect(clamped).toEqual(DEFAULT_OUTREACH_SETTINGS);
+
+    const clampedFalse = clampOutreachSettings({
+      maxNoResponse: "   " as unknown as number,
+      cooldownDays: false as unknown as number,
+      minGapHours: undefined,
+    });
+    expect(clampedFalse).toEqual(DEFAULT_OUTREACH_SETTINGS);
+  });
+
+  it("uses multi-row D1 INSERT (1 D1 query for 2 contacts) and skips when disabled or empty", async () => {
+    const now = new Date("2026-12-30T02:00:00Z");
+    expect(
+      await recordOutreachSentBatch("t1", ["c1", "c2"], { ...DEFAULT_OUTREACH_SETTINGS, enabled: false }, now),
+    ).toBe(0);
+    expect(await recordOutreachSentBatch("t1", [], DEFAULT_OUTREACH_SETTINGS, now)).toBe(0);
+    expect(query).not.toHaveBeenCalled();
+    expect(queryD1).not.toHaveBeenCalled();
+
+    query.mockResolvedValueOnce([
+      { contactId: "c1", noResponseCount: 1, lastOutreachSentAt: now, outreachPausedUntil: null },
+      { contactId: "c2", noResponseCount: 2, lastOutreachSentAt: now, outreachPausedUntil: now },
+    ]);
+    queryD1.mockResolvedValueOnce([]);
+    const count = await recordOutreachSentBatch("t1", ["c1", "c2"], DEFAULT_OUTREACH_SETTINGS, now);
+    expect(count).toBe(2);
+    expect(queryD1).toHaveBeenCalledTimes(1);
+    const [d1Sql, d1Params] = queryD1.mock.calls[0] as [string, unknown[]];
+    expect(d1Sql).toContain("VALUES (?1, ?2, ?3, ?4, ?5, ?6), (?7, ?8, ?9, ?10, ?11, ?12)");
+    expect(d1Params).toHaveLength(12);
+  });
+
+  it("uses single multi-row D1 IN (...) delete for multiple contacts in resetContactOutreach", async () => {
+    query.mockResolvedValueOnce([{ contactId: "c1" }, { contactId: "c2" }]);
+    queryD1.mockResolvedValueOnce([]);
+    const affected = await resetContactOutreach("t1", ["c1", "c2", "c1"]);
+    expect(affected).toBe(2);
+    expect(queryD1).toHaveBeenCalledTimes(1);
+    const [d1Sql, d1Params] = queryD1.mock.calls[0] as [string, unknown[]];
+    expect(d1Sql).toBe('DELETE FROM "OutreachActiveGate" WHERE "tenantId" = ?1 AND "contactId" IN (?2, ?3)');
+    expect(d1Params).toEqual(["t1", "c1", "c2"]);
   });
 });

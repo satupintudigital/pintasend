@@ -27,6 +27,7 @@ export const DEFAULT_OUTREACH_SETTINGS: TenantOutreachSettings = {
 };
 
 const OUTREACH_CFG_TTL_S = 86_400;
+const D1_CHUNK_SIZE = 50;
 
 export function outreachConfigCacheKey(tenantId: string): string {
   return `outreach:cfg:${tenantId}`;
@@ -37,6 +38,14 @@ export function clampOutreachSettings(
   base: TenantOutreachSettings = DEFAULT_OUTREACH_SETTINGS,
 ): TenantOutreachSettings {
   const clampInt = (raw: unknown, min: number, max: number, fallback: number): number => {
+    if (
+      raw === null ||
+      raw === undefined ||
+      typeof raw === "boolean" ||
+      (typeof raw === "string" && raw.trim() === "")
+    ) {
+      return fallback;
+    }
     const n = Number(raw);
     if (!Number.isFinite(n)) return fallback;
     return Math.min(max, Math.max(min, Math.trunc(n)));
@@ -154,20 +163,24 @@ export async function getTenantOutreachSettings(tenantId: string): Promise<Tenan
   }
 
   let resolved = DEFAULT_OUTREACH_SETTINGS;
+  let loadedFromNeon = false;
   try {
     const row = await queryOne<Partial<TenantOutreachSettings>>(
       'SELECT enabled, "maxNoResponse", "cooldownDays", "minGapHours" FROM "TenantOutreachSettings" WHERE "tenantId" = $1 LIMIT 1',
       [tenantId],
     );
+    loadedFromNeon = true;
     if (row) resolved = clampOutreachSettings(row);
   } catch {
     // Fail-open ke default bila Neon belum termigrasi / timeout sesaat.
   }
 
-  try {
-    await kvPutRaw(cacheKey, JSON.stringify({ v: resolved, ts: Date.now() }), OUTREACH_CFG_TTL_S);
-  } catch {
-    // Ignore cache write errors.
+  if (loadedFromNeon) {
+    try {
+      await kvPutRaw(cacheKey, JSON.stringify({ v: resolved, ts: Date.now() }), OUTREACH_CFG_TTL_S);
+    } catch {
+      // Ignore cache write errors.
+    }
   }
   return resolved;
 }
@@ -222,12 +235,19 @@ export async function recordOutreachSentBatch(
   settings: TenantOutreachSettings,
   now: Date = new Date(),
 ): Promise<number> {
-  if (!settings.enabled) return 0;
+  const safeSettings = clampOutreachSettings(settings);
+  if (!safeSettings.enabled) return 0;
   const unique = Array.from(new Set(contactIds.filter(Boolean)));
   if (unique.length === 0) return 0;
 
   const nowIso = now.toISOString();
-  const values: unknown[] = [tenantId, nowIso, settings.minGapHours, settings.maxNoResponse, settings.cooldownDays];
+  const values: unknown[] = [
+    tenantId,
+    nowIso,
+    safeSettings.minGapHours,
+    safeSettings.maxNoResponse,
+    safeSettings.cooldownDays,
+  ];
   const tuples = unique.map((cid) => {
     const base = values.length;
     values.push(uuidv7(), cid);
@@ -276,19 +296,26 @@ export async function recordOutreachSentBatch(
     values,
   );
 
-  for (const r of updated) {
-    const lastIso =
-      r.lastOutreachSentAt instanceof Date ? r.lastOutreachSentAt.toISOString() : (r.lastOutreachSentAt ?? null);
-    const pausedIso =
-      r.outreachPausedUntil instanceof Date ? r.outreachPausedUntil.toISOString() : (r.outreachPausedUntil ?? null);
+  for (let i = 0; i < updated.length; i += D1_CHUNK_SIZE) {
+    const chunk = updated.slice(i, i + D1_CHUNK_SIZE);
+    const d1Params: unknown[] = [];
+    const d1Tuples = chunk.map((r) => {
+      const base = d1Params.length;
+      const lastIso =
+        r.lastOutreachSentAt instanceof Date ? r.lastOutreachSentAt.toISOString() : (r.lastOutreachSentAt ?? null);
+      const pausedIso =
+        r.outreachPausedUntil instanceof Date ? r.outreachPausedUntil.toISOString() : (r.outreachPausedUntil ?? null);
+      d1Params.push(tenantId, r.contactId, Number(r.noResponseCount ?? 0) || 0, lastIso, pausedIso, nowIso);
+      return `(?${base + 1}, ?${base + 2}, ?${base + 3}, ?${base + 4}, ?${base + 5}, ?${base + 6})`;
+    });
     try {
       await queryD1(
         'INSERT INTO "OutreachActiveGate" ("tenantId", "contactId", "noResponseCount", "lastOutreachSentAt", "outreachPausedUntil", "updatedAt") ' +
-          "VALUES (?1, ?2, ?3, ?4, ?5, ?6) " +
+          `VALUES ${d1Tuples.join(", ")} ` +
           'ON CONFLICT ("tenantId", "contactId") DO UPDATE SET ' +
           '"noResponseCount" = excluded."noResponseCount", "lastOutreachSentAt" = excluded."lastOutreachSentAt", ' +
           '"outreachPausedUntil" = excluded."outreachPausedUntil", "updatedAt" = excluded."updatedAt"',
-        [tenantId, r.contactId, Number(r.noResponseCount ?? 0) || 0, lastIso, pausedIso, nowIso],
+        d1Params,
       );
     } catch (err) {
       console.warn("outreachGate: D1 mirror upsert failed", err);
@@ -316,18 +343,26 @@ export async function recordContactResponseIfActive(
   if (!active) return false;
 
   const nowIso = now.toISOString();
-  await Promise.allSettled([
-    queryD1('DELETE FROM "OutreachActiveGate" WHERE "tenantId" = ?1 AND "contactId" = ?2', [
-      tenantId,
-      contactId,
-    ]),
-    query(
+  try {
+    await query(
       'UPDATE "ContactOutreachState" SET "noResponseCount" = 0, "outreachPausedUntil" = NULL, ' +
         '"lastFlagReason" = NULL, "lastContactResponseAt" = $3, "updatedAt" = $3 ' +
         'WHERE "tenantId" = $1 AND "contactId" = $2 AND ("noResponseCount" > 0 OR "outreachPausedUntil" IS NOT NULL)',
       [tenantId, contactId, nowIso],
-    ),
-  ]);
+    );
+  } catch (err) {
+    console.warn("outreachGate: Neon reset failed on contact response", err);
+    return false;
+  }
+
+  try {
+    await queryD1('DELETE FROM "OutreachActiveGate" WHERE "tenantId" = ?1 AND "contactId" = ?2', [
+      tenantId,
+      contactId,
+    ]);
+  } catch (err) {
+    console.warn("outreachGate: D1 mirror delete failed after Neon reset", err);
+  }
   return true;
 }
 
@@ -340,12 +375,14 @@ export async function resetContactOutreach(tenantId: string, contactIds: string[
       'WHERE "tenantId" = $1 AND "contactId" = ANY($2::text[]) RETURNING "contactId"',
     [tenantId, unique],
   );
-  for (const cid of unique) {
+  for (let i = 0; i < unique.length; i += D1_CHUNK_SIZE) {
+    const chunk = unique.slice(i, i + D1_CHUNK_SIZE);
+    const placeholders = chunk.map((_, idx) => `?${idx + 2}`).join(", ");
     try {
-      await queryD1('DELETE FROM "OutreachActiveGate" WHERE "tenantId" = ?1 AND "contactId" = ?2', [
-        tenantId,
-        cid,
-      ]);
+      await queryD1(
+        `DELETE FROM "OutreachActiveGate" WHERE "tenantId" = ?1 AND "contactId" IN (${placeholders})`,
+        [tenantId, ...chunk],
+      );
     } catch {
       // Ignore D1 mirror delete errors.
     }
