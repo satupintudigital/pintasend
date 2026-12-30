@@ -10,6 +10,7 @@ import { assertTenantCanOperate } from "@/lib/tenantGate";
 import { getChannelAdapter } from "@/lib/channels/registry";
 import { insertMessageLog } from "@/lib/messageStore";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
+import { getRoutingConfigCached } from "@/lib/inbox/routing";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/db", () => ({ query: vi.fn(), queryOne: vi.fn() }));
@@ -17,15 +18,22 @@ vi.mock("@/lib/tenantGate", () => ({ assertTenantCanOperate: vi.fn() }));
 vi.mock("@/lib/channels/registry", () => ({ getChannelAdapter: vi.fn() }));
 vi.mock("@/lib/messageStore", () => ({ insertMessageLog: vi.fn() }));
 vi.mock("@/lib/realtime/publisher", () => ({ publishRealtimeEvent: vi.fn() }));
+vi.mock("@/lib/inbox/routing", () => ({
+  getRoutingConfigCached: vi.fn(),
+}));
 
 const OWNER_SESSION = { user: { id: "u1", tenantId: "t1", role: "owner" } } as never;
 
 describe("Inbox REST API routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(query).mockReset();
+    vi.mocked(queryOne).mockReset();
+    vi.mocked(query).mockResolvedValue([]);
     vi.mocked(assertTenantCanOperate).mockResolvedValue({ ok: true });
     vi.mocked(insertMessageLog).mockResolvedValue("ml-test");
     vi.mocked(publishRealtimeEvent).mockResolvedValue({ ok: true, skipped: false });
+    vi.mocked(getRoutingConfigCached).mockResolvedValue({ teams: [] } as never);
   });
 
   it("GET /conversations/[id]/messages returns messages and resets unreadCount", async () => {

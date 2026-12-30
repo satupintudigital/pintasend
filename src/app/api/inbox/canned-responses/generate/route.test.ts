@@ -4,6 +4,13 @@ import { auth } from "@/lib/auth";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/cf", () => ({ getOptionalBinding: vi.fn().mockResolvedValue(null) }));
+vi.mock("@/lib/ai/spendCap", () => ({
+  checkTenantSpendCap: vi.fn().mockResolvedValue({ allowed: true }),
+}));
+vi.mock("@/lib/ai/gemini", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/gemini")>();
+  return { ...actual, recordAiUsage: vi.fn().mockResolvedValue(undefined) };
+});
 vi.mock("@/lib/ai/modelAliases", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/ai/modelAliases")>();
   return {

@@ -26,6 +26,10 @@ vi.mock("@/lib/cache/kv", () => ({
   kvPutRaw: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("@/lib/tenantConfig", () => ({
+  getTenantConfig: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock("./modelAliases", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./modelAliases")>();
   return {
@@ -81,7 +85,7 @@ describe("AI usage pricing snapshot", () => {
     });
 
     expect(queryChatD1).toHaveBeenCalledWith(
-      expect.stringContaining('"realCostUsd", "realCostIdr", "profitIdr", "fxBaseRate", "fxSellRate", "pricingSnapshotJson"'),
+      expect.stringContaining('"realCostUsd", "realCostIdr", "profitIdr", "fxBaseRate", "fxSellRate", weight, "walletChargedIdr", "pricingSnapshotJson"'),
       expect.arrayContaining([0.75, 12000, 0.4, 6400, 5600, 16000, 16000, expect.stringContaining('"usdToIdrRate":16000')]),
       expect.anything(),
     );
@@ -98,7 +102,7 @@ describe("AI usage pricing snapshot", () => {
     });
 
     expect(query).toHaveBeenCalledWith(
-      expect.stringContaining('"realCostUsd", "realCostIdr", "profitIdr", "fxBaseRate", "fxSellRate", "pricingSnapshotJson"'),
+      expect.stringContaining('"realCostUsd", "realCostIdr", "profitIdr", "fxBaseRate", "fxSellRate", weight, "walletChargedIdr", "pricingSnapshotJson"'),
       expect.arrayContaining([0.75, 12000, 0.4, 6400, 5600, 16000, 16000, expect.stringContaining('"markupPercent":50')]),
     );
   });

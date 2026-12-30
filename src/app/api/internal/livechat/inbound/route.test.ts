@@ -25,6 +25,14 @@ vi.mock("@/lib/realtime/publisher", () => ({
   publishRealtimeEvent: vi.fn(async () => ({ ok: true, skipped: false })),
 }));
 
+vi.mock("@/lib/inbox/businessHours", () => ({
+  maybeSendAutoGreeting: vi.fn(async () => ({ sent: false })),
+}));
+
+vi.mock("@/lib/ai/autoResponder", () => ({
+  maybeRunAiAutoReply: vi.fn(async () => ({ replied: false })),
+}));
+
 describe("POST /api/internal/livechat/inbound", () => {
   beforeEach(() => {
     vi.clearAllMocks();

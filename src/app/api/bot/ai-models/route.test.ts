@@ -2,13 +2,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "./route";
 import { auth } from "@/lib/auth";
 import { listLlmModelMappings } from "@/lib/ai/modelAliases";
+import { getTenantConfig } from "@/lib/tenantConfig";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
-vi.mock("@/lib/ai/modelAliases", () => ({ listLlmModelMappings: vi.fn() }));
+vi.mock("@/lib/ai/modelAliases", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/modelAliases")>();
+  return { ...actual, listLlmModelMappings: vi.fn() };
+});
+vi.mock("@/lib/tenantConfig", () => ({ getTenantConfig: vi.fn() }));
 
 describe("GET /api/bot/ai-models", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getTenantConfig).mockResolvedValue(null);
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -66,9 +72,26 @@ describe("GET /api/bot/ai-models", () => {
 
     const res = await GET();
     expect(res.status).toBe(200);
-    const json = (await res.json()) as { ok: boolean; models: Array<Record<string, unknown>> };
+    const json = (await res.json()) as { ok: boolean; promoActive: boolean; models: Array<Record<string, unknown>> };
     expect(json.ok).toBe(true);
-    expect(json.models).toEqual([{ id: "m1", displayName: "Basic LLM", isDefault: true }]);
-    expect(Object.keys(json.models[0]).sort()).toEqual(["displayName", "id", "isDefault"]);
+    expect(json.promoActive).toBe(false);
+    expect(json.models).toEqual([
+      {
+        id: "m1",
+        displayName: "Basic LLM",
+        isDefault: true,
+        aiWeight: 1,
+        effectiveAiWeight: 1,
+        promoApplied: false,
+      },
+    ]);
+    expect(Object.keys(json.models[0]).sort()).toEqual([
+      "aiWeight",
+      "displayName",
+      "effectiveAiWeight",
+      "id",
+      "isDefault",
+      "promoApplied",
+    ]);
   });
 });

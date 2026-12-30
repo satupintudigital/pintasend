@@ -34,6 +34,7 @@ const mocks = {
   isSafeWebhookUrl: vi.fn(),
   deleteCachedDevice: vi.fn(),
   deleteCachedDeviceList: vi.fn(),
+  enqueueDeviceNeonSync: vi.fn(),
   getBotRulesCached: vi.fn(),
   matchBotRule: vi.fn(),
   hasInboundMessageByExternalId: vi.fn().mockResolvedValue(false),
@@ -106,6 +107,9 @@ vi.mock("@/lib/ssrf", () => ({
 vi.mock("@/lib/deviceCache", () => ({
   deleteCachedDevice: (...a: unknown[]) => mocks.deleteCachedDevice(...a),
   deleteCachedDeviceList: (...a: unknown[]) => mocks.deleteCachedDeviceList(...a),
+}));
+vi.mock("@/lib/deviceNeonSync", () => ({
+  enqueueDeviceNeonSync: (...a: unknown[]) => mocks.enqueueDeviceNeonSync(...a),
 }));
 vi.mock("@/lib/messageStore", () => ({
   hasInboundMessageByExternalId: (...a: unknown[]) => mocks.hasInboundMessageByExternalId(...a),
@@ -200,6 +204,7 @@ beforeEach(() => {
   mocks.isSafeWebhookUrl.mockReturnValue(true);
   mocks.deleteCachedDevice.mockResolvedValue(undefined);
   mocks.deleteCachedDeviceList.mockResolvedValue(undefined);
+  mocks.enqueueDeviceNeonSync.mockResolvedValue(undefined);
   mocks.getBotRulesCached.mockResolvedValue([]);
   mocks.matchBotRule.mockReturnValue(null);
   mocks.insertMessageLog.mockResolvedValue(undefined);
@@ -592,7 +597,7 @@ describe("POST /api/webhooks/gateway — message.reaction (reaksi pesan)", () =>
 });
 
 describe("POST /api/webhooks/gateway — session.restriction (pembatasan akun)", () => {
-  it("menulis restriction ke Neon + D1 & invalidasi cache", async () => {
+  it("menulis restriction ke D1, antrean Neon KV & invalidasi cache", async () => {
     mocks.gatewayRestrictionToJson.mockReturnValueOnce('{"kind":"tos_block","code":"blocked","expiresAt":null}');
     const raw = JSON.stringify({
       event: "session.restriction",
@@ -605,13 +610,15 @@ describe("POST /api/webhooks/gateway — session.restriction (pembatasan akun)",
     expect(mocks.gatewayRestrictionToJson).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "tos_block" }),
     );
-    expect(mocks.query).toHaveBeenCalledWith(
-      expect.stringContaining('restriction = $1'),
-      ['{"kind":"tos_block","code":"blocked","expiresAt":null}', "dev1"],
-    );
     expect(mocks.changesD1).toHaveBeenCalledWith(
       expect.stringContaining("restriction = ?"),
       ['{"kind":"tos_block","code":"blocked","expiresAt":null}', expect.any(String), "dev1"],
+    );
+    expect(mocks.enqueueDeviceNeonSync).toHaveBeenCalledWith(
+      "dev1",
+      expect.objectContaining({
+        restriction: '{"kind":"tos_block","code":"blocked","expiresAt":null}',
+      }),
     );
     expect(mocks.deleteCachedDevice).toHaveBeenCalledWith("t1", "dev1");
     expect(mocks.deleteCachedDeviceList).toHaveBeenCalledWith("t1");
@@ -627,12 +634,19 @@ describe("POST /api/webhooks/gateway — session.restriction (pembatasan akun)",
     });
     const res = await post({ "x-request-id": "req-unrestrict" }, raw);
     expect(res.status).toBe(200);
-    expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining("restriction = $1"), [null, "dev1"]);
+    expect(mocks.changesD1).toHaveBeenCalledWith(
+      expect.stringContaining("restriction = ?"),
+      [null, expect.any(String), "dev1"],
+    );
+    expect(mocks.enqueueDeviceNeonSync).toHaveBeenCalledWith(
+      "dev1",
+      expect.objectContaining({ restriction: null }),
+    );
   });
 
-  it("gagal tulis Neon → best-effort (tetap 200, tanpa melempar)", async () => {
+  it("gagal tulis D1 → best-effort (tetap 200, tanpa melempar)", async () => {
     mocks.gatewayRestrictionToJson.mockReturnValueOnce('{"kind":"proxy_block","code":"","expiresAt":null}');
-    mocks.query.mockRejectedValueOnce(new Error("Neon down"));
+    mocks.changesD1.mockRejectedValueOnce(new Error("D1 down"));
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     const raw = JSON.stringify({
       event: "session.restriction",
