@@ -162,3 +162,17 @@ CREATE TABLE IF NOT EXISTS NotificationTemplate (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_notif_tpl_tenant_slug ON NotificationTemplate(tenantId, slug);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_notif_tpl_token_hash ON NotificationTemplate(webhookTokenHash);
 CREATE INDEX IF NOT EXISTS idx_notif_tpl_tenant_active ON NotificationTemplate(tenantId, isActive);
+
+CREATE TABLE IF NOT EXISTS "OutreachActiveGate" (
+  "tenantId"            TEXT NOT NULL,
+  "contactId"           TEXT NOT NULL,
+  "noResponseCount"     INTEGER NOT NULL DEFAULT 0,
+  "lastOutreachSentAt"  TEXT,
+  "outreachPausedUntil" TEXT,
+  "updatedAt"           TEXT NOT NULL,
+  PRIMARY KEY ("tenantId", "contactId")
+);
+
+CREATE INDEX IF NOT EXISTS "idx_oag_paused"
+  ON "OutreachActiveGate" ("tenantId", "outreachPausedUntil")
+  WHERE "outreachPausedUntil" IS NOT NULL;
