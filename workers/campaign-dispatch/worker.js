@@ -33,6 +33,12 @@
 //         PINTSEND_WATERMARK_FOOTNOTE (opsional).
 import { Client } from "@neondatabase/serverless";
 import { postJson, getJson } from "../shared/http.js";
+import {
+  formatOutreachSkipReason,
+  loadPausedContactMap,
+  readOutreachSettings,
+  recordOutreachSentBatch,
+} from "../shared/outreachGate.js";
 import { bumpQuota, readQuotaUsed, seedQuota } from "../shared/quota.js";
 import {
   WORK_KEYS,
@@ -361,7 +367,7 @@ async function runDispatch(env) {
          LIMIT $2
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING cr.id, cr."chatId", cr.name`,
+       RETURNING cr.id, cr."contactId", cr."chatId", cr.name`,
       [campaign.id, Math.min(BATCH_LIMIT, remainingQuota)],
     );
     const batch = claim.rows;
@@ -383,9 +389,32 @@ async function runDispatch(env) {
     );
     const applyFootnote = wmAddon.rows.length === 0;
     const today = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date());
+    const outreachSettings = await readOutreachSettings(
+      env.PINTSEND_CACHE ?? null,
+      client,
+      campaign.tenantId,
+    );
+    const pausedMap = outreachSettings.enabled
+      ? await loadPausedContactMap(
+          client,
+          campaign.tenantId,
+          batch.map((r) => r.contactId).filter(Boolean),
+        )
+      : new Map();
+    const sentContactIds = [];
 
     for (let i = 0; i < batch.length; i++) {
       const recipient = batch[i];
+      const paused = recipient.contactId ? pausedMap.get(recipient.contactId) : null;
+      if (paused) {
+        const skipReason = formatOutreachSkipReason(paused.noResponseCount, paused.outreachPausedUntil);
+        await client.query(
+          `UPDATE "CampaignRecipient" SET status = 'skipped', error = $3, "updatedAt" = now() WHERE id = $2 AND "campaignId" = $1`,
+          [campaign.id, recipient.id, skipReason],
+        );
+        result.skipped++;
+        continue;
+      }
       const vars = {
         nama: recipient.name ?? "",
         nomor: String(recipient.chatId).split("@")[0] ?? "",
@@ -435,6 +464,7 @@ async function runDispatch(env) {
           [campaign.id, recipient.id, messageId],
         );
         result.sent++;
+        if (recipient.contactId) sentContactIds.push(recipient.contactId);
       } catch (e) {
         await client.query(
           `UPDATE "CampaignRecipient" SET status = 'failed', error = $3, "sentAt" = now(), "updatedAt" = now() WHERE id = $2 AND "campaignId" = $1`,
@@ -450,6 +480,12 @@ async function runDispatch(env) {
     // Pesan campaign juga memakan kuota bulanan tenant (dulu tidak tercatat).
     // Satu UPDATE atomik per batch, bukan satu per pesan.
     if (result.sent > 0) await bumpQuota(db, campaign.tenantId, result.sent).catch(() => {});
+
+    if (sentContactIds.length > 0 && outreachSettings.enabled) {
+      await recordOutreachSentBatch(client, db, campaign.tenantId, sentContactIds, outreachSettings, uuidv7).catch((e) => {
+        console.warn("campaign-dispatch: gagal update outreach gate", e?.message ?? e);
+      });
+    }
 
     // 7. Finalisasi + event completion.
     const finished = await finalizeCampaign(client, env, campaign.id);

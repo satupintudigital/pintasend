@@ -20,6 +20,7 @@ import { logEvent } from "./requestLogger";
 import { getTenantConfig } from "./tenantConfig";
 import { uuidv7 } from "./uuidv7";
 import { CAMPAIGN_ADDON_KEY } from "@/lib/addonKeys";
+import { getTenantOutreachSettings } from "./outreachGate";
 import { markWorkSignal } from "./workSignal";
 
 export { CAMPAIGN_ADDON_KEY };
@@ -220,21 +221,38 @@ async function setCampaignStatus(id: string, patch: Record<string, unknown>): Pr
  * campaign dengan recipients terisi tidak di-resolve ulang (start ulang
  * setelah pause melanjutkan antrean yang ada).
  */
-async function resolveAudience(campaign: CampaignRow, audienceTag: string | null): Promise<number> {
+async function resolveAudience(
+  campaign: CampaignRow,
+  audienceTag: string | null,
+): Promise<{ count: number; skippedByGate: number }> {
   const existing = await queryOne<{ count: number }>(
     'SELECT COUNT(*)::int AS count FROM "CampaignRecipient" WHERE "campaignId" = $1',
     [campaign.id],
   );
-  if ((existing?.count ?? 0) > 0) return existing!.count;
+  if ((existing?.count ?? 0) > 0) return { count: existing!.count, skippedByGate: 0 };
 
+  const settings = await getTenantOutreachSettings(campaign.tenantId);
   const args: unknown[] = [campaign.tenantId];
-  let whereSql = 'WHERE "tenantId" = $1 AND "optedOut" = false';
+  let whereSql = 'WHERE c."tenantId" = $1 AND c."optedOut" = false';
   if (audienceTag) {
     args.push(`%"${audienceTag.replace(/["\\]/g, "")}"%`);
-    whereSql += ` AND tags ILIKE $${args.length}`;
+    whereSql += ` AND c.tags ILIKE $${args.length}`;
   }
+
+  let skippedByGate = 0;
+  if (settings.enabled) {
+    const skippedRow = await queryOne<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM "Contact" c ${whereSql} ` +
+        `AND EXISTS (SELECT 1 FROM "ContactOutreachState" s WHERE s."tenantId" = c."tenantId" AND s."contactId" = c.id AND s."outreachPausedUntil" > NOW())`,
+      args,
+    );
+    skippedByGate = Number(skippedRow?.count ?? 0) || 0;
+    whereSql +=
+      ` AND NOT EXISTS (SELECT 1 FROM "ContactOutreachState" s WHERE s."tenantId" = c."tenantId" AND s."contactId" = c.id AND s."outreachPausedUntil" > NOW())`;
+  }
+
   const contacts = await query<{ id: string; chatId: string; name: string | null }>(
-    `SELECT id, "chatId", "name" FROM "Contact" ${whereSql} ORDER BY "createdAt" ASC`,
+    `SELECT c.id, c."chatId", c."name" FROM "Contact" c ${whereSql} ORDER BY c."createdAt" ASC`,
     args,
   );
 
@@ -254,7 +272,7 @@ async function resolveAudience(campaign: CampaignRow, audienceTag: string | null
     );
   }
   await query('UPDATE "Campaign" SET "totalRecipients" = $2, "updatedAt" = now() WHERE id = $1', [campaign.id, contacts.length]);
-  return contacts.length;
+  return { count: contacts.length, skippedByGate };
 }
 
 /** Mulai campaign: draft/paused → running (atau scheduled bila jadwal masa depan). */
@@ -302,7 +320,7 @@ export async function startCampaign(id: string, ctx: CampaignContext): Promise<C
   // Kuota per penerima — blokir sebelum resolve audiens besar-besaran.
   const cfg = await getTenantConfig(ctx.tenantId);
   const maxMsg = cfg.plan.maxMessagesPerMonth;
-  const audienceCount = await resolveAudience(campaign, row?.audienceTag ?? null);
+  const { count: audienceCount, skippedByGate } = await resolveAudience(campaign, row?.audienceTag ?? null);
   if (audienceCount === 0) {
     return { ok: false, status: 409, error: "Audiens kosong — belum ada kontak (non opt-out) yang cocok" };
   }
@@ -347,6 +365,7 @@ export async function startCampaign(id: string, ctx: CampaignContext): Promise<C
       campaignId: id,
       status: isScheduled ? "scheduled" : "running",
       totalRecipients: audienceCount,
+      skippedByGate,
       scheduledAt: scheduledAt?.toISOString() ?? null,
     },
   };
