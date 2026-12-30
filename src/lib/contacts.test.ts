@@ -1,5 +1,17 @@
-import { describe, expect, it } from "vitest";
-import { splitCsvLine, parseContactsCsv } from "./contacts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/db", () => ({ query: vi.fn() }));
+vi.mock("./outreachGate", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./outreachGate")>();
+  return { ...actual, resetContactOutreach: vi.fn() };
+});
+
+import { query } from "@/lib/db";
+import { resetContactOutreach } from "./outreachGate";
+import { bulkUpdateContacts, listContacts, splitCsvLine, parseContactsCsv } from "./contacts";
+
+const mockedQuery = vi.mocked(query);
+const mockedResetOutreach = vi.mocked(resetContactOutreach);
 
 describe("splitCsvLine — RFC4180 ringkas", () => {
   it("baris sederhana", () => {
@@ -71,5 +83,120 @@ describe("parseContactsCsv — header fleksibel + normalisasi nomor", () => {
   it("BOM UTF-8 di header ditangani", () => {
     const res = parseContactsCsv("\uFEFFnomor,nama\n081234567890,Budi");
     expect(res.ok).toBe(true);
+  });
+});
+
+describe("listContacts — outreachStatus filter & mapping", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("aliases Contact as c, joins ContactOutreachState, and derives outreachStatus", async () => {
+    const futureIso = new Date(Date.now() + 86_400_000).toISOString();
+    mockedQuery
+      .mockResolvedValueOnce([{ count: 2 }] as never)
+      .mockResolvedValueOnce([
+        {
+          id: "c1",
+          chatId: "628111@c.us",
+          name: "A",
+          tags: "[]",
+          optedOut: false,
+          notes: null,
+          createdAt: new Date("2026-10-01T00:00:00.000Z"),
+          noResponseCount: 2,
+          outreachPausedUntil: new Date(futureIso),
+          lastOutreachSentAt: new Date("2026-09-30T00:00:00.000Z"),
+          lastFlagReason: "2x tanpa respons",
+          lastContactResponseAt: null,
+        },
+        {
+          id: "c2",
+          chatId: "628222@c.us",
+          name: "B",
+          tags: '["vip"]',
+          optedOut: false,
+          notes: null,
+          createdAt: "2026-10-02T00:00:00.000Z",
+          noResponseCount: 1,
+          outreachPausedUntil: null,
+          lastOutreachSentAt: "2026-10-01T00:00:00.000Z",
+          lastFlagReason: null,
+          lastContactResponseAt: "2026-09-01T00:00:00.000Z",
+        },
+      ] as never);
+
+    const res = await listContacts("t1", {
+      q: "A",
+      tag: "vip",
+      optedOut: false,
+      outreachStatus: "paused",
+    });
+
+    expect(res.total).toBe(2);
+    expect(res.contacts[0]).toMatchObject({
+      id: "c1",
+      createdAt: "2026-10-01T00:00:00.000Z",
+      noResponseCount: 2,
+      outreachPausedUntil: futureIso,
+      lastOutreachSentAt: "2026-09-30T00:00:00.000Z",
+      lastFlagReason: "2x tanpa respons",
+      lastContactResponseAt: null,
+      outreachStatus: "paused",
+    });
+    expect(res.contacts[1]).toMatchObject({
+      id: "c2",
+      noResponseCount: 1,
+      outreachPausedUntil: null,
+      outreachStatus: "warning",
+    });
+
+    const countSql = String(mockedQuery.mock.calls[0]?.[0] ?? "");
+    const listSql = String(mockedQuery.mock.calls[1]?.[0] ?? "");
+    for (const sql of [countSql, listSql]) {
+      expect(sql).toContain('FROM "Contact" c LEFT JOIN "ContactOutreachState" cos ON cos."tenantId" = c."tenantId" AND cos."contactId" = c.id');
+      expect(sql).toContain('c."tenantId" = $1');
+      expect(sql).toContain('c."chatId" ILIKE');
+      expect(sql).toContain('c.tags ILIKE');
+      expect(sql).toContain('c."optedOut" =');
+      expect(sql).toContain('cos."outreachPausedUntil" > NOW()');
+    }
+  });
+
+  it("applies warning and active outreachStatus SQL clauses", async () => {
+    mockedQuery.mockResolvedValue([] as never);
+    await listContacts("t1", { outreachStatus: "warning" });
+    expect(String(mockedQuery.mock.calls[0]?.[0] ?? "")).toContain(
+      '(cos."outreachPausedUntil" IS NULL OR cos."outreachPausedUntil" <= NOW()) AND COALESCE(cos."noResponseCount", 0) > 0',
+    );
+
+    vi.clearAllMocks();
+    mockedQuery.mockResolvedValue([] as never);
+    await listContacts("t1", { outreachStatus: "active" });
+    expect(String(mockedQuery.mock.calls[0]?.[0] ?? "")).toContain(
+      '(cos."outreachPausedUntil" IS NULL OR cos."outreachPausedUntil" <= NOW()) AND COALESCE(cos."noResponseCount", 0) = 0',
+    );
+  });
+});
+
+describe("bulkUpdateContacts — reset_outreach", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("resolves Contact.id by chatId and delegates to resetContactOutreach", async () => {
+    mockedQuery.mockResolvedValueOnce([{ id: "c1" }, { id: "c2" }] as never);
+    mockedResetOutreach.mockResolvedValueOnce(2);
+
+    const affected = await bulkUpdateContacts("t1", ["628111@c.us", "628222@c.us"], "reset_outreach");
+    expect(affected).toBe(2);
+    expect(mockedQuery).toHaveBeenCalledWith(
+      'SELECT id FROM "Contact" WHERE "tenantId" = $1 AND "chatId" = ANY($2::text[])',
+      ["t1", ["628111@c.us", "628222@c.us"]],
+    );
+    expect(mockedResetOutreach).toHaveBeenCalledWith("t1", ["c1", "c2"]);
+  });
+
+  it("returns 0 without calling resetContactOutreach when no contacts match", async () => {
+    mockedQuery.mockResolvedValueOnce([] as never);
+    const affected = await bulkUpdateContacts("t1", ["628999@c.us"], "reset_outreach");
+    expect(affected).toBe(0);
+    expect(mockedResetOutreach).not.toHaveBeenCalled();
   });
 });

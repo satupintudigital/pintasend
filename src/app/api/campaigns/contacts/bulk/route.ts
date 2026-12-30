@@ -10,7 +10,7 @@ const bulkContactsSchema = z
       .array(z.string().trim().min(1, "chatId tidak boleh kosong").max(120))
       .min(1, "Minimal 1 kontak harus dipilih.")
       .max(200, "Maksimal 200 kontak per aksi bulk."),
-    action: z.enum(["opt_out", "opt_in", "delete", "add_tag", "remove_tag"]),
+    action: z.enum(["opt_out", "opt_in", "delete", "add_tag", "remove_tag", "reset_outreach"]),
     tag: z.string().trim().max(60, "Tag maksimal 60 karakter").optional(),
   })
   .superRefine((val, ctx) => {

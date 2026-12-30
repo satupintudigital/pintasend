@@ -70,6 +70,28 @@ describe("Dashboard Contacts API routes", () => {
     });
   });
 
+  it("GET forwards valid outreachStatus filter and ignores all/invalid values", async () => {
+    mockedAuth.mockResolvedValue(mockSession as never);
+    mockedListContacts.mockResolvedValue({ contacts: [], total: 0 });
+
+    await GET(new Request("http://localhost/api/campaigns/contacts?outreachStatus=paused"));
+    expect(mockedListContacts).toHaveBeenLastCalledWith("t1", {
+      q: undefined,
+      tag: undefined,
+      outreachStatus: "paused",
+      page: 1,
+      limit: 20,
+    });
+
+    await GET(new Request("http://localhost/api/campaigns/contacts?outreachStatus=all"));
+    expect(mockedListContacts).toHaveBeenLastCalledWith("t1", {
+      q: undefined,
+      tag: undefined,
+      page: 1,
+      limit: 20,
+    });
+  });
+
   it("POST creates/upserts single contact", async () => {
     mockedAuth.mockResolvedValue(mockSession as never);
     mockedUpsertContact.mockResolvedValue("c2");

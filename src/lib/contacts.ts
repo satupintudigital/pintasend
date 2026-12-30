@@ -10,6 +10,7 @@
 
 import { query } from "@/lib/db";
 import { normalizeChatId } from "./chat";
+import { deriveOutreachStatus, resetContactOutreach, type OutreachStatus } from "./outreachGate";
 import { uuidv7 } from "./uuidv7";
 
 export const MAX_IMPORT_ROWS = 10_000;
@@ -154,14 +155,41 @@ export interface ContactRow {
   optedOut: boolean;
   notes: string | null;
   createdAt: string;
+  noResponseCount?: number;
+  outreachPausedUntil?: string | null;
+  lastOutreachSentAt?: string | null;
+  lastFlagReason?: string | null;
+  lastContactResponseAt?: string | null;
+  outreachStatus?: OutreachStatus;
 }
 
 export interface ContactListParams {
   q?: string;
   tag?: string;
   optedOut?: boolean;
+  outreachStatus?: OutreachStatus;
   page?: number;
   limit?: number;
+}
+
+interface ContactListDbRow {
+  id: string;
+  chatId: string | null;
+  name: string | null;
+  tags: string;
+  optedOut: boolean;
+  notes: string | null;
+  createdAt: Date | string;
+  noResponseCount: number | null;
+  outreachPausedUntil: Date | string | null;
+  lastOutreachSentAt: Date | string | null;
+  lastFlagReason: string | null;
+  lastContactResponseAt: Date | string | null;
+}
+
+function toIsoOrNull(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  return value instanceof Date ? value.toISOString() : String(value);
 }
 
 /** Daftar kontak tenant + total — pagination untuk halaman dashboard. */
@@ -173,31 +201,67 @@ export async function listContacts(
   const page = Math.max(1, params.page ?? 1);
   const offset = limit * (page - 1);
 
-  const where: string[] = ['"tenantId" = $1'];
+  const where: string[] = ['c."tenantId" = $1'];
   const args: unknown[] = [tenantId];
   if (params.q?.trim()) {
     args.push(`%${params.q.trim().replace(/[%_\\]/g, (m) => `\\${m}`)}%`);
-    where.push(`("chatId" ILIKE $${args.length} OR COALESCE("name", '') ILIKE $${args.length})`);
+    where.push(`(c."chatId" ILIKE $${args.length} OR COALESCE(c."name", '') ILIKE $${args.length})`);
   }
   if (params.tag?.trim()) {
     args.push(`%"${params.tag.trim().replace(/["\\]/g, "")}"%`);
-    where.push(`tags ILIKE $${args.length}`);
+    where.push(`c.tags ILIKE $${args.length}`);
   }
   if (params.optedOut !== undefined) {
     args.push(params.optedOut);
-    where.push(`"optedOut" = $${args.length}`);
+    where.push(`c."optedOut" = $${args.length}`);
   }
+  if (params.outreachStatus === "paused") {
+    where.push('cos."outreachPausedUntil" > NOW()');
+  } else if (params.outreachStatus === "warning") {
+    where.push(
+      '(cos."outreachPausedUntil" IS NULL OR cos."outreachPausedUntil" <= NOW()) AND COALESCE(cos."noResponseCount", 0) > 0',
+    );
+  } else if (params.outreachStatus === "active") {
+    where.push(
+      '(cos."outreachPausedUntil" IS NULL OR cos."outreachPausedUntil" <= NOW()) AND COALESCE(cos."noResponseCount", 0) = 0',
+    );
+  }
+  const fromSql =
+    'FROM "Contact" c LEFT JOIN "ContactOutreachState" cos ON cos."tenantId" = c."tenantId" AND cos."contactId" = c.id';
   const whereSql = `WHERE ${where.join(" AND ")}`;
 
   const [countRows, rows] = await Promise.all([
-    query<{ count: number }>(`SELECT COUNT(*)::int AS count FROM "Contact" ${whereSql}`, args),
-    query<ContactRow>(
-      `SELECT id, "chatId", "name", tags, "optedOut", notes, "createdAt" FROM "Contact" ${whereSql} ` +
-        `ORDER BY "createdAt" DESC LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
+    query<{ count: number }>(`SELECT COUNT(*)::int AS count ${fromSql} ${whereSql}`, args),
+    query<ContactListDbRow>(
+      `SELECT c.id, c."chatId", c."name", c.tags, c."optedOut", c.notes, c."createdAt", ` +
+        `COALESCE(cos."noResponseCount", 0)::int AS "noResponseCount", ` +
+        `cos."outreachPausedUntil", cos."lastOutreachSentAt", cos."lastFlagReason", cos."lastContactResponseAt" ` +
+        `${fromSql} ${whereSql} ` +
+        `ORDER BY c."createdAt" DESC LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
       [...args, limit, offset],
     ),
   ]);
-  return { contacts: rows, total: Number(countRows[0]?.count ?? 0) };
+  const now = new Date();
+  const contacts: ContactRow[] = rows.map((r) => {
+    const noResponseCount = Number(r.noResponseCount ?? 0) || 0;
+    const outreachPausedUntil = toIsoOrNull(r.outreachPausedUntil);
+    return {
+      id: r.id,
+      chatId: r.chatId,
+      name: r.name,
+      tags: r.tags,
+      optedOut: r.optedOut,
+      notes: r.notes,
+      createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt),
+      noResponseCount,
+      outreachPausedUntil,
+      lastOutreachSentAt: toIsoOrNull(r.lastOutreachSentAt),
+      lastFlagReason: r.lastFlagReason ?? null,
+      lastContactResponseAt: toIsoOrNull(r.lastContactResponseAt),
+      outreachStatus: deriveOutreachStatus({ noResponseCount, outreachPausedUntil }, now),
+    };
+  });
+  return { contacts, total: Number(countRows[0]?.count ?? 0) };
 }
 
 export interface ContactTagSummary {
@@ -348,7 +412,7 @@ export async function deleteContact(tenantId: string, contactId: string): Promis
   return rows.length > 0;
 }
 
-export type BulkContactAction = "opt_out" | "opt_in" | "delete" | "add_tag" | "remove_tag";
+export type BulkContactAction = "opt_out" | "opt_in" | "delete" | "add_tag" | "remove_tag" | "reset_outreach";
 
 function parseTagList(raw: string | null): string[] {
   try {
@@ -389,6 +453,16 @@ export async function bulkUpdateContacts(
       [tenantId, uniqueChatIds],
     );
     return rows.length;
+  }
+
+  if (action === "reset_outreach") {
+    const existing = await query<{ id: string }>(
+      'SELECT id FROM "Contact" WHERE "tenantId" = $1 AND "chatId" = ANY($2::text[])',
+      [tenantId, uniqueChatIds],
+    );
+    const ids = existing.map((r) => r.id).filter(Boolean);
+    if (ids.length === 0) return 0;
+    return resetContactOutreach(tenantId, ids);
   }
 
   const cleanTag = tag?.trim() ?? "";

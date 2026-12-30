@@ -3,7 +3,7 @@ import { getContactStats, importContacts, listContactTags, listContacts, parseCo
 import { normalizeChatId } from "@/lib/chat";
 
 // Dashboard — audiens kontak modul Campaign.
-//   GET  ?q=&tag=&optedOut=&page=&limit=  → daftar + total
+//   GET  ?q=&tag=&optedOut=&outreachStatus=&page=&limit=  → daftar + total
 //   POST { chatId|nomor, name?, tags?, notes? } → upsert tunggal
 //        { csv } → import massal
 
@@ -14,6 +14,13 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   const optedOutRaw = url.searchParams.get("optedOut");
+  const outreachStatusRaw = url.searchParams.get("outreachStatus");
+  const outreachStatus =
+    outreachStatusRaw === "active" ||
+    outreachStatusRaw === "warning" ||
+    outreachStatusRaw === "paused"
+      ? outreachStatusRaw
+      : undefined;
   try {
     if (url.searchParams.get("tab") === "tags") {
       const data = await listContactTags(tenantId);
@@ -30,6 +37,7 @@ export async function GET(req: Request) {
       q: url.searchParams.get("q") ?? undefined,
       tag: url.searchParams.get("tag") ?? undefined,
       ...(optedOutRaw === "true" || optedOutRaw === "false" ? { optedOut: optedOutRaw === "true" } : {}),
+      ...(outreachStatus ? { outreachStatus } : {}),
       page: Number(url.searchParams.get("page")) || 1,
       limit: Number(url.searchParams.get("limit")) || 20,
     });

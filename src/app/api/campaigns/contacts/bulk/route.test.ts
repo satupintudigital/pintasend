@@ -100,4 +100,20 @@ describe("POST /api/campaigns/contacts/bulk", () => {
     expect(await rmRes.json()).toEqual({ ok: true, affected: 1 });
     expect(mockedBulk).toHaveBeenLastCalledWith("t1", ["628111@c.us"], "remove_tag", "vip");
   });
+
+  it("handles reset_outreach action", async () => {
+    mockedAuth.mockResolvedValue(session("tenant_admin"));
+    mockedBulk.mockResolvedValueOnce(2);
+    const res = await POST(
+      req({ chatIds: ["628111@c.us", "628222@c.us"], action: "reset_outreach" }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, affected: 2 });
+    expect(mockedBulk).toHaveBeenLastCalledWith(
+      "t1",
+      ["628111@c.us", "628222@c.us"],
+      "reset_outreach",
+      undefined,
+    );
+  });
 });
