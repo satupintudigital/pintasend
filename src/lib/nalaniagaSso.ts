@@ -61,6 +61,84 @@ export async function verifyConnectToken(token: string): Promise<SsoClaims | nul
   }
 }
 
+export interface CommerceConnectClaims {
+  purpose: "commerce_connect";
+  storeId: string;
+  storeName: string;
+  storeSlug: string;
+  storefrontBaseUrl: string;
+  apiBaseUrl: string;
+  commerceApiKey: string;
+  keyPrefix?: string;
+  returnUrl?: string;
+  jti: string;
+}
+
+export async function issueCommerceConnectToken(
+  claims: CommerceConnectClaims,
+  ttlSec = 300,
+): Promise<string> {
+  return new SignJWT({ ...claims })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(claims.storeId)
+    .setJti(claims.jti)
+    .setIssuedAt()
+    .setExpirationTime(`${ttlSec}s`)
+    .sign(ssoSecretKey());
+}
+
+export async function verifyCommerceConnectToken(
+  token: string,
+): Promise<CommerceConnectClaims | null> {
+  try {
+    const { payload } = await jwtVerify(token, ssoSecretKey(), { algorithms: ["HS256"] });
+    if (payload.purpose !== "commerce_connect") return null;
+    const storeId = typeof payload.storeId === "string" ? payload.storeId.trim() : "";
+    const storeName = typeof payload.storeName === "string" ? payload.storeName.trim() : "";
+    const storeSlug = typeof payload.storeSlug === "string" ? payload.storeSlug.trim() : "";
+    const storefrontBaseUrl =
+      typeof payload.storefrontBaseUrl === "string" ? payload.storefrontBaseUrl.trim() : "";
+    const apiBaseUrl = typeof payload.apiBaseUrl === "string" ? payload.apiBaseUrl.trim() : "";
+    const commerceApiKey =
+      typeof payload.commerceApiKey === "string" ? payload.commerceApiKey.trim() : "";
+    const jti = typeof payload.jti === "string" ? payload.jti.trim() : "";
+    const keyPrefix =
+      typeof payload.keyPrefix === "string" && payload.keyPrefix.trim()
+        ? payload.keyPrefix.trim()
+        : undefined;
+    const returnUrl =
+      typeof payload.returnUrl === "string" && payload.returnUrl.trim()
+        ? payload.returnUrl.trim()
+        : undefined;
+
+    if (
+      !storeId ||
+      !storeSlug ||
+      !storefrontBaseUrl ||
+      !apiBaseUrl ||
+      !commerceApiKey ||
+      !jti
+    ) {
+      return null;
+    }
+
+    return {
+      purpose: "commerce_connect",
+      storeId,
+      storeName: storeName || storeSlug,
+      storeSlug,
+      storefrontBaseUrl,
+      apiBaseUrl,
+      commerceApiKey,
+      ...(keyPrefix !== undefined ? { keyPrefix } : {}),
+      ...(returnUrl !== undefined ? { returnUrl } : {}),
+      jti,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Auth endpoint connect: token dari body JSON `{ token }` (POST) atau header
  * `x-connect-token` (GET). Mengembalikan claims valid, atau Response 401.

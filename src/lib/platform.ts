@@ -3,6 +3,7 @@ import { query } from "@/lib/db";
 import { invalidateAiQuotaCache } from "@/lib/quota";
 import { uuidv7 } from "@/lib/uuidv7";
 import { tenantAddonActiveWhere, invalidateTenantConfig } from "@/lib/tenantConfig";
+import { DEMO_PLAN_ID } from "@/lib/demoTrial";
 
 export type TenantListStatus = "all" | "active" | "suspended" | "archived";
 export type TenantSortBy = "name" | "createdAt" | "planName" | "devices" | "users" | "messages";
@@ -478,17 +479,32 @@ export async function getTenantPlanId(tenantId: string): Promise<string | null |
 }
 
 // Assign plan ke tenant (null = tanpa plan / tanpa kuota).
+// Saat berpindah ke plan berbayar (non-demo), hapus trialEndsAt agar akun
+// tidak ikut terblokir saat masa demo 14 hari berakhir, pastikan activatedAt terisi,
+// sinkronkan ke D1, dan invalidate cache KV quota + tenantConfig.
 export async function setTenantPlan(tenantId: string, planId: string | null): Promise<boolean> {
-  const rows = await query<{ id: string }>(
-    'UPDATE "Tenant" SET "planId" = $1, "planAssignedAt" = now() WHERE id = $2 RETURNING id',
-    [planId, tenantId],
-  );
+  const isPaidPlan = Boolean(planId && planId !== DEMO_PLAN_ID);
+  const rows = isPaidPlan
+    ? await query<{ id: string }>(
+        'UPDATE "Tenant" SET "planId" = $1, "planAssignedAt" = now(), "trialEndsAt" = NULL, "activatedAt" = COALESCE("activatedAt", now()) WHERE id = $2 RETURNING id',
+        [planId, tenantId],
+      )
+    : await query<{ id: string }>(
+        'UPDATE "Tenant" SET "planId" = $1, "planAssignedAt" = now() WHERE id = $2 RETURNING id',
+        [planId, tenantId],
+      );
   if (rows.length > 0) {
     await Promise.all([
-      queryD1("UPDATE Tenant SET planId = ? WHERE id = ?", [planId, tenantId]).catch((e) =>
-        console.error("platform: sync planId D1 gagal:", e),
-      ),
+      isPaidPlan
+        ? queryD1(
+            'UPDATE Tenant SET planId = ?, trialEndsAt = NULL, activatedAt = COALESCE(activatedAt, ?) WHERE id = ?',
+            [planId, new Date().toISOString(), tenantId],
+          ).catch((e) => console.error("platform: sync planId D1 gagal:", e))
+        : queryD1("UPDATE Tenant SET planId = ? WHERE id = ?", [planId, tenantId]).catch((e) =>
+            console.error("platform: sync planId D1 gagal:", e),
+          ),
       invalidateAiQuotaCache(tenantId),
+      invalidateTenantConfig(tenantId),
     ]);
     return true;
   }
@@ -501,7 +517,11 @@ export async function setTenantDelayEnabled(tenantId: string, enabled: boolean):
     'UPDATE "Tenant" SET "delayEnabled" = $1 WHERE id = $2 RETURNING id',
     [enabled, tenantId],
   );
-  return rows.length > 0;
+  if (rows.length > 0) {
+    await invalidateTenantConfig(tenantId);
+    return true;
+  }
+  return false;
 }
 
 // Grant/revoke addon tenant (upsert). Key di-whitelist di lapisan route.

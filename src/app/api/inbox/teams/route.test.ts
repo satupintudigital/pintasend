@@ -67,7 +67,9 @@ describe("/api/inbox/teams", () => {
     expect(json.data.teams).toEqual([{ id: "team-1", name: "Support" }]);
     expect(json.data.mappings).toEqual({ "ch-1": "team-1" });
     expect(json.data.channels).toEqual([{ id: "ch-1", type: "whatsapp", name: "WA" }]);
-    expect(json.data.agents).toEqual([{ id: "u1", name: "Owner", email: "o@x.com", role: "owner" }]);
+    expect(json.data.agents).toEqual([
+      { id: "u1", name: "Owner", email: "o@x.com", role: "owner", inboxScope: null },
+    ]);
   });
 
   it("POST returns 400 when name missing", async () => {

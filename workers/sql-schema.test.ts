@@ -177,6 +177,7 @@ describe.skipIf(!DATABASE_URL)("SQL worker valid terhadap schema Neon", () => {
     statements = collectWorkerSql(path.resolve(__dirname, ".."));
     client = new Client(DATABASE_URL);
     await client.connect();
+    await client.query("DEALLOCATE ALL").catch(() => {});
   }, 30_000);
 
   afterAll(async () => {
@@ -187,15 +188,18 @@ describe.skipIf(!DATABASE_URL)("SQL worker valid terhadap schema Neon", () => {
 
   it("setiap statement bisa di-PREPARE (sintaks + tabel + kolom)", async () => {
     const failures: string[] = [];
+    const runId = Date.now().toString(36);
 
     for (const [index, statement] of statements.entries()) {
-      const name = `sqlcheck_${index}`;
+      const name = `sqlcheck_${runId}_${index}`;
       try {
         // PREPARE = parse + analyze saja: tidak ada baris yang dibaca/ditulis.
         await client.query(`PREPARE ${name} AS ${statement.sql}`);
       } catch (error) {
         const pg = error as { code?: string; message?: string };
         failures.push(`${statement.file}:${statement.line} [${pg.code ?? "?"}] ${pg.message ?? String(error)}`);
+      } finally {
+        await client.query(`DEALLOCATE ${name}`).catch(() => {});
       }
     }
 

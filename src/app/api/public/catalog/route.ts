@@ -1,11 +1,18 @@
-import { getPublicCatalog } from "@/lib/catalog";
+import { getBillingCatalog, getPublicCatalog } from "@/lib/catalog";
 
 // Katalog publik (Plan + Addon + harga platform) untuk halaman Pricing,
 // Register, dan Checkout. Tanpa auth — hanya data harga, aman dipublikasikan.
-// Cache singkat di CDN (s-maxage) supaya tidak membanjiri Neon.
-export async function GET() {
+// Parameter opsional `?plan=<id>` / `?scope=campus` memuat paket kampus non-publik
+// agar halaman /checkout?plan=... tetap menampilkan harga & flag paketnya.
+export async function GET(req?: Request) {
   try {
-    const catalog = await getPublicCatalog();
+    const url = req ? new URL(req.url) : null;
+    const planId = url?.searchParams.get("plan")?.trim() ?? "";
+    const scope = url?.searchParams.get("scope")?.trim() ?? "";
+    const catalog =
+      planId || scope === "campus"
+        ? await getBillingCatalog()
+        : await getPublicCatalog();
     return Response.json(
       { catalog },
       {

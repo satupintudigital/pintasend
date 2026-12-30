@@ -539,6 +539,36 @@ export const messagesAddonsRetentionPaths: OpenApiPaths = {
       },
     },
   },
+  "/v1/hooks/{token}": {
+    post: {
+      tags: ["Messages"],
+      summary: "Trigger notifikasi template lewat inbound webhook token",
+      operationId: "triggerNotificationHook",
+      security: [],
+      parameters: [
+        {
+          name: "token",
+          in: "path",
+          required: true,
+          schema: { type: "string" },
+          description: "Token inbound webhook (`whk_...`) milik NotificationTemplate aktif.",
+        },
+      ],
+      requestBody: jsonBody(
+        obj({
+          to: str("Tujuan penerima (hanya untuk mode target dynamic)."),
+          vars: obj({}),
+          mentions: arr(str()),
+          mediaUrl: str("URL media opsional."),
+        }),
+        { vars: { name: "Mahasiswa Baru" } },
+      ),
+      responses: {
+        "200": jsonResp("Notifikasi berhasil dikirim.", obj({ ok: bool(), messageId: str() })),
+        ...errResponses(400, 401, 429, 500, 502),
+      },
+    },
+  },
   "/v1/retention-requests": {
     get: {
       tags: ["Retention"],

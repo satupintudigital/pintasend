@@ -7,6 +7,16 @@ import { ArrowRight, ArrowLeft, CheckCircle, Warning } from "@phosphor-icons/rea
 import { Logo } from "@/components/Logo";
 import { PayCodePanel, type PayableOrder } from "@/components/billing/PayCodePanel";
 import type { PublicCatalog } from "@/lib/catalog";
+import { AI_WALLET_MIN_TOPUP_IDR } from "@/lib/addonKeys";
+import {
+  allowedTermMonthsForPlan,
+  BILLING_TERMS,
+  computeTermAmount,
+  computeTermPeriodEnd,
+  isPaymentMethodAllowedForAmount,
+  parseBillingTerm,
+  type BillingTermMonths,
+} from "@/lib/billingTerms";
 
 const rupiah = (n: number) => `Rp ${n.toLocaleString("id-ID")}`;
 
@@ -32,12 +42,14 @@ interface MyBilling {
     priceMonthly: number | null;
     activatedAt: string | null;
     planPeriodEnd: string | null;
+    waiveActivationFee?: boolean | null;
   } | null;
   balance: number;
+  aiWalletBalance?: number;
   renewalTriggered: boolean;
 }
 
-type Mode = "subscription" | "renewal" | "topup" | "addon";
+type Mode = "subscription" | "renewal" | "topup" | "addon" | "ai_wallet";
 
 function CheckoutContent() {
   const router = useRouter();
@@ -51,6 +63,14 @@ function CheckoutContent() {
     const p = Number.parseInt(searchParams.get("creditMessages") ?? "", 10);
     return Number.isInteger(p) && p > 0 ? p : 50;
   });
+  const [walletAmountIdr, setWalletAmountIdr] = useState<number>(() => {
+    const w = Number.parseInt(searchParams.get("amount") ?? "", 10);
+    return Number.isInteger(w) && w >= AI_WALLET_MIN_TOPUP_IDR ? w : 99_000;
+  });
+  const [termMonths, setTermMonths] = useState<BillingTermMonths>(() => {
+    const parsed = parseBillingTerm(searchParams.get("term"), 1);
+    return parsed ?? 1;
+  });
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [order, setOrder] = useState<PayableOrder | null>(null);
@@ -61,14 +81,20 @@ function CheckoutContent() {
   const planParam = searchParams.get("plan");
   const addonParam = searchParams.get("addon");
   const topupParam = searchParams.get("topup");
+  const aiWalletParam = searchParams.get("ai_wallet");
   const creditParam = searchParams.get("creditMessages");
 
   useEffect(() => {
     let mounted = true;
     const load = async () => {
       try {
+        const catalogUrl = planParam
+          ? `/api/public/catalog?plan=${encodeURIComponent(planParam)}`
+          : searchParams.get("scope") === "campus"
+            ? "/api/public/catalog?scope=campus"
+            : "/api/public/catalog";
         const [catalogRes, myRes] = await Promise.all([
-          fetch("/api/public/catalog"),
+          fetch(catalogUrl),
           fetch("/api/billing/my"),
         ]);
         if (catalogRes.ok) {
@@ -103,12 +129,23 @@ function CheckoutContent() {
 
   // Mode order diturunkan dari query + status tenant.
   const mode: Mode | null = (() => {
+    if (aiWalletParam === "1") return "ai_wallet";
     if (searchParams.get("kind") === "renewal" && my && !my.pending && my.plan?.planId) return "renewal";
     if (topupParam === "1" || (plan && plan.kind === "prepaid")) return "topup";
     if (plan && plan.kind === "subscription") return "subscription";
     if (addon) return "addon";
     return null;
   })();
+
+  const allowedTerms: BillingTermMonths[] = useMemo(() => {
+    if (mode === "subscription" && plan) return allowedTermMonthsForPlan(plan);
+    if (mode === "renewal" && my?.plan) return allowedTermMonthsForPlan(my.plan);
+    return [1, 3, 6, 12];
+  }, [mode, plan, my]);
+
+  const effectiveTerm: BillingTermMonths = allowedTerms.includes(termMonths)
+    ? termMonths
+    : allowedTerms[0];
 
   const minMessages = catalog
     ? Math.ceil(catalog.settings.creditMinTopupRp / catalog.settings.creditPerMessageRp)
@@ -121,24 +158,50 @@ function CheckoutContent() {
   const summary = useMemo(() => {
     if (!catalog || !my) return null;
     if (mode === "subscription" && plan) {
+      const term = BILLING_TERMS[effectiveTerm];
+      const planTotal = computeTermAmount(plan.priceMonthly ?? 0, effectiveTerm);
       const rows = [
-        { label: `Paket ${plan.name}`, value: plan.priceMonthly != null ? rupiah(plan.priceMonthly) : "" },
+        {
+          label: `Paket ${plan.name} (${term.label}${term.bonusMonths > 0 ? `, bayar ${term.paidMonths}` : ""})`,
+          value: plan.priceMonthly != null ? rupiah(planTotal) : "",
+        },
       ];
-      if (my.pending) {
+      const waiveActivation = Boolean(plan.waiveActivationFee);
+      if (my.pending && !waiveActivation) {
         rows.push({ label: "Biaya aktivasi (sekali)", value: rupiah(catalog.settings.activationFeeRp) });
       }
-      if (addon) rows.push({ label: `Add-on ${addon.name}`, value: rupiah(addon.priceMonthly!) });
+      const addonTotal = addon ? computeTermAmount(addon.priceMonthly!, effectiveTerm) : 0;
+      if (addon) {
+        rows.push({
+          label: `Add-on ${addon.name}${term.paidMonths > 1 ? ` (×${term.paidMonths} bln)` : ""}`,
+          value: rupiah(addonTotal),
+        });
+      }
       const total =
-        (plan.priceMonthly ?? 0) +
-        (my.pending ? catalog.settings.activationFeeRp : 0) +
-        (addon ? addon.priceMonthly! : 0);
+        planTotal +
+        (my.pending && !waiveActivation ? catalog.settings.activationFeeRp : 0) +
+        addonTotal;
       return { rows, total };
     }
     if (mode === "renewal" && my.plan) {
+      const term = BILLING_TERMS[effectiveTerm];
       const labelPlan = catalog.plans.find((p) => p.id === my.plan!.planId);
+      const total = computeTermAmount(my.plan.priceMonthly ?? 0, effectiveTerm);
       return {
-        rows: [{ label: `Perpanjangan ${my.plan.planName ?? labelPlan?.name ?? "paket"}`, value: rupiah(my.plan.priceMonthly ?? 0) }],
-        total: my.plan.priceMonthly ?? 0,
+        rows: [
+          {
+            label: `Perpanjangan ${my.plan.planName ?? labelPlan?.name ?? "paket"} (${term.label}${term.bonusMonths > 0 ? `, bayar ${term.paidMonths}` : ""})`,
+            value: rupiah(total),
+          },
+        ],
+        total,
+      };
+    }
+    if (mode === "ai_wallet") {
+      const amt = Math.max(AI_WALLET_MIN_TOPUP_IDR, Math.trunc(walletAmountIdr));
+      return {
+        rows: [{ label: "Top-Up Saldo AI Wallet (1:1 · hemat 35%)", value: rupiah(amt) }],
+        total: amt,
       };
     }
     if (mode === "topup") {
@@ -151,7 +214,14 @@ function CheckoutContent() {
       return { rows: [{ label: `Add-on ${addon.name}`, value: rupiah(addon.priceMonthly!) }], total: addon.priceMonthly! };
     }
     return null;
-  }, [catalog, my, mode, plan, addon, messages, topupAmount]);
+  }, [catalog, my, mode, plan, addon, messages, topupAmount, walletAmountIdr, effectiveTerm]);
+
+  useEffect(() => {
+    if (!summary) return;
+    if (!isPaymentMethodAllowedForAmount(channel, summary.total)) {
+      setChannel("BCAVA");
+    }
+  }, [summary, channel]);
 
   // Polling status order tiap 5 dtk sampai paid/expired.
   useEffect(() => {
@@ -189,10 +259,15 @@ function CheckoutContent() {
       if (mode === "subscription" && plan) {
         body.kind = "first_subscription";
         body.planId = plan.id;
+        body.termMonths = effectiveTerm;
         if (addon) body.addonKeys = [addon.key];
       } else if (mode === "renewal" && my?.plan?.planId) {
         body.kind = "renewal_subscription";
         body.planId = my.plan.planId;
+        body.termMonths = effectiveTerm;
+      } else if (mode === "ai_wallet") {
+        body.kind = "ai_wallet_topup";
+        body.walletAmountIdr = Math.max(AI_WALLET_MIN_TOPUP_IDR, Math.trunc(walletAmountIdr));
       } else if (mode === "topup") {
         body.kind = "topup";
         // Clamp ke minimal top-up dari katalog (server memvalidasi ulang).
@@ -284,7 +359,15 @@ function CheckoutContent() {
         <div className="rounded-2xl border border-line bg-surface p-6">
           <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent-bright">Checkout</p>
           <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight">
-            {mode === "subscription" ? "Aktivasi paket" : mode === "renewal" ? "Perpanjangan paket" : mode === "topup" ? "Top-up pulsa pesan" : "Beli add-on"}
+            {mode === "subscription"
+              ? "Aktivasi paket"
+              : mode === "renewal"
+                ? "Perpanjangan paket"
+                : mode === "ai_wallet"
+                  ? "Top-up AI Wallet"
+                  : mode === "topup"
+                    ? "Top-up pulsa pesan"
+                    : "Beli add-on"}
           </h1>
 
           {my.pending && (
@@ -294,7 +377,39 @@ function CheckoutContent() {
             </p>
           )}
 
-          {mode === "topup" ? (
+          {mode === "ai_wallet" ? (
+            <div className="mt-6 space-y-4">
+              <div>
+                <label htmlFor="walletAmountIdr" className="mb-1.5 block text-sm font-medium text-fg">
+                  Nominal Saldo AI Wallet (min {rupiah(AI_WALLET_MIN_TOPUP_IDR)})
+                </label>
+                <input
+                  id="walletAmountIdr"
+                  type="number"
+                  min={AI_WALLET_MIN_TOPUP_IDR}
+                  step={1000}
+                  value={walletAmountIdr}
+                  onChange={(e) => setWalletAmountIdr(Math.max(AI_WALLET_MIN_TOPUP_IDR, Number.parseInt(e.target.value, 10) || AI_WALLET_MIN_TOPUP_IDR))}
+                  className="min-h-12 w-full rounded-xl border border-line bg-ink-2 px-4 py-3 text-base text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+                />
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {[99_000, 250_000, 500_000, 1_000_000].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setWalletAmountIdr(preset)}
+                      className={`rounded-full border px-3 py-1 text-xs font-medium ${walletAmountIdr === preset ? "border-accent bg-accent/10 text-fg" : "border-line bg-ink-2 text-fg-muted"}`}
+                    >
+                      {rupiah(preset)}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-2 text-xs text-fg-faint">
+                  Saldo masuk 1:1 (tanpa potongan). Pemakaian AI di luar kuota paket otomatis mendapat diskon 35%.
+                </p>
+              </div>
+            </div>
+          ) : mode === "topup" ? (
             <div className="mt-6 space-y-5">
               <div>
                 <label htmlFor="messages" className="mb-1.5 block text-sm font-medium text-fg">
@@ -363,20 +478,73 @@ function CheckoutContent() {
             </p>
           )}
 
+          {(mode === "subscription" || mode === "renewal") && (
+            <div className="mt-6">
+              <p className="mb-2 text-sm font-medium text-fg">Pilih termin pembayaran</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {allowedTerms.map((t) => {
+                  const def = BILLING_TERMS[t];
+                  const active = effectiveTerm === t;
+                  const unitPrice = mode === "subscription" ? (plan?.priceMonthly ?? 0) : (my.plan?.priceMonthly ?? 0);
+                  const termTotal = computeTermAmount(unitPrice, t);
+                  const endDate = computeTermPeriodEnd(new Date(), t).toLocaleDateString("id-ID", {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                    timeZone: "Asia/Jakarta",
+                  });
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTermMonths(t)}
+                      aria-pressed={active}
+                      className={`rounded-xl border px-3.5 py-3 text-left transition-colors ${
+                        active ? "border-accent bg-accent/5" : "border-line bg-ink-2"
+                      }`}
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-fg">{def.label}</span>
+                        {def.badge && (
+                          <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-semibold text-accent-bright">
+                            {def.badge}
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-1 block text-xs font-semibold text-fg-muted">{rupiah(termTotal)}</span>
+                      <span className="mt-0.5 block text-[11px] text-fg-faint">Aktif s.d. {endDate}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Pilih channel pembayaran */}
           <div className="mt-7">
             <p className="mb-2 text-sm font-medium text-fg">Metode pembayaran</p>
+            {summary.total > 10_000_000 && (
+              <p className="mb-2 rounded-xl border border-amber-300/40 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                Nominal di atas Rp 10.000.000 hanya mendukung transfer <b>Virtual Account</b> (BCA/BRI/Mandiri).
+              </p>
+            )}
             <div className="grid gap-2 sm:grid-cols-2">
               {CHANNELS.map((c) => {
+                const allowed = isPaymentMethodAllowedForAmount(c.code, summary.total);
                 const active = channel === c.code;
                 return (
                   <button
                     key={c.code}
                     type="button"
-                    onClick={() => setChannel(c.code)}
+                    disabled={!allowed}
+                    onClick={() => allowed && setChannel(c.code)}
                     aria-pressed={active}
                     className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors ${
-                      active ? "border-accent/60 bg-accent/5" : "border-line bg-ink-2 hover:border-line"
+                      !allowed
+                        ? "cursor-not-allowed border-line bg-ink-2/50 opacity-45"
+                        : active
+                          ? "border-accent/60 bg-accent/5"
+                          : "border-line bg-ink-2 hover:border-line"
                     }`}
                   >
                     <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${active ? "border-accent" : "border-line"}`}>

@@ -6,12 +6,12 @@ vi.mock("@/lib/billing", () => ({
   getOrderAnyScope: vi.fn(),
 }));
 vi.mock("@/lib/audit", () => ({ recordAuditFromSession: vi.fn() }));
-vi.mock("@/lib/platform", () => ({ listPlatformOrders: vi.fn() }));
+vi.mock("@/lib/platform", () => ({ listPlatformOrdersForExport: vi.fn() }));
 
 import { auth } from "@/lib/auth";
 import { finalizePaidOrder, getOrderAnyScope } from "@/lib/billing";
 import { recordAuditFromSession } from "@/lib/audit";
-import { listPlatformOrders } from "@/lib/platform";
+import { listPlatformOrdersForExport } from "@/lib/platform";
 import { POST as markPaidPost } from "@/app/api/platform/orders/[id]/mark-paid/route";
 import { GET as exportGet } from "@/app/api/platform/orders/export/route";
 
@@ -19,7 +19,7 @@ const mockedAuth = vi.mocked(auth);
 const mockedFinalize = vi.mocked(finalizePaidOrder);
 const mockedGetOrderAny = vi.mocked(getOrderAnyScope);
 const mockedAudit = vi.mocked(recordAuditFromSession);
-const mockedListOrders = vi.mocked(listPlatformOrders);
+const mockedListOrders = vi.mocked(listPlatformOrdersForExport);
 
 const adminSession = {
   user: { id: "u-admin", email: "admin@pintasend.test", role: "platform_admin", tenantId: "t-platform" },

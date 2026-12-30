@@ -1,6 +1,7 @@
 import { canManageInboxSettings, parsePrincipal, unauthorized } from "@/lib/abac";
 import { auth } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
+import { getPersona } from "@/lib/ai/personaStore";
 import { syncLivechatWidgetToD1, type LivechatWidgetConfig } from "@/lib/inbox/livechatStore";
 import { uuidv7 } from "@/lib/uuidv7";
 
@@ -15,6 +16,7 @@ interface LivechatWidgetRow {
   preChatFormJson: string;
   offlineMessage: string;
   isActive: boolean;
+  aiPersonaId: string | null;
 }
 
 function parseJsonArray(raw: string): string[] {
@@ -52,7 +54,7 @@ export async function GET() {
   try {
     const row = await queryOne<LivechatWidgetRow>(
       'SELECT lw.id, lw."tenantId", lw."channelAccountId", lw."widgetKey", ca.name, ' +
-        'lw."allowedDomainsJson", lw."themeJson", lw."preChatFormJson", lw."offlineMessage", lw."isActive" ' +
+        'lw."allowedDomainsJson", lw."themeJson", lw."preChatFormJson", lw."offlineMessage", lw."isActive", lw."aiPersonaId" ' +
         'FROM "LivechatWidget" lw ' +
         'LEFT JOIN "ChannelAccount" ca ON ca.id = lw."channelAccountId" ' +
         'WHERE lw."tenantId" = $1 LIMIT 1',
@@ -76,6 +78,7 @@ export async function GET() {
         preChatForm: parseJsonObject(row.preChatFormJson),
         offlineMessage: row.offlineMessage ?? "",
         isActive: Boolean(row.isActive),
+        aiPersonaId: row.aiPersonaId ?? null,
       },
     });
   } catch (err) {
@@ -103,6 +106,7 @@ export async function PUT(req: Request) {
     preChatForm?: unknown;
     offlineMessage?: unknown;
     isActive?: unknown;
+    aiPersonaId?: unknown;
   } | null;
 
   if (!raw || !isPlainObject(raw)) {
@@ -126,6 +130,18 @@ export async function PUT(req: Request) {
       ? raw.offlineMessage.trim()
       : "Tim kami sedang offline. Tinggalkan pesan Anda.";
   const isActive = typeof raw.isActive === "boolean" ? raw.isActive : true;
+
+  let aiPersonaId: string | null = null;
+  if (raw.aiPersonaId !== undefined && raw.aiPersonaId !== null && raw.aiPersonaId !== "") {
+    if (typeof raw.aiPersonaId !== "string") {
+      return Response.json({ error: "Persona AI tidak valid" }, { status: 400 });
+    }
+    const persona = await getPersona(principal.tenantId, raw.aiPersonaId).catch(() => null);
+    if (!persona) {
+      return Response.json({ error: "Persona AI tidak ditemukan pada tenant ini" }, { status: 400 });
+    }
+    aiPersonaId = persona.id;
+  }
 
   const allowedDomainsJson = JSON.stringify(allowedDomains);
   const themeJson = JSON.stringify(theme);
@@ -158,9 +174,18 @@ export async function PUT(req: Request) {
       await query(
         'UPDATE "LivechatWidget" SET ' +
           '"allowedDomainsJson" = $1, "themeJson" = $2, "preChatFormJson" = $3, ' +
-          '"offlineMessage" = $4, "isActive" = $5, "updatedAt" = NOW() ' +
-          'WHERE id = $6 AND "tenantId" = $7',
-        [allowedDomainsJson, themeJson, preChatFormJson, offlineMessage, isActive, existing.id, principal.tenantId],
+          '"offlineMessage" = $4, "isActive" = $5, "aiPersonaId" = $6, "updatedAt" = NOW() ' +
+          'WHERE id = $7 AND "tenantId" = $8',
+        [
+          allowedDomainsJson,
+          themeJson,
+          preChatFormJson,
+          offlineMessage,
+          isActive,
+          aiPersonaId,
+          existing.id,
+          principal.tenantId,
+        ],
       );
     } else {
       channelAccountId = uuidv7();
@@ -175,8 +200,8 @@ export async function PUT(req: Request) {
 
       await query(
         'INSERT INTO "LivechatWidget" ' +
-          '(id, "tenantId", "channelAccountId", "widgetKey", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive") ' +
-          "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+          '(id, "tenantId", "channelAccountId", "widgetKey", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive", "aiPersonaId") ' +
+          "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         [
           widgetId,
           principal.tenantId,
@@ -187,6 +212,7 @@ export async function PUT(req: Request) {
           preChatFormJson,
           offlineMessage,
           isActive,
+          aiPersonaId,
         ],
       );
     }
@@ -200,6 +226,7 @@ export async function PUT(req: Request) {
       preChatForm,
       offlineMessage,
       isActive,
+      aiPersonaId,
     };
 
     await syncLivechatWidgetToD1(config);

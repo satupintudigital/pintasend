@@ -3,6 +3,9 @@ import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/ab
 import { getAiUsageSummary, type AiUsagePeriod } from "@/lib/ai/knowledgeStore";
 import { getLatestPricingNoticeForTenant } from "@/lib/ai/modelAliases";
 import { checkTenantSpendCap } from "@/lib/ai/spendCap";
+import { DEMO_PLAN_ID } from "@/lib/demoTrial";
+import { checkAiReplyQuota } from "@/lib/quota";
+import { getTenantActivation } from "@/lib/tenantGate";
 
 const VALID_PERIODS = new Set<AiUsagePeriod>(["daily", "monthly", "custom", "all"]);
 
@@ -32,7 +35,7 @@ export async function GET(req: Request) {
   const isBillingRole = principal.role === "owner" || principal.role === "tenant_admin";
 
   try {
-    const [summary, pricingNotice, spendCap] = await Promise.all([
+    const [summary, activation, spendCap] = await Promise.all([
       getAiUsageSummary(principal.tenantId, {
         period,
         date,
@@ -45,9 +48,36 @@ export async function GET(req: Request) {
         page,
         pageSize,
       }),
-      isBillingRole ? getLatestPricingNoticeForTenant(principal.tenantId) : Promise.resolve(null),
+      getTenantActivation(principal.tenantId, { includePlanId: true }).catch(() => null),
       checkTenantSpendCap(principal.tenantId).catch(() => null),
     ]);
+
+    const isDemo = activation?.planId === DEMO_PLAN_ID;
+    const accountContext = {
+      isDemo,
+      trialEndsAt: activation?.trialEndsAt ?? null,
+      trialExpired: Boolean(activation?.trialExpired),
+    };
+    const [pricingNotice, rawDailyQuota] = await Promise.all([
+      isBillingRole && !isDemo
+        ? getLatestPricingNoticeForTenant(principal.tenantId)
+        : Promise.resolve(null),
+      isDemo ? checkAiReplyQuota(principal.tenantId).catch(() => null) : Promise.resolve(null),
+    ]);
+    const dailyAiQuota =
+      isDemo && rawDailyQuota && rawDailyQuota.max != null
+        ? { used: rawDailyQuota.used, max: rawDailyQuota.max }
+        : null;
+
+    const faqInstantCalls = summary.byFeature
+      .filter((f) => f.feature === "faq_instant")
+      .reduce((acc, f) => acc + Number(f.calls ?? 0), 0);
+    const autoReplyCalls = summary.byFeature
+      .filter((f) => f.feature === "auto_reply")
+      .reduce((acc, f) => acc + Number(f.calls ?? 0), 0);
+    const totalFaqAndReply = faqInstantCalls + autoReplyCalls;
+    const faqInstantPercent =
+      totalFaqAndReply > 0 ? Math.round((faqInstantCalls / totalFaqAndReply) * 1000) / 10 : 0;
 
     if (!isBillingRole) {
       const redactedByFeature = summary.byFeature.map((f) => ({
@@ -86,6 +116,10 @@ export async function GET(req: Request) {
         ok: true,
         data: {
           canViewCost: false,
+          accountContext,
+          dailyAiQuota,
+          faqInstantCalls,
+          faqInstantPercent,
           totalCalls: summary.totalCalls,
           totalPromptTokens: summary.totalPromptTokens,
           totalCandidatesTokens: summary.totalCandidatesTokens,
@@ -112,7 +146,16 @@ export async function GET(req: Request) {
 
     return Response.json({
       ok: true,
-      data: { ...summary, canViewCost: true, pricingNotice, spendCap },
+      data: {
+        ...summary,
+        canViewCost: true,
+        accountContext,
+        dailyAiQuota,
+        faqInstantCalls,
+        faqInstantPercent,
+        pricingNotice,
+        spendCap,
+      },
     });
   } catch (err) {
     console.error("api/bot/ai-usage GET:", err);

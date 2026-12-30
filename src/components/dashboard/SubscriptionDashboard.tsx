@@ -83,6 +83,7 @@ interface MyResponse {
   catalog: PublicCatalog;
   plan: MyPlan | null;
   balance: number;
+  aiWalletBalance?: number;
   orders: OrderRow[];
   pending: boolean;
   isDemo?: boolean;
@@ -95,9 +96,10 @@ interface MyResponse {
 
 const KIND_LABEL: Record<string, string> = {
   first_subscription: "Paket pertama",
-  renewal_subscription: "Perpanjangan bulanan",
+  renewal_subscription: "Perpanjangan paket",
   addon: "Add-on",
   topup: "Top-up pulsa",
+  ai_wallet_topup: "Top-up AI Wallet",
 };
 
 function getTrialProgress(trialEndsAt: string | null | undefined) {
@@ -779,16 +781,32 @@ export function SubscriptionDashboard() {
                     : "Top-up saat saldo menipis."}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setTopupMessages(minMessages);
-                  setTopupOpen(true);
-                }}
-                className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-bright active:scale-[0.98]"
-              >
-                <Bank size={15} weight="bold" /> Top-up pulsa
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTopupMessages(minMessages);
+                    setTopupOpen(true);
+                  }}
+                  className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-bright active:scale-[0.98]"
+                >
+                  <Bank size={15} weight="bold" /> Top-up pulsa
+                </button>
+                <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-fg-faint">
+                      AI Wallet (1:1 · Hemat 35%)
+                    </p>
+                    <p className="bk-tabular mt-0.5 text-sm font-semibold text-fg">
+                      {formatRupiah(data.aiWalletBalance ?? 0)}
+                    </p>
+                  </div>
+                  <Link
+                    href="/checkout?ai_wallet=1"
+                    className="shrink-0 rounded-full border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-slate-900 hover:bg-slate-900 hover:text-white"
+                  >
+                    Top-up
+                  </Link>
+                </div>
             </section>
           </div>
 

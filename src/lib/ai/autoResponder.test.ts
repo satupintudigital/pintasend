@@ -14,6 +14,41 @@ import { checkAiReplyQuota } from "@/lib/quota";
 import { getBotRulesCached } from "@/lib/botRules";
 import { getTenantConfig } from "@/lib/tenantConfig";
 import { getTenantActivation } from "@/lib/tenantGate";
+import { setConversationPersona } from "@/lib/inbox/conversationStore";
+import { getPlatformDemoTenantId } from "./demoPersonaAccess";
+import { switchConversationToTemplate } from "./demoPersonaSwitch";
+import { resolveCommerceConnectorForPersona } from "@/lib/integrations/nalaniaga/connectorStore";
+import { runNalaniagaPlanner } from "@/lib/integrations/nalaniaga/nalaniagaPlanner";
+
+vi.mock("@/lib/inbox/conversationStore", () => ({
+  setConversationPersona: vi.fn().mockResolvedValue(undefined),
+  assignConversationToTeam: vi.fn().mockResolvedValue(null),
+}));
+
+vi.mock("./demoPersonaSwitch", () => ({
+  switchConversationToTemplate: vi.fn().mockResolvedValue({
+    ok: true,
+    persona: { id: "p-toko" },
+    template: { key: "toko_online", label: "Toko Online" },
+    confirmationText: "Persona percakapan aktif: Toko Online",
+  }),
+}));
+
+vi.mock("@/lib/integrations/nalaniaga/connectorStore", () => ({
+  resolveCommerceConnectorForPersona: vi.fn().mockResolvedValue({
+    enabled: false,
+    provider: null,
+    config: null,
+  }),
+}));
+
+vi.mock("@/lib/integrations/nalaniaga/nalaniagaPlanner", () => ({
+  runNalaniagaPlanner: vi.fn().mockResolvedValue({
+    context: "",
+    connectorError: false,
+    executedActions: [],
+  }),
+}));
 
 vi.mock("@/lib/tenantConfig", () => ({
   getTenantConfig: vi.fn().mockResolvedValue({
@@ -1169,5 +1204,323 @@ describe("maybeRunAiAutoReply", () => {
 
     expect(res).toEqual({ handled: true, escalated: false });
     expect(callGeminiJson).toHaveBeenCalledTimes(1);
+  });
+
+  describe("demo #persona commands (Plan A Task 4)", () => {
+    const demoTenantId = getPlatformDemoTenantId();
+
+    it("binds Conversation.aiPersonaId on #persona toko for demo tenant without calling LLM", async () => {
+      const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-p-toko", status: "sent" });
+      vi.mocked(getChannelAdapter).mockReturnValue({
+        type: "whatsapp_baileys",
+        normalizeInbound: vi.fn(),
+        sendMessage: sendMock,
+      });
+
+      const res = await maybeRunAiAutoReply({
+        ...baseInput,
+        tenantId: demoTenantId,
+        channelType: "whatsapp_baileys",
+        incomingText: "#persona toko",
+      });
+
+      expect(res).toEqual({ handled: true, escalated: false });
+      expect(switchConversationToTemplate).toHaveBeenCalledWith({
+        tenantId: demoTenantId,
+        conversationId: baseInput.conversationId,
+        alias: "toko",
+      });
+      expect(callGeminiJson).not.toHaveBeenCalled();
+      expect(sendMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ body: "Persona percakapan aktif: Toko Online" }),
+      );
+    });
+
+    it("returns persona list on #persona list for demo tenant without calling LLM", async () => {
+      vi.mocked(getAiBotConfig).mockResolvedValueOnce({
+        tenantId: demoTenantId,
+        isActive: true,
+        personaName: "AI",
+        systemPrompt: "SOP",
+        escalationMessage: "",
+        escalationKeywords: [],
+        channels: ["whatsapp_baileys"],
+        fallbackMenuEnabled: false,
+        fallbackMenuGreeting: "",
+        fallbackMenuMediaUrl: null,
+        fallbackMenuMediaType: null,
+        fallbackButtons: [],
+        fallbackWhatsappMode: "text_menu",
+        templateKey: "toko_online",
+      });
+      const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-p-list", status: "sent" });
+      vi.mocked(getChannelAdapter).mockReturnValue({
+        type: "whatsapp_baileys",
+        normalizeInbound: vi.fn(),
+        sendMessage: sendMock,
+      });
+
+      const res = await maybeRunAiAutoReply({
+        ...baseInput,
+        tenantId: demoTenantId,
+        channelType: "whatsapp_baileys",
+        incomingText: "#persona list",
+      });
+
+      expect(res).toEqual({ handled: true, escalated: false });
+      expect(callGeminiJson).not.toHaveBeenCalled();
+      expect(sendMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ body: expect.stringContaining("#persona toko") }),
+      );
+    });
+
+    it("resets Conversation.aiPersonaId to null on #persona reset for demo tenant without calling LLM", async () => {
+      const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-p-reset", status: "sent" });
+      vi.mocked(getChannelAdapter).mockReturnValue({
+        type: "whatsapp_baileys",
+        normalizeInbound: vi.fn(),
+        sendMessage: sendMock,
+      });
+
+      const res = await maybeRunAiAutoReply({
+        ...baseInput,
+        tenantId: demoTenantId,
+        channelType: "whatsapp_baileys",
+        incomingText: "#persona reset",
+      });
+
+      expect(res).toEqual({ handled: true, escalated: false });
+      expect(setConversationPersona).toHaveBeenCalledWith({
+        tenantId: demoTenantId,
+        conversationId: baseInput.conversationId,
+        personaId: null,
+      });
+      expect(callGeminiJson).not.toHaveBeenCalled();
+    });
+
+    it("ignores #persona toko on non-demo tenant and proceeds normally", async () => {
+      vi.mocked(getAiBotConfig).mockResolvedValue({
+        tenantId: "t-regular",
+        isActive: true,
+        personaName: "AI",
+        systemPrompt: "SOP",
+        escalationMessage: "",
+        escalationKeywords: [],
+        channels: ["whatsapp_baileys"],
+        fallbackMenuEnabled: false,
+        fallbackMenuGreeting: "",
+        fallbackMenuMediaUrl: null,
+        fallbackMenuMediaType: null,
+        fallbackButtons: [],
+        fallbackWhatsappMode: "text_menu",
+      });
+      vi.mocked(listKnowledgeEntries).mockResolvedValueOnce([]);
+      vi.mocked(callGeminiJson).mockResolvedValueOnce({
+        ok: true,
+        model: "gemini-3.5-flash-lite",
+        latencyMs: 80,
+        usage: { promptTokens: 40, candidatesTokens: 10, totalTokens: 50 },
+        data: { reply: "Halo, ada yang bisa dibantu?", shouldEscalate: false },
+      });
+      const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-reg", status: "sent" });
+      vi.mocked(getChannelAdapter).mockReturnValue({
+        type: "whatsapp_baileys",
+        normalizeInbound: vi.fn(),
+        sendMessage: sendMock,
+      });
+
+      const res = await maybeRunAiAutoReply({
+        ...baseInput,
+        tenantId: "t-regular",
+        channelType: "whatsapp_baileys",
+        incomingText: "#persona toko",
+      });
+
+      expect(res).toEqual({ handled: true, escalated: false });
+      expect(switchConversationToTemplate).not.toHaveBeenCalled();
+      expect(callGeminiJson).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("NalaNiaga live commerce context (Plan B Task 5)", () => {
+    it("calls runNalaniagaPlanner and injects live commerce context when enabled", async () => {
+      const botCfg = {
+        tenantId: "t1",
+        isActive: true,
+        personaName: "Toko AI",
+        systemPrompt: "Sales assistant",
+        escalationMessage: "",
+        escalationKeywords: [],
+        channels: ["whatsapp_baileys"],
+        fallbackMenuEnabled: false,
+        fallbackMenuGreeting: "",
+        fallbackMenuMediaUrl: null,
+        fallbackMenuMediaType: null,
+        fallbackButtons: [],
+        fallbackWhatsappMode: "text_menu" as const,
+        enabledIntegrations: ["nalaniaga"],
+      };
+      vi.mocked(getAiBotConfig).mockResolvedValue(botCfg);
+      vi.mocked(listKnowledgeEntries).mockResolvedValueOnce([]);
+      vi.mocked(resolveCommerceConnectorForPersona).mockResolvedValueOnce({
+        enabled: true,
+        provider: "nalaniaga",
+        config: {
+          storeId: "01a00243-57f4-7267-a05c-6d38ec43cad1",
+          storeSlug: "babykita",
+          storefrontBaseUrl: "https://babykita.nalaniaga.id",
+          apiBaseUrl: "https://api.nalaniaga.id",
+          attachToPersonaKeys: ["toko_online"],
+        },
+      });
+      vi.mocked(runNalaniagaPlanner).mockResolvedValueOnce({
+        context: "Produk: Baju Bayi Katun | Harga: Rp 75.000 | Stok: 3 | URL: https://babykita.nalaniaga.id/produk/baju-bayi",
+        connectorError: false,
+        executedActions: ["search_products"],
+      });
+      vi.mocked(callGeminiJson).mockResolvedValueOnce({
+        ok: true,
+        model: "gemini-3.5-flash-lite",
+        latencyMs: 120,
+        usage: { promptTokens: 100, candidatesTokens: 30, totalTokens: 130 },
+        data: { reply: "Baju Bayi Katun harga Rp 75.000, stok sisa 3 kak!", shouldEscalate: false },
+      });
+      const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-nn", status: "sent" });
+      vi.mocked(getChannelAdapter).mockReturnValue({
+        type: "whatsapp_baileys",
+        normalizeInbound: vi.fn(),
+        sendMessage: sendMock,
+      });
+
+      const res = await maybeRunAiAutoReply({
+        ...baseInput,
+        channelType: "whatsapp_baileys",
+        incomingText: "Ada baju bayi katun?",
+      });
+
+      expect(res).toEqual({ handled: true, escalated: false });
+      expect(runNalaniagaPlanner).toHaveBeenCalledTimes(1);
+      expect(callGeminiJson).toHaveBeenCalledWith(
+        expect.objectContaining({
+          prompt: expect.stringContaining("=== DATA LIVE TOKO NALANIAGA ==="),
+        }),
+      );
+    });
+
+    it("does NOT call runNalaniagaPlanner for non-commerce personas like pmb_kampus", async () => {
+      const botCfg = {
+        tenantId: "t1",
+        isActive: true,
+        personaName: "PMB AI",
+        systemPrompt: "Bantu pendaftaran mahasiswa baru",
+        escalationMessage: "",
+        escalationKeywords: [],
+        channels: ["whatsapp_baileys"],
+        fallbackMenuEnabled: false,
+        fallbackMenuGreeting: "",
+        fallbackMenuMediaUrl: null,
+        fallbackMenuMediaType: null,
+        fallbackButtons: [],
+        fallbackWhatsappMode: "text_menu" as const,
+        templateKey: "pmb_kampus",
+        enabledIntegrations: [],
+      };
+      vi.mocked(getAiBotConfig).mockResolvedValue(botCfg);
+      vi.mocked(listKnowledgeEntries).mockResolvedValueOnce([]);
+      vi.mocked(resolveCommerceConnectorForPersona).mockResolvedValueOnce({
+        enabled: false,
+        provider: null,
+        config: null,
+      });
+      vi.mocked(callGeminiJson).mockResolvedValueOnce({
+        ok: true,
+        model: "gemini-3.5-flash-lite",
+        latencyMs: 90,
+        usage: { promptTokens: 50, candidatesTokens: 20, totalTokens: 70 },
+        data: { reply: "Pendaftaran PMB dibuka hingga 31 Juli.", shouldEscalate: false },
+      });
+      const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-pmb", status: "sent" });
+      vi.mocked(getChannelAdapter).mockReturnValue({
+        type: "whatsapp_baileys",
+        normalizeInbound: vi.fn(),
+        sendMessage: sendMock,
+      });
+
+      const res = await maybeRunAiAutoReply({
+        ...baseInput,
+        channelType: "whatsapp_baileys",
+        incomingText: "Kapan jadwal PMB?",
+      });
+
+      expect(res).toEqual({ handled: true, escalated: false });
+      expect(runNalaniagaPlanner).not.toHaveBeenCalled();
+    });
+
+    it("gracefully falls back to KB reply when connectorError is true", async () => {
+      const botCfg = {
+        tenantId: "t1",
+        isActive: true,
+        personaName: "Toko AI",
+        systemPrompt: "Sales assistant",
+        escalationMessage: "",
+        escalationKeywords: [],
+        channels: ["whatsapp_baileys"],
+        fallbackMenuEnabled: false,
+        fallbackMenuGreeting: "",
+        fallbackMenuMediaUrl: null,
+        fallbackMenuMediaType: null,
+        fallbackButtons: [],
+        fallbackWhatsappMode: "text_menu" as const,
+        enabledIntegrations: ["nalaniaga"],
+      };
+      vi.mocked(getAiBotConfig).mockResolvedValue(botCfg);
+      vi.mocked(listKnowledgeEntries).mockResolvedValueOnce([]);
+      vi.mocked(resolveCommerceConnectorForPersona).mockResolvedValueOnce({
+        enabled: true,
+        provider: "nalaniaga",
+        config: {
+          storeId: "01a00243-57f4-7267-a05c-6d38ec43cad1",
+          storeSlug: "babykita",
+          storefrontBaseUrl: "https://babykita.nalaniaga.id",
+          apiBaseUrl: "https://api.nalaniaga.id",
+          attachToPersonaKeys: ["toko_online"],
+        },
+      });
+      vi.mocked(runNalaniagaPlanner).mockResolvedValueOnce({
+        context: "",
+        connectorError: true,
+        executedActions: ["search_products"],
+      });
+      vi.mocked(callGeminiJson).mockResolvedValueOnce({
+        ok: true,
+        model: "gemini-3.5-flash-lite",
+        latencyMs: 110,
+        usage: { promptTokens: 80, candidatesTokens: 25, totalTokens: 105 },
+        data: { reply: "Mohon maaf pengecekan stok live sedang gangguan sementara kak.", shouldEscalate: false },
+      });
+      const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-err", status: "sent" });
+      vi.mocked(getChannelAdapter).mockReturnValue({
+        type: "whatsapp_baileys",
+        normalizeInbound: vi.fn(),
+        sendMessage: sendMock,
+      });
+
+      const res = await maybeRunAiAutoReply({
+        ...baseInput,
+        channelType: "whatsapp_baileys",
+        incomingText: "Cek stok baju bayi",
+      });
+
+      expect(res).toEqual({ handled: true, escalated: false });
+      expect(callGeminiJson).toHaveBeenCalledWith(
+        expect.objectContaining({
+          prompt: expect.stringContaining("sedang tidak tersedia sementara"),
+        }),
+      );
+    });
   });
 });

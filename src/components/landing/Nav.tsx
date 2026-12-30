@@ -85,6 +85,12 @@ export function Nav() {
             Dokumentasi
             <ArrowUpRight size={14} />
           </Link>
+          <Link
+            href="/login"
+            className="rounded-full border border-line px-4 py-2 text-sm font-medium text-fg transition-colors hover:border-accent/50 hover:text-accent-bright"
+          >
+            Masuk
+          </Link>
           <a
             href="#paket"
             className="rounded-full bg-accent px-4 py-2 text-sm font-semibold text-accent-ink shadow-[0_0_24px_-8px_rgba(16,185,129,0.8)] transition-all hover:bg-accent-bright hover:shadow-[0_0_32px_-6px_rgba(52,211,153,0.7)] active:scale-[0.97]"
@@ -134,13 +140,30 @@ export function Nav() {
                   {l.label}
                 </a>
               ))}
-              <a
-                href="#paket"
+              <Link
+                href="/docs"
                 onClick={() => setOpen(false)}
-                className="mt-2 rounded-full bg-accent px-4 py-3 text-center text-sm font-semibold text-accent-ink"
+                className="flex items-center gap-1 rounded-lg px-3 py-3 text-sm text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
               >
-                Mulai Sekarang
-              </a>
+                Dokumentasi
+                <ArrowUpRight size={14} />
+              </Link>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <Link
+                  href="/login"
+                  onClick={() => setOpen(false)}
+                  className="rounded-full border border-line px-4 py-3 text-center text-sm font-semibold text-fg transition-colors hover:border-accent/50 hover:text-accent-bright"
+                >
+                  Masuk
+                </Link>
+                <a
+                  href="#paket"
+                  onClick={() => setOpen(false)}
+                  className="rounded-full bg-accent px-4 py-3 text-center text-sm font-semibold text-accent-ink"
+                >
+                  Mulai Sekarang
+                </a>
+              </div>
             </div>
           </div>
         </div>

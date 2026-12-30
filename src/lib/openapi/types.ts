@@ -5,6 +5,7 @@ export interface OpenApiOperation {
   summary: string;
   description?: string;
   operationId: string;
+  security?: Array<Record<string, string[]>>;
   parameters?: Array<Record<string, unknown>>;
   requestBody?: Record<string, unknown>;
   responses: Record<string, Record<string, unknown>>;

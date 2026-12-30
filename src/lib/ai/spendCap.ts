@@ -74,16 +74,14 @@ export async function bumpMonthlyAiSpendCache(tenantId: string, deltaIdr: number
   const month = currentWibMonth();
   const key = spendSnapshotKey(tenantId, month);
   const current = await getMonthlyAiSpendSnapshot(tenantId);
-  if (current.updatedAt !== null || current.spentIdr > 0) {
-    await kvPutRaw(
-      key,
-      JSON.stringify({
-        spentIdr: Math.round(current.spentIdr + deltaIdr),
-        updatedAt: new Date().toISOString(),
-      }),
-      SPEND_SNAPSHOT_TTL_S,
-    ).catch(() => {});
-  }
+  await kvPutRaw(
+    key,
+    JSON.stringify({
+      spentIdr: Math.round(current.spentIdr + deltaIdr),
+      updatedAt: new Date().toISOString(),
+    }),
+    SPEND_SNAPSHOT_TTL_S,
+  ).catch(() => {});
 }
 
 export async function syncAllMonthlyAiSpendSnapshots(): Promise<{

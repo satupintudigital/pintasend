@@ -145,6 +145,12 @@ describe("ABAC inbox helpers", () => {
     expect(canViewConversation(member, "assigned_only", { tenantId: "t1", assignedAgentId: "u9", teamId: null }, [])).toBe(false);
   });
 
+  it("member with mine_only scope only sees conversations assigned to them", () => {
+    expect(canViewConversation(member, "mine_only", { tenantId: "t1", assignedAgentId: "u1", teamId: null }, [])).toBe(true);
+    expect(canViewConversation(member, "mine_only", { tenantId: "t1", assignedAgentId: null, teamId: null }, [])).toBe(false);
+    expect(canViewConversation(member, "mine_only", { tenantId: "t1", assignedAgentId: "u9", teamId: "team-1" }, ["team-1"])).toBe(false);
+  });
+
   it("member with team scope can see team conversations", () => {
     expect(canViewConversation(member, "team", { tenantId: "t1", assignedAgentId: "u9", teamId: "team-1" }, ["team-1"])).toBe(true);
     expect(canViewConversation(member, "team", { tenantId: "t1", assignedAgentId: "u9", teamId: "team-2" }, ["team-1"])).toBe(false);

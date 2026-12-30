@@ -237,7 +237,7 @@ function RegisterContent() {
               <div className="space-y-2 rounded-2xl border border-accent/30 bg-accent/5 p-4 text-sm">
                 <p className="font-semibold text-fg">Yang kamu dapat selama 14 hari gratis:</p>
                 <ul className="space-y-1 text-xs text-fg-muted">
-                  <li>• 250 transaksi chat/bulan, termasuk maks. 50 balasan AI/hari</li>
+                  <li>• Maks. 50 balasan AI/hari (beralih ke bot auto-reply biasa/keyword saat tercapai)</li>
                   <li>• 2 perangkat WhatsApp dan 1 user</li>
                   <li>• 100 MAU dan 50 kontak</li>
                   <li>• 1 campaign/bulan (maks. 50 penerima), 1 livechat widget, dan 10 entri Knowledge Base</li>

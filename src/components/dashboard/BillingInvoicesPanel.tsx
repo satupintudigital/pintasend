@@ -71,6 +71,8 @@ function kindLabel(kind: string): string {
       return "Add-on";
     case "topup":
       return "Top-up Kredit";
+    case "ai_wallet_topup":
+      return "Top-up AI Wallet";
     case "monthly_invoice":
       return "Tagihan Bulanan";
     default:
@@ -577,6 +579,7 @@ export function BillingInvoicesPanel({
                   <option value="first_subscription">Aktivasi Paket</option>
                   <option value="renewal_subscription">Perpanjangan</option>
                   <option value="addon">Add-on</option>
+                  <option value="ai_wallet_topup">Top-up AI Wallet</option>
                   <option value="topup">Top-up Kredit</option>
                   <option value="monthly_invoice">Tagihan Bulanan</option>
                 </select>

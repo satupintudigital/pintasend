@@ -2,6 +2,9 @@ import { query, queryOne } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import { getBinding } from "@/lib/cf";
 
+export type BotRuleAction = "reply" | "assign_team";
+export const BOT_RULE_ACTIONS: BotRuleAction[] = ["reply", "assign_team"];
+
 export interface BotRule {
   id: string;
   tenantId: string;
@@ -9,6 +12,8 @@ export interface BotRule {
   keyword: string;
   matchType: "exact" | "contains" | "starts_with";
   response: string;
+  action: BotRuleAction;
+  teamId: string | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -25,6 +30,39 @@ const KV_TTL_S = 300; // 5 menit
 function cacheKey(tenantId: string): string {
   return `tenant:cfg:${tenantId}:bot_rules`;
 }
+
+function normalizeAction(raw: string | null | undefined): BotRuleAction {
+  return raw === "assign_team" ? "assign_team" : "reply";
+}
+
+interface BotRuleRow {
+  id: string;
+  tenantId: string;
+  name: string;
+  keyword: string;
+  matchType: "exact" | "contains" | "starts_with";
+  response: string;
+  action?: string | null;
+  teamId?: string | null;
+  isActive: boolean;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+}
+
+function mapRule(r: BotRuleRow): BotRule {
+  return {
+    ...r,
+    response: r.response ?? "",
+    action: normalizeAction(r.action),
+    teamId: r.teamId ?? null,
+    isActive: Boolean(r.isActive),
+    createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString(),
+    updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : new Date().toISOString(),
+  };
+}
+
+const SELECT_COLUMNS =
+  'id, "tenantId", name, keyword, "matchType", response, action, "teamId", "isActive", "createdAt", "updatedAt"';
 
 export async function invalidateBotRulesCache(tenantId: string): Promise<void> {
   try {
@@ -65,27 +103,12 @@ export async function getBotRulesCached(tenantId: string): Promise<BotRule[]> {
 }
 
 export async function listBotRules(tenantId: string): Promise<BotRule[]> {
-  const rows = await query<{
-    id: string;
-    tenantId: string;
-    name: string;
-    keyword: string;
-    matchType: "exact" | "contains" | "starts_with";
-    response: string;
-    isActive: boolean;
-    createdAt: string;
-    updatedAt: string;
-  }>(
-    `SELECT id, "tenantId", name, keyword, "matchType", response, "isActive", "createdAt", "updatedAt"
+  const rows = await query<BotRuleRow>(
+    `SELECT ${SELECT_COLUMNS}
      FROM "BotRule" WHERE "tenantId" = $1 ORDER BY "createdAt" DESC`,
     [tenantId]
   );
-  return rows.map((r) => ({
-    ...r,
-    isActive: Boolean(r.isActive),
-    createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString(),
-    updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : new Date().toISOString(),
-  }));
+  return rows.map(mapRule);
 }
 
 export async function createBotRule(
@@ -95,39 +118,26 @@ export async function createBotRule(
     keyword: string;
     matchType?: "exact" | "contains" | "starts_with";
     response: string;
+    action?: BotRuleAction;
+    teamId?: string | null;
     isActive?: boolean;
   }
 ): Promise<BotRule> {
   const id = uuidv7();
   const matchType = data.matchType || "exact";
   const isActive = data.isActive !== undefined ? data.isActive : true;
+  const action = normalizeAction(data.action);
+  const teamId = action === "assign_team" ? data.teamId ?? null : null;
 
-  const rows = await query<{
-    id: string;
-    tenantId: string;
-    name: string;
-    keyword: string;
-    matchType: "exact" | "contains" | "starts_with";
-    response: string;
-    isActive: boolean;
-    createdAt: string;
-    updatedAt: string;
-  }>(
-    `INSERT INTO "BotRule" (id, "tenantId", name, keyword, "matchType", response, "isActive", "createdAt", "updatedAt")
-     VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now())
-     RETURNING id, "tenantId", name, keyword, "matchType", response, "isActive", "createdAt", "updatedAt"`,
-    [id, tenantId, data.name.trim(), data.keyword.trim(), matchType, data.response, isActive]
+  const rows = await query<BotRuleRow>(
+    `INSERT INTO "BotRule" (id, "tenantId", name, keyword, "matchType", response, action, "teamId", "isActive", "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now())
+     RETURNING ${SELECT_COLUMNS}`,
+    [id, tenantId, data.name.trim(), data.keyword.trim(), matchType, data.response, action, teamId, isActive]
   );
 
   await invalidateBotRulesCache(tenantId);
-  const created = rows[0];
-
-  return {
-    ...created,
-    isActive: Boolean(created.isActive),
-    createdAt: created.createdAt ? new Date(created.createdAt).toISOString() : new Date().toISOString(),
-    updatedAt: created.updatedAt ? new Date(created.updatedAt).toISOString() : new Date().toISOString(),
-  };
+  return mapRule(rows[0]);
 }
 
 export async function updateBotRule(
@@ -138,6 +148,8 @@ export async function updateBotRule(
     keyword?: string;
     matchType?: "exact" | "contains" | "starts_with";
     response?: string;
+    action?: BotRuleAction;
+    teamId?: string | null;
     isActive?: boolean;
   }
 ): Promise<BotRule | null> {
@@ -166,6 +178,14 @@ export async function updateBotRule(
     args.push(patch.response);
     sets.push(`response = $${args.length}`);
   }
+  if (patch.action !== undefined) {
+    args.push(normalizeAction(patch.action));
+    sets.push(`action = $${args.length}`);
+  }
+  if (patch.teamId !== undefined) {
+    args.push(patch.teamId);
+    sets.push(`"teamId" = $${args.length}`);
+  }
   if (patch.isActive !== undefined) {
     args.push(patch.isActive);
     sets.push(`"isActive" = $${args.length}`);
@@ -184,29 +204,14 @@ export async function updateBotRule(
 
   await invalidateBotRulesCache(tenantId);
 
-  const updated = await queryOne<{
-    id: string;
-    tenantId: string;
-    name: string;
-    keyword: string;
-    matchType: "exact" | "contains" | "starts_with";
-    response: string;
-    isActive: boolean;
-    createdAt: string;
-    updatedAt: string;
-  }>(
-    `SELECT id, "tenantId", name, keyword, "matchType", response, "isActive", "createdAt", "updatedAt"
+  const updated = await queryOne<BotRuleRow>(
+    `SELECT ${SELECT_COLUMNS}
      FROM "BotRule" WHERE id = $1 AND "tenantId" = $2`,
     [id, tenantId]
   );
 
   if (!updated) return null;
-  return {
-    ...updated,
-    isActive: Boolean(updated.isActive),
-    createdAt: updated.createdAt ? new Date(updated.createdAt).toISOString() : new Date().toISOString(),
-    updatedAt: updated.updatedAt ? new Date(updated.updatedAt).toISOString() : new Date().toISOString(),
-  };
+  return mapRule(updated);
 }
 
 export async function deleteBotRule(tenantId: string, id: string): Promise<boolean> {

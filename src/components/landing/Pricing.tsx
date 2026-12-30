@@ -6,6 +6,7 @@ import { ArrowUpRight, CheckCircle, PuzzlePiece } from "@phosphor-icons/react";
 import { Reveal } from "@/components/Reveal";
 import { AmbientParallax } from "@/components/AmbientParallax";
 import type { PublicCatalog } from "@/lib/catalog";
+import { generalizeLandingAddons } from "@/lib/landingAddons";
 import { PricingComparison } from "@/components/landing/PricingComparison";
 
 // ─── Landing paket — dinamis dari /api/public/catalog (Plan + Addon) ─────────
@@ -55,7 +56,7 @@ export function Pricing() {
   }, []);
 
   const plans = catalog?.plans ?? [];
-  const addons = catalog?.addons ?? [];
+  const addons = generalizeLandingAddons(catalog?.addons ?? []);
   // Highlight tengah (Latte bila 3 kartu) agar konsisten dengan seed.
   const highlightIndex = plans.length === 3 ? 1 : 0;
 
@@ -103,11 +104,11 @@ export function Pricing() {
                 Coba semua fitur inti gratis 14 hari sebelum memilih paket.
               </h3>
               <ul className="mt-4 grid gap-x-6 gap-y-1.5 text-sm text-fg-muted sm:grid-cols-2">
-                <li>• 50 balasan AI otomatis per hari</li>
-                <li>• 10 entri Knowledge Base</li>
-                <li>• 2 perangkat WhatsApp</li>
-                <li>• 1 livechat widget + 500 pesan/bulan</li>
-                <li>• 3 user dan 200 kontak</li>
+                <li>• Maks. 50 balasan AI/hari (beralih ke bot auto-reply biasa/keyword saat tercapai)</li>
+                <li>• 2 perangkat WhatsApp dan 1 user</li>
+                <li>• 100 MAU dan 50 kontak</li>
+                <li>• 1 campaign/bulan (maks. 50 penerima) dan 1 livechat widget</li>
+                <li>• 10 entri Knowledge Base dan 100 MB storage</li>
               </ul>
               <p className="mt-3 text-xs text-fg-faint">
                 Setelah 14 hari, pilih paket untuk melanjutkan. Data tetap tersimpan.

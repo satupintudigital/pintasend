@@ -65,6 +65,15 @@ export function CtaSection() {
               </Link>{" "}
               · Tanpa kartu kredit · Setup kurang dari 5 menit
             </p>
+            <p className="mt-2 text-xs text-fg-faint">
+              Sudah punya akun?{" "}
+              <Link
+                href="/login"
+                className="font-semibold text-fg transition-colors hover:text-accent-bright hover:underline"
+              >
+                Masuk ke dashboard
+              </Link>
+            </p>
           </div>
         </div>
       </Reveal>

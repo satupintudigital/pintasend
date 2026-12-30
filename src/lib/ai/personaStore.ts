@@ -33,6 +33,8 @@ export interface PersonaInput {
   fallbackMenuMediaType?: FallbackMediaType | null;
   fallbackButtons?: FallbackButtonItem[];
   fallbackWhatsappMode?: FallbackWhatsappMode;
+  templateKey?: string | null;
+  enabledIntegrations?: string[];
   isActive?: boolean;
 }
 
@@ -52,6 +54,8 @@ interface PersonaRow {
   fallbackMenuMediaType: string | null;
   fallbackButtonsJson: string;
   fallbackWhatsappMode: string;
+  templateKey?: string | null;
+  enabledIntegrationsJson?: string;
   isActive: boolean | number;
   createdAt: string | Date;
   updatedAt: string | Date;
@@ -68,7 +72,7 @@ const DEFAULTS = {
 const SELECT_COLUMNS =
   'id, "tenantId", name, "systemPrompt", "escalationMessage", "escalationKeywordsJson", "triggerKeywordsJson", ' +
   '"kbCategoriesJson", "kbEntryIdsJson", "fallbackMenuEnabled", "fallbackMenuGreeting", "fallbackMenuMediaUrl", ' +
-  '"fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode", "isActive", "createdAt", "updatedAt"';
+  '"fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode", "templateKey", "enabledIntegrationsJson", "isActive", "createdAt", "updatedAt"';
 
 function parseStringArray(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -107,6 +111,8 @@ function mapRow(row: PersonaRow): AiPersonaRecord {
     ),
     fallbackButtons: parseFallbackButtons(row.fallbackButtonsJson),
     fallbackWhatsappMode: row.fallbackWhatsappMode === "poll" ? "poll" : "text_menu",
+    templateKey: row.templateKey ?? null,
+    enabledIntegrations: parseStringArray(row.enabledIntegrationsJson),
     isActive: Boolean(row.isActive),
     createdAt: toIso(row.createdAt),
     updatedAt: toIso(row.updatedAt),
@@ -217,6 +223,21 @@ function buildRecord(
       input.fallbackWhatsappMode !== undefined
         ? input.fallbackWhatsappMode
         : (existing?.fallbackWhatsappMode ?? DEFAULTS.fallbackWhatsappMode),
+    templateKey:
+      input.templateKey !== undefined
+        ? input.templateKey?.trim() || null
+        : (existing?.templateKey ?? null),
+    enabledIntegrations:
+      input.enabledIntegrations !== undefined
+        ? Array.from(
+            new Set(
+              input.enabledIntegrations
+                .filter((x): x is string => typeof x === "string")
+                .map((x) => x.trim().toLowerCase())
+                .filter(Boolean),
+            ),
+          )
+        : (existing?.enabledIntegrations ?? []),
     isActive: input.isActive !== undefined ? input.isActive : (existing?.isActive ?? true),
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
@@ -232,8 +253,8 @@ export async function createPersona(tenantId: string, input: PersonaInput): Prom
   await query(
     'INSERT INTO "AiPersona" (id, "tenantId", name, "systemPrompt", "escalationMessage", "escalationKeywordsJson", ' +
       '"triggerKeywordsJson", "kbCategoriesJson", "kbEntryIdsJson", "fallbackMenuEnabled", "fallbackMenuGreeting", ' +
-      '"fallbackMenuMediaUrl", "fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode", "isActive", ' +
-      '"createdAt", "updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)',
+      '"fallbackMenuMediaUrl", "fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode", "templateKey", "enabledIntegrationsJson", "isActive", ' +
+      '"createdAt", "updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)',
     [
       record.id,
       record.tenantId,
@@ -250,6 +271,8 @@ export async function createPersona(tenantId: string, input: PersonaInput): Prom
       record.fallbackMenuMediaType,
       JSON.stringify(record.fallbackButtons),
       record.fallbackWhatsappMode,
+      record.templateKey ?? null,
+      JSON.stringify(record.enabledIntegrations ?? []),
       record.isActive,
       now,
       now,
@@ -272,7 +295,7 @@ export async function updatePersona(
       '"escalationKeywordsJson" = $4, "triggerKeywordsJson" = $5, "kbCategoriesJson" = $6, "kbEntryIdsJson" = $7, ' +
       '"fallbackMenuEnabled" = $8, "fallbackMenuGreeting" = $9, "fallbackMenuMediaUrl" = $10, ' +
       '"fallbackMenuMediaType" = $11, "fallbackButtonsJson" = $12, "fallbackWhatsappMode" = $13, ' +
-      '"isActive" = $14, "updatedAt" = $15 WHERE id = $16 AND "tenantId" = $17',
+      '"templateKey" = $14, "enabledIntegrationsJson" = $15, "isActive" = $16, "updatedAt" = $17 WHERE id = $18 AND "tenantId" = $19',
     [
       record.name,
       record.systemPrompt,
@@ -287,6 +310,8 @@ export async function updatePersona(
       record.fallbackMenuMediaType,
       JSON.stringify(record.fallbackButtons),
       record.fallbackWhatsappMode,
+      record.templateKey ?? null,
+      JSON.stringify(record.enabledIntegrations ?? []),
       record.isActive,
       record.updatedAt,
       id,

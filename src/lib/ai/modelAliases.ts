@@ -20,9 +20,65 @@ export const AI_FEATURES = [
   "chat_audit",
   "ocr_vision",
   "ocr_embedding",
+  "faq_instant",
 ] as const;
 
 export type AiFeatureKey = (typeof AI_FEATURES)[number];
+
+export const AI_WEIGHT_MIN = 0.01;
+export const AI_WEIGHT_MAX = 50;
+export const FIRST_PAID_PROMO_DAYS = 30;
+export const FIRST_PAID_MEDIUM_PROMO_WEIGHT = 1;
+
+/** Normalize decimal cost-unit weight (rounded to 2 decimals, clamped to [0.01, 50]). */
+export function normalizeAiWeight(raw: unknown, fallback = 1): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  const rounded = Math.round(n * 100) / 100;
+  return Math.max(AI_WEIGHT_MIN, Math.min(AI_WEIGHT_MAX, rounded));
+}
+
+/** Normalize recorded usage weight (allows 0 for FAQ Instan, preserves up to 2 decimals). */
+export function normalizeUsageWeight(raw: unknown, fallback = 1): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.round(n * 100) / 100;
+}
+
+/** True when tenant is within the first 30 days since firstPaidAt (first paid subscription). */
+export function isWithinFirstPaidPromo(
+  firstPaidAt: string | Date | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!firstPaidAt) return false;
+  const start = firstPaidAt instanceof Date ? firstPaidAt : new Date(firstPaidAt);
+  if (!Number.isFinite(start.getTime())) return false;
+  const elapsedMs = now.getTime() - start.getTime();
+  return elapsedMs >= 0 && elapsedMs < FIRST_PAID_PROMO_DAYS * 24 * 60 * 60 * 1000;
+}
+
+/**
+ * Effective credit weight for a model mapping.
+ * During the first 30 days since `firstPaidAt`, Medium tier (displayName matches /\bmedium\b/i)
+ * with base weight > 1 is discounted to 1× credit.
+ */
+export function resolveEffectiveAiWeight(input: {
+  baseWeight: unknown;
+  displayName?: string | null;
+  firstPaidAt?: string | Date | null;
+  now?: Date;
+}): number {
+  const base = normalizeAiWeight(input.baseWeight, 1);
+  if (
+    base > FIRST_PAID_MEDIUM_PROMO_WEIGHT &&
+    typeof input.displayName === "string" &&
+    /\bmedium\b/i.test(input.displayName) &&
+    isWithinFirstPaidPromo(input.firstPaidAt, input.now)
+  ) {
+    return FIRST_PAID_MEDIUM_PROMO_WEIGHT;
+  }
+  return base;
+}
 
 export interface LlmModelMapping {
   id: string;
@@ -36,6 +92,7 @@ export interface LlmModelMapping {
   isDefault: boolean;
   baseUrl: string | null;
   apiKeyEnv: string | null;
+  aiWeight?: number;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -43,7 +100,7 @@ export interface LlmModelMapping {
 
 const MODEL_MAPPING_COLUMNS =
   'id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", ' +
-  '"realInputCostPer1MUsd", "realOutputCostPer1MUsd", "isDefault", "baseUrl", "apiKeyEnv", ' +
+  '"realInputCostPer1MUsd", "realOutputCostPer1MUsd", "isDefault", "baseUrl", "apiKeyEnv", "aiWeight", ' +
   '"isActive", "createdAt", "updatedAt"';
 
 const DEFAULT_FALLBACK_DISPLAY = "Basic LLM";
@@ -79,6 +136,7 @@ export async function createLlmModelMapping(input: {
   isDefault?: boolean;
   baseUrl?: string | null;
   apiKeyEnv?: string | null;
+  aiWeight?: number;
   isActive?: boolean;
 }): Promise<{ ok: true; data: LlmModelMapping } | { ok: false; conflict: boolean }> {
   const existing = await queryOne<{ id: string }>(
@@ -100,11 +158,12 @@ export async function createLlmModelMapping(input: {
   const sellOut = Number(input.outputCostPer1MUsd ?? 0.3);
   const realIn = Number(input.realInputCostPer1MUsd ?? sellIn);
   const realOut = Number(input.realOutputCostPer1MUsd ?? sellOut);
+  const aiWeight = normalizeAiWeight(input.aiWeight, 1);
 
   const row = await queryOne<LlmModelMapping>(
     'INSERT INTO "LlmModelMapping" (id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", ' +
-      '"realInputCostPer1MUsd", "realOutputCostPer1MUsd", "isDefault", "baseUrl", "apiKeyEnv", "isActive", "createdAt", "updatedAt") ' +
-      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW()) " +
+      '"realInputCostPer1MUsd", "realOutputCostPer1MUsd", "isDefault", "baseUrl", "apiKeyEnv", "aiWeight", "isActive", "createdAt", "updatedAt") ' +
+      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW()) " +
       `RETURNING ${MODEL_MAPPING_COLUMNS}`,
     [
       newId,
@@ -118,6 +177,7 @@ export async function createLlmModelMapping(input: {
       isDefault,
       input.baseUrl?.trim() || null,
       input.apiKeyEnv?.trim() || null,
+      aiWeight,
       input.isActive ?? true,
     ],
   );
@@ -139,6 +199,7 @@ export async function updateLlmModelMapping(
     isDefault: boolean;
     baseUrl: string | null;
     apiKeyEnv: string | null;
+    aiWeight: number;
     isActive: boolean;
   }>,
 ): Promise<LlmModelMapping | null> {
@@ -189,6 +250,10 @@ export async function updateLlmModelMapping(
   if (patch.apiKeyEnv !== undefined) {
     params.push(patch.apiKeyEnv?.trim() || null);
     sets.push(`"apiKeyEnv" = $${params.length}`);
+  }
+  if (typeof patch.aiWeight === "number" && Number.isFinite(patch.aiWeight)) {
+    params.push(normalizeAiWeight(patch.aiWeight, 1));
+    sets.push(`"aiWeight" = $${params.length}`);
   }
   if (typeof patch.isActive === "boolean") {
     params.push(patch.isActive);

@@ -4,6 +4,7 @@ import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { checkFaqQuota } from "@/lib/quota";
 import { uuidv7 } from "@/lib/uuidv7";
+import { evaluateDirectReplySuitability } from "./directReplyCheck";
 import {
   classifyImportRows,
   type KnowledgeImportStatus,
@@ -45,6 +46,8 @@ export interface AiBotConfigRecord {
   fallbackWhatsappMode: FallbackWhatsappMode;
   primaryModelId?: string | null;
   fallbackModelId?: string | null;
+  templateKey?: string | null;
+  enabledIntegrations?: string[];
 }
 
 export interface KnowledgeEntryRecord {
@@ -55,6 +58,8 @@ export interface KnowledgeEntryRecord {
   content: string;
   keywords: string;
   isActive: boolean;
+  directReplyEnabled?: boolean;
+  sampleQuestions?: string;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -77,6 +82,8 @@ const DEFAULT_CONFIG: Omit<AiBotConfigRecord, "tenantId"> = {
   fallbackWhatsappMode: "text_menu",
   primaryModelId: null,
   fallbackModelId: null,
+  templateKey: null,
+  enabledIntegrations: [],
 };
 
 function parseJsonStringArray(raw: string | null | undefined, fallback: string[]): string[] {
@@ -109,6 +116,13 @@ export async function getAiBotConfig(tenantId: string): Promise<AiBotConfigRecor
           typeof parsed.fallbackModelId === "string" && parsed.fallbackModelId.trim()
             ? parsed.fallbackModelId.trim()
             : null,
+        templateKey:
+          typeof parsed.templateKey === "string" && parsed.templateKey.trim()
+            ? parsed.templateKey.trim()
+            : null,
+        enabledIntegrations: Array.isArray(parsed.enabledIntegrations)
+          ? parsed.enabledIntegrations.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+          : [],
       };
     } catch {}
   }
@@ -129,9 +143,11 @@ export async function getAiBotConfig(tenantId: string): Promise<AiBotConfigRecor
     fallbackWhatsappMode: string;
     primaryModelId: string | null;
     fallbackModelId: string | null;
+    templateKey: string | null;
+    enabledIntegrationsJson: string;
   }>(
     'SELECT "tenantId", "isActive", "personaName", "systemPrompt", "escalationMessage", "escalationKeywordsJson", "channelsJson", ' +
-      '"fallbackMenuEnabled", "fallbackMenuGreeting", "fallbackMenuMediaUrl", "fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode", "primaryModelId", "fallbackModelId" ' +
+      '"fallbackMenuEnabled", "fallbackMenuGreeting", "fallbackMenuMediaUrl", "fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode", "primaryModelId", "fallbackModelId", "templateKey", "enabledIntegrationsJson" ' +
       'FROM "AiBotConfig" WHERE "tenantId" = $1 LIMIT 1',
     [tenantId],
   );
@@ -155,6 +171,8 @@ export async function getAiBotConfig(tenantId: string): Promise<AiBotConfigRecor
         fallbackWhatsappMode: row.fallbackWhatsappMode === "poll" ? "poll" : "text_menu",
         primaryModelId: row.primaryModelId || null,
         fallbackModelId: row.fallbackModelId || null,
+        templateKey: row.templateKey || null,
+        enabledIntegrations: parseJsonStringArray(row.enabledIntegrationsJson, []),
       };
   await kvPutRaw(aiBotCacheKey(tenantId), JSON.stringify(result), AI_CACHE_TTL_S);
   return result;
@@ -211,19 +229,35 @@ export async function upsertAiBotConfig(
       input.fallbackModelId !== undefined
         ? input.fallbackModelId?.trim() || null
         : current.fallbackModelId,
+    templateKey:
+      input.templateKey !== undefined
+        ? input.templateKey?.trim() || null
+        : (current.templateKey ?? null),
+    enabledIntegrations:
+      input.enabledIntegrations !== undefined
+        ? Array.from(
+            new Set(
+              input.enabledIntegrations
+                .filter((x): x is string => typeof x === "string")
+                .map((x) => x.trim().toLowerCase())
+                .filter(Boolean),
+            ),
+          )
+        : (current.enabledIntegrations ?? []),
   };
 
   await query(
     'INSERT INTO "AiBotConfig" (id, "tenantId", "isActive", "personaName", "systemPrompt", "escalationMessage", "escalationKeywordsJson", "channelsJson", ' +
-      '"fallbackMenuEnabled", "fallbackMenuGreeting", "fallbackMenuMediaUrl", "fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode", "primaryModelId", "fallbackModelId") ' +
-      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) " +
+      '"fallbackMenuEnabled", "fallbackMenuGreeting", "fallbackMenuMediaUrl", "fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode", "primaryModelId", "fallbackModelId", "templateKey", "enabledIntegrationsJson") ' +
+      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) " +
       'ON CONFLICT ("tenantId") DO UPDATE SET ' +
       '"isActive" = EXCLUDED."isActive", "personaName" = EXCLUDED."personaName", "systemPrompt" = EXCLUDED."systemPrompt", ' +
       '"escalationMessage" = EXCLUDED."escalationMessage", "escalationKeywordsJson" = EXCLUDED."escalationKeywordsJson", ' +
       '"channelsJson" = EXCLUDED."channelsJson", "fallbackMenuEnabled" = EXCLUDED."fallbackMenuEnabled", ' +
       '"fallbackMenuGreeting" = EXCLUDED."fallbackMenuGreeting", "fallbackMenuMediaUrl" = EXCLUDED."fallbackMenuMediaUrl", ' +
       '"fallbackMenuMediaType" = EXCLUDED."fallbackMenuMediaType", "fallbackButtonsJson" = EXCLUDED."fallbackButtonsJson", ' +
-      '"fallbackWhatsappMode" = EXCLUDED."fallbackWhatsappMode", "primaryModelId" = EXCLUDED."primaryModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", "updatedAt" = NOW()',
+      '"fallbackWhatsappMode" = EXCLUDED."fallbackWhatsappMode", "primaryModelId" = EXCLUDED."primaryModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", ' +
+      '"templateKey" = EXCLUDED."templateKey", "enabledIntegrationsJson" = EXCLUDED."enabledIntegrationsJson", "updatedAt" = NOW()',
     [
       uuidv7(),
       tenantId,
@@ -241,6 +275,8 @@ export async function upsertAiBotConfig(
       next.fallbackWhatsappMode,
       next.primaryModelId,
       next.fallbackModelId,
+      next.templateKey ?? null,
+      JSON.stringify(next.enabledIntegrations ?? []),
     ],
   );
   await kvPutRaw(aiBotCacheKey(tenantId), JSON.stringify(next), AI_CACHE_TTL_S);
@@ -260,7 +296,7 @@ export async function listKnowledgeEntries(
     }
   }
   const sql =
-    'SELECT id, "tenantId", title, category, content, keywords, "isActive", "createdBy", "createdAt", "updatedAt" ' +
+    'SELECT id, "tenantId", title, category, content, keywords, "isActive", "directReplyEnabled", "sampleQuestions", "createdBy", "createdAt", "updatedAt" ' +
     'FROM "KnowledgeEntry" WHERE "tenantId" = $1' +
     (onlyActive ? ' AND "isActive" = true' : "") +
     ' ORDER BY "updatedAt" DESC LIMIT 200';
@@ -277,12 +313,14 @@ export async function createKnowledgeEntry(input: {
   category?: string;
   content: string;
   keywords?: string;
+  directReplyEnabled?: boolean;
+  sampleQuestions?: string;
   createdBy?: string | null;
 }): Promise<KnowledgeEntryRecord> {
   const row = await queryOne<KnowledgeEntryRecord>(
-    'INSERT INTO "KnowledgeEntry" (id, "tenantId", title, category, content, keywords, "createdBy") ' +
-      "VALUES ($1, $2, $3, $4, $5, $6, $7) " +
-      'RETURNING id, "tenantId", title, category, content, keywords, "isActive", "createdBy", "createdAt", "updatedAt"',
+    'INSERT INTO "KnowledgeEntry" (id, "tenantId", title, category, content, keywords, "directReplyEnabled", "sampleQuestions", "createdBy") ' +
+      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) " +
+      'RETURNING id, "tenantId", title, category, content, keywords, "isActive", "directReplyEnabled", "sampleQuestions", "createdBy", "createdAt", "updatedAt"',
     [
       uuidv7(),
       input.tenantId,
@@ -290,11 +328,18 @@ export async function createKnowledgeEntry(input: {
       input.category?.trim() || "Umum",
       input.content.trim(),
       input.keywords?.trim() || "",
+      Boolean(input.directReplyEnabled),
+      input.sampleQuestions?.trim() || "",
       input.createdBy ?? null,
     ],
   );
   if (!row) throw new Error("Gagal menyimpan KnowledgeEntry");
   await kvDelete(aiKbActiveCacheKey(input.tenantId));
+  import("./kbIndexer")
+    .then(({ enqueueRagIndexJob }) =>
+      enqueueRagIndexJob({ tenantId: input.tenantId, sourceId: row.id }),
+    )
+    .catch(() => {});
   return row;
 }
 
@@ -305,12 +350,21 @@ export class DuplicateKnowledgeTitleError extends Error {
   }
 }
 
+export class InvalidDirectReplyError extends Error {
+  constructor(reason: string) {
+    super(`Tidak dapat mengaktifkan Jawab Instan (0 Kredit): ${reason}`);
+    this.name = "InvalidDirectReplyError";
+  }
+}
+
 export interface UpdateKnowledgeEntryInput {
   title?: string;
   category?: string;
   content?: string;
   keywords?: string;
   isActive?: boolean;
+  directReplyEnabled?: boolean;
+  sampleQuestions?: string;
 }
 
 export async function updateKnowledgeEntry(
@@ -319,7 +373,7 @@ export async function updateKnowledgeEntry(
   input: UpdateKnowledgeEntryInput,
 ): Promise<KnowledgeEntryRecord | null> {
   const existing = await queryOne<KnowledgeEntryRecord>(
-    'SELECT id, "tenantId", title, category, content, keywords, "isActive", "createdBy", "createdAt", "updatedAt" ' +
+    'SELECT id, "tenantId", title, category, content, keywords, "isActive", "directReplyEnabled", "sampleQuestions", "createdBy", "createdAt", "updatedAt" ' +
       'FROM "KnowledgeEntry" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
     [id, tenantId],
   );
@@ -331,6 +385,26 @@ export async function updateKnowledgeEntry(
   const nextContent = input.content !== undefined ? input.content.trim() : existing.content;
   const nextKeywords = input.keywords !== undefined ? input.keywords.trim() : existing.keywords;
   const nextIsActive = input.isActive !== undefined ? input.isActive : existing.isActive;
+  const nextDirectReply =
+    input.directReplyEnabled !== undefined
+      ? Boolean(input.directReplyEnabled)
+      : Boolean(existing.directReplyEnabled);
+  const nextSampleQuestions =
+    input.sampleQuestions !== undefined
+      ? input.sampleQuestions.trim()
+      : existing.sampleQuestions ?? "";
+
+  if (nextDirectReply) {
+    const check = evaluateDirectReplySuitability({
+      title: nextTitle,
+      category: nextCategory,
+      content: nextContent,
+      sampleQuestions: nextSampleQuestions,
+    });
+    if (!check.canEnable) {
+      throw new InvalidDirectReplyError(check.summary);
+    }
+  }
 
   if (input.title !== undefined) {
     const dup = await queryOne<{ id: string }>(
@@ -343,13 +417,28 @@ export async function updateKnowledgeEntry(
 
   const row = await queryOne<KnowledgeEntryRecord>(
     'UPDATE "KnowledgeEntry" ' +
-      'SET title = $1, category = $2, content = $3, keywords = $4, "isActive" = $5, "updatedAt" = NOW() ' +
-      'WHERE id = $6 AND "tenantId" = $7 ' +
-      'RETURNING id, "tenantId", title, category, content, keywords, "isActive", "createdBy", "createdAt", "updatedAt"',
-    [nextTitle, nextCategory, nextContent, nextKeywords, nextIsActive, id, tenantId],
+      'SET title = $1, category = $2, content = $3, keywords = $4, "isActive" = $5, "directReplyEnabled" = $6, "sampleQuestions" = $7, "updatedAt" = NOW() ' +
+      'WHERE id = $8 AND "tenantId" = $9 ' +
+      'RETURNING id, "tenantId", title, category, content, keywords, "isActive", "directReplyEnabled", "sampleQuestions", "createdBy", "createdAt", "updatedAt"',
+    [
+      nextTitle,
+      nextCategory,
+      nextContent,
+      nextKeywords,
+      nextIsActive,
+      nextDirectReply,
+      nextSampleQuestions,
+      id,
+      tenantId,
+    ],
   );
   if (!row) return null;
   await kvDelete(aiKbActiveCacheKey(tenantId));
+  import("./kbIndexer")
+    .then(({ enqueueRagIndexJob }) =>
+      enqueueRagIndexJob({ tenantId, sourceId: row.id }),
+    )
+    .catch(() => {});
   return row;
 }
 
@@ -360,6 +449,9 @@ export async function deleteKnowledgeEntry(tenantId: string, id: string): Promis
   );
   if (rows.length === 0) return false;
   await kvDelete(aiKbActiveCacheKey(tenantId));
+  import("./faqMatcher")
+    .then(({ deleteKnowledgeVector }) => deleteKnowledgeVector(tenantId, id))
+    .catch(() => {});
   return true;
 }
 
@@ -470,6 +562,11 @@ export async function bulkCreateKnowledgeEntries(input: {
 
   if (inserted.length > 0) {
     await kvDelete(aiKbActiveCacheKey(input.tenantId));
+    import("./kbIndexer")
+      .then(({ enqueueAllKnowledgeReindex }) =>
+        enqueueAllKnowledgeReindex(input.tenantId, inserted),
+      )
+      .catch(() => {});
   }
 
   return {

@@ -1,6 +1,12 @@
 import { auth } from "@/lib/auth";
 import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
-import { updateBotRule, deleteBotRule } from "@/lib/botRules";
+import {
+  BOT_RULE_ACTIONS,
+  updateBotRule,
+  deleteBotRule,
+  type BotRuleAction,
+} from "@/lib/botRules";
+import { queryOne } from "@/lib/db";
 
 export async function PUT(
   req: Request,
@@ -28,6 +34,8 @@ export async function PUT(
     keyword?: string;
     matchType?: "exact" | "contains" | "starts_with";
     response?: string;
+    action?: BotRuleAction;
+    teamId?: string | null;
     isActive?: boolean;
   } = {};
 
@@ -43,7 +51,51 @@ export async function PUT(
   if (typeof body.response === "string") patch.response = body.response;
   if (typeof body.isActive === "boolean") patch.isActive = body.isActive;
 
+  if (body.action !== undefined) {
+    if (
+      typeof body.action !== "string" ||
+      !BOT_RULE_ACTIONS.includes(body.action as BotRuleAction)
+    ) {
+      return Response.json({ error: "action tidak valid" }, { status: 400 });
+    }
+    patch.action = body.action as BotRuleAction;
+  }
+
   try {
+    let effectiveAction: string = patch.action ?? "reply";
+    let currentTeamId: string | null = null;
+    if (patch.action === undefined || body.teamId !== undefined) {
+      const existing = await queryOne<{ action: string | null; teamId: string | null }>(
+        'SELECT action, "teamId" FROM "BotRule" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
+        [id, principal.tenantId],
+      );
+      if (!existing) {
+        return Response.json({ error: "Bot rule tidak ditemukan" }, { status: 404 });
+      }
+      effectiveAction = patch.action ?? existing.action ?? "reply";
+      currentTeamId = existing.teamId ?? null;
+    }
+
+    if (body.teamId !== undefined) {
+      patch.teamId = typeof body.teamId === "string" && body.teamId.trim() ? body.teamId.trim() : null;
+    }
+
+    if (effectiveAction === "assign_team") {
+      const teamId = patch.teamId !== undefined ? patch.teamId : currentTeamId;
+      if (!teamId) {
+        return Response.json({ error: "teamId wajib diisi untuk aksi alihkan ke tim" }, { status: 400 });
+      }
+      const team = await queryOne<{ id: string }>(
+        'SELECT id FROM "Team" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
+        [teamId, principal.tenantId],
+      );
+      if (!team) {
+        return Response.json({ error: "Tim tujuan tidak ditemukan" }, { status: 400 });
+      }
+    } else if (patch.action === "reply") {
+      patch.teamId = null;
+    }
+
     const updated = await updateBotRule(principal.tenantId, id, patch);
     if (!updated) {
       return Response.json({ error: "Bot rule tidak ditemukan" }, { status: 404 });

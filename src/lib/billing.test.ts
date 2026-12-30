@@ -12,7 +12,7 @@ import {
   type OrderRow,
 } from "./billing";
 import { query, queryOne } from "@/lib/db";
-import { getPublicCatalog } from "@/lib/catalog";
+import { getBillingCatalog, getPublicCatalog } from "@/lib/catalog";
 import { getPaymentProvider } from "@/lib/payments";
 import { addCredit } from "@/lib/credit";
 import { recordAudit } from "@/lib/audit";
@@ -22,22 +22,27 @@ vi.mock("@/lib/db", () => ({
   query: vi.fn(async () => []),
   queryOne: vi.fn(async () => undefined),
 }));
+const mockCatalogData = {
+  plans: [
+    { id: "plan-latte", name: "Latte", tagline: "", kind: "subscription", priceMonthly: 150000, pricePerMessage: null, maxMessagesPerMonth: 500, features: [] },
+    { id: "plan-espresso", name: "Espresso", tagline: "", kind: "prepaid", priceMonthly: null, pricePerMessage: 400, maxMessagesPerMonth: null, features: [] },
+    { id: "plan-kampus-pro", name: "Kampus Pro (Mocha Plus)", tagline: "", kind: "subscription", priceMonthly: 1499000, pricePerMessage: null, maxMessagesPerMonth: 25000, waiveActivationFee: true, includesWatermarkRemoval: true, includesCampaign: true, includesAiAssistant: true, features: [] },
+  ],
+  addons: [
+    { key: "random_delay", name: "Random delay", tagline: "", priceMonthly: 25000 },
+    { key: "extra_ai_500", name: "Extra AI 500 balasan", tagline: "", priceMonthly: 99000 },
+  ],
+  settings: {
+    activationFeeRp: 350000,
+    creditPerMessageRp: 400,
+    creditMinTopupRp: 20000,
+    orderExpiryMinutes: 1440,
+  },
+};
+
 vi.mock("@/lib/catalog", () => ({
-  getPublicCatalog: vi.fn(async () => ({
-    plans: [
-      { id: "plan-latte", name: "Latte", tagline: "", kind: "subscription", priceMonthly: 150000, pricePerMessage: null, maxMessagesPerMonth: 500, features: [] },
-      { id: "plan-espresso", name: "Espresso", tagline: "", kind: "prepaid", priceMonthly: null, pricePerMessage: 400, maxMessagesPerMonth: null, features: [] },
-    ],
-    addons: [
-      { key: "random_delay", name: "Random delay", tagline: "", priceMonthly: 25000 },
-    ],
-    settings: {
-      activationFeeRp: 350000,
-      creditPerMessageRp: 400,
-      creditMinTopupRp: 20000,
-      orderExpiryMinutes: 1440,
-    },
-  })),
+  getPublicCatalog: vi.fn(async () => mockCatalogData),
+  getBillingCatalog: vi.fn(async () => mockCatalogData),
 }));
 vi.mock("@/lib/payments", () => ({
   getPaymentProvider: vi.fn(),
@@ -83,6 +88,10 @@ function row(id: string, extra: Partial<OrderRow> = {}): OrderRow {
     itemsJson: "[]",
     periodStart: null,
     periodEnd: null,
+    termMonths: 1,
+    paidMonths: 1,
+    bonusMonths: 0,
+    walletAmountIdr: null,
     creditMessages: null,
     gateway: "tripay",
     gatewayRef: null,
@@ -448,6 +457,101 @@ describe("getters", () => {
     const sql = q.mock.calls[0][0] as string;
     expect(sql).toContain("status = 'pending'");
     expect(sql).toContain('"gatewayRef" IS NOT NULL');
+  });
+});
+
+describe("Kampus Pro 3/6/12 bulan, VA guard & AI Wallet top-up", () => {
+  it("first_subscription Kampus Pro 12 bln: bayar 10 bln = Rp 14.990.000 tanpa biaya aktivasi", async () => {
+    q1.mockResolvedValueOnce({ id: "t-itsi", name: "ITSI", activatedAt: null }); // tenant
+    q1.mockResolvedValueOnce(undefined); // findPendingOrder
+    q1.mockResolvedValueOnce({ email: "pmb@itsi.ac.id" }); // owner email
+    q.mockResolvedValueOnce([]); // INSERT Order
+    q.mockResolvedValueOnce([]); // UPDATE Order gatewayRef
+    const order = await createOrder({
+      tenantId: "t-itsi",
+      userId: "u-itsi",
+      kind: "first_subscription",
+      planId: "plan-kampus-pro",
+      termMonths: 12,
+      items: [],
+      payMethod: "BCAVA",
+      returnUrl: "https://pintasend.test/langganan",
+      now: new Date("2026-12-29T09:00:00.000+07:00"),
+    });
+    expect(order.amount).toBe(14_990_000);
+    expect(order.termMonths).toBe(12);
+    expect(order.paidMonths).toBe(10);
+    expect(order.bonusMonths).toBe(2);
+    const items = JSON.parse(order.itemsJson) as Array<{ type: string; quantity: number }>;
+    expect(items.some((i) => i.type === "activation")).toBe(false);
+    expect(items[0].quantity).toBe(10);
+    expect(order.periodEnd).toBe(new Date("2027-12-29T23:59:59.999+07:00").toISOString());
+  });
+
+  it("menolak QRIS2 untuk Kampus Pro 12 bln (> Rp 10 juta) dan menolak termin 1 bln", async () => {
+    q1.mockResolvedValueOnce({ id: "t-itsi", name: "ITSI", activatedAt: null });
+    await expect(
+      createOrder({
+        tenantId: "t-itsi",
+        userId: "u-itsi",
+        kind: "first_subscription",
+        planId: "plan-kampus-pro",
+        termMonths: 12,
+        items: [],
+        payMethod: "QRIS2",
+        returnUrl: "https://pintasend.test/langganan",
+        now,
+      }),
+    ).rejects.toThrow("PAYMENT_METHOD_LIMIT");
+
+    q1.mockResolvedValueOnce({ id: "t-itsi", name: "ITSI", activatedAt: null });
+    await expect(
+      createOrder({
+        tenantId: "t-itsi",
+        userId: "u-itsi",
+        kind: "first_subscription",
+        planId: "plan-kampus-pro",
+        termMonths: 1,
+        items: [],
+        payMethod: "BCAVA",
+        returnUrl: "https://pintasend.test/langganan",
+        now,
+      }),
+    ).rejects.toThrow("TERM_INVALID");
+  });
+
+  it("ai_wallet_topup: nominal 1:1 dan minimal Rp 50.000", async () => {
+    q1.mockResolvedValueOnce({ id: "t-itsi", name: "ITSI", activatedAt: "2026-12-01T00:00:00Z" });
+    q1.mockResolvedValueOnce(undefined);
+    q1.mockResolvedValueOnce({ email: "pmb@itsi.ac.id" });
+    q.mockResolvedValueOnce([]);
+    q.mockResolvedValueOnce([]);
+    const order = await createOrder({
+      tenantId: "t-itsi",
+      userId: "u-itsi",
+      kind: "ai_wallet_topup",
+      walletAmountIdr: 99_000,
+      items: [],
+      payMethod: "QRIS2",
+      returnUrl: "https://pintasend.test/langganan",
+      now,
+    });
+    expect(order.amount).toBe(99_000);
+    expect(order.walletAmountIdr).toBe(99_000);
+
+    q1.mockResolvedValueOnce({ id: "t-itsi", name: "ITSI", activatedAt: "2026-12-01T00:00:00Z" });
+    await expect(
+      createOrder({
+        tenantId: "t-itsi",
+        userId: "u-itsi",
+        kind: "ai_wallet_topup",
+        walletAmountIdr: 10_000,
+        items: [],
+        payMethod: "QRIS2",
+        returnUrl: "https://pintasend.test/langganan",
+        now,
+      }),
+    ).rejects.toThrow("WALLET_AMOUNT_INVALID");
   });
 });
 

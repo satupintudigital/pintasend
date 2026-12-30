@@ -11,9 +11,18 @@
 
 import { query, queryOne } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
-import { getPublicCatalog, type PublicCatalog } from "@/lib/catalog";
+import { getBillingCatalog, type PublicCatalog } from "@/lib/catalog";
 import { getPaymentProvider } from "@/lib/payments";
 import { addCredit } from "@/lib/credit";
+import { creditAiWallet } from "@/lib/ai/wallet";
+import { AI_WALLET_MIN_TOPUP_IDR, isStackableAddonKey } from "@/lib/addonKeys";
+import {
+  computeTermPeriodEnd,
+  getBillingTerm,
+  isPaymentMethodAllowedForAmount,
+  parseBillingTerm,
+  type BillingTermMonths,
+} from "@/lib/billingTerms";
 import { recordAudit } from "@/lib/audit";
 import { monthPeriodRange } from "@/lib/monthPeriod";
 import { syncTenantD1 } from "@/lib/tenantStore";
@@ -21,11 +30,16 @@ import { invalidateAiQuotaCache } from "@/lib/quota";
 import { invalidateTenantConfig } from "@/lib/tenantConfig";
 import { DEMO_PLAN_ID } from "@/lib/demoTrial";
 
-export type OrderKind = "first_subscription" | "renewal_subscription" | "addon" | "topup";
+export type OrderKind =
+  | "first_subscription"
+  | "renewal_subscription"
+  | "addon"
+  | "topup"
+  | "ai_wallet_topup";
 export type OrderStatus = "pending" | "paid" | "expired" | "cancelled";
 
 export interface OrderItem {
-  type: "plan" | "activation" | "addon" | "credit";
+  type: "plan" | "activation" | "addon" | "credit" | "ai_wallet";
   refId?: string | null;
   name: string;
   quantity: number;
@@ -45,6 +59,10 @@ export interface OrderRow {
   itemsJson: string;
   periodStart: string | null;
   periodEnd: string | null;
+  termMonths: number;
+  paidMonths: number;
+  bonusMonths: number;
+  walletAmountIdr: number | null;
   creditMessages: number | null;
   gateway: string;
   gatewayRef: string | null;
@@ -67,6 +85,7 @@ export class OrderPendingError extends Error {
 const ORDER_SELECT = [
   "id", '"tenantId"', '"userId"', "kind", "status", '"invoiceId"', '"planId"',
   '"addonKey"', "amount", '"itemsJson"', '"periodStart"', '"periodEnd"',
+  '"termMonths"', '"paidMonths"', '"bonusMonths"', '"walletAmountIdr"',
   '"creditMessages"', "gateway", '"gatewayRef"', '"payCode"', '"checkoutUrl"',
   '"payMethod"', '"expiresAt"', '"paidAt"', '"createdAt"', '"updatedAt"',
 ].join(", ");
@@ -85,6 +104,10 @@ function toOrderRow(r: Record<string, unknown>): OrderRow {
     itemsJson: String(r.itemsJson ?? "[]"),
     periodStart: r.periodStart ? String(r.periodStart) : null,
     periodEnd: r.periodEnd ? String(r.periodEnd) : null,
+    termMonths: r.termMonths != null ? Number(r.termMonths) : 1,
+    paidMonths: r.paidMonths != null ? Number(r.paidMonths) : 1,
+    bonusMonths: r.bonusMonths != null ? Number(r.bonusMonths) : 0,
+    walletAmountIdr: r.walletAmountIdr != null ? Number(r.walletAmountIdr) : null,
     creditMessages: r.creditMessages != null ? Number(r.creditMessages) : null,
     gateway: String(r.gateway ?? "tripay"),
     gatewayRef: r.gatewayRef ? String(r.gatewayRef) : null,
@@ -138,6 +161,8 @@ export async function findPendingOrder(opts: {
   kind: OrderKind;
   planId?: string | null;
   addonKey?: string | null;
+  termMonths?: number | null;
+  walletAmountIdr?: number | null;
   now?: Date;
 }): Promise<OrderRow | null> {
   const nowIso = (opts.now ?? new Date()).toISOString();
@@ -147,8 +172,18 @@ export async function findPendingOrder(opts: {
        AND ("expiresAt" IS NULL OR "expiresAt" > $3)
        AND "planId" IS NOT DISTINCT FROM $4
        AND "addonKey" IS NOT DISTINCT FROM $5
+       AND COALESCE("termMonths", 1) = $6
+       AND "walletAmountIdr" IS NOT DISTINCT FROM $7
      ORDER BY "createdAt" DESC LIMIT 1`,
-    [opts.tenantId, opts.kind, nowIso, opts.planId ?? null, opts.addonKey ?? null],
+    [
+      opts.tenantId,
+      opts.kind,
+      nowIso,
+      opts.planId ?? null,
+      opts.addonKey ?? null,
+      opts.termMonths ?? 1,
+      opts.walletAmountIdr ?? null,
+    ],
   );
   return row ? toOrderRow(row) : null;
 }
@@ -180,7 +215,7 @@ function parseItems(itemsJson: string): OrderItem[] {
 }
 
 async function loadCatalogOnce(): Promise<PublicCatalog> {
-  return getPublicCatalog();
+  return getBillingCatalog();
 }
 
 /**
@@ -201,6 +236,8 @@ export async function createOrder(input: {
   invoiceId?: string | null;
   items: OrderItem[];
   creditMessages?: number | null;
+  walletAmountIdr?: number | null;
+  termMonths?: BillingTermMonths | number | null;
   periodStart?: Date | null;
   periodEnd?: Date | null;
   payMethod: string;
@@ -221,6 +258,10 @@ export async function createOrder(input: {
   // 2. Validasi katalog & hitung amount server-side (jangan percaya client).
   let amount = 0;
   let creditMessages: number | null = input.creditMessages ?? null;
+  let walletAmountIdr: number | null = null;
+  let termMonths: BillingTermMonths = 1;
+  let paidMonths = 1;
+  let bonusMonths = 0;
   const items: OrderItem[] = [];
 
   if (input.kind === "first_subscription" || input.kind === "renewal_subscription") {
@@ -228,8 +269,25 @@ export async function createOrder(input: {
     if (!plan || plan.kind !== "subscription" || plan.priceMonthly == null) {
       throw new Error("PLAN_INVALID");
     }
-    items.push({ type: "plan", refId: plan.id, name: plan.name, quantity: 1, unitPrice: plan.priceMonthly });
-    if (input.kind === "first_subscription" && !tenant.activatedAt) {
+    const parsedTerm = parseBillingTerm(input.termMonths, 1);
+    if (!parsedTerm) throw new Error("TERM_INVALID");
+    if (plan.waiveActivationFee && parsedTerm < 3) {
+      throw new Error("TERM_INVALID");
+    }
+    termMonths = parsedTerm;
+    const term = getBillingTerm(termMonths);
+    paidMonths = term.paidMonths;
+    bonusMonths = term.bonusMonths;
+
+    const termLabel = termMonths > 1 ? ` (${termMonths} bln, bayar ${paidMonths})` : "";
+    items.push({
+      type: "plan",
+      refId: plan.id,
+      name: `${plan.name}${termLabel}`,
+      quantity: paidMonths,
+      unitPrice: plan.priceMonthly,
+    });
+    if (input.kind === "first_subscription" && !tenant.activatedAt && !plan.waiveActivationFee) {
       items.push({ type: "activation", name: "Biaya aktivasi", quantity: 1, unitPrice: catalog.settings.activationFeeRp });
     }
     // Addon yang ikut (khusus first_subscription) — harga dari katalog.
@@ -237,7 +295,13 @@ export async function createOrder(input: {
       if (it.type === "addon") {
         const addon = catalog.addons.find((a) => a.key === it.refId);
         if (!addon || addon.priceMonthly == null) throw new Error("ADDON_INVALID");
-        items.push({ type: "addon", refId: addon.key, name: addon.name, quantity: 1, unitPrice: addon.priceMonthly });
+        items.push({
+          type: "addon",
+          refId: addon.key,
+          name: addon.name,
+          quantity: paidMonths,
+          unitPrice: addon.priceMonthly,
+        });
       }
     }
   } else if (input.kind === "addon") {
@@ -245,11 +309,21 @@ export async function createOrder(input: {
     if (!addon || addon.priceMonthly == null) throw new Error("ADDON_INVALID");
     items.push({ type: "addon", refId: addon.key, name: addon.name, quantity: 1, unitPrice: addon.priceMonthly });
     creditMessages = null;
+  } else if (input.kind === "ai_wallet_topup") {
+    const rawAmt = typeof input.walletAmountIdr === "number" ? Math.trunc(input.walletAmountIdr) : 0;
+    if (!Number.isFinite(rawAmt) || rawAmt < AI_WALLET_MIN_TOPUP_IDR) {
+      throw new Error("WALLET_AMOUNT_INVALID");
+    }
+    walletAmountIdr = rawAmt;
+    creditMessages = null;
+    items.push({
+      type: "ai_wallet",
+      name: `Top-Up Saldo AI Wallet (1:1 · Rp ${rawAmt.toLocaleString("id-ID")})`,
+      quantity: 1,
+      unitPrice: rawAmt,
+    });
   } else if (input.kind === "topup") {
     if (!creditMessages || creditMessages < 1) throw new Error("CREDIT_INVALID");
-    // Top-up pertama (tenant pending) mengaktifkan tenant + assign plan prepaid
-    // (Espresso). planId hanya valid utk plan kind=prepaid — diverifikasi dari
-    // katalog, bukan dari client.
     if (input.planId) {
       const plan = catalog.plans.find((p) => p.id === input.planId);
       if (!plan || plan.kind !== "prepaid") throw new Error("PLAN_INVALID");
@@ -261,15 +335,19 @@ export async function createOrder(input: {
   }
   amount = items.reduce((sum, it) => sum + it.unitPrice * it.quantity, 0);
 
-  // 3. Idempoten: kembalikan order pending yang masih berlaku. Bila order
-  //    pending ditemukan TANPA gatewayRef (mis. renewal skipGateway dari
-  //    ensureCurrentPeriod) dan pemanggil ingin bayar (skipGateway=false),
-  //    buat payment Tripay dan attach ke order tsb (flow "Bayar Sekarang").
+  // Guard batas kanal Tripay: > Rp 10 juta hanya boleh Virtual Account.
+  if (!input.skipGateway && !isPaymentMethodAllowedForAmount(input.payMethod, amount)) {
+    throw new Error("PAYMENT_METHOD_LIMIT");
+  }
+
+  // 3. Idempoten: kembalikan order pending yang masih berlaku.
   const existing = await findPendingOrder({
     tenantId: input.tenantId,
     kind: input.kind,
     planId: input.kind === "first_subscription" || input.kind === "renewal_subscription" ? input.planId : null,
     addonKey: input.kind === "addon" ? input.addonKey : null,
+    termMonths,
+    walletAmountIdr,
     now,
   });
   if (existing) {
@@ -294,28 +372,35 @@ export async function createOrder(input: {
 
   // 4. Simpan order (pending).
   const orderId = uuidv7();
-  const periodStart = input.periodStart ?? (input.kind === "addon" ? now : null);
-  const periodEnd = input.periodEnd ?? (periodStart ? periodEndForStart(periodStart) : null);
+  const isSubscription = input.kind === "first_subscription" || input.kind === "renewal_subscription";
+  const periodStart =
+    input.periodStart ?? (isSubscription || input.kind === "addon" ? now : null);
+  const periodEnd =
+    input.periodEnd ?? (periodStart ? computeTermPeriodEnd(periodStart, termMonths) : null);
   const expiresAt = new Date(now.getTime() + catalog.settings.orderExpiryMinutes * 60_000).toISOString();
 
   await query(
     `INSERT INTO "Order"
        (id, "tenantId", "userId", kind, status, "invoiceId", "planId", "addonKey",
-        amount, "itemsJson", "periodStart", "periodEnd", "creditMessages",
-        gateway, "payMethod", "expiresAt", "createdAt", "updatedAt")
-     VALUES ($1,$2,$3,$4,'pending',$5,$6,$7,$8,$9,$10,$11,$12,'tripay',$13,$14,now(),now())`,
+        amount, "itemsJson", "periodStart", "periodEnd", "termMonths", "paidMonths", "bonusMonths",
+        "walletAmountIdr", "creditMessages", gateway, "payMethod", "expiresAt", "createdAt", "updatedAt")
+     VALUES ($1,$2,$3,$4,'pending',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'tripay',$17,$18,now(),now())`,
     [
       orderId,
       input.tenantId,
       input.userId,
       input.kind,
-      input.invoiceId ?? null, // (digunakan renewal di Task 6 via param optional)
+      input.invoiceId ?? null,
       input.planId ?? null,
       input.addonKey ?? null,
       amount,
       JSON.stringify(items),
       periodStart ? periodStart.toISOString() : null,
       periodEnd ? periodEnd.toISOString() : null,
+      termMonths,
+      paidMonths,
+      bonusMonths,
+      walletAmountIdr,
       creditMessages,
       input.payMethod,
       expiresAt,
@@ -335,6 +420,10 @@ export async function createOrder(input: {
     itemsJson: JSON.stringify(items),
     periodStart: periodStart ? periodStart.toISOString() : null,
     periodEnd: periodEnd ? periodEnd.toISOString() : null,
+    termMonths,
+    paidMonths,
+    bonusMonths,
+    walletAmountIdr,
     creditMessages,
     gateway: "tripay",
     gatewayRef: null,
@@ -455,14 +544,18 @@ export async function finalizePaidOrder(
         'SELECT id, name, "suspendedAt" FROM "Tenant" WHERE id = $1',
         [order.tenantId],
       );
-      const periodEnd = order.periodEnd ? new Date(order.periodEnd) : periodEndForStart(new Date());
+      const periodStart = order.periodStart ? new Date(order.periodStart) : new Date();
+      const periodEnd = order.periodEnd
+        ? new Date(order.periodEnd)
+        : computeTermPeriodEnd(periodStart, (parseBillingTerm(order.termMonths, 1) ?? 1));
       await query(
         `UPDATE "Tenant" SET "planId" = $2, "planAssignedAt" = now(),
            "planPeriodEnd" = $3,
            "activatedAt" = COALESCE("activatedAt", now()),
+           "firstPaidAt" = COALESCE("firstPaidAt", COALESCE($4::timestamptz, now())),
            "trialEndsAt" = NULL
          WHERE id = $1`,
-        [order.tenantId, order.planId, periodEnd.toISOString()],
+        [order.tenantId, order.planId, periodEnd.toISOString(), order.paidAt ? new Date(order.paidAt).toISOString() : null],
       );
       // Addon yang dibeli bersamaan (first_subscription) aktif sampai periode.
       const items = parseItems(order.itemsJson).filter((it) => it.type === "addon");
@@ -481,14 +574,57 @@ export async function finalizePaidOrder(
             planId: order.planId,
           }).catch(() => undefined),
           invalidateAiQuotaCache(order.tenantId),
+          invalidateTenantConfig(order.tenantId),
         ]);
       }
       if (order.invoiceId) {
         await query(
-          `UPDATE "Invoice" SET status = 'paid', "paidAt" = now(), "updatedAt" = now()
+          `UPDATE "Invoice" SET status = 'paid', "paidAt" = now(),
+             "termMonths" = $2, "paidMonths" = $3, "bonusMonths" = $4,
+             "priceMonthly" = $5, "periodEnd" = $6, "updatedAt" = now()
            WHERE id = $1 AND status = 'issued'`,
-          [order.invoiceId],
+          [
+            order.invoiceId,
+            order.termMonths,
+            order.paidMonths,
+            order.bonusMonths,
+            order.amount,
+            periodEnd.toISOString(),
+          ],
         );
+      } else {
+        const planItem = parseItems(order.itemsJson).find((it) => it.type === "plan");
+        const planName = planItem?.name ?? "Langganan";
+        await query(
+          `INSERT INTO "Invoice"
+             (id, "tenantId", "planId", "planName", "priceMonthly",
+              "periodStart", "periodEnd", "termMonths", "paidMonths", "bonusMonths",
+              status, "paidAt", "createdAt", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'paid', now(), now(), now())
+           ON CONFLICT ("tenantId", "periodStart") DO UPDATE SET
+             status = 'paid',
+             "paidAt" = COALESCE("Invoice"."paidAt", now()),
+             "planId" = EXCLUDED."planId",
+             "planName" = EXCLUDED."planName",
+             "priceMonthly" = EXCLUDED."priceMonthly",
+             "periodEnd" = EXCLUDED."periodEnd",
+             "termMonths" = EXCLUDED."termMonths",
+             "paidMonths" = EXCLUDED."paidMonths",
+             "bonusMonths" = EXCLUDED."bonusMonths",
+             "updatedAt" = now()`,
+          [
+            uuidv7(),
+            order.tenantId,
+            order.planId,
+            planName,
+            order.amount,
+            periodStart.toISOString(),
+            periodEnd.toISOString(),
+            order.termMonths,
+            order.paidMonths,
+            order.bonusMonths,
+          ],
+        ).catch((err) => console.error("billing: invoice upsert gagal:", err));
       }
     } else if (order.kind === "addon") {
       const tenant = await queryOne<{ id: string; planPeriodEnd: string | null }>(
@@ -496,7 +632,18 @@ export async function finalizePaidOrder(
         [order.tenantId],
       );
       const end = tenant?.planPeriodEnd ? new Date(tenant.planPeriodEnd) : periodEndForStart(new Date());
-      if (order.addonKey) await upsertTenantAddon(order.tenantId, order.addonKey, end);
+      if (order.addonKey) await upsertTenantAddon(order.tenantId, order.addonKey, end, 1);
+    } else if (order.kind === "ai_wallet_topup") {
+      const topupAmt = order.walletAmountIdr ?? order.amount;
+      if (topupAmt > 0) {
+        await creditAiWallet({
+          tenantId: order.tenantId,
+          amountIdr: topupAmt,
+          reason: "topup",
+          orderId: order.id,
+          refId: `order:${order.id}`,
+        });
+      }
     } else if (order.kind === "topup") {
       // Top-up pertama dengan planId prepaid = aktivasi Espresso: assign plan +
       // activatedAt (guard `activatedAt IS NULL` — race-safe, hanya sekali).
@@ -514,7 +661,7 @@ export async function finalizePaidOrder(
         if (tenant && (!tenant.activatedAt || tenant.planId === DEMO_PLAN_ID)) {
           const activated = await query<{ id: string }>(
             'UPDATE "Tenant" SET "planId" = $2, "planAssignedAt" = now(), ' +
-              '"activatedAt" = COALESCE("activatedAt", now()), "trialEndsAt" = NULL, "updatedAt" = now() ' +
+              '"activatedAt" = COALESCE("activatedAt", now()), "trialEndsAt" = NULL ' +
               'WHERE id = $1 AND ("activatedAt" IS NULL OR "planId" = $3) RETURNING id',
             [order.tenantId, order.planId, DEMO_PLAN_ID],
           );
@@ -559,14 +706,34 @@ async function upsertTenantAddon(
   tenantId: string,
   key: string,
   activeUntil: Date,
+  deltaQty = 1,
 ): Promise<void> {
-  await query(
-    `INSERT INTO "TenantAddon" (id, "tenantId", key, active, "activeUntil")
-     VALUES ($1, $2, $3, true, $4)
-     ON CONFLICT ("tenantId", key) DO UPDATE SET
-       active = true, "activeUntil" = EXCLUDED."activeUntil", "updatedAt" = now()`,
-    [uuidv7(), tenantId, key, activeUntil.toISOString()],
-  );
+  const stackable = isStackableAddonKey(key);
+  const qty = Math.max(1, Math.trunc(deltaQty));
+  if (stackable) {
+    await query(
+      `INSERT INTO "TenantAddon" (id, "tenantId", key, active, quantity, "activeUntil")
+       VALUES ($1, $2, $3, true, $5, $4)
+       ON CONFLICT ("tenantId", key) DO UPDATE SET
+         active = true,
+         quantity = CASE
+           WHEN "TenantAddon".active = true AND ("TenantAddon"."activeUntil" IS NULL OR "TenantAddon"."activeUntil" > now())
+             THEN COALESCE("TenantAddon".quantity, 1) + EXCLUDED.quantity
+           ELSE EXCLUDED.quantity
+         END,
+         "activeUntil" = EXCLUDED."activeUntil",
+         "updatedAt" = now()`,
+      [uuidv7(), tenantId, key, activeUntil.toISOString(), qty],
+    );
+  } else {
+    await query(
+      `INSERT INTO "TenantAddon" (id, "tenantId", key, active, quantity, "activeUntil")
+       VALUES ($1, $2, $3, true, 1, $4)
+       ON CONFLICT ("tenantId", key) DO UPDATE SET
+         active = true, quantity = 1, "activeUntil" = EXCLUDED."activeUntil", "updatedAt" = now()`,
+      [uuidv7(), tenantId, key, activeUntil.toISOString()],
+    );
+  }
   await Promise.all([
     invalidateAiQuotaCache(tenantId),
     invalidateTenantConfig(tenantId),

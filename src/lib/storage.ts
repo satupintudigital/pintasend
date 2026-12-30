@@ -85,11 +85,11 @@ export async function getStorageQuota(tenantId: string): Promise<StorageQuota> {
   const row = await queryOne<{
     planMb: number | null;
     used: string | number | null;
-    addons: string[] | null;
+    addons: Array<string | { key: string; quantity?: number }> | null;
   }>(
     'SELECT p."maxStorageMb" AS "planMb", ' +
       '(SELECT COALESCE(SUM("sizeBytes"), 0) FROM "MediaAsset" WHERE "tenantId" = t.id) AS used, ' +
-      'COALESCE((SELECT array_agg(key) FROM "TenantAddon" WHERE "tenantId" = t.id AND active = true AND ("activeUntil" IS NULL OR "activeUntil" > NOW())), \'{}\') AS addons ' +
+      'COALESCE((SELECT json_agg(json_build_object(\'key\', key, \'quantity\', COALESCE(quantity, 1))) FROM "TenantAddon" WHERE "tenantId" = t.id AND active = true AND ("activeUntil" IS NULL OR "activeUntil" > NOW())), \'[]\'::json) AS addons ' +
       'FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId" WHERE t.id = $1 LIMIT 1',
     [tenantId],
   );
@@ -100,8 +100,13 @@ export async function getStorageQuota(tenantId: string): Promise<StorageQuota> {
       : DEFAULT_STORAGE_MB;
   const addonRows = Array.isArray(row?.addons) ? row.addons : [];
   let addonMb = 0;
-  for (const key of addonRows) {
-    addonMb += ADDON_STORAGE_MB[key] ?? 0;
+  for (const item of addonRows) {
+    if (typeof item === "string") {
+      addonMb += ADDON_STORAGE_MB[item] ?? 0;
+    } else if (item && typeof item.key === "string") {
+      const qty = Math.max(1, Math.trunc(Number(item.quantity ?? 1) || 1));
+      addonMb += (ADDON_STORAGE_MB[item.key] ?? 0) * qty;
+    }
   }
   const limitMb = planMb + addonMb;
   const usageRow = { used: row?.used ?? 0 };

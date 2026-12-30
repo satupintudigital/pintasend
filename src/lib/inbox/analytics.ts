@@ -4,6 +4,7 @@
 import { query } from "@/lib/db";
 import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { getSlaPolicyCached } from "@/lib/inbox/sla";
+import { parseAttributionJson } from "@/lib/inbox/attribution";
 
 interface ConvRow {
   id: string;
@@ -14,6 +15,7 @@ interface ConvRow {
   resolvedAt: string | Date | null;
   assignedAgentId: string | null;
   channelType: string;
+  attributionJson?: string | null;
   agentName: string | null;
   agentEmail: string | null;
 }
@@ -45,6 +47,7 @@ export interface InboxAnalytics {
   csatAvg: number | null;
   csatCount: number;
   channels: Array<{ type: string; count: number }>;
+  attribution: Array<{ source: string; count: number }>;
   agents: AgentPerformanceRow[];
 }
 
@@ -73,7 +76,7 @@ export async function computeInboxAnalytics(
   const [convRows, csatRows] = await Promise.all([
     query<ConvRow>(
       'SELECT c.id, c.status, c."createdAt", c."firstResponseAt", c."operatorHandledAt", c."resolvedAt", c."assignedAgentId", ' +
-        'ca.type AS "channelType", u.name AS "agentName", u.email AS "agentEmail" ' +
+        'c."attributionJson", ca.type AS "channelType", u.name AS "agentName", u.email AS "agentEmail" ' +
         'FROM "Conversation" c ' +
         'LEFT JOIN "ChannelAccount" ca ON ca.id = c."channelAccountId" ' +
         'LEFT JOIN "User" u ON u.id = c."assignedAgentId" ' +
@@ -102,6 +105,7 @@ export async function computeInboxAnalytics(
   let complianceEligible = 0;
   let complianceMet = 0;
   const channelCounts = new Map<string, number>();
+  const attributionCounts = new Map<string, number>();
   const agentMap = new Map<
     string,
     {
@@ -120,6 +124,8 @@ export async function computeInboxAnalytics(
   for (const row of convRows) {
     const channel = row.channelType || "unknown";
     channelCounts.set(channel, (channelCounts.get(channel) ?? 0) + 1);
+    const attrSource = parseAttributionJson(row.attributionJson)?.source ?? "direct";
+    attributionCounts.set(attrSource, (attributionCounts.get(attrSource) ?? 0) + 1);
 
     const created = toMs(row.createdAt);
     const first = toMs(row.firstResponseAt);
@@ -222,6 +228,9 @@ export async function computeInboxAnalytics(
     csatCount: allRatings.length,
     channels: Array.from(channelCounts.entries())
       .map(([type, count]) => ({ type, count }))
+      .sort((a, b) => b.count - a.count),
+    attribution: Array.from(attributionCounts.entries())
+      .map(([source, count]) => ({ source, count }))
       .sort((a, b) => b.count - a.count),
     agents,
   };

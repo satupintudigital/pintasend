@@ -3,9 +3,11 @@ import {
   DEMO_OCR_OVERFLOW_AI_WEIGHT,
   DEMO_OCR_TIER,
   demoOcrPeriodKey,
+  OCR_OVERAGE_PRICE_IDR,
   OCR_TIER_QUOTAS,
   type OcrTier,
 } from "@/lib/addonKeys";
+import { debitAiWallet, getAiWalletBalance, refundAiWallet } from "@/lib/ai/wallet";
 import { queryOne } from "@/lib/db";
 import { DEMO_PLAN_ID } from "@/lib/demoTrial";
 import { countRawAiRepliesToday } from "@/lib/quota";
@@ -45,6 +47,9 @@ export interface OcrAccessResult {
   overflowAiUnits: number;
   periodKey: string | null;
   reason: OcrGateReason;
+  isOverage?: boolean;
+  overageChargeIdr?: number;
+  overageRefId?: string | null;
 }
 
 export interface OcrMediaInput {
@@ -55,6 +60,7 @@ export interface OcrMediaInput {
 export interface OcrAccessOptions {
   media?: OcrMediaInput;
   now?: Date;
+  overageRefId?: string | null;
 }
 
 function denied(reason: OcrGateReason, partial?: Partial<OcrAccessResult>): OcrAccessResult {
@@ -228,6 +234,27 @@ export async function checkOcrAccess(
 
     const { overflowUsed, overflowAiUnits } = computeDemoOverflow(entitlement.source, used);
     if (used >= effectiveMax) {
+      // Untuk add-on OCR berbayar, izinkan lewat checkOcrAccess bila saldo AI Wallet cukup untuk overage.
+      if (entitlement.source === "addon") {
+        const chargeIdr = OCR_OVERAGE_PRICE_IDR[entitlement.tier];
+        const walletBalance = await getAiWalletBalance(tenantId).catch(() => 0);
+        if (walletBalance >= chargeIdr) {
+          return {
+            allowed: true,
+            tier: entitlement.tier,
+            source: entitlement.source,
+            used,
+            max: effectiveMax,
+            baseQuota: entitlement.baseQuota,
+            overflowUsed: Math.max(0, used - entitlement.baseQuota),
+            overflowAiUnits: 0,
+            periodKey: entitlement.periodKey,
+            reason: "ok",
+            isOverage: true,
+            overageChargeIdr: chargeIdr,
+          };
+        }
+      }
       return denied("quota_exceeded", {
         tier: entitlement.tier,
         source: entitlement.source,
@@ -290,6 +317,44 @@ export async function reserveOcrSlot(
       } catch {
         // Fallback to effectiveMax when lookup fails
       }
+
+      // Add-on OCR berbayar: bila kuota habis, potong overage atomik dari AI Wallet.
+      if (entitlement.source === "addon") {
+        const chargeIdr = OCR_OVERAGE_PRICE_IDR[entitlement.tier];
+        const overageRefId = opts?.overageRefId ?? `ocr_overage:${tenantId}:${entitlement.periodKey}:${Date.now()}:${actualUsed + 1}`;
+        const debit = await debitAiWallet({
+          tenantId,
+          amountIdr: chargeIdr,
+          reason: "ocr_overage",
+          feature: "ocr_vision",
+          refId: overageRefId,
+        }).catch(() => ({ ok: false, balanceIdr: 0, insufficient: true }));
+        if (debit.ok) {
+          const bumped = await queryOne<{ used: number }>(
+            `UPDATE "OcrQuotaCounter"
+             SET "used" = "OcrQuotaCounter"."used" + 1, "updatedAt" = now()
+             WHERE "tenantId" = $1 AND "periodKey" = $2
+             RETURNING "used"`,
+            [tenantId, entitlement.periodKey],
+          );
+          return {
+            allowed: true,
+            tier: entitlement.tier,
+            source: entitlement.source,
+            used: Number(bumped?.used ?? actualUsed + 1),
+            max: effectiveMax,
+            baseQuota: entitlement.baseQuota,
+            overflowUsed: Math.max(0, Number(bumped?.used ?? actualUsed + 1) - entitlement.baseQuota),
+            overflowAiUnits: 0,
+            periodKey: entitlement.periodKey,
+            reason: "ok",
+            isOverage: true,
+            overageChargeIdr: chargeIdr,
+            overageRefId,
+          };
+        }
+      }
+
       const { overflowUsed, overflowAiUnits } = computeDemoOverflow(entitlement.source, actualUsed);
       return denied("quota_exceeded", {
         tier: entitlement.tier,
@@ -326,7 +391,16 @@ export async function reserveOcrSlot(
 export async function releaseOcrSlot(
   tenantId: string,
   periodKey: string,
+  overage?: { chargeIdr?: number; refId?: string | null },
 ): Promise<number | null> {
+  if (overage?.chargeIdr && overage.chargeIdr > 0 && overage.refId) {
+    await refundAiWallet({
+      tenantId,
+      amountIdr: overage.chargeIdr,
+      feature: "ocr_vision",
+      refId: overage.refId,
+    }).catch(() => {});
+  }
   try {
     const row = await queryOne<{ used: number }>(
       `UPDATE "OcrQuotaCounter"

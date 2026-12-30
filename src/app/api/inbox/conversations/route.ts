@@ -15,11 +15,13 @@ interface ConversationListRow {
   priority: string;
   assignedAgentId: string | null;
   teamId: string | null;
+  aiPersonaId: string | null;
   unreadCount: number;
   botPaused: boolean;
   lastMessageAt: string;
   lastMessagePreview: string;
   lastDirection: string;
+  attributionJson?: string | null;
   createdAt?: string | null;
   firstResponseAt?: string | null;
   operatorHandledAt?: string | null;
@@ -157,8 +159,8 @@ export async function GET(req: Request) {
 
   const sql =
     'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
-    'c.status, c.priority, c."assignedAgentId", c."teamId", c."unreadCount", c."botPaused", ' +
-    'c."lastMessageAt", c."lastMessagePreview", c."lastDirection", c."createdAt", c."firstResponseAt", c."operatorHandledAt", c."resolvedAt", ' +
+    'c.status, c.priority, c."assignedAgentId", c."teamId", c."aiPersonaId", c."unreadCount", c."botPaused", ' +
+    'c."lastMessageAt", c."lastMessagePreview", c."lastDirection", c."attributionJson", c."createdAt", c."firstResponseAt", c."operatorHandledAt", c."resolvedAt", ' +
     'ca.type AS "channelType", ca.name AS "channelName", ' +
     'ct.name AS "contactName", ct."chatId" AS "contactChatId", ct.notes AS "contactNotes", ' +
     'ct."trustLevel" AS "contactTrustLevel", ct."aiLockedUntil" AS "contactAiLockedUntil", ct."violationCount" AS "contactViolationCount", ' +
@@ -235,8 +237,8 @@ export async function GET(req: Request) {
 
       const d1Sql =
         'SELECT c.id, c."tenantId", c."channelAccountId", c."contactId", c."externalThreadId", ' +
-        'c.status, c.priority, c."assignedAgentId", c."teamId", c."unreadCount", c."botPaused", ' +
-        'c."lastMessageAt", c."lastMessagePreview", c."lastDirection", c."createdAt", c."firstResponseAt", c."operatorHandledAt", c."resolvedAt", ' +
+        'c.status, c.priority, c."assignedAgentId", c."teamId", c."aiPersonaId", c."unreadCount", c."botPaused", ' +
+        'c."lastMessageAt", c."lastMessagePreview", c."lastDirection", c."attributionJson", c."createdAt", c."firstResponseAt", c."operatorHandledAt", c."resolvedAt", ' +
         'ca.type AS "channelType", ca.name AS "channelName", ' +
         'ct.name AS "contactName", ct."chatId" AS "contactChatId", ct.notes AS "contactNotes", ' +
         'ct."trustLevel" AS "contactTrustLevel", ct."aiLockedUntil" AS "contactAiLockedUntil", ct."violationCount" AS "contactViolationCount", ' +

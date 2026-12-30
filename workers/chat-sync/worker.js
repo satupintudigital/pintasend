@@ -131,14 +131,14 @@ export async function runChatSync(env) {
     synced.conversation = await batchUpsert(
       client,
       "Conversation",
-      ["id", "tenantId", "channelAccountId", "contactId", "externalThreadId", "status", "priority", "assignedAgentId", "teamId", "unreadCount", "botPaused", "lastMessageAt", "lastMessagePreview", "lastDirection", "firstResponseAt", "operatorHandledAt", "resolvedAt", "snoozedUntil", "createdAt", "updatedAt"],
+      ["id", "tenantId", "channelAccountId", "contactId", "externalThreadId", "status", "priority", "assignedAgentId", "teamId", "unreadCount", "botPaused", "lastMessageAt", "lastMessagePreview", "lastDirection", "attributionJson", "aiPersonaId", "firstResponseAt", "operatorHandledAt", "resolvedAt", "snoozedUntil", "createdAt", "updatedAt"],
       ["id"],
-      ["status", "priority", "assignedAgentId", "teamId", "unreadCount", "botPaused", "lastMessageAt", "lastMessagePreview", "lastDirection", "firstResponseAt", "operatorHandledAt", "resolvedAt", "snoozedUntil", "updatedAt"],
+      ["status", "priority", "assignedAgentId", "teamId", "unreadCount", "botPaused", "lastMessageAt", "lastMessagePreview", "lastDirection", "attributionJson", "aiPersonaId", "firstResponseAt", "operatorHandledAt", "resolvedAt", "snoozedUntil", "updatedAt"],
       convRows,
       (r) => [
         r.id, r.tenantId, r.channelAccountId, r.contactId, r.externalThreadId, r.status, r.priority ?? "normal",
         r.assignedAgentId, r.teamId, Number(r.unreadCount ?? 0), toBool(r.botPaused), r.lastMessageAt, r.lastMessagePreview ?? "",
-        r.lastDirection ?? "incoming", r.firstResponseAt, r.operatorHandledAt ?? null, r.resolvedAt, r.snoozedUntil, r.createdAt, r.updatedAt,
+        r.lastDirection ?? "incoming", r.attributionJson ?? "{}", r.aiPersonaId ?? null, r.firstResponseAt, r.operatorHandledAt ?? null, r.resolvedAt, r.snoozedUntil, r.createdAt, r.updatedAt,
       ],
     );
     synced.agentWaitingQueue = await batchUpsert(
@@ -169,14 +169,18 @@ export async function runChatSync(env) {
     synced.aiUsageLog = await batchUpsert(
       client,
       "AiUsageLog",
-      ["id", "tenantId", "userId", "conversationId", "feature", "model", "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", "status", "errorMessage", "inputPreview", "outputPreview", "createdAt"],
+      ["id", "tenantId", "userId", "conversationId", "feature", "model", "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", "status", "errorMessage", "inputPreview", "outputPreview", "costUsd", "costIdr", "pricingSnapshotJson", "createdAt"],
       ["id"],
-      ["status", "errorMessage", "outputPreview"],
+      ["status", "errorMessage", "outputPreview", "costUsd", "costIdr", "pricingSnapshotJson"],
       aiRows,
       (r) => [
         r.id, r.tenantId, r.userId, r.conversationId, r.feature, r.model, Number(r.promptTokens ?? 0),
         Number(r.candidatesTokens ?? 0), Number(r.totalTokens ?? 0), Number(r.latencyMs ?? 0), r.status,
-        r.errorMessage, r.inputPreview, r.outputPreview, r.createdAt,
+        r.errorMessage, r.inputPreview, r.outputPreview,
+        r.costUsd != null ? Number(r.costUsd) : null,
+        r.costIdr != null ? Math.round(Number(r.costIdr)) : null,
+        r.pricingSnapshotJson ?? null,
+        r.createdAt,
       ],
     );
     synced.csatResponse = await batchUpsert(

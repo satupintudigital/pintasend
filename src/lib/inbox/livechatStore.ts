@@ -8,6 +8,10 @@ function widgetCacheKey(widgetKey: string): string {
   return `tenant:cfg:widget:${widgetKey}`;
 }
 
+function widgetByChannelKey(channelAccountId: string): string {
+  return `tenant:cfg:widget:ca:${channelAccountId}`;
+}
+
 export interface LivechatWidgetConfig {
   tenantId: string;
   channelAccountId: string;
@@ -17,6 +21,7 @@ export interface LivechatWidgetConfig {
   preChatForm: Record<string, unknown>;
   offlineMessage: string;
   isActive: boolean;
+  aiPersonaId?: string | null;
 }
 
 interface RawWidgetRow {
@@ -28,6 +33,7 @@ interface RawWidgetRow {
   preChatFormJson: string;
   offlineMessage: string;
   isActive: boolean | number;
+  aiPersonaId: string | null;
 }
 
 function parseJsonArray(raw: string): string[] {
@@ -60,6 +66,7 @@ function mapWidgetRow(row: RawWidgetRow): LivechatWidgetConfig {
     preChatForm: parseJsonObject(row.preChatFormJson),
     offlineMessage: row.offlineMessage ?? "",
     isActive: Boolean(row.isActive),
+    aiPersonaId: row.aiPersonaId ?? null,
   };
 }
 
@@ -85,7 +92,7 @@ export async function getLivechatWidgetByKey(widgetKey: string): Promise<Livecha
 
   try {
     const d1Row = await queryD1One<RawWidgetRow>(
-      'SELECT "widgetKey", "tenantId", "channelAccountId", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive" ' +
+      'SELECT "widgetKey", "tenantId", "channelAccountId", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive", "aiPersonaId" ' +
         'FROM "LivechatWidgetCache" WHERE "widgetKey" = ? LIMIT 1',
       [widgetKey],
     );
@@ -99,7 +106,7 @@ export async function getLivechatWidgetByKey(widgetKey: string): Promise<Livecha
   }
 
   const neonRow = await queryOne<RawWidgetRow>(
-    'SELECT "widgetKey", "tenantId", "channelAccountId", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive" ' +
+    'SELECT "widgetKey", "tenantId", "channelAccountId", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive", "aiPersonaId" ' +
       'FROM "LivechatWidget" WHERE "widgetKey" = $1 LIMIT 1',
     [widgetKey],
   );
@@ -107,6 +114,42 @@ export async function getLivechatWidgetByKey(widgetKey: string): Promise<Livecha
   const config = mapWidgetRow(neonRow);
   await kvPutRaw(widgetCacheKey(widgetKey), JSON.stringify({ v: config, ts: Date.now() }), WIDGET_KV_TTL_S);
   await syncLivechatWidgetToD1(config);
+  return config;
+}
+
+export async function getLivechatWidgetByChannelAccountId(
+  channelAccountId: string,
+): Promise<LivechatWidgetConfig | null> {
+  if (!channelAccountId) return null;
+  const raw = await kvGetRaw(widgetByChannelKey(channelAccountId));
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { v?: LivechatWidgetConfig; ts?: number };
+      if (parsed?.v && typeof parsed.ts === "number" && Date.now() - parsed.ts < WIDGET_KV_TTL_S * 1000) {
+        return parsed.v;
+      }
+    } catch {}
+  }
+  try {
+    const d1Row = await queryD1One<RawWidgetRow>(
+      'SELECT "widgetKey", "tenantId", "channelAccountId", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive", "aiPersonaId" ' +
+        'FROM "LivechatWidgetCache" WHERE "channelAccountId" = ? LIMIT 1',
+      [channelAccountId],
+    );
+    if (d1Row) {
+      const config = mapWidgetRow(d1Row);
+      await kvPutRaw(widgetByChannelKey(channelAccountId), JSON.stringify({ v: config, ts: Date.now() }), WIDGET_KV_TTL_S);
+      return config;
+    }
+  } catch {}
+  const neonRow = await queryOne<RawWidgetRow>(
+    'SELECT "widgetKey", "tenantId", "channelAccountId", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive", "aiPersonaId" ' +
+      'FROM "LivechatWidget" WHERE "channelAccountId" = $1 LIMIT 1',
+    [channelAccountId],
+  );
+  if (!neonRow) return null;
+  const config = mapWidgetRow(neonRow);
+  await kvPutRaw(widgetByChannelKey(channelAccountId), JSON.stringify({ v: config, ts: Date.now() }), WIDGET_KV_TTL_S);
   return config;
 }
 
@@ -154,13 +197,18 @@ export async function syncLivechatWidgetToD1(config: LivechatWidgetConfig): Prom
       JSON.stringify({ v: config, ts: Date.now() }),
       WIDGET_KV_TTL_S,
     ).catch(() => {});
+    await kvPutRaw(
+      widgetByChannelKey(config.channelAccountId),
+      JSON.stringify({ v: config, ts: Date.now() }),
+      WIDGET_KV_TTL_S,
+    ).catch(() => {});
   } catch {
     // Best-effort — jangan gagalkan penyimpanan D1/Neon.
   }
   try {
     await queryD1(
-      'INSERT INTO "LivechatWidgetCache" ("widgetKey", "tenantId", "channelAccountId", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive", "updatedAt") ' +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      'INSERT INTO "LivechatWidgetCache" ("widgetKey", "tenantId", "channelAccountId", "allowedDomainsJson", "themeJson", "preChatFormJson", "offlineMessage", "isActive", "aiPersonaId", "updatedAt") ' +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         'ON CONFLICT ("widgetKey") DO UPDATE SET ' +
         '"tenantId" = excluded."tenantId", ' +
         '"channelAccountId" = excluded."channelAccountId", ' +
@@ -169,6 +217,7 @@ export async function syncLivechatWidgetToD1(config: LivechatWidgetConfig): Prom
         '"preChatFormJson" = excluded."preChatFormJson", ' +
         '"offlineMessage" = excluded."offlineMessage", ' +
         '"isActive" = excluded."isActive", ' +
+        '"aiPersonaId" = excluded."aiPersonaId", ' +
         '"updatedAt" = excluded."updatedAt"',
       [
         config.widgetKey,
@@ -179,6 +228,7 @@ export async function syncLivechatWidgetToD1(config: LivechatWidgetConfig): Prom
         JSON.stringify(config.preChatForm),
         config.offlineMessage,
         config.isActive ? 1 : 0,
+        config.aiPersonaId ?? null,
         new Date().toISOString(),
       ],
     );

@@ -38,6 +38,7 @@ const KIND_LABEL: Record<string, string> = {
   renewal_subscription: "Perpanjangan",
   addon: "Add-on",
   topup: "Top-up",
+  ai_wallet_topup: "Top-up AI Wallet",
 };
 
 const VALID_STATUSES = new Set(["", "pending", "paid", "expired", "cancelled"]);
@@ -47,6 +48,7 @@ const VALID_KINDS = new Set([
   "renewal_subscription",
   "addon",
   "topup",
+  "ai_wallet_topup",
 ]);
 const VALID_SORT_BY = new Set([
   "createdAt",
@@ -539,6 +541,7 @@ export function OrdersTable({ initial, initialTotal }: OrdersTableProps) {
               <option value="renewal_subscription">Perpanjangan</option>
               <option value="addon">Add-on</option>
               <option value="topup">Top-up</option>
+              <option value="ai_wallet_topup">Top-up AI Wallet</option>
             </Select>
             <a
               href={exportUrl}

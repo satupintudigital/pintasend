@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/tenantGate", () => ({ getTenantActivation: vi.fn() }));
-vi.mock("@/lib/catalog", () => ({ getPublicCatalog: vi.fn() }));
+vi.mock("@/lib/catalog", () => ({ getPublicCatalog: vi.fn(), getBillingCatalog: vi.fn() }));
 vi.mock("@/lib/billing", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/billing")>();
   return { ...actual, createOrder: vi.fn() };
@@ -10,13 +10,14 @@ vi.mock("@/lib/billing", async (importOriginal) => {
 
 import { auth } from "@/lib/auth";
 import { getTenantActivation } from "@/lib/tenantGate";
-import { getPublicCatalog } from "@/lib/catalog";
+import { getBillingCatalog, getPublicCatalog } from "@/lib/catalog";
 import { createOrder } from "@/lib/billing";
 import { POST } from "./route";
 
 const mockedAuth = vi.mocked(auth);
 const mockedActivation = vi.mocked(getTenantActivation);
-const mockedCatalog = vi.mocked(getPublicCatalog);
+const mockedCatalog = vi.mocked(getBillingCatalog);
+void getPublicCatalog;
 const mockedCreateOrder = vi.mocked(createOrder);
 
 const catalog = {

@@ -3,9 +3,19 @@ import { GET } from "./route";
 import { auth } from "@/lib/auth";
 import { getAiUsageSummary } from "@/lib/ai/knowledgeStore";
 import { getLatestPricingNoticeForTenant } from "@/lib/ai/modelAliases";
+import { DEMO_PLAN_ID } from "@/lib/demoTrial";
+import { getTenantActivation } from "@/lib/tenantGate";
 
 vi.mock("@/lib/auth", () => ({
   auth: vi.fn(),
+}));
+
+vi.mock("@/lib/quota", () => ({
+  checkAiReplyQuota: vi.fn().mockResolvedValue({ ok: true, used: 12, max: 50 }),
+}));
+
+vi.mock("@/lib/tenantGate", () => ({
+  getTenantActivation: vi.fn(),
 }));
 
 vi.mock("@/lib/ai/knowledgeStore", () => ({
@@ -87,6 +97,14 @@ describe("GET /api/bot/ai-usage role scoping", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getAiUsageSummary).mockResolvedValue(sampleSummary as never);
+    vi.mocked(getTenantActivation).mockResolvedValue({
+      activatedAt: "2026-12-01T00:00:00Z",
+      suspendedAt: null,
+      planId: "plan-paid",
+      trialEndsAt: null,
+      trialExpired: false,
+      pending: false,
+    });
     vi.mocked(getLatestPricingNoticeForTenant).mockResolvedValue({
       changeId: "chg-1",
       scope: "global",
@@ -123,8 +141,41 @@ describe("GET /api/bot/ai-usage role scoping", () => {
     const json = (await res.json()) as { ok: boolean; data: Record<string, unknown> };
 
     expect(json.data.canViewCost).toBe(true);
+    expect(json.data.accountContext).toEqual({
+      isDemo: false,
+      trialEndsAt: null,
+      trialExpired: false,
+    });
     expect(json.data.estimatedCostIdr).toBe(192);
     expect(json.data.pricingNotice).toMatchObject({ changeId: "chg-1" });
     expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].estimatedCostIdr).toBe(38);
+  });
+
+  it("marks accountContext.isDemo and suppresses pricingNotice for Demo 14 Hari tenant", async () => {
+    vi.mocked(auth).mockResolvedValue({
+      user: { id: "u1", tenantId: "t-demo", role: "owner" },
+    } as never);
+    vi.mocked(getTenantActivation).mockResolvedValueOnce({
+      activatedAt: "2026-12-22T01:55:22.542Z",
+      suspendedAt: null,
+      planId: DEMO_PLAN_ID,
+      trialEndsAt: "2027-01-05T01:55:22.268Z",
+      trialExpired: false,
+      pending: false,
+    });
+
+    const res = await GET(new Request("https://pintasend.test/api/bot/ai-usage?period=monthly"));
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { ok: boolean; data: Record<string, unknown> };
+
+    expect(json.data.canViewCost).toBe(true);
+    expect(json.data.accountContext).toEqual({
+      isDemo: true,
+      trialEndsAt: "2027-01-05T01:55:22.268Z",
+      trialExpired: false,
+    });
+    expect(json.data.dailyAiQuota).toEqual({ used: 12, max: 50 });
+    expect(json.data.pricingNotice).toBeNull();
+    expect(getLatestPricingNoticeForTenant).not.toHaveBeenCalled();
   });
 });

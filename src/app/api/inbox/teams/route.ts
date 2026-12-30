@@ -36,16 +36,22 @@ export async function GET() {
   if (!hasPermission(principal, "inbox:manage")) return forbidden();
 
   try {
-    const [cfg, channels, membersRes] = await Promise.all([
+    const [cfg, channels, membersRes, scopeRows] = await Promise.all([
       getRoutingConfigRaw(principal.tenantId),
       listChannels(principal.tenantId),
       listTenantMembers(principal.tenantId, { page: 1, limit: 100 }).catch(() => null),
+      query<{ id: string; inboxScope: string | null }>(
+        'SELECT id, "inboxScope" FROM "User" WHERE "tenantId" = $1',
+        [principal.tenantId],
+      ).catch(() => []),
     ]);
+    const scopeMap = new Map(scopeRows.map((r) => [r.id, r.inboxScope]));
     const agents = (membersRes?.users ?? []).map((u) => ({
       id: u.id,
       name: u.name,
       email: u.email,
       role: u.role,
+      inboxScope: scopeMap.get(u.id) ?? null,
     }));
     return Response.json({
       ok: true,

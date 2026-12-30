@@ -1,6 +1,12 @@
 import { auth } from "@/lib/auth";
 import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
-import { listLlmModelMappings } from "@/lib/ai/modelAliases";
+import {
+  isWithinFirstPaidPromo,
+  listLlmModelMappings,
+  normalizeAiWeight,
+  resolveEffectiveAiWeight,
+} from "@/lib/ai/modelAliases";
+import { getTenantConfig } from "@/lib/tenantConfig";
 
 export async function GET() {
   const principal = parsePrincipal(await auth());
@@ -10,16 +16,32 @@ export async function GET() {
   }
 
   try {
-    const mappings = await listLlmModelMappings();
+    const [mappings, tenantCfg] = await Promise.all([
+      listLlmModelMappings(),
+      getTenantConfig(principal.tenantId).catch(() => null),
+    ]);
+    const firstPaidAt = tenantCfg?.firstPaidAt ?? null;
+    const promoActive = isWithinFirstPaidPromo(firstPaidAt);
     // Strictly whitelabel: never expose provider, realModel, costs, baseUrl, or apiKeyEnv.
     const models = mappings
       .filter((m) => m.isActive)
-      .map((m) => ({
-        id: m.id,
-        displayName: m.displayName,
-        isDefault: Boolean(m.isDefault),
-      }));
-    return Response.json({ ok: true, models });
+      .map((m) => {
+        const aiWeight = normalizeAiWeight(m.aiWeight, 1);
+        const effectiveAiWeight = resolveEffectiveAiWeight({
+          baseWeight: aiWeight,
+          displayName: m.displayName,
+          firstPaidAt,
+        });
+        return {
+          id: m.id,
+          displayName: m.displayName,
+          isDefault: Boolean(m.isDefault),
+          aiWeight,
+          effectiveAiWeight,
+          promoApplied: effectiveAiWeight < aiWeight,
+        };
+      });
+    return Response.json({ ok: true, models, promoActive });
   } catch (err) {
     console.error("api/bot/ai-models GET:", err);
     return Response.json({ error: "Gagal memuat daftar model AI" }, { status: 500 });

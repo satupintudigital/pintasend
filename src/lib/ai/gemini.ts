@@ -2,10 +2,13 @@ import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { query } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import { markWorkSignal } from "@/lib/workSignal";
+import { getTenantConfig } from "@/lib/tenantConfig";
 import { getDailyFxRate } from "./fxRate";
 import {
   listLlmModelMappings,
+  normalizeUsageWeight,
   resolveEffectiveAiPricing,
+  resolveEffectiveAiWeight,
   resolveMaskedModel,
   type AiFeatureKey,
 } from "./modelAliases";
@@ -59,10 +62,18 @@ export async function recordAiUsage(input: {
   errorMessage?: string | null;
   inputPreview?: string | null;
   outputPreview?: string | null;
+  weight?: number;
+  walletChargedIdr?: number;
 }): Promise<void> {
   try {
     const id = uuidv7();
     let provider: string = input.provider ?? "unknown";
+    let weight =
+      input.weight !== undefined ? normalizeUsageWeight(input.weight, 1) : 1;
+    const walletChargedIdr =
+      typeof input.walletChargedIdr === "number" && Number.isFinite(input.walletChargedIdr) && input.walletChargedIdr > 0
+        ? Math.trunc(input.walletChargedIdr)
+        : 0;
     let costUsd: number | null = null;
     let costIdr: number | null = null;
     let realCostUsd: number | null = null;
@@ -73,9 +84,10 @@ export async function recordAiUsage(input: {
     let pricingSnapshotJson: string | null = null;
 
     try {
-      const [mappings, pricing] = await Promise.all([
+      const [mappings, pricing, tenantCfg] = await Promise.all([
         listLlmModelMappings(),
         resolveEffectiveAiPricing(input.tenantId),
+        getTenantConfig(input.tenantId).catch(() => null),
       ]);
       const normalizedModel = (input.model || "").trim().toLowerCase();
       const matchedMapping = mappings.find(
@@ -83,6 +95,13 @@ export async function recordAiUsage(input: {
       );
       if (!input.provider && matchedMapping?.provider) {
         provider = matchedMapping.provider;
+      }
+      if (input.weight === undefined && matchedMapping?.aiWeight !== undefined) {
+        weight = resolveEffectiveAiWeight({
+          baseWeight: matchedMapping.aiWeight,
+          displayName: matchedMapping.displayName,
+          firstPaidAt: tenantCfg?.firstPaidAt ?? null,
+        });
       }
 
       const masked = resolveMaskedModel(input.model, mappings);
@@ -191,13 +210,15 @@ export async function recordAiUsage(input: {
       profitIdr,
       fxBaseRate,
       fxSellRate,
+      weight,
+      walletChargedIdr,
       pricingSnapshotJson,
     ];
     const d1 = await getChatD1();
     if (d1) {
       await queryChatD1(
-        'INSERT INTO "AiUsageLog" (id, "tenantId", "userId", "conversationId", feature, provider, model, "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", status, "errorMessage", "inputPreview", "outputPreview", "costUsd", "costIdr", "realCostUsd", "realCostIdr", "profitIdr", "fxBaseRate", "fxSellRate", "pricingSnapshotJson", "createdAt") ' +
-          "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+        'INSERT INTO "AiUsageLog" (id, "tenantId", "userId", "conversationId", feature, provider, model, "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", status, "errorMessage", "inputPreview", "outputPreview", "costUsd", "costIdr", "realCostUsd", "realCostIdr", "profitIdr", "fxBaseRate", "fxSellRate", weight, "walletChargedIdr", "pricingSnapshotJson", "createdAt") ' +
+          "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
         [...params, new Date().toISOString()],
         d1,
       );
@@ -209,8 +230,8 @@ export async function recordAiUsage(input: {
     }
 
     await query(
-      'INSERT INTO "AiUsageLog" (id, "tenantId", "userId", "conversationId", feature, provider, model, "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", status, "errorMessage", "inputPreview", "outputPreview", "costUsd", "costIdr", "realCostUsd", "realCostIdr", "profitIdr", "fxBaseRate", "fxSellRate", "pricingSnapshotJson") ' +
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)",
+      'INSERT INTO "AiUsageLog" (id, "tenantId", "userId", "conversationId", feature, provider, model, "promptTokens", "candidatesTokens", "totalTokens", "latencyMs", status, "errorMessage", "inputPreview", "outputPreview", "costUsd", "costIdr", "realCostUsd", "realCostIdr", "profitIdr", "fxBaseRate", "fxSellRate", weight, "walletChargedIdr", "pricingSnapshotJson") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)",
       params,
     );
     if (costIdr && costIdr > 0) {

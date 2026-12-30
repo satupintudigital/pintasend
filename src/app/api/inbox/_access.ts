@@ -1,9 +1,9 @@
 import { auth } from "@/lib/auth";
-import { parsePrincipal, unauthorized, type InboxScope, type Principal } from "@/lib/abac";
+import { INBOX_SCOPES, parsePrincipal, unauthorized, type InboxScope, type Principal } from "@/lib/abac";
 import { query, queryOne } from "@/lib/db";
 import { readMemberAccessCache, writeMemberAccessCache } from "@/lib/inbox/memberAccess";
 
-const VALID_SCOPES = new Set<InboxScope>(["all", "team", "assigned_only"]);
+const VALID_SCOPES = new Set<InboxScope>(INBOX_SCOPES);
 
 export async function requireInboxPrincipal(): Promise<
   { ok: true; principal: Principal } | { ok: false; response: Response }

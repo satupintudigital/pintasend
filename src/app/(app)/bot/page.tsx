@@ -6,6 +6,11 @@ import { listBotRules, type BotRule } from "@/lib/botRules";
 import { getAiBotConfig } from "@/lib/ai/knowledgeStore";
 import { getAiSetupProgress, isAiSetupPending } from "@/lib/ai/setupWizard";
 import { AiKnowledgePanel } from "@/components/bot/AiKnowledgePanel";
+import { DemoPersonaSwitcherCard } from "@/components/bot/DemoPersonaSwitcherCard";
+import { PersonaPanel } from "@/components/bot/PersonaPanel";
+import { canSwitchDemoPersona } from "@/lib/ai/demoPersonaAccess";
+import { DEMO_PLAN_ID } from "@/lib/demoTrial";
+import { getTenantActivation } from "@/lib/tenantGate";
 import { Robot, Sparkle } from "@phosphor-icons/react/dist/ssr";
 
 export const metadata = {
@@ -45,6 +50,11 @@ export default async function BotRulesPage() {
   }
 
   const canManage = hasPermission(principal, "bot:manage");
+  const canSwitchDemo = canSwitchDemoPersona(principal, principal.tenantId);
+  const activation = await getTenantActivation(principal.tenantId, {
+    includePlanId: true,
+  }).catch(() => null);
+  const isDemoPlan = activation?.planId === DEMO_PLAN_ID;
 
   return (
     <div className="space-y-6">
@@ -76,6 +86,8 @@ export default async function BotRulesPage() {
           </Link>
         )}
       </div>
+      {!isDemoPlan && canSwitchDemo && <DemoPersonaSwitcherCard />}
+      {!isDemoPlan && <PersonaPanel canManage={canManage} />}
       <AiKnowledgePanel initialRules={initialRules} />
     </div>
   );

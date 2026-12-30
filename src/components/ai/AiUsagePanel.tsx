@@ -83,6 +83,8 @@ interface AiUsageSummary {
     max: number;
   } | null;
   totalCalls: number;
+  faqInstantCalls?: number;
+  faqInstantPercent?: number;
   totalPromptTokens: number;
   totalCandidatesTokens: number;
   totalTokens: number;
@@ -124,6 +126,7 @@ const MIN_TENANT_CAP_IDR = 10_000;
 
 const FEATURE_LABELS: Record<string, string> = {
   auto_reply: "Auto-Reply",
+  faq_instant: "FAQ Instan (0 Kredit)",
   playground: "Playground",
   template_generate: "Template Generator",
   campaign_generate: "Broadcast Generator",
@@ -134,6 +137,8 @@ const FEATURE_LABELS: Record<string, string> = {
 const FEATURE_DESCRIPTIONS: Record<string, string> = {
   auto_reply:
     "Balasan otomatis AI ke chat masuk pelanggan berdasarkan Knowledge Base.",
+  faq_instant:
+    "Jawaban instan dari FAQ resmi yang cocok sangat tinggi (0 kredit kuota AI).",
   playground:
     "Uji coba simulasi jawaban AI dari dashboard (tidak dikirim ke pelanggan).",
   template_generate:
@@ -1213,6 +1218,18 @@ export function AiUsagePanel({
           </div>
         )}
       </div>
+
+      {(usage?.faqInstantCalls ?? 0) > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-900">
+          <span>
+            <strong className="font-semibold">FAQ Instan (0 Kredit)</strong> menghemat{" "}
+            <strong className="bk-tabular font-semibold">
+              {formatNumber(usage?.faqInstantCalls ?? 0)} balasan
+            </strong>{" "}
+            ({(usage?.faqInstantPercent ?? 0).toFixed(1)}% dari total balasan otomatis) tanpa memotong kuota AI.
+          </span>
+        </div>
+      )}
 
       {/* Filter Bar */}
       <div className="rounded-2xl border border-line bg-surface p-4">

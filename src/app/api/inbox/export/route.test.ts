@@ -102,6 +102,7 @@ describe("GET /api/inbox/export", () => {
       csatAvg: 4.5,
       csatCount: 2,
       channels: [],
+      attribution: [],
       agents: [
         {
           agentId: "u1",

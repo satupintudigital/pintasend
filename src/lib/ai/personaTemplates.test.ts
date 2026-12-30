@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import {
+  formatPersonaListReply,
+  getPersonaTemplateByKey,
+  listPersonaTemplates,
+  parsePersonaCommand,
+  resolvePersonaTemplateAlias,
+} from "./personaTemplates";
+
+describe("personaTemplates", () => {
+  it("exposes all 8 required templates with unique keys and aliases", () => {
+    const templates = listPersonaTemplates();
+    expect(templates).toHaveLength(8);
+    const keys = new Set(templates.map((t) => t.key));
+    expect(keys.size).toBe(8);
+    const seenAliases = new Set<string>();
+    for (const t of templates) {
+      expect(t.defaultName.length).toBeGreaterThan(0);
+      expect(t.defaultName.length).toBeLessThanOrEqual(80);
+      expect(t.systemPrompt.length).toBeGreaterThan(50);
+      expect(t.systemPrompt.length).toBeLessThanOrEqual(2500);
+      expect(t.sampleKbEntries.length).toBeGreaterThan(0);
+      expect(t.sampleKbEntries.length).toBeLessThanOrEqual(6);
+      for (const alias of t.aliases) {
+        expect(seenAliases.has(alias)).toBe(false);
+        seenAliases.add(alias);
+      }
+    }
+  });
+
+  it("enforces commerce connector only on toko_online", () => {
+    for (const t of listPersonaTemplates()) {
+      expect(t.supportsCommerceConnector).toBe(t.key === "toko_online");
+    }
+  });
+
+  it("enforces non-diagnostic medical guardrails on RS and Klinik templates", () => {
+    for (const key of ["booking_rs", "booking_klinik"]) {
+      const t = getPersonaTemplateByKey(key);
+      expect(t).not.toBeNull();
+      expect(t!.systemPrompt.toLowerCase()).toContain("diagnosis");
+      expect(t!.systemPrompt.toLowerCase()).toMatch(/igd|119/);
+    }
+  });
+
+  it("resolves Indonesian aliases case-insensitively", () => {
+    expect(resolvePersonaTemplateAlias("TOKO")?.key).toBe("toko_online");
+    expect(resolvePersonaTemplateAlias("pmb")?.key).toBe("pmb_kampus");
+    expect(resolvePersonaTemplateAlias("rs")?.key).toBe("booking_rs");
+    expect(resolvePersonaTemplateAlias("puskesmas")?.key).toBe("booking_klinik");
+    expect(resolvePersonaTemplateAlias("kafe")?.key).toBe("resto_kafe");
+    expect(resolvePersonaTemplateAlias("rumah")?.key).toBe("properti");
+    expect(resolvePersonaTemplateAlias("bengkel")?.key).toBe("jasa_servis");
+    expect(resolvePersonaTemplateAlias("default")?.key).toBe("pintasend_saas");
+    expect(resolvePersonaTemplateAlias("tidak-ada")).toBeNull();
+  });
+
+  it("parses #persona commands cleanly and ignores normal chat", () => {
+    expect(parsePersonaCommand("#persona")).toEqual({ type: "list" });
+    expect(parsePersonaCommand("  #Persona  LIST  ")).toEqual({ type: "list" });
+    expect(parsePersonaCommand("#persona reset")).toEqual({ type: "reset" });
+    expect(parsePersonaCommand("#persona toko")).toEqual({ type: "switch", alias: "toko" });
+    expect(parsePersonaCommand("halo kak, ada stok baju?")).toBeNull();
+    expect(parsePersonaCommand("#promo")).toBeNull();
+  });
+
+  it("formats persona list reply with commands", () => {
+    const msg = formatPersonaListReply("toko_online");
+    expect(msg).toContain("#persona toko");
+    expect(msg).toContain("#persona rs");
+    expect(msg).toContain("#persona reset");
+    expect(msg).toContain("Aktif");
+  });
+});

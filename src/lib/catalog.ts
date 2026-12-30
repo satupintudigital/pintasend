@@ -24,6 +24,11 @@ export interface PublicPlan {
   maxCampaignsPerMonth: number | null;
   maxBroadcastRecipients: number | null;
   includesDelay: boolean;
+  includesWatermarkRemoval?: boolean;
+  includesCampaign?: boolean;
+  includesAiAssistant?: boolean;
+  waiveActivationFee?: boolean;
+  isPublic?: boolean;
   features: string[];
 }
 
@@ -84,12 +89,14 @@ export function buildPlanFeatures(p: FeatureSource): string[] {
   return features;
 }
 
-export async function getPublicCatalog(): Promise<PublicCatalog> {
+export async function getCatalog(opts?: { includeNonPublic?: boolean }): Promise<PublicCatalog> {
+  const includeNonPublic = opts?.includeNonPublic === true;
   const planRows = await query<{
     id: string;
     name: string;
     tagline: string;
     kind: string;
+    isPublic: boolean;
     priceMonthly: number | null;
     maxMessagesPerMonth: number | null;
     maxDevices: number;
@@ -102,11 +109,18 @@ export async function getPublicCatalog(): Promise<PublicCatalog> {
     maxCampaignsPerMonth: number | null;
     maxBroadcastRecipients: number | null;
     includesDelay: boolean;
+    includesWatermarkRemoval: boolean;
+    includesCampaign: boolean;
+    includesAiAssistant: boolean;
+    waiveActivationFee: boolean;
   }>(
-    'SELECT id, name, tagline, kind, "priceMonthly", "maxMessagesPerMonth", "maxDevices", "maxUsers", ' +
+    'SELECT id, name, tagline, kind, "isPublic", "priceMonthly", "maxMessagesPerMonth", "maxDevices", "maxUsers", ' +
       '"maxStorageMb", "maxFaq", "maxMonthlyActiveUsers", "maxContacts", "maxAiRepliesPerMonth", ' +
-      '"maxCampaignsPerMonth", "maxBroadcastRecipients", "includesDelay" FROM "Plan" ' +
-      'WHERE "isActive" = true AND "isPublic" = true ORDER BY "sortOrder" ASC, name ASC',
+      '"maxCampaignsPerMonth", "maxBroadcastRecipients", "includesDelay", ' +
+      '"includesWatermarkRemoval", "includesCampaign", "includesAiAssistant", "waiveActivationFee" FROM "Plan" ' +
+      (includeNonPublic
+        ? 'WHERE "isActive" = true ORDER BY "sortOrder" ASC, name ASC'
+        : 'WHERE "isActive" = true AND "isPublic" = true ORDER BY "sortOrder" ASC, name ASC'),
   );
   const addonRows = await query<{
     key: string;
@@ -135,4 +149,13 @@ export async function getPublicCatalog(): Promise<PublicCatalog> {
     addons: addonRows,
     settings,
   };
+}
+
+export async function getPublicCatalog(): Promise<PublicCatalog> {
+  return getCatalog({ includeNonPublic: false });
+}
+
+/** Katalog billing server-side — mencakup plan non-publik (Kampus Starter/Pro) yang isActive. */
+export async function getBillingCatalog(): Promise<PublicCatalog> {
+  return getCatalog({ includeNonPublic: true });
 }

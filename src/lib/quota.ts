@@ -98,12 +98,12 @@ export async function countFaqEntries(tenantId: string): Promise<number> {
 
 async function countActiveAddon(tenantId: string, key: string): Promise<number> {
   const rows = await query<{ count: number }>(
-    'SELECT COUNT(*)::int AS count FROM "TenantAddon" ' +
+    'SELECT COALESCE(SUM(COALESCE(quantity, 1)), 0)::int AS count FROM "TenantAddon" ' +
       'WHERE "tenantId" = $1 AND key = $2 AND active = true ' +
       'AND ("activeUntil" IS NULL OR "activeUntil" > NOW())',
     [tenantId, key],
   );
-  return rows[0]?.count ?? 0;
+  return Number(rows[0]?.count ?? 0);
 }
 
 // Kuota FAQ/Knowledge Base = Plan.maxFaq + bonus add-on Extra FAQ.
@@ -127,24 +127,24 @@ export async function countAiRepliesThisMonth(tenantId: string): Promise<number>
     if (d1) {
       const startUtcIso = new Date(startWib).toISOString();
       const row = await queryChatD1One<{ count: number }>(
-        'SELECT COUNT(*) AS count FROM "AiUsageLog" ' +
+        'SELECT COALESCE(SUM(COALESCE(weight, 1)), 0) AS count FROM "AiUsageLog" ' +
           "WHERE \"tenantId\" = ?1 AND feature = 'auto_reply' AND status = 'success' " +
-          'AND "createdAt" >= ?2',
+          'AND COALESCE("walletChargedIdr", 0) = 0 AND "createdAt" >= ?2',
         [tenantId, startUtcIso],
         d1,
       );
-      return Number(row?.count ?? 0);
+      return Math.round(Number(row?.count ?? 0) * 100) / 100;
     }
   } catch {
     // Fallback ke Neon bila D1 sedang tidak tersedia.
   }
   const rows = await query<{ count: number }>(
-    'SELECT COUNT(*)::int AS count FROM "AiUsageLog" ' +
+    'SELECT COALESCE(SUM(COALESCE(weight, 1)), 0)::double precision AS count FROM "AiUsageLog" ' +
       "WHERE \"tenantId\" = $1 AND feature = 'auto_reply' AND status = 'success' " +
-      'AND "createdAt" >= $2',
+      'AND COALESCE("walletChargedIdr", 0) = 0 AND "createdAt" >= $2',
     [tenantId, startWib],
   );
-  return rows[0]?.count ?? 0;
+  return Math.round(Number(rows[0]?.count ?? 0) * 100) / 100;
 }
 
 export async function countRawAiRepliesToday(

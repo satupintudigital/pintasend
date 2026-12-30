@@ -1,7 +1,8 @@
 import { kvDelete, kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { query } from "@/lib/db";
 
-export type MemberInboxScope = "all" | "team" | "assigned_only";
+export type MemberInboxScope = "all" | "team" | "assigned_only" | "mine_only";
+const MEMBER_INBOX_SCOPES = new Set<MemberInboxScope>(["all", "team", "assigned_only", "mine_only"]);
 
 export interface MemberInboxAccess {
   scope: MemberInboxScope;
@@ -29,7 +30,7 @@ export async function readMemberAccessCache(
     const v = parsed.v;
     if (
       !v ||
-      (v.scope !== "all" && v.scope !== "team" && v.scope !== "assigned_only") ||
+      !MEMBER_INBOX_SCOPES.has(v.scope) ||
       !Array.isArray(v.memberTeamIds)
     ) {
       return null;

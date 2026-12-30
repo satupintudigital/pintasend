@@ -5,6 +5,7 @@ import {
   deleteKnowledgeEntry,
   listKnowledgeEntries,
 } from "@/lib/ai/knowledgeStore";
+import { evaluateDirectReplySuitability } from "@/lib/ai/directReplyCheck";
 import { checkFaqQuota } from "@/lib/quota";
 
 export async function GET() {
@@ -43,15 +44,35 @@ export async function POST(req: Request) {
     category?: unknown;
     content?: unknown;
     keywords?: unknown;
+    directReplyEnabled?: unknown;
+    sampleQuestions?: unknown;
   } | null;
 
   const title = typeof raw?.title === "string" ? raw.title.trim() : "";
   const content = typeof raw?.content === "string" ? raw.content.trim() : "";
   const category = typeof raw?.category === "string" ? raw.category.trim() : "Umum";
   const keywords = typeof raw?.keywords === "string" ? raw.keywords.trim() : "";
+  const directReplyEnabled = Boolean(raw?.directReplyEnabled);
+  const sampleQuestions =
+    typeof raw?.sampleQuestions === "string" ? raw.sampleQuestions.trim().slice(0, 2000) : "";
 
   if (!title || !content) {
     return Response.json({ error: "Judul dan konten wajib diisi" }, { status: 400 });
+  }
+
+  if (directReplyEnabled) {
+    const check = evaluateDirectReplySuitability({
+      title,
+      category,
+      content,
+      sampleQuestions,
+    });
+    if (!check.canEnable) {
+      return Response.json(
+        { error: `Tidak dapat mengaktifkan Jawab Instan (0 Kredit): ${check.summary}` },
+        { status: 400 },
+      );
+    }
   }
 
   try {
@@ -70,6 +91,8 @@ export async function POST(req: Request) {
       category,
       content,
       keywords,
+      directReplyEnabled,
+      sampleQuestions,
       createdBy: principal.id,
     });
     return Response.json({ ok: true, data: created }, { status: 201 });

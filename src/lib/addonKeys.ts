@@ -7,6 +7,7 @@
 export const ADDON_KEYS = [
   "random_delay",
   "remove_watermark",
+  "campaign",
   "extra_storage_5gb",
   "extra_storage_10gb",
   "extra_ai_500",
@@ -15,10 +16,11 @@ export const ADDON_KEYS = [
   "ocr_basic",
   "ocr_standard",
   "ocr_smart",
+  "byok",
 ] as const;
 export type AddonKey = (typeof ADDON_KEYS)[number];
 
-/** Key addon yang dikenal sistem (termasuk campaign — dibaca tenantConfig). */
+/** Key addon yang dikenal sistem. */
 export const KNOWN_ADDON_KEYS = [
   "random_delay",
   "remove_watermark",
@@ -31,6 +33,7 @@ export const KNOWN_ADDON_KEYS = [
   "ocr_basic",
   "ocr_standard",
   "ocr_smart",
+  "byok",
 ] as const;
 
 export const RANDOM_DELAY_ADDON_KEY = "random_delay" as const;
@@ -44,6 +47,7 @@ export const AI_CHAT_ASSISTANT_ADDON_KEY = "ai_chat_assistant" as const;
 export const OCR_BASIC_ADDON_KEY = "ocr_basic" as const;
 export const OCR_STANDARD_ADDON_KEY = "ocr_standard" as const;
 export const OCR_SMART_ADDON_KEY = "ocr_smart" as const;
+export const BYOK_ADDON_KEY = "byok" as const;
 
 /** Prioritas tier OCR bila tenant memiliki lebih dari satu (tidak digabung). */
 export const OCR_TIER_PRIORITY = ["smart", "standard", "basic"] as const;
@@ -55,6 +59,30 @@ export const OCR_TIER_QUOTAS: Record<OcrTier, number> = {
   standard: 500,
   smart: 1000,
 };
+
+/** Tarif overage OCR per gambar (dipotong dari AI Wallet bila kuota paket habis). */
+export const OCR_OVERAGE_PRICE_IDR: Record<OcrTier, number> = {
+  basic: 250,
+  standard: 1000,
+  smart: 1500,
+};
+
+/** Diskon tarif otomatis saat saldo AI Wallet dipakai di luar kuota paket (−35%). */
+export const AI_WALLET_PREPAID_DISCOUNT = 0.35;
+/** Minimal top-up saldo AI Wallet 1:1 (Rupiah). */
+export const AI_WALLET_MIN_TOPUP_IDR = 50_000;
+
+/** Key add-on kuota yang mendukung stacking (TenantAddon.quantity > 1). */
+export const STACKABLE_ADDON_KEYS = new Set<string>([
+  EXTRA_STORAGE_5GB_ADDON_KEY,
+  EXTRA_STORAGE_10GB_ADDON_KEY,
+  EXTRA_AI_500_ADDON_KEY,
+  EXTRA_FAQ_50_ADDON_KEY,
+]);
+
+export function isStackableAddonKey(key: string): boolean {
+  return STACKABLE_ADDON_KEYS.has(key);
+}
 
 /** Konstanta kuota & overflow OCR khusus masa Demo 14 Hari. */
 export const DEMO_OCR_TIER: OcrTier = "basic";
@@ -121,6 +149,10 @@ export const ADDON_KEY_LABELS: Record<string, { label: string; desc: string }> =
   ocr_smart: {
     label: "OCR Smart",
     desc: "Analisa gambar otomatis 3-tahap (filter, deteksi duplikat, eskalasi).",
+  },
+  byok: {
+    label: "BYOK (Bring Your Own Key)",
+    desc: "Gunakan API key LLM milik sendiri untuk model AI lanjutan (tagihan token langsung ke penyedia).",
   },
 };
 

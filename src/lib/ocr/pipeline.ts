@@ -1,5 +1,6 @@
 import { type OcrTier } from "@/lib/addonKeys";
 import { recordAiUsage } from "@/lib/ai/gemini";
+import { checkTenantSpendCap } from "@/lib/ai/spendCap";
 import {
   OCR_NOT_CONFIGURED_MESSAGE,
   OCR_RETRY_ENQUEUED_MESSAGE,
@@ -455,6 +456,7 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
   const isRetry = input.isRetry === true;
   let periodKey: string | null = input.preReservedPeriodKey ?? null;
   let tier: OcrTier | null = input.tier ?? null;
+  let reservedOverage: { chargeIdr?: number; refId?: string | null } | undefined;
 
   const releasePreReservedSlotIfRetry = async (): Promise<void> => {
     if (isRetry && input.preReservedPeriodKey) {
@@ -501,6 +503,23 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
       reason: "config_inactive",
       internalNote: `[OCR not_configured] tier=${tier} | konfigurasi OCR belum diaktifkan.`,
       replyText: OCR_NOT_CONFIGURED_MESSAGE,
+      replyMode: cfg.replyMode,
+      shouldPassToAi: false,
+      needsOperatorAttention: true,
+    };
+  }
+
+  // 2b. Jaga batas biaya AI bulanan (Spend Cap) sebelum menyentuh Vision API
+  const spendCap = await checkTenantSpendCap(input.tenantId).catch(() => ({ allowed: true }));
+  if (!spendCap.allowed) {
+    await releasePreReservedSlotIfRetry();
+    return {
+      handled: false,
+      status: "denied",
+      tier,
+      reason: "spend_cap_exceeded",
+      internalNote: `[OCR denied] reason=spend_cap_exceeded`,
+      replyText: null,
       replyMode: cfg.replyMode,
       shouldPassToAi: false,
       needsOperatorAttention: true,
@@ -583,6 +602,12 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
     }
     tier = reserved.tier;
     periodKey = reserved.periodKey;
+    if (reserved.isOverage && reserved.overageChargeIdr && reserved.overageRefId) {
+      reservedOverage = {
+        chargeIdr: reserved.overageChargeIdr,
+        refId: reserved.overageRefId,
+      };
+    }
   }
 
   // 5-10 dibungkus try/catch agar slot kuota yang sudah direservasi (!isRetry) tidak bocor saat exception tak terduga.
@@ -889,8 +914,12 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
       }
     }
 
-    // Kegagalan terminal: lepas slot kuota
-    await releaseOcrSlot(input.tenantId, periodKey);
+    // Kegagalan terminal: lepas slot kuota (+ refund AI Wallet bila overage)
+    if (reservedOverage) {
+      await releaseOcrSlot(input.tenantId, periodKey, reservedOverage);
+    } else {
+      await releaseOcrSlot(input.tenantId, periodKey);
+    }
     const renderedFail = renderOcrReplyTemplate(cfg.replyTemplates.failed, {
       note: stage2Res.error ?? "Gagal memproses gambar",
       reference: "-",
@@ -1110,7 +1139,11 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
   };
   } catch (err) {
     if (!isRetry && periodKey) {
-      await releaseOcrSlot(input.tenantId, periodKey).catch(() => {});
+      if (reservedOverage) {
+        await releaseOcrSlot(input.tenantId, periodKey, reservedOverage).catch(() => {});
+      } else {
+        await releaseOcrSlot(input.tenantId, periodKey).catch(() => {});
+      }
     }
     throw err;
   }

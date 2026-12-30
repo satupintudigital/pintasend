@@ -107,7 +107,10 @@ export function forbidden(message = "Forbidden"): Response {
   return Response.json({ error: message }, { status: 403 });
 }
 
-export type InboxScope = "all" | "team" | "assigned_only";
+export type InboxScope = "all" | "team" | "assigned_only" | "mine_only";
+
+// Semua nilai InboxScope yang valid (dipakai validasi API & cache).
+export const INBOX_SCOPES: InboxScope[] = ["all", "team", "assigned_only", "mine_only"];
 
 /**
  * Hak kelola pengaturan inbox omnichannel (channel, tim, agent scope, auto-reply):
@@ -122,7 +125,8 @@ export function canManageInboxSettings(p: Principal, tenantId: string | null | u
  * - platform_admin → semua percakapan.
  * - lintas-tenant → selalu false.
  * - owner | tenant_admin | scope "all" → semua percakapan milik tenant.
- * - percakapan unassigned atau assigned ke principal → true.
+ * - scope "mine_only" → hanya percakapan yang assigned ke principal.
+ * - percakapan unassigned atau assigned ke principal → true (assigned_only).
  * - scope "team" → true bila percakapan terhubung ke salah satu teamIds milik principal.
  */
 export function canViewConversation(
@@ -134,6 +138,8 @@ export function canViewConversation(
   if (isPlatformAdmin(p)) return true;
   if (conv.tenantId !== p.tenantId) return false;
   if (p.role === "owner" || p.role === "tenant_admin" || p.role === "supervisor" || scope === "all") return true;
+  // "mine_only": operator hanya melihat percakapan yang ditugaskan kepadanya.
+  if (scope === "mine_only") return conv.assignedAgentId === p.id;
   if (conv.assignedAgentId === null || conv.assignedAgentId === p.id) return true;
   if (scope === "team" && conv.teamId && memberTeamIds.includes(conv.teamId)) return true;
   return false;

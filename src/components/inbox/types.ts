@@ -12,11 +12,13 @@ export interface ConversationItem {
   priority: string;
   assignedAgentId: string | null;
   teamId: string | null;
+  aiPersonaId: string | null;
   unreadCount: number;
   botPaused: boolean;
   lastMessageAt: string;
   lastMessagePreview: string;
   lastDirection: string;
+  attributionJson?: string | null;
   channelType?: string;
   channelName?: string;
   contactName?: string | null;

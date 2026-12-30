@@ -1,6 +1,7 @@
 import { auth } from "@/lib/auth";
 import { queryOne } from "@/lib/db";
 import { recordAuditFromSession } from "@/lib/audit";
+import { invalidateTenantConfig } from "@/lib/tenantConfig";
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -24,8 +25,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   const rows = await queryOne<{ planPeriodEnd: string }>(
     `UPDATE "Tenant"
-     SET "planPeriodEnd" = GREATEST(COALESCE("planPeriodEnd", now()), now()) + ($1 || ' days')::interval,
-         "updatedAt" = now()
+     SET "planPeriodEnd" = GREATEST(COALESCE("planPeriodEnd", now()), now()) + ($1 || ' days')::interval
      WHERE id = $2
      RETURNING "planPeriodEnd"`,
     [days, id],
@@ -34,6 +34,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!rows) {
     return Response.json({ error: "Tenant tidak ditemukan" }, { status: 404 });
   }
+
+  await invalidateTenantConfig(id).catch(() => {});
 
   await recordAuditFromSession(session, {
     tenantId: id,

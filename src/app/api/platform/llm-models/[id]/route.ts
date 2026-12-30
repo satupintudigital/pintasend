@@ -28,6 +28,7 @@ export async function PATCH(
     isDefault?: unknown;
     baseUrl?: unknown;
     apiKeyEnv?: unknown;
+    aiWeight?: unknown;
     isActive?: unknown;
   } | null;
 
@@ -89,6 +90,7 @@ export async function PATCH(
       ...(typeof body.isDefault === "boolean" ? { isDefault: body.isDefault } : {}),
       ...(baseUrlPatch !== undefined ? { baseUrl: baseUrlPatch } : {}),
       ...(apiKeyEnvPatch !== undefined ? { apiKeyEnv: apiKeyEnvPatch } : {}),
+      ...(typeof body.aiWeight === "number" ? { aiWeight: body.aiWeight } : {}),
       ...(typeof body.isActive === "boolean" ? { isActive: body.isActive } : {}),
     });
     if (!updated) {

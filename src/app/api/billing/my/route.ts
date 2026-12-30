@@ -10,6 +10,7 @@ import {
 import { getTenantActivation } from "@/lib/tenantGate";
 import { ensureCurrentPeriod } from "@/lib/billingRenewal";
 import { getBalance } from "@/lib/credit";
+import { getAiWalletBalance } from "@/lib/ai/wallet";
 import { listOrders } from "@/lib/billing";
 import { listDevicesForTenant } from "@/lib/devices";
 import { getPublicCatalog } from "@/lib/catalog";
@@ -45,7 +46,7 @@ export async function GET() {
     // Renewal lazy: terbitkan invoice + order renewal bila periode sudah habis.
     const renewal = await ensureCurrentPeriod(tenantId);
 
-    const [catalog, planRow, balance, orders, devices, activation, ocr] = await Promise.all([
+    const [catalog, planRow, balance, aiWalletBalance, orders, devices, activation, ocr] = await Promise.all([
       getPublicCatalog(),
       queryOne<{
         planId: string | null;
@@ -61,16 +62,19 @@ export async function GET() {
         suspendedAt: string | null;
         planAssignedAt: string | null;
         planPeriodEnd: string | null;
+        waiveActivationFee: boolean | null;
       }>(
         `SELECT t."planId", p.name AS "planName", p.kind AS "planKind",
                 p."priceMonthly", p."priceDisplay", p."maxMessagesPerMonth",
                 p."maxAiRepliesPerDay", p."maxDevices", p."maxUsers",
+                p."waiveActivationFee",
                 t."activatedAt", t."suspendedAt", t."planAssignedAt", t."planPeriodEnd"
          FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId"
          WHERE t.id = $1`,
         [tenantId],
       ),
       getBalance(tenantId),
+      getAiWalletBalance(tenantId),
       listOrders(tenantId, 20),
       listDevicesForTenant(tenantId),
       getTenantActivation(tenantId),
@@ -83,6 +87,7 @@ export async function GET() {
       catalog,
       plan: planRow ?? null,
       balance,
+      aiWalletBalance,
       orders,
       pending: activation.pending,
       isDemo,

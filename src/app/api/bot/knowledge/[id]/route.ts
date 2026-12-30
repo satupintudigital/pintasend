@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/abac";
 import {
   DuplicateKnowledgeTitleError,
+  InvalidDirectReplyError,
   deleteKnowledgeEntry,
   updateKnowledgeEntry,
 } from "@/lib/ai/knowledgeStore";
@@ -29,6 +30,8 @@ const patchKnowledgeSchema = z
       .max(80, "Kategori maksimal 80 karakter")
       .optional(),
     keywords: z.string().trim().max(500, "Kata kunci maksimal 500 karakter").optional(),
+    directReplyEnabled: z.boolean().optional(),
+    sampleQuestions: z.string().trim().max(2000, "Variasi pertanyaan maksimal 2.000 karakter").optional(),
     isActive: z.boolean().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, {
@@ -60,6 +63,9 @@ export async function PATCH(
   } catch (err) {
     if (err instanceof DuplicateKnowledgeTitleError) {
       return apiError(409, err.message);
+    }
+    if (err instanceof InvalidDirectReplyError) {
+      return apiError(400, err.message);
     }
     console.error("api/bot/knowledge/[id] PATCH:", err);
     return apiError(500, "Gagal memperbarui Knowledge Base.");

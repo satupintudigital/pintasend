@@ -44,6 +44,8 @@ import {
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Tooltip } from "@/components/ui/Tooltip";
+import { evaluateDirectReplySuitability } from "@/lib/ai/directReplyCheck";
 import { notify } from "@/lib/notify";
 import {
   KnowledgeImportModal,
@@ -81,6 +83,8 @@ interface KnowledgeEntry {
   content: string;
   keywords: string;
   isActive: boolean;
+  directReplyEnabled?: boolean;
+  sampleQuestions?: string;
 }
 
 interface MarketingLeadItem {
@@ -107,6 +111,8 @@ const knowledgeFormSchema = z.object({
     .min(1, "Konten wajib diisi")
     .max(10000, "Konten maksimal 10.000 karakter"),
   isActive: z.boolean(),
+  directReplyEnabled: z.boolean(),
+  sampleQuestions: z.string().trim().max(2000, "Variasi pertanyaan maksimal 2.000 karakter"),
 });
 
 type KnowledgeFormValues = z.infer<typeof knowledgeFormSchema>;
@@ -117,6 +123,8 @@ const EMPTY_KB_FORM: KnowledgeFormValues = {
   keywords: "",
   content: "",
   isActive: true,
+  directReplyEnabled: false,
+  sampleQuestions: "",
 };
 
 const leadFormSchema = z.object({
@@ -298,6 +306,193 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
   });
 
   const watchedKbActive = useWatch({ control: kbForm.control, name: "isActive" });
+  const watchedKbDirect = useWatch({ control: kbForm.control, name: "directReplyEnabled" });
+  const watchedKbTitle = useWatch({ control: kbForm.control, name: "title" });
+  const watchedKbCategory = useWatch({ control: kbForm.control, name: "category" });
+  const watchedKbContent = useWatch({ control: kbForm.control, name: "content" });
+  const watchedKbSamples = useWatch({ control: kbForm.control, name: "sampleQuestions" });
+
+  // Evaluasi kelayakan Jawab Instan (0 Kredit) per FAQ & real-time di modal
+  const directReplyCount = useMemo(
+    () => entries.filter((e) => e.isActive && e.directReplyEnabled).length,
+    [entries],
+  );
+  const activeEntryCount = useMemo(
+    () => entries.filter((e) => e.isActive).length,
+    [entries],
+  );
+  const kbSuitabilityMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof evaluateDirectReplySuitability>>();
+    for (const item of entries) {
+      map.set(
+        item.id,
+        evaluateDirectReplySuitability({
+          title: item.title,
+          category: item.category,
+          content: item.content,
+          sampleQuestions: item.sampleQuestions,
+          existingTotalEntries: activeEntryCount,
+          existingDirectReplyCount: directReplyCount,
+          currentlyEnabled: Boolean(item.directReplyEnabled),
+        }),
+      );
+    }
+    return map;
+  }, [entries, activeEntryCount, directReplyCount]);
+
+  const recommendedInactiveEntries = useMemo(
+    () =>
+      entries.filter(
+        (e) =>
+          e.isActive &&
+          !e.directReplyEnabled &&
+          kbSuitabilityMap.get(e.id)?.level === "recommended",
+      ),
+    [entries, kbSuitabilityMap],
+  );
+
+  const modalDirectEval = useMemo(
+    () =>
+      evaluateDirectReplySuitability({
+        title: watchedKbTitle,
+        category: watchedKbCategory,
+        content: watchedKbContent ?? "",
+        sampleQuestions: watchedKbSamples,
+        existingTotalEntries: activeEntryCount,
+        existingDirectReplyCount: directReplyCount,
+        currentlyEnabled: Boolean(editingKb?.directReplyEnabled),
+      }),
+    [
+      watchedKbTitle,
+      watchedKbCategory,
+      watchedKbContent,
+      watchedKbSamples,
+      activeEntryCount,
+      directReplyCount,
+      editingKb,
+    ],
+  );
+
+  // Otomatis nonaktifkan toggle bila isi FAQ berubah menjadi tidak valid (blocked)
+  useEffect(() => {
+    if (kbDialogOpen && watchedKbDirect && !modalDirectEval.canEnable) {
+      kbForm.setValue("directReplyEnabled", false, { shouldDirty: true });
+    }
+  }, [kbDialogOpen, watchedKbDirect, modalDirectEval.canEnable, kbForm]);
+
+  // Dismissible tooltip banner saat belum ada satupun FAQ Jawab Instan
+  const DIRECT_TIP_KEY = "pintasend:kb-direct-reply-tip-dismissed";
+  const [directTipDismissed, setDirectTipDismissed] = useState(true);
+  const [enablingDirectId, setEnablingDirectId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      setDirectTipDismissed(window.localStorage.getItem(DIRECT_TIP_KEY) === "1");
+    } catch {
+      setDirectTipDismissed(false);
+    }
+  }, []);
+
+  const dismissDirectTip = useCallback(() => {
+    setDirectTipDismissed(true);
+    try {
+      window.localStorage.setItem(DIRECT_TIP_KEY, "1");
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Status indeks vektor D1+KV (FAQ Instan 0 Kredit)
+  const [ragStatus, setRagStatus] = useState<{
+    indexed: number;
+    pending: number;
+    failed: number;
+    totalActive: number;
+  } | null>(null);
+  const [reindexing, setReindexing] = useState(false);
+
+  const loadRagStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/bot/knowledge/reindex");
+      if (!res.ok) return;
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        data?: { indexed: number; pending: number; failed: number; totalActive: number };
+      };
+      if (json.ok && json.data) setRagStatus(json.data);
+    } catch {
+      // ignore silently
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRagStatus();
+  }, [loadRagStatus]);
+
+  const quickEnableDirectReply = useCallback(
+    async (item: KnowledgeEntry) => {
+      if (enablingDirectId) return;
+      setEnablingDirectId(item.id);
+      try {
+        const res = await fetch(`/api/bot/knowledge/${item.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ directReplyEnabled: true }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          data?: KnowledgeEntry;
+          error?: string;
+        };
+        if (!res.ok || !json.ok || !json.data) {
+          notify.error(json.error ?? "Gagal mengaktifkan Jawab Instan.");
+          return;
+        }
+        setEntries((prev) => prev.map((e) => (e.id === item.id ? json.data! : e)));
+        notify.success(`"${item.title}" diaktifkan sebagai Jawab Instan (0 Kredit).`);
+        void loadRagStatus();
+      } catch {
+        notify.error("Gagal mengaktifkan Jawab Instan.");
+      } finally {
+        setEnablingDirectId(null);
+      }
+    },
+    [enablingDirectId, loadRagStatus],
+  );
+
+  async function handleReindexKb() {
+    if (reindexing) return;
+    setReindexing(true);
+    try {
+      const res = await fetch("/api/bot/knowledge/reindex", { method: "POST" });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        data?: {
+          enqueued: number;
+          status?: { indexed: number; pending: number; failed: number };
+          totalActive?: number;
+        };
+      };
+      if (!res.ok || !json.ok || !json.data) {
+        notify.error(json.error ?? "Gagal menjadwalkan re-index FAQ.");
+        return;
+      }
+      if (json.data.status) {
+        setRagStatus({
+          indexed: json.data.status.indexed,
+          pending: json.data.status.pending,
+          failed: json.data.status.failed,
+          totalActive: json.data.totalActive ?? entries.filter((e) => e.isActive).length,
+        });
+      }
+      notify.success(`Re-index dijadwalkan untuk ${json.data.enqueued} FAQ aktif.`);
+    } catch {
+      notify.error("Gagal menjadwalkan re-index FAQ.");
+    } finally {
+      setReindexing(false);
+    }
+  }
 
   // Playground
   const [testQuestion, setTestQuestion] = useState("");
@@ -307,6 +502,10 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
     reply: string;
     shouldEscalate: boolean;
     usedEntries: Array<{ id: string; title: string }>;
+    answerSource?: "faq_instant_exact" | "faq_instant_semantic" | "rag_llm" | "keyword_llm";
+    faqScore?: number;
+    guardReason?: string | null;
+    creditsUsed?: number;
   } | null>(null);
 
   const applyKbResponse = useCallback(
@@ -654,6 +853,8 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         keywords: item.keywords ?? "",
         content: item.content,
         isActive: Boolean(item.isActive),
+        directReplyEnabled: Boolean(item.directReplyEnabled),
+        sampleQuestions: item.sampleQuestions ?? "",
       });
       setKbDialogOpen(true);
     },
@@ -671,12 +872,16 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
             keywords: values.keywords.trim(),
             content: values.content.trim(),
             isActive: values.isActive,
+            directReplyEnabled: values.directReplyEnabled,
+            sampleQuestions: values.sampleQuestions.trim(),
           }
         : {
             title: values.title.trim(),
             category: values.category.trim(),
             keywords: values.keywords.trim(),
             content: values.content.trim(),
+            directReplyEnabled: values.directReplyEnabled,
+            sampleQuestions: values.sampleQuestions.trim(),
           };
       const res = await fetch(url, {
         method,
@@ -896,6 +1101,10 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
           reply: string;
           shouldEscalate: boolean;
           usedEntries: Array<{ id: string; title: string }>;
+          answerSource?: "faq_instant_exact" | "faq_instant_semantic" | "rag_llm" | "keyword_llm";
+          faqScore?: number;
+          guardReason?: string | null;
+          creditsUsed?: number;
         };
       };
       if (!res.ok || !json.ok || !json.data) {
@@ -922,7 +1131,39 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         header: ({ column }) => <DataTableColumnHeader column={column} title="Judul" />,
         meta: { exportHeader: "Judul" },
         cell: ({ row }) => (
-          <p className="max-w-xs font-semibold text-fg">{row.original.title}</p>
+          <div className="flex flex-wrap items-center gap-1.5 max-w-xs">
+            <p className="font-semibold text-fg">{row.original.title}</p>
+            {row.original.directReplyEnabled ? (
+              <Tooltip
+                side="right"
+                content="Dijawab langsung dari FAQ resmi (0 kredit AI) saat kecocokan sangat tinggi."
+              >
+                <span>
+                  <Badge tone="success">0 Kredit</Badge>
+                </span>
+              </Tooltip>
+            ) : canManage &&
+              row.original.isActive &&
+              kbSuitabilityMap.get(row.original.id)?.level === "recommended" ? (
+              <Tooltip
+                side="right"
+                content={
+                  kbSuitabilityMap.get(row.original.id)?.reasons[0] ??
+                  "Cocok untuk Jawab Instan (0 kredit AI). Klik untuk mengaktifkan."
+                }
+              >
+                <button
+                  type="button"
+                  disabled={enablingDirectId === row.original.id}
+                  onClick={() => void quickEnableDirectReply(row.original)}
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-60"
+                >
+                  <Sparkle size={10} weight="fill" aria-hidden="true" />
+                  {enablingDirectId === row.original.id ? "Menyimpan..." : "Saran: 0 Kredit"}
+                </button>
+              </Tooltip>
+            ) : null}
+          </div>
         ),
       },
       {
@@ -1045,7 +1286,15 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         },
       },
     ],
-    [canManage, openEditKb, toggleKbActive, togglingKbId],
+    [
+      canManage,
+      enablingDirectId,
+      kbSuitabilityMap,
+      openEditKb,
+      quickEnableDirectReply,
+      toggleKbActive,
+      togglingKbId,
+    ],
   );
 
   const leadColumns = useMemo<DataTableColumnDef<MarketingLeadItem>[]>(
@@ -2038,10 +2287,48 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                   {kbQuota?.max !== null && kbQuota?.max !== undefined
                     ? ` · ${kbQuota.used}/${kbQuota.max} kuota`
                     : ""}
+                  {ragStatus ? (
+                    <>
+                      {" · "}
+                      <Tooltip
+                        side="bottom"
+                        content="Daftar isi vektor pintar agar AI dapat menemukan FAQ paling relevan & menjalankan Jawab Instan (0 Kredit)."
+                      >
+                        <span className="cursor-help underline decoration-dotted underline-offset-2">
+                          Indeks AI: {ragStatus.indexed}/{ragStatus.totalActive}
+                          {ragStatus.pending > 0 ? ` (${ragStatus.pending} proses)` : ""}
+                          {ragStatus.failed > 0 ? ` (${ragStatus.failed} gagal)` : ""}
+                        </span>
+                      </Tooltip>
+                    </>
+                  ) : null}
                 </p>
               </div>
               {canManage ? (
                 <div className="flex flex-wrap items-center gap-2">
+                  {ragStatus &&
+                  (ragStatus.indexed < ragStatus.totalActive ||
+                    ragStatus.pending > 0 ||
+                    ragStatus.failed > 0) ? (
+                    <Tooltip
+                      side="bottom"
+                      content="Sinkronkan ulang vektor FAQ yang belum terindeks atau gagal. FAQ yang tidak berubah otomatis dilewati."
+                    >
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void handleReindexKb()}
+                        disabled={reindexing}
+                      >
+                        {reindexing ? (
+                          <SpinnerGap size={14} className="animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Lightning size={14} weight="bold" aria-hidden="true" />
+                        )}
+                        {reindexing ? "Mengindeks..." : "Re-index AI"}
+                      </Button>
+                    </Tooltip>
+                  ) : null}
                   <Button variant="outline" size="sm" onClick={() => setShowImportModal(true)}>
                     <UploadSimple size={14} weight="bold" aria-hidden="true" />
                     Import Excel / CSV
@@ -2053,6 +2340,29 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                 </div>
               ) : null}
             </div>
+
+            {canManage &&
+            !directTipDismissed &&
+            directReplyCount === 0 &&
+            recommendedInactiveEntries.length > 0 ? (
+              <div className="mb-3 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-900">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Sparkle size={16} weight="fill" className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <p className="leading-relaxed">
+                    Ada <strong>{recommendedInactiveEntries.length} FAQ</strong> yang cocok diaktifkan sebagai{" "}
+                    <strong>Jawab Instan (0 kredit AI)</strong> — misalnya alamat, jam buka, kontak, atau rekening.
+                    Klik badge <strong>Saran: 0 Kredit</strong> pada tabel untuk mengaktifkannya (tidak semua FAQ disarankan dicentang).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={dismissDirectTip}
+                  className="shrink-0 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                >
+                  Mengerti
+                </button>
+              </div>
+            ) : null}
 
             <DataTable
               tableId="bot-knowledge"
@@ -2188,10 +2498,36 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                             <span className="text-[11px] font-semibold text-fg-muted">
                               {config.personaName || "Asisten AI"}
                             </span>
-                            {testResult.shouldEscalate ? (
-                              <Badge tone="warning">Eskalasi ke operator</Badge>
-                            ) : null}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {testResult.answerSource === "faq_instant_exact" ||
+                              testResult.answerSource === "faq_instant_semantic" ? (
+                                <Badge tone="success">
+                                  FAQ Instan · 0 Kredit
+                                  {typeof testResult.faqScore === "number" && testResult.faqScore < 1
+                                    ? ` (${(testResult.faqScore * 100).toFixed(0)}%)`
+                                    : ""}
+                                </Badge>
+                              ) : testResult.answerSource === "rag_llm" ? (
+                                <Badge tone="neutral">
+                                  Semantic RAG + LLM
+                                  {typeof testResult.faqScore === "number"
+                                    ? ` (${(testResult.faqScore * 100).toFixed(0)}%)`
+                                    : ""}
+                                </Badge>
+                              ) : null}
+                              {testResult.shouldEscalate ? (
+                                <Badge tone="warning">Eskalasi ke operator</Badge>
+                              ) : null}
+                            </div>
                           </div>
+                          {testResult.guardReason &&
+                          testResult.guardReason !== "direct_reply_disabled" &&
+                          testResult.guardReason !== "no_vectors" &&
+                          testResult.guardReason !== "below_instant_threshold" ? (
+                            <p className="text-[10px] text-fg-faint">
+                              Dialihkan ke LLM: {testResult.guardReason}
+                            </p>
+                          ) : null}
                           <p className="whitespace-pre-wrap rounded-2xl rounded-tl-md border border-line bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-fg">
                             {testResult.reply}
                           </p>
@@ -2252,6 +2588,29 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                 </Button>
               </div>
             </div>
+
+            {canManage &&
+            !directTipDismissed &&
+            directReplyCount === 0 &&
+            recommendedInactiveEntries.length > 0 ? (
+              <div className="mb-3 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-900">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Sparkle size={16} weight="fill" className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <p className="leading-relaxed">
+                    Ada <strong>{recommendedInactiveEntries.length} FAQ</strong> yang cocok diaktifkan sebagai{" "}
+                    <strong>Jawab Instan (0 kredit AI)</strong> — misalnya alamat, jam buka, kontak, atau rekening.
+                    Klik badge <strong>Saran: 0 Kredit</strong> pada tabel untuk mengaktifkannya (tidak semua FAQ disarankan dicentang).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={dismissDirectTip}
+                  className="shrink-0 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                >
+                  Mengerti
+                </button>
+              </div>
+            ) : null}
 
             <DataTable
               tableId="bot-leads"
@@ -2396,6 +2755,65 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
             placeholder="Tulis informasi FAQ, SOP, atau detail produk..."
           />
         </FormField>
+
+        <div
+          className={`rounded-xl border p-3.5 space-y-3 ${
+            !modalDirectEval.canEnable
+              ? "border-rose-200 bg-rose-50/60"
+              : modalDirectEval.level === "recommended"
+                ? "border-emerald-200 bg-emerald-50/50"
+                : "border-amber-200 bg-amber-50/50"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-fg">
+                Jawab Instan (0 Kredit AI)
+              </p>
+              <p className="mt-0.5 text-xs text-fg-muted">
+                Khusus FAQ pasti &amp; statis (alamat, jam buka, link daftar, rekening). Pertanyaan yang sangat mirip langsung dijawab tanpa memotong kuota AI.
+              </p>
+            </div>
+            <FormSwitch
+              name="directReplyEnabled"
+              label="Aktifkan Jawab Instan 0 Kredit"
+              size="sm"
+              disabled={!modalDirectEval.canEnable}
+            />
+          </div>
+          {watchedKbContent && watchedKbContent.trim().length > 0 ? (
+            <p
+              className={`text-xs leading-relaxed ${
+                !modalDirectEval.canEnable
+                  ? "font-medium text-rose-700"
+                  : modalDirectEval.level === "recommended"
+                    ? "text-emerald-800"
+                    : "text-amber-800"
+              }`}
+            >
+              {!modalDirectEval.canEnable
+                ? `Tidak diizinkan: ${modalDirectEval.summary}`
+                : modalDirectEval.level === "recommended"
+                  ? `Cocok: ${modalDirectEval.reasons[0]}`
+                  : `Perlu hati-hati: ${modalDirectEval.summary}`}
+            </p>
+          ) : null}
+          {watchedKbDirect && modalDirectEval.canEnable ? (
+            <FormField
+              name="sampleQuestions"
+              label="Variasi Pertanyaan (opsional)"
+              htmlFor="kb-form-sample-questions"
+              hint="Tulis 1 pertanyaan per baris agar akurasi pencocokan FAQ Instan semakin tinggi."
+            >
+              <FormTextarea
+                id="kb-form-sample-questions"
+                name="sampleQuestions"
+                rows={3}
+                placeholder={"alamat kampus dimana\nlokasi kantor\nshare loc kampus"}
+              />
+            </FormField>
+          ) : null}
+        </div>
 
         {editingKb ? (
           <div className="flex items-center gap-3 pt-1">

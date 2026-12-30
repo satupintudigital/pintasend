@@ -114,6 +114,7 @@ describe("ensureDeviceChannelAccount", () => {
 describe("resolveOrCreateContact", () => {
   it("returns existing contact via ContactIdentity", async () => {
     mockedQueryOne.mockResolvedValueOnce({ contactId: "c-1", name: "Budi" });
+    mockedQuery.mockResolvedValueOnce([]);
 
     const contact = await resolveOrCreateContact({
       tenantId: "t1",
@@ -124,7 +125,6 @@ describe("resolveOrCreateContact", () => {
     });
 
     expect(contact).toEqual({ id: "c-1", name: "Budi" });
-    expect(mockedQuery).not.toHaveBeenCalled();
   });
 
   it("creates Contact and ContactIdentity when none exist", async () => {

@@ -55,6 +55,7 @@ export async function POST(req: Request) {
     isDefault?: unknown;
     baseUrl?: unknown;
     apiKeyEnv?: unknown;
+    aiWeight?: unknown;
     isActive?: unknown;
   } | null;
 
@@ -100,6 +101,7 @@ export async function POST(req: Request) {
       isDefault: typeof body?.isDefault === "boolean" ? body.isDefault : undefined,
       baseUrl: rawBaseUrl || null,
       apiKeyEnv: rawApiKeyEnv || null,
+      aiWeight: typeof body?.aiWeight === "number" ? body.aiWeight : undefined,
       isActive: typeof body?.isActive === "boolean" ? body.isActive : true,
     });
     if (!res.ok) {

@@ -1,4 +1,6 @@
 import { getAiBotConfig } from "./knowledgeStore";
+import { getTenantConfig } from "@/lib/tenantConfig";
+import { executeByokLlmJson, getTenantByokRecord } from "./byok";
 import {
   listAiFeatureModelRoutes,
   listAiPricingRules,
@@ -129,6 +131,26 @@ export async function resolveLlmTarget(
 }
 
 export async function callLlmJson<T>(input: CallLlmJsonInput): Promise<LlmCallResult<T>> {
+  const req = {
+    prompt: input.prompt,
+    temperature: input.temperature,
+    timeoutMs: input.timeoutMs,
+    maxAttempts: input.maxAttempts,
+    retryDelayMs: input.retryDelayMs,
+  };
+
+  // BYOK override: jika tenant memiliki add-on BYOK & config aktif, wajib pakai key tenant
+  // dan JANGAN pernah fallback ke API key platform PT saat gagal.
+  if (input.tenantId) {
+    const tenantCfg = await getTenantConfig(input.tenantId).catch(() => null);
+    if (tenantCfg?.addons?.byok) {
+      const byok = await getTenantByokRecord(input.tenantId).catch(() => null);
+      if (byok && byok.isActive) {
+        return executeByokLlmJson<T>(byok, req);
+      }
+    }
+  }
+
   const resolved = await resolveLlmTarget({
     tenantId: input.tenantId,
     feature: input.feature,
@@ -147,14 +169,6 @@ export async function callLlmJson<T>(input: CallLlmJsonInput): Promise<LlmCallRe
       attempts: 0,
     };
   }
-
-  const req = {
-    prompt: input.prompt,
-    temperature: input.temperature,
-    timeoutMs: input.timeoutMs,
-    maxAttempts: input.maxAttempts,
-    retryDelayMs: input.retryDelayMs,
-  };
 
   const primaryRes = await executeLlmTarget<T>(resolved.primary, req);
   if (primaryRes.ok) {

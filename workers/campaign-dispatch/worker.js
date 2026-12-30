@@ -383,8 +383,22 @@ async function runDispatch(env) {
     }
 
     // 6. Kirim berjeda acak.
+    // Hormati flag Plan.includesWatermarkRemoval ATAU add-on remove_watermark aktif & belum kedaluwarsa.
     const wmAddon = await client.query(
-      `SELECT 1 FROM "TenantAddon" WHERE "tenantId" = $1 AND key = 'remove_watermark' AND active LIMIT 1`,
+      `SELECT 1 FROM "Tenant" t
+       LEFT JOIN "Plan" p ON p.id = t."planId"
+       WHERE t.id = $1
+         AND (
+           COALESCE(p."includesWatermarkRemoval", false) = true
+           OR EXISTS (
+             SELECT 1 FROM "TenantAddon" a
+             WHERE a."tenantId" = t.id
+               AND a.key = 'remove_watermark'
+               AND a.active = true
+               AND (a."activeUntil" IS NULL OR a."activeUntil" > now())
+           )
+         )
+       LIMIT 1`,
       [campaign.tenantId],
     );
     const applyFootnote = wmAddon.rows.length === 0;

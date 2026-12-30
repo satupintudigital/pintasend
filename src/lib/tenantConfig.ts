@@ -16,6 +16,7 @@ import { query } from "@/lib/db";
 import { readMessageCount } from "./quotaCounter";
 import {
   AI_CHAT_ASSISTANT_ADDON_KEY,
+  BYOK_ADDON_KEY,
   CAMPAIGN_ADDON_KEY,
   OCR_BASIC_ADDON_KEY,
   OCR_SMART_ADDON_KEY,
@@ -43,6 +44,10 @@ export interface TenantPlanConfig {
   maxMessagesPerMonth: number | null;
   maxAiRepliesPerDay?: number | null;
   includesDelay: boolean;
+  includesWatermarkRemoval?: boolean;
+  includesCampaign?: boolean;
+  includesAiAssistant?: boolean;
+  waiveActivationFee?: boolean;
   /** Jenis plan: "subscription" | "prepaid" | null (tanpa plan). */
   kind: string | null;
 }
@@ -57,6 +62,7 @@ export interface TenantAddonConfig {
   ocrBasic?: boolean;
   ocrStandard?: boolean;
   ocrSmart?: boolean;
+  byok?: boolean;
 }
 
 export interface TenantFeatureConfig {
@@ -69,6 +75,8 @@ export interface CachedTenantConfig {
   features: TenantFeatureConfig;
   /** Message count bulan berjalan (WIB) — di-cache 60s. */
   messageCount: number;
+  /** Timestamp pertama kali tenant berstatus paid (untuk promo bulan ke-1 Medium 1×). */
+  firstPaidAt?: string | null;
   ts: number;
 }
 
@@ -80,6 +88,10 @@ const EMPTY_CONFIG: Omit<CachedTenantConfig, "ts"> = {
     maxMessagesPerMonth: null,
     maxAiRepliesPerDay: null,
     includesDelay: false,
+    includesWatermarkRemoval: false,
+    includesCampaign: false,
+    includesAiAssistant: false,
+    waiveActivationFee: false,
     kind: null,
   },
   addons: {
@@ -90,6 +102,7 @@ const EMPTY_CONFIG: Omit<CachedTenantConfig, "ts"> = {
     ocrBasic: false,
     ocrStandard: false,
     ocrSmart: false,
+    byok: false,
   },
   features: { delayEnabled: false },
   messageCount: 0,
@@ -149,8 +162,13 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
     maxMessagesPerMonth: number | null;
     maxAiRepliesPerDay: number | null;
     includesDelay: boolean | null;
+    includesWatermarkRemoval: boolean | null;
+    includesCampaign: boolean | null;
+    includesAiAssistant: boolean | null;
+    waiveActivationFee: boolean | null;
     kind: string | null;
     delayEnabled: boolean | null;
+    firstPaidAt: string | Date | null;
     removeWm: boolean | null;
     randomDelay: boolean | null;
     campaignAddon: boolean | null;
@@ -158,17 +176,22 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
     ocrBasic: boolean | null;
     ocrStandard: boolean | null;
     ocrSmart: boolean | null;
+    byok: boolean | null;
   }>(
     `SELECT
-       p."maxDevices", p."maxUsers", p."maxMessagesPerMonth", p."maxAiRepliesPerDay", p."includesDelay", p.kind,
+       p."maxDevices", p."maxUsers", p."maxMessagesPerMonth", p."maxAiRepliesPerDay",
+       p."includesDelay", p."includesWatermarkRemoval", p."includesCampaign",
+       p."includesAiAssistant", p."waiveActivationFee", p.kind,
        t."delayEnabled",
+       t."firstPaidAt",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${REMOVE_WATERMARK_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "removeWm",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${RANDOM_DELAY_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "randomDelay",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${CAMPAIGN_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "campaignAddon",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${AI_CHAT_ASSISTANT_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "aiChatAssistant",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${OCR_BASIC_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "ocrBasic",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${OCR_STANDARD_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "ocrStandard",
-       EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${OCR_SMART_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "ocrSmart"
+       EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${OCR_SMART_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "ocrSmart",
+       EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${BYOK_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "byok"
      FROM "Tenant" t LEFT JOIN "Plan" p ON p.id = t."planId"
      WHERE t.id = $1`,
     [tenantId],
@@ -178,6 +201,10 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
   const row = rows[0];
   if (!row) return { ...EMPTY_CONFIG, ts: Date.now() };
 
+  const includesWatermarkRemoval = row.includesWatermarkRemoval ?? false;
+  const includesCampaign = row.includesCampaign ?? false;
+  const includesAiAssistant = row.includesAiAssistant ?? false;
+
   return {
     plan: {
       maxDevices: row.maxDevices ?? 0,
@@ -185,22 +212,28 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
       maxMessagesPerMonth: row.maxMessagesPerMonth ?? null,
       maxAiRepliesPerDay: row.maxAiRepliesPerDay ?? null,
       includesDelay: row.includesDelay ?? false,
+      includesWatermarkRemoval,
+      includesCampaign,
+      includesAiAssistant,
+      waiveActivationFee: row.waiveActivationFee ?? false,
       kind: row.kind ?? null,
     },
     addons: {
-      removeWatermark: row.removeWm ?? false,
+      removeWatermark: includesWatermarkRemoval || (row.removeWm ?? false),
       randomDelay: row.randomDelay ?? false,
-      campaign: row.campaignAddon ?? false,
-      aiChatAssistant: row.aiChatAssistant ?? false,
+      campaign: includesCampaign || (row.campaignAddon ?? false),
+      aiChatAssistant: includesAiAssistant || (row.aiChatAssistant ?? false),
       ocrBasic: row.ocrBasic ?? false,
       ocrStandard: row.ocrStandard ?? false,
       ocrSmart: row.ocrSmart ?? false,
+      byok: row.byok ?? false,
     },
     features: {
       delayEnabled: row.delayEnabled ?? false,
     },
     // Self-healing: baris D1 ada = 0 query Neon; belum ada = COUNT dari Neon + seed.
     messageCount: await readMessageCount(tenantId),
+    firstPaidAt: row.firstPaidAt ? new Date(row.firstPaidAt).toISOString() : null,
     ts: Date.now(),
   };
 }

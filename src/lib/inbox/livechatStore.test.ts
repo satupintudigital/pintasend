@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { getLivechatWidgetByKey, isOriginAllowed } from "./livechatStore";
+import { getLivechatWidgetByChannelAccountId, getLivechatWidgetByKey, isOriginAllowed } from "./livechatStore";
 import { queryD1One } from "@/lib/d1";
 import { queryOne } from "@/lib/db";
 import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
@@ -35,6 +35,7 @@ describe("livechatStore", () => {
           preChatForm: {},
           offlineMessage: "",
           isActive: true,
+          aiPersonaId: null,
         },
         ts: Date.now(),
       }),
@@ -55,6 +56,7 @@ describe("livechatStore", () => {
       preChatFormJson: '{"enabled":true}',
       offlineMessage: "Offline",
       isActive: 1,
+      aiPersonaId: null,
     });
     await getLivechatWidgetByKey("lc_1");
     expect(kvPutRaw).toHaveBeenCalledWith(
@@ -74,6 +76,7 @@ describe("livechatStore", () => {
       preChatFormJson: '{"enabled":true}',
       offlineMessage: "Offline",
       isActive: 1,
+      aiPersonaId: null,
     });
 
     const res = await getLivechatWidgetByKey("lc_1");
@@ -86,6 +89,7 @@ describe("livechatStore", () => {
       preChatForm: { enabled: true },
       offlineMessage: "Offline",
       isActive: true,
+      aiPersonaId: null,
     });
     expect(queryOne).not.toHaveBeenCalled();
   });
@@ -101,12 +105,29 @@ describe("livechatStore", () => {
       preChatFormJson: '{"enabled":false}',
       offlineMessage: "Away",
       isActive: true,
+      aiPersonaId: null,
     });
 
     const res = await getLivechatWidgetByKey("lc_2");
     expect(res?.tenantId).toBe("t2");
     expect(res?.allowedDomains).toEqual([]);
     expect(queryOne).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads widget persona from D1 cache by channelAccountId", async () => {
+    vi.mocked(queryD1One).mockResolvedValue({
+      widgetKey: "lc_3",
+      tenantId: "t3",
+      channelAccountId: "ca3",
+      allowedDomainsJson: "[]",
+      themeJson: "{}",
+      preChatFormJson: "{}",
+      offlineMessage: "",
+      isActive: 1,
+      aiPersonaId: "p1",
+    });
+    const res = await getLivechatWidgetByChannelAccountId("ca3");
+    expect(res?.aiPersonaId).toBe("p1");
   });
 
   it("validates origins accurately", () => {

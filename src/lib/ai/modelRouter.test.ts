@@ -77,7 +77,7 @@ describe("modelRouter", () => {
 
     const res = await callLlmJson({ prompt: "hi", tenantId: "t1", feature: "auto_reply" });
     expect(res.ok).toBe(false);
-    expect(res.provider).toBe("unknown");
+    expect(res.provider).toBe("custom");
     expect(res.model).toBe("");
     expect(res.statusCode).toBe(503);
     expect(res.attempts).toBe(0);
