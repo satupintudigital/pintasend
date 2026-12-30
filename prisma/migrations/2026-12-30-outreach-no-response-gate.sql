@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS "ContactOutreachState" (
   "lastFlagReason"        TEXT,
   "lastContactResponseAt" TIMESTAMPTZ,
   "updatedAt"             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT "ContactOutreachState_contactId_key" UNIQUE ("contactId"),
   CONSTRAINT "ContactOutreachState_tenantId_contactId_key" UNIQUE ("tenantId", "contactId")
 );
 
