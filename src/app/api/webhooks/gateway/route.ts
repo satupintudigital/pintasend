@@ -334,6 +334,8 @@ export async function POST(req: Request) {
           externalThreadId: chatId,
         });
         if (!Boolean(d.fromMe) && conv) {
+          const { recordContactResponseIfActive } = await import("@/lib/outreachGate");
+          await recordContactResponseIfActive(device.tenantId, contact.id).catch(() => {});
           const attribution = extractAttribution({
             body: bodyText,
             metadata: d.metadata ?? d,
@@ -849,6 +851,8 @@ export async function POST(req: Request) {
           name: null,
           chatId,
         });
+        const { recordContactResponseIfActive } = await import("@/lib/outreachGate");
+        await recordContactResponseIfActive(device.tenantId, contact.id).catch(() => {});
         const conv = await resolveOrCreateConversation({
           tenantId: device.tenantId,
           channelAccountId: ca.id,
