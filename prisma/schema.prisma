@@ -27,6 +27,10 @@ model Plan {
   maxCampaignsPerMonth Int? // batas kampanye broadcast per bulan; null = unlimited
   maxBroadcastRecipients Int? // batas penerima per broadcast; null = unlimited
   includesDelay       Boolean  @default(false)
+  includesWatermarkRemoval Boolean @default(false)
+  includesCampaign    Boolean  @default(false)
+  includesAiAssistant Boolean  @default(false)
+  waiveActivationFee  Boolean  @default(false)
   isActive            Boolean  @default(true)
   createdAt           DateTime @default(now())
   tenants             Tenant[]
@@ -47,6 +51,9 @@ model Invoice {
   priceMonthly Int? // snapshot nominal saat terbit (Rp)
   periodStart  DateTime // awal bulan tagihan (WIB)
   periodEnd    DateTime // akhir bulan tagihan (WIB)
+  termMonths   Int      @default(1)
+  paidMonths   Int      @default(1)
+  bonusMonths  Int      @default(0)
   status       String   @default("issued") // issued | paid | void
   paidAt       DateTime?
   createdAt    DateTime @default(now())
@@ -65,6 +72,7 @@ model Tenant {
   planAssignedAt       DateTime?
   planPeriodEnd        DateTime? // akhir periode berlangganan berjalan (WIB)
   activatedAt          DateTime? // null = tenant pending (belum bayar order pertama)
+  firstPaidAt          DateTime? // tanggal order langganan pertama berstatus paid (anti-reset saat renewal)
   suspendedAt          DateTime?
   archivedAt           DateTime?
   delayEnabled         Boolean  @default(false)
@@ -109,8 +117,14 @@ model Tenant {
   pollDispatches              PollDispatch[]
   pollVotes                   PollVote[]
   chatAuditResults            ChatAuditResult[]
-  notificationTemplates       NotificationTemplate[]
-  storageMigrationJobs        StorageMigrationJob[]
+  notificationTemplates NotificationTemplate[]
+  integrationConnectors TenantIntegrationConnector[]
+  storageMigrationJobs  StorageMigrationJob[]
+  aiWallet              TenantAiWallet?
+  aiWalletLedger        AiWalletLedger[]
+  byokConfig            TenantByokConfig?
+  outreachSettings      TenantOutreachSettings?
+  contactOutreachStates ContactOutreachState[]
 
   @@index([archivedAt])
 }
@@ -366,6 +380,7 @@ model TenantAddon {
   tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   key         String
   active      Boolean   @default(true)
+  quantity    Int       @default(1)
   activeUntil DateTime? // null = permanen (grant manual); timestamp = kedaluwarsa (addon mandiri)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt @default(now())
@@ -458,9 +473,13 @@ model Order {
   addonKey      String?
   amount        Int
   itemsJson     String // JSON OrderItem[]
-  periodStart   DateTime?
-  periodEnd     DateTime?
-  creditMessages Int?
+  periodStart     DateTime?
+  periodEnd       DateTime?
+  termMonths      Int       @default(1)
+  paidMonths      Int       @default(1)
+  bonusMonths     Int       @default(0)
+  walletAmountIdr Int?
+  creditMessages  Int?
   gateway       String    @default("tripay")
   gatewayRef    String?
   payCode       String?
@@ -719,6 +738,7 @@ model Contact {
   updatedAt     DateTime          @updatedAt @default(now())
   identities    ContactIdentity[]
   conversations Conversation[]
+  outreachState ContactOutreachState?
 
   @@unique([tenantId, chatId])
   @@index([tenantId, optedOut])
@@ -997,8 +1017,24 @@ model AiBotConfig {
   primaryModel           LlmModelMapping? @relation("BotPrimaryModel", fields: [primaryModelId], references: [id], onDelete: SetNull)
   fallbackModelId        String?
   fallbackModel          LlmModelMapping? @relation("BotFallbackModel", fields: [fallbackModelId], references: [id], onDelete: SetNull)
+  templateKey            String?
+  enabledIntegrationsJson String @default("[]")
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt @default(now())
+}
+
+model TenantIntegrationConnector {
+  id         String   @id @default(uuid(7))
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  provider   String
+  isEnabled  Boolean  @default(false)
+  configJson String   @default("{}")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt @default(now())
+
+  @@unique([tenantId, provider])
+  @@index([tenantId, isEnabled])
 }
 
 model KnowledgeEntry {
@@ -1007,10 +1043,12 @@ model KnowledgeEntry {
   tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   title     String
   category  String   @default("Umum")
-  content   String
-  keywords  String   @default("")
-  isActive  Boolean  @default(true)
-  createdBy String?
+  content            String
+  keywords           String   @default("")
+  isActive           Boolean  @default(true)
+  directReplyEnabled Boolean  @default(false)
+  sampleQuestions    String   @default("")
+  createdBy          String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt @default(now())
 
@@ -1041,6 +1079,8 @@ model AiUsageLog {
   profitIdr           Int?
   fxBaseRate          Int?
   fxSellRate          Int?
+  weight              Float    @default(1)
+  walletChargedIdr    Int      @default(0)
   pricingSnapshotJson String?
   createdAt           DateTime @default(now())
 
@@ -1081,6 +1121,7 @@ model LlmModelMapping {
   isDefault              Boolean               @default(false)
   baseUrl                String?
   apiKeyEnv              String?
+  aiWeight               Float                 @default(1)
   isActive               Boolean               @default(true)
   createdAt              DateTime              @default(now())
   updatedAt              DateTime              @updatedAt @default(now())
@@ -1202,6 +1243,7 @@ model PollDispatch {
   pollTemplateId String
   pollTemplate   PollTemplate @relation(fields: [pollTemplateId], references: [id], onDelete: Cascade)
   deviceId       String?
+  contactId      String?
   conversationId String?
   chatId         String
   pollMessageId  String?
@@ -1294,4 +1336,74 @@ model NotificationTemplate {
 
   @@unique([tenantId, slug])
   @@index([tenantId, isActive])
+}
+
+// ─── AI WALLET 1:1 (Rupiah) & LEDGER IDEMPOTEN ──────────────────────────────
+model TenantAiWallet {
+  tenantId   String   @id
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  balanceIdr Int      @default(0)
+  updatedAt  DateTime @default(now()) @updatedAt
+}
+
+model AiWalletLedger {
+  id              String   @id @default(uuid(7))
+  tenantId        String
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orderId         String?
+  deltaIdr        Int
+  rawCostIdr      Int?
+  discountPercent Float?
+  realCostIdr     Int?
+  reason          String // topup | ai_reply | ocr_overage | refund | admin_adjust
+  feature         String?
+  refId           String?  @unique
+  createdAt       DateTime @default(now())
+
+  @@index([tenantId, createdAt(sort: Desc)])
+}
+
+// ─── BYOK (Bring Your Own Key) TERENKRIPSI PER TENANT ───────────────────────
+model TenantByokConfig {
+  tenantId        String    @id
+  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  provider        String // google | openai | anthropic | deepseek | groq | custom
+  model           String
+  baseUrl         String?
+  apiKeyEnc       String
+  apiKeyMasked    String
+  isActive        Boolean   @default(true)
+  lastTestStatus  String? // ok | error
+  lastTestAt      DateTime?
+  lastTestError   String?
+  updatedByUserId String?
+  updatedAt       DateTime  @default(now()) @updatedAt
+}
+
+// ─── OUTREACH NO-RESPONSE GATE (Broadcast & Polling) ────────────────────────
+model TenantOutreachSettings {
+  tenantId      String   @id
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  enabled       Boolean  @default(true)
+  maxNoResponse Int      @default(2)
+  cooldownDays  Int      @default(30)
+  minGapHours   Int      @default(24)
+  updatedAt     DateTime @updatedAt @default(now())
+}
+
+model ContactOutreachState {
+  id                    String    @id @default(uuid(7))
+  tenantId              String
+  tenant                Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contactId             String    @unique
+  contact               Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  noResponseCount       Int       @default(0)
+  lastOutreachSentAt    DateTime?
+  outreachPausedUntil   DateTime?
+  lastFlagReason        String?
+  lastContactResponseAt DateTime?
+  updatedAt             DateTime  @updatedAt @default(now())
+
+  @@unique([tenantId, contactId])
+  @@index([tenantId, outreachPausedUntil])
 }
