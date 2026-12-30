@@ -254,8 +254,31 @@ describe("helpers & caching", () => {
     expect(count).toBe(2);
     expect(queryD1).toHaveBeenCalledTimes(1);
     const [d1Sql, d1Params] = queryD1.mock.calls[0] as [string, unknown[]];
-    expect(d1Sql).toContain("VALUES (?1, ?2, ?3, ?4, ?5, ?6), (?7, ?8, ?9, ?10, ?11, ?12)");
-    expect(d1Params).toHaveLength(12);
+    expect(d1Sql).toContain("VALUES (?1, ?3, ?4, ?5, ?6, ?2), (?1, ?7, ?8, ?9, ?10, ?2)");
+    expect(d1Params).toHaveLength(10);
+  });
+
+  it("chunks D1 upserts into <= 100 bound parameters for 25 rows in recordOutreachSentBatch", async () => {
+    const now = new Date("2026-12-30T02:00:00Z");
+    const contactIds = Array.from({ length: 25 }, (_, i) => `c${i + 1}`);
+    const returnedRows = contactIds.map((contactId) => ({
+      contactId,
+      noResponseCount: 1,
+      lastOutreachSentAt: now,
+      outreachPausedUntil: null,
+    }));
+    query.mockResolvedValueOnce(returnedRows);
+    queryD1.mockResolvedValue([]);
+
+    const count = await recordOutreachSentBatch("t1", contactIds, DEFAULT_OUTREACH_SETTINGS, now);
+    expect(count).toBe(25);
+    expect(queryD1).toHaveBeenCalledTimes(2);
+    for (const call of queryD1.mock.calls) {
+      const [, params] = call as [string, unknown[]];
+      expect(params.length).toBeLessThanOrEqual(100);
+    }
+    expect((queryD1.mock.calls[0] as [string, unknown[]])[1]).toHaveLength(82);
+    expect((queryD1.mock.calls[1] as [string, unknown[]])[1]).toHaveLength(22);
   });
 
   it("uses single multi-row D1 IN (...) delete for multiple contacts in resetContactOutreach", async () => {

@@ -27,7 +27,8 @@ export const DEFAULT_OUTREACH_SETTINGS: TenantOutreachSettings = {
 };
 
 const OUTREACH_CFG_TTL_S = 86_400;
-const D1_CHUNK_SIZE = 50;
+const D1_UPSERT_CHUNK_SIZE = 20;
+const D1_DELETE_CHUNK_SIZE = 50;
 
 export function outreachConfigCacheKey(tenantId: string): string {
   return `outreach:cfg:${tenantId}`;
@@ -296,17 +297,17 @@ export async function recordOutreachSentBatch(
     values,
   );
 
-  for (let i = 0; i < updated.length; i += D1_CHUNK_SIZE) {
-    const chunk = updated.slice(i, i + D1_CHUNK_SIZE);
-    const d1Params: unknown[] = [];
+  for (let i = 0; i < updated.length; i += D1_UPSERT_CHUNK_SIZE) {
+    const chunk = updated.slice(i, i + D1_UPSERT_CHUNK_SIZE);
+    const d1Params: unknown[] = [tenantId, nowIso];
     const d1Tuples = chunk.map((r) => {
       const base = d1Params.length;
       const lastIso =
         r.lastOutreachSentAt instanceof Date ? r.lastOutreachSentAt.toISOString() : (r.lastOutreachSentAt ?? null);
       const pausedIso =
         r.outreachPausedUntil instanceof Date ? r.outreachPausedUntil.toISOString() : (r.outreachPausedUntil ?? null);
-      d1Params.push(tenantId, r.contactId, Number(r.noResponseCount ?? 0) || 0, lastIso, pausedIso, nowIso);
-      return `(?${base + 1}, ?${base + 2}, ?${base + 3}, ?${base + 4}, ?${base + 5}, ?${base + 6})`;
+      d1Params.push(r.contactId, Number(r.noResponseCount ?? 0) || 0, lastIso, pausedIso);
+      return `(?1, ?${base + 1}, ?${base + 2}, ?${base + 3}, ?${base + 4}, ?2)`;
     });
     try {
       await queryD1(
@@ -375,8 +376,8 @@ export async function resetContactOutreach(tenantId: string, contactIds: string[
       'WHERE "tenantId" = $1 AND "contactId" = ANY($2::text[]) RETURNING "contactId"',
     [tenantId, unique],
   );
-  for (let i = 0; i < unique.length; i += D1_CHUNK_SIZE) {
-    const chunk = unique.slice(i, i + D1_CHUNK_SIZE);
+  for (let i = 0; i < unique.length; i += D1_DELETE_CHUNK_SIZE) {
+    const chunk = unique.slice(i, i + D1_DELETE_CHUNK_SIZE);
     const placeholders = chunk.map((_, idx) => `?${idx + 2}`).join(", ");
     try {
       await queryD1(
