@@ -90,6 +90,14 @@ describe("Dashboard Contacts API routes", () => {
       page: 1,
       limit: 20,
     });
+
+    await GET(new Request("http://localhost/api/campaigns/contacts?outreachStatus=bogus"));
+    expect(mockedListContacts).toHaveBeenLastCalledWith("t1", {
+      q: undefined,
+      tag: undefined,
+      page: 1,
+      limit: 20,
+    });
   });
 
   it("POST creates/upserts single contact", async () => {

@@ -219,11 +219,11 @@ export async function listContacts(
     where.push('cos."outreachPausedUntil" > NOW()');
   } else if (params.outreachStatus === "warning") {
     where.push(
-      '(cos."outreachPausedUntil" IS NULL OR cos."outreachPausedUntil" <= NOW()) AND COALESCE(cos."noResponseCount", 0) > 0',
+      'cos."outreachPausedUntil" IS NULL AND COALESCE(cos."noResponseCount", 0) > 0',
     );
   } else if (params.outreachStatus === "active") {
     where.push(
-      '(cos."outreachPausedUntil" IS NULL OR cos."outreachPausedUntil" <= NOW()) AND COALESCE(cos."noResponseCount", 0) = 0',
+      '((cos."outreachPausedUntil" IS NOT NULL AND cos."outreachPausedUntil" <= NOW()) OR (cos."outreachPausedUntil" IS NULL AND COALESCE(cos."noResponseCount", 0) = 0))',
     );
   }
   const fromSql =

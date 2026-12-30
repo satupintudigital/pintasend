@@ -165,14 +165,14 @@ describe("listContacts — outreachStatus filter & mapping", () => {
     mockedQuery.mockResolvedValue([] as never);
     await listContacts("t1", { outreachStatus: "warning" });
     expect(String(mockedQuery.mock.calls[0]?.[0] ?? "")).toContain(
-      '(cos."outreachPausedUntil" IS NULL OR cos."outreachPausedUntil" <= NOW()) AND COALESCE(cos."noResponseCount", 0) > 0',
+      'cos."outreachPausedUntil" IS NULL AND COALESCE(cos."noResponseCount", 0) > 0',
     );
 
     vi.clearAllMocks();
     mockedQuery.mockResolvedValue([] as never);
     await listContacts("t1", { outreachStatus: "active" });
     expect(String(mockedQuery.mock.calls[0]?.[0] ?? "")).toContain(
-      '(cos."outreachPausedUntil" IS NULL OR cos."outreachPausedUntil" <= NOW()) AND COALESCE(cos."noResponseCount", 0) = 0',
+      '((cos."outreachPausedUntil" IS NOT NULL AND cos."outreachPausedUntil" <= NOW()) OR (cos."outreachPausedUntil" IS NULL AND COALESCE(cos."noResponseCount", 0) = 0))',
     );
   });
 });
