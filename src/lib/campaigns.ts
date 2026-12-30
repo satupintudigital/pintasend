@@ -322,7 +322,14 @@ export async function startCampaign(id: string, ctx: CampaignContext): Promise<C
   const maxMsg = cfg.plan.maxMessagesPerMonth;
   const { count: audienceCount, skippedByGate } = await resolveAudience(campaign, row?.audienceTag ?? null);
   if (audienceCount === 0) {
-    return { ok: false, status: 409, error: "Audiens kosong — belum ada kontak (non opt-out) yang cocok" };
+    return {
+      ok: false,
+      status: 409,
+      error:
+        skippedByGate > 0
+          ? `Semua kontak yang cocok (${skippedByGate}) sedang di-skip oleh gate tanpa respons.`
+          : "Audiens kosong — belum ada kontak (non opt-out) yang cocok",
+    };
   }
   if (maxMsg !== null && cfg.messageCount >= maxMsg && campaign.status === "draft") {
     // Start pertama saja diblokir penuh; resume setelah pause biarkan worker

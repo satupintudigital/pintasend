@@ -215,4 +215,52 @@ describe("startCampaign — outreach no-response gate (skippedByGate)", () => {
     const selectContactsCall = mockQuery.mock.calls[0];
     expect(selectContactsCall[0]).not.toContain("ContactOutreachState");
   });
+
+  it("mengembalikan 409 dengan pesan outreach gate bila seluruh kontak cocok sedang di-skip", async () => {
+    mockGetTenantConfig.mockResolvedValue({
+      addons: { campaign: true },
+      plan: { maxMessagesPerMonth: 1000 },
+      messageCount: 10,
+    });
+    mockCheckRateLimit.mockResolvedValue({ allowed: true });
+    mockGetTenantOutreachSettings.mockResolvedValue({
+      enabled: true,
+      maxNoResponse: 2,
+      cooldownDays: 30,
+      minGapHours: 24,
+    });
+
+    mockQueryOne
+      .mockResolvedValueOnce({
+        id: "camp-3",
+        tenantId: "t1",
+        deviceId: "dev-1",
+        deviceLabel: "HP Utama",
+        name: "Promo",
+        status: "draft",
+        totalRecipients: 0,
+      })
+      .mockResolvedValueOnce({
+        scheduledAt: null,
+        audienceTag: null,
+        minDelaySec: 5,
+        maxDelaySec: 10,
+        messageBody: "Halo",
+        mediaType: null,
+        mediaUrl: null,
+        filename: null,
+      })
+      .mockResolvedValueOnce({ id: "dev-1", label: "HP Utama", sessionId: "s1" })
+      .mockResolvedValueOnce({ count: 0 }) // existing CampaignRecipient
+      .mockResolvedValueOnce({ count: 4 }); // skippedByGate
+
+    mockQuery.mockResolvedValueOnce([]).mockResolvedValue([]);
+
+    const res = await startCampaign("camp-3", { tenantId: "t1", keyId: "k1", requestId: "req-3" });
+    expect(res).toEqual({
+      ok: false,
+      status: 409,
+      error: "Semua kontak yang cocok (4) sedang di-skip oleh gate tanpa respons.",
+    });
+  });
 });
