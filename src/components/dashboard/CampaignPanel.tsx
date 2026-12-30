@@ -96,6 +96,30 @@ interface OutreachGateSettings {
   minGapHours: number;
 }
 
+interface OutreachGateDraft {
+  enabled: boolean;
+  maxNoResponse: string;
+  cooldownDays: string;
+  minGapHours: string;
+}
+
+function toOutreachDraft(settings: OutreachGateSettings): OutreachGateDraft {
+  return {
+    enabled: settings.enabled,
+    maxNoResponse: String(settings.maxNoResponse),
+    cooldownDays: String(settings.cooldownDays),
+    minGapHours: String(settings.minGapHours),
+  };
+}
+
+function parseStrictIntInRange(raw: string, min: number, max: number): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  if (!Number.isSafeInteger(num) || num < min || num > max) return null;
+  return num;
+}
+
 const fieldClass =
   "min-h-11 w-full rounded-xl border border-line bg-ink-2 px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-faint transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30";
 const btnPrimary =
@@ -290,13 +314,13 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
   } | null>(null);
 
   // Aturan Gate Tanpa Respons
-  const [outreachSettings, setOutreachSettings] = useState<OutreachGateSettings>({
+  const [outreachSettings, setOutreachSettings] = useState<OutreachGateDraft>({
     enabled: true,
-    maxNoResponse: 2,
-    cooldownDays: 30,
-    minGapHours: 24,
+    maxNoResponse: "2",
+    cooldownDays: "30",
+    minGapHours: "24",
   });
-  const [outreachBaseline, setOutreachBaseline] = useState<OutreachGateSettings | null>(null);
+  const [outreachBaseline, setOutreachBaseline] = useState<OutreachGateDraft | null>(null);
   const [outreachLoading, setOutreachLoading] = useState(true);
   const [outreachSaving, setOutreachSaving] = useState(false);
   const [outreachError, setOutreachError] = useState<string | null>(null);
@@ -313,12 +337,12 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
       if (!res.ok || !data.ok) {
         throw new Error(data.error ?? "Gagal memuat aturan gate tanpa respons");
       }
-      const next: OutreachGateSettings = {
+      const next = toOutreachDraft({
         enabled: Boolean(data.enabled),
         maxNoResponse: Number(data.maxNoResponse ?? 2),
         cooldownDays: Number(data.cooldownDays ?? 30),
         minGapHours: Number(data.minGapHours ?? 24),
-      };
+      });
       setOutreachSettings(next);
       setOutreachBaseline(next);
     } catch (e) {
@@ -329,19 +353,25 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
   }, []);
 
   const saveOutreachSettings = useCallback(async () => {
-    const maxNoResponse = Math.round(outreachSettings.maxNoResponse);
-    const cooldownDays = Math.round(outreachSettings.cooldownDays);
-    const minGapHours = Math.round(outreachSettings.minGapHours);
-    if (!Number.isInteger(maxNoResponse) || maxNoResponse < 1 || maxNoResponse > 10) {
-      notify.error("Batas tanpa respons harus bilangan bulat antara 1–10.");
+    const maxNoResponse = parseStrictIntInRange(outreachSettings.maxNoResponse, 1, 10);
+    if (maxNoResponse === null) {
+      const msg = "Batas tanpa respons harus bilangan bulat antara 1–10 (tidak boleh kosong atau desimal).";
+      setOutreachError(msg);
+      notify.error(msg);
       return;
     }
-    if (!Number.isInteger(cooldownDays) || cooldownDays < 1 || cooldownDays > 365) {
-      notify.error("Cooldown harus bilangan bulat antara 1–365 hari.");
+    const cooldownDays = parseStrictIntInRange(outreachSettings.cooldownDays, 1, 365);
+    if (cooldownDays === null) {
+      const msg = "Cooldown harus bilangan bulat antara 1–365 hari (tidak boleh kosong atau desimal).";
+      setOutreachError(msg);
+      notify.error(msg);
       return;
     }
-    if (!Number.isInteger(minGapHours) || minGapHours < 0 || minGapHours > 168) {
-      notify.error("Jeda minimal harus bilangan bulat antara 0–168 jam.");
+    const minGapHours = parseStrictIntInRange(outreachSettings.minGapHours, 0, 168);
+    if (minGapHours === null) {
+      const msg = "Jeda minimal harus bilangan bulat antara 0–168 jam (tidak boleh kosong atau desimal).";
+      setOutreachError(msg);
+      notify.error(msg);
       return;
     }
     setOutreachSaving(true);
@@ -364,12 +394,12 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
       if (!res.ok || !data.ok) {
         throw new Error(data.error ?? "Gagal menyimpan aturan gate tanpa respons");
       }
-      const saved: OutreachGateSettings = {
+      const saved = toOutreachDraft({
         enabled: Boolean(data.enabled),
         maxNoResponse: Number(data.maxNoResponse ?? maxNoResponse),
         cooldownDays: Number(data.cooldownDays ?? cooldownDays),
         minGapHours: Number(data.minGapHours ?? minGapHours),
-      };
+      });
       setOutreachSettings(saved);
       setOutreachBaseline(saved);
       notify.success("Aturan gate tanpa respons disimpan.");
@@ -385,9 +415,9 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
   const outreachDirty =
     outreachBaseline !== null &&
     (outreachSettings.enabled !== outreachBaseline.enabled ||
-      outreachSettings.maxNoResponse !== outreachBaseline.maxNoResponse ||
-      outreachSettings.cooldownDays !== outreachBaseline.cooldownDays ||
-      outreachSettings.minGapHours !== outreachBaseline.minGapHours);
+      outreachSettings.maxNoResponse.trim() !== outreachBaseline.maxNoResponse.trim() ||
+      outreachSettings.cooldownDays.trim() !== outreachBaseline.cooldownDays.trim() ||
+      outreachSettings.minGapHours.trim() !== outreachBaseline.minGapHours.trim());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1317,12 +1347,13 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
               type="number"
               min={1}
               max={10}
+              step={1}
               disabled={outreachLoading || outreachSaving}
               value={outreachSettings.maxNoResponse}
               onChange={(e) =>
                 setOutreachSettings((prev) => ({
                   ...prev,
-                  maxNoResponse: Number(e.target.value),
+                  maxNoResponse: e.target.value,
                 }))
               }
               className="bk-tabular w-16 bg-transparent text-right font-mono text-sm font-semibold text-fg outline-none disabled:opacity-50"
@@ -1334,12 +1365,13 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
               type="number"
               min={1}
               max={365}
+              step={1}
               disabled={outreachLoading || outreachSaving}
               value={outreachSettings.cooldownDays}
               onChange={(e) =>
                 setOutreachSettings((prev) => ({
                   ...prev,
-                  cooldownDays: Number(e.target.value),
+                  cooldownDays: e.target.value,
                 }))
               }
               className="bk-tabular w-16 bg-transparent text-right font-mono text-sm font-semibold text-fg outline-none disabled:opacity-50"
@@ -1351,12 +1383,13 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
               type="number"
               min={0}
               max={168}
+              step={1}
               disabled={outreachLoading || outreachSaving}
               value={outreachSettings.minGapHours}
               onChange={(e) =>
                 setOutreachSettings((prev) => ({
                   ...prev,
-                  minGapHours: Number(e.target.value),
+                  minGapHours: e.target.value,
                 }))
               }
               className="bk-tabular w-16 bg-transparent text-right font-mono text-sm font-semibold text-fg outline-none disabled:opacity-50"
