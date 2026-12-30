@@ -5,11 +5,13 @@ import { useForm, type FieldNamesMarkedBoolean } from "react-hook-form";
 import { z } from "zod";
 import {
   Eye,
+  FloppyDisk,
   Megaphone,
   Pause,
   PencilSimple,
   Play,
   Plus,
+  ShieldCheck,
   Sparkle,
   SpinnerGap,
   Stop,
@@ -35,7 +37,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Dialog } from "@/components/ui/Dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { RefreshButton } from "@/components/ui/RefreshButton";
-import { Select } from "@/components/ui/controls";
+import { Select, Switch } from "@/components/ui/controls";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { notify } from "@/lib/notify";
 
@@ -85,6 +87,13 @@ interface CampaignAlbumItem {
   filename: string;
   mimetype: string;
   size: number;
+}
+
+interface OutreachGateSettings {
+  enabled: boolean;
+  maxNoResponse: number;
+  cooldownDays: number;
+  minGapHours: number;
 }
 
 const fieldClass =
@@ -280,6 +289,106 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
     clearSelection: () => void;
   } | null>(null);
 
+  // Aturan Gate Tanpa Respons
+  const [outreachSettings, setOutreachSettings] = useState<OutreachGateSettings>({
+    enabled: true,
+    maxNoResponse: 2,
+    cooldownDays: 30,
+    minGapHours: 24,
+  });
+  const [outreachBaseline, setOutreachBaseline] = useState<OutreachGateSettings | null>(null);
+  const [outreachLoading, setOutreachLoading] = useState(true);
+  const [outreachSaving, setOutreachSaving] = useState(false);
+  const [outreachError, setOutreachError] = useState<string | null>(null);
+
+  const loadOutreachSettings = useCallback(async () => {
+    setOutreachLoading(true);
+    setOutreachError(null);
+    try {
+      const res = await fetch("/api/campaigns/outreach-settings");
+      const data = (await res.json().catch(() => ({}))) as Partial<OutreachGateSettings> & {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error ?? "Gagal memuat aturan gate tanpa respons");
+      }
+      const next: OutreachGateSettings = {
+        enabled: Boolean(data.enabled),
+        maxNoResponse: Number(data.maxNoResponse ?? 2),
+        cooldownDays: Number(data.cooldownDays ?? 30),
+        minGapHours: Number(data.minGapHours ?? 24),
+      };
+      setOutreachSettings(next);
+      setOutreachBaseline(next);
+    } catch (e) {
+      setOutreachError(e instanceof Error ? e.message : "Gagal memuat aturan gate tanpa respons");
+    } finally {
+      setOutreachLoading(false);
+    }
+  }, []);
+
+  const saveOutreachSettings = useCallback(async () => {
+    const maxNoResponse = Math.round(outreachSettings.maxNoResponse);
+    const cooldownDays = Math.round(outreachSettings.cooldownDays);
+    const minGapHours = Math.round(outreachSettings.minGapHours);
+    if (!Number.isInteger(maxNoResponse) || maxNoResponse < 1 || maxNoResponse > 10) {
+      notify.error("Batas tanpa respons harus bilangan bulat antara 1–10.");
+      return;
+    }
+    if (!Number.isInteger(cooldownDays) || cooldownDays < 1 || cooldownDays > 365) {
+      notify.error("Cooldown harus bilangan bulat antara 1–365 hari.");
+      return;
+    }
+    if (!Number.isInteger(minGapHours) || minGapHours < 0 || minGapHours > 168) {
+      notify.error("Jeda minimal harus bilangan bulat antara 0–168 jam.");
+      return;
+    }
+    setOutreachSaving(true);
+    setOutreachError(null);
+    try {
+      const res = await fetch("/api/campaigns/outreach-settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: outreachSettings.enabled,
+          maxNoResponse,
+          cooldownDays,
+          minGapHours,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as Partial<OutreachGateSettings> & {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error ?? "Gagal menyimpan aturan gate tanpa respons");
+      }
+      const saved: OutreachGateSettings = {
+        enabled: Boolean(data.enabled),
+        maxNoResponse: Number(data.maxNoResponse ?? maxNoResponse),
+        cooldownDays: Number(data.cooldownDays ?? cooldownDays),
+        minGapHours: Number(data.minGapHours ?? minGapHours),
+      };
+      setOutreachSettings(saved);
+      setOutreachBaseline(saved);
+      notify.success("Aturan gate tanpa respons disimpan.");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Gagal menyimpan aturan gate tanpa respons";
+      setOutreachError(msg);
+      notify.error(msg);
+    } finally {
+      setOutreachSaving(false);
+    }
+  }, [outreachSettings]);
+
+  const outreachDirty =
+    outreachBaseline !== null &&
+    (outreachSettings.enabled !== outreachBaseline.enabled ||
+      outreachSettings.maxNoResponse !== outreachBaseline.maxNoResponse ||
+      outreachSettings.cooldownDays !== outreachBaseline.cooldownDays ||
+      outreachSettings.minGapHours !== outreachBaseline.minGapHours);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -306,6 +415,7 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
   useEffect(() => {
     const t = setTimeout(() => {
       void load();
+      void loadOutreachSettings();
       void fetch("/api/devices")
         .then(async (r) => {
           const d = (await r.json().catch(() => ({}))) as {
@@ -322,7 +432,7 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
         });
     }, 0);
     return () => clearTimeout(t);
-  }, [load]);
+  }, [load, loadOutreachSettings]);
 
   const fetchDetail = useCallback(async (id: string, showSpinner = false) => {
     if (showSpinner) setDetailLoading(true);
@@ -678,13 +788,23 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
       setActionBusyId(id);
       try {
         const res = await fetch(`/api/campaigns/${id}/${action}`, { method: "POST" });
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          skippedByGate?: number;
+        };
         if (!res.ok) throw new Error(data.error ?? "Aksi gagal");
-        notify.success(
-          action === "start"
-            ? "Campaign dimulai — dispatcher mengirim batch tiap menit."
-            : `Campaign ${action === "pause" ? "dijeda" : action === "resume" ? "dilanjutkan" : "dibatalkan"}.`,
-        );
+        if (action === "start") {
+          const skippedByGate = Number(data.skippedByGate ?? 0);
+          notify.success(
+            skippedByGate > 0
+              ? `Campaign dimulai (${formatNumber(skippedByGate)} kontak dilewati gate tanpa respons).`
+              : "Campaign dimulai — dispatcher mengirim batch tiap menit.",
+          );
+        } else {
+          notify.success(
+            `Campaign ${action === "pause" ? "dijeda" : action === "resume" ? "dilanjutkan" : "dibatalkan"}.`,
+          );
+        }
         await load();
         if (detailId === id) {
           void fetchDetail(id, false);
@@ -935,9 +1055,17 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
         accessorKey: "error",
         header: ({ column }) => <DataTableColumnHeader column={column} title="Keterangan" />,
         meta: { exportHeader: "Error", exportValue: (r) => r.error ?? "-" },
-        cell: ({ row }) => (
-          <span className="text-xs text-fg-muted">{row.original.error || "-"}</span>
-        ),
+        cell: ({ row }) => {
+          const { status, error: reason } = row.original;
+          if (!reason) return <span className="text-xs text-fg-muted">-</span>;
+          const toneCls =
+            status === "skipped"
+              ? "text-amber-800"
+              : status === "failed"
+                ? "text-rose-700"
+                : "text-fg-muted";
+          return <span className={`text-xs ${toneCls}`}>{reason}</span>;
+        },
       },
     ],
     [],
@@ -1139,6 +1267,103 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
           </div>
         </section>
       )}
+
+      {/* Aturan Gate Tanpa Respons */}
+      <section className="rounded-2xl border border-line bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <ShieldCheck size={18} weight="duotone" className="shrink-0 text-accent-bright" aria-hidden="true" />
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-fg">Aturan Gate Tanpa Respons</h2>
+              <p className="text-xs text-fg-muted">
+                Otomatis lewati kontak yang belum merespons broadcast &amp; polling berulang kali.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-fg-muted">
+              <span>{outreachSettings.enabled ? "Aktif" : "Nonaktif"}</span>
+              <Switch
+                checked={outreachSettings.enabled}
+                disabled={outreachLoading || outreachSaving}
+                label="Aktifkan aturan gate tanpa respons"
+                size="sm"
+                onChange={(next) =>
+                  setOutreachSettings((prev) => ({ ...prev, enabled: next }))
+                }
+              />
+            </label>
+            <Button
+              variant="outline"
+              size="sm"
+              loading={outreachSaving}
+              disabled={outreachLoading || outreachSaving || !outreachDirty}
+              onClick={() => void saveOutreachSettings()}
+            >
+              <FloppyDisk size={13} aria-hidden="true" />
+              Simpan
+            </Button>
+          </div>
+        </div>
+        {outreachError ? (
+          <p className="mt-2.5 text-xs text-rose-700" role="alert">
+            {outreachError}
+          </p>
+        ) : null}
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <label className="flex items-center justify-between gap-2 rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg-muted">
+            <span>Batas tanpa respons</span>
+            <input
+              type="number"
+              min={1}
+              max={10}
+              disabled={outreachLoading || outreachSaving}
+              value={outreachSettings.maxNoResponse}
+              onChange={(e) =>
+                setOutreachSettings((prev) => ({
+                  ...prev,
+                  maxNoResponse: Number(e.target.value),
+                }))
+              }
+              className="bk-tabular w-16 bg-transparent text-right font-mono text-sm font-semibold text-fg outline-none disabled:opacity-50"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg-muted">
+            <span>Cooldown (hari)</span>
+            <input
+              type="number"
+              min={1}
+              max={365}
+              disabled={outreachLoading || outreachSaving}
+              value={outreachSettings.cooldownDays}
+              onChange={(e) =>
+                setOutreachSettings((prev) => ({
+                  ...prev,
+                  cooldownDays: Number(e.target.value),
+                }))
+              }
+              className="bk-tabular w-16 bg-transparent text-right font-mono text-sm font-semibold text-fg outline-none disabled:opacity-50"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-xl border border-line bg-ink-2 px-3 py-2 text-xs text-fg-muted">
+            <span>Jeda minimal (jam)</span>
+            <input
+              type="number"
+              min={0}
+              max={168}
+              disabled={outreachLoading || outreachSaving}
+              value={outreachSettings.minGapHours}
+              onChange={(e) =>
+                setOutreachSettings((prev) => ({
+                  ...prev,
+                  minGapHours: Number(e.target.value),
+                }))
+              }
+              className="bk-tabular w-16 bg-transparent text-right font-mono text-sm font-semibold text-fg outline-none disabled:opacity-50"
+            />
+          </label>
+        </div>
+      </section>
 
       <DataTable<CampaignView>
         tableId="campaigns"

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import {
+  ArrowCounterClockwise,
   CaretDown,
   Check,
   CheckCircle,
@@ -35,12 +36,14 @@ import {
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { Checkbox } from "@/components/ui/controls";
+import { Checkbox, Select } from "@/components/ui/controls";
 import { Dialog, Drawer } from "@/components/ui/Dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { formatDate, formatDateTime, formatNumber, formatPhoneId } from "@/lib/format";
 import { notify } from "@/lib/notify";
 import { displayPhoneFromChatId, isLidJid } from "@/lib/whatsappJid";
+
+export type OutreachStatus = "active" | "warning" | "paused";
 
 export interface ContactView {
   id: string;
@@ -50,6 +53,12 @@ export interface ContactView {
   optedOut: boolean;
   notes: string | null;
   createdAt: string;
+  outreachStatus?: OutreachStatus;
+  noResponseCount?: number;
+  outreachPausedUntil?: string | null;
+  lastFlagReason?: string | null;
+  lastOutreachSentAt?: string | null;
+  lastContactResponseAt?: string | null;
 }
 
 interface ContactStats {
@@ -65,7 +74,14 @@ interface ContactTagSummary {
 }
 
 type OptedOutFilter = "all" | "active" | "opted_out";
-type BulkContactAction = "opt_out" | "opt_in" | "delete" | "add_tag" | "remove_tag";
+type OutreachStatusFilter = "all" | OutreachStatus;
+type BulkContactAction =
+  | "opt_out"
+  | "opt_in"
+  | "delete"
+  | "add_tag"
+  | "remove_tag"
+  | "reset_outreach";
 
 const DEFAULT_PAGE_SIZE = 20;
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
@@ -213,6 +229,53 @@ function tagsOf(contact: ContactView): string[] {
   } catch {
     return [];
   }
+}
+
+function outreachStatusOf(contact: ContactView): OutreachStatus {
+  if (contact.outreachStatus === "warning" || contact.outreachStatus === "paused") {
+    return contact.outreachStatus;
+  }
+  return "active";
+}
+
+function outreachTone(status: OutreachStatus): "neutral" | "warning" | "danger" {
+  if (status === "paused") return "danger";
+  if (status === "warning") return "warning";
+  return "neutral";
+}
+
+function outreachLabelOf(contact: ContactView, maxNoResponse: number): string {
+  const status = outreachStatusOf(contact);
+  if (status === "paused") return "Di-skip • Tanpa Respons";
+  if (status === "warning") {
+    return `Menunggu Respons (${contact.noResponseCount ?? 0}/${maxNoResponse})`;
+  }
+  return "Aktif";
+}
+
+function outreachExportValue(contact: ContactView, maxNoResponse: number): string {
+  const status = outreachStatusOf(contact);
+  if (status === "paused") {
+    return contact.outreachPausedUntil
+      ? `Di-skip • Tanpa Respons (hingga ${formatDate(contact.outreachPausedUntil)})`
+      : "Di-skip • Tanpa Respons";
+  }
+  if (status === "warning") {
+    return `Menunggu Respons (${contact.noResponseCount ?? 0}/${maxNoResponse})`;
+  }
+  return "Aktif";
+}
+
+function outreachTooltipOf(contact: ContactView): string | undefined {
+  const status = outreachStatusOf(contact);
+  const parts: string[] = [];
+  if (status === "paused" && contact.outreachPausedUntil) {
+    parts.push(`Cooldown hingga ${formatDateTime(contact.outreachPausedUntil)}`);
+  }
+  if (contact.lastFlagReason) {
+    parts.push(contact.lastFlagReason);
+  }
+  return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
 function downloadSampleContactsCsv() {
@@ -405,12 +468,15 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
   const [query, setQuery] = useState("");
   const [selectedTag, setSelectedTag] = useState("");
   const [optedOutFilter, setOptedOutFilter] = useState<OptedOutFilter>("all");
+  const [outreachStatusFilter, setOutreachStatusFilter] = useState<OutreachStatusFilter>("all");
+  const [maxNoResponse, setMaxNoResponse] = useState(2);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [resettingOutreachId, setResettingOutreachId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
 
   // Dialogs & Drawers
@@ -448,6 +514,24 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/campaigns/outreach-settings")
+      .then((res) =>
+        res.ok ? safeReadJson<{ ok?: boolean; maxNoResponse?: number }>(res) : null,
+      )
+      .then((data) => {
+        if (!active || !data?.ok) return;
+        if (typeof data.maxNoResponse === "number" && data.maxNoResponse >= 1) {
+          setMaxNoResponse(data.maxNoResponse);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
     };
   }, []);
 
@@ -492,6 +576,7 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
       if (selectedTag) params.set("tag", selectedTag);
       if (optedOutFilter === "active") params.set("optedOut", "false");
       if (optedOutFilter === "opted_out") params.set("optedOut", "true");
+      if (outreachStatusFilter !== "all") params.set("outreachStatus", outreachStatusFilter);
 
       const res = await fetch(`/api/campaigns/contacts?${params.toString()}`, {
         signal: controller.signal,
@@ -524,7 +609,7 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
         setLoading(false);
       }
     }
-  }, [page, pageSize, query, selectedTag, optedOutFilter]);
+  }, [page, pageSize, query, selectedTag, optedOutFilter, outreachStatusFilter]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -607,14 +692,33 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
     [selectedTag, page],
   );
 
+  const handleOutreachStatusFilterChange = useCallback(
+    (next: OutreachStatusFilter) => {
+      if (next === outreachStatusFilter && page === 1) return;
+      setLoading(true);
+      setOutreachStatusFilter(next);
+      setPage(1);
+    },
+    [outreachStatusFilter, page],
+  );
+
   const handleResetFilters = useCallback(() => {
-    if (!query && !selectedTag && optedOutFilter === "all" && page === 1) return;
+    if (
+      !query &&
+      !selectedTag &&
+      optedOutFilter === "all" &&
+      outreachStatusFilter === "all" &&
+      page === 1
+    ) {
+      return;
+    }
     setLoading(true);
     setQuery("");
     setSelectedTag("");
     setOptedOutFilter("all");
+    setOutreachStatusFilter("all");
     setPage(1);
-  }, [query, selectedTag, optedOutFilter, page]);
+  }, [query, selectedTag, optedOutFilter, outreachStatusFilter, page]);
 
   const handleCopyText = useCallback(async (key: string, value: string, label: string) => {
     try {
@@ -745,6 +849,79 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
       }
     },
     [togglingId, triggerRefresh],
+  );
+
+  const handleResetOutreach = useCallback(
+    async (contact: ContactView) => {
+      if (resettingOutreachId) return;
+      setResettingOutreachId(contact.id);
+      try {
+        const res = await fetch(
+          `/api/campaigns/contacts/${encodeURIComponent(contact.id)}/reset-outreach`,
+          { method: "POST" },
+        );
+        const data = await safeReadJson<{ ok?: boolean; affected?: number; error?: string }>(res);
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error ?? "Gagal mereset status broadcast kontak.");
+        }
+        notify.success(`Status broadcast ${contactLabelOf(contact)} direset ke Aktif.`);
+        setDetailContact((prev) =>
+          prev && prev.id === contact.id
+            ? {
+                ...prev,
+                outreachStatus: "active",
+                noResponseCount: 0,
+                outreachPausedUntil: null,
+                lastFlagReason: null,
+              }
+            : prev,
+        );
+        triggerRefresh(false);
+      } catch (err) {
+        notify.error(err instanceof Error ? err.message : "Gagal mereset status broadcast kontak.");
+      } finally {
+        setResettingOutreachId(null);
+      }
+    },
+    [resettingOutreachId, triggerRefresh],
+  );
+
+  const handleBulkResetOutreach = useCallback(
+    async (rows: ContactView[], clearSelection: () => void) => {
+      if (bulkBusy || rows.length === 0) return;
+      const chatIds = rows
+        .map((r) => r.chatId?.trim() ?? "")
+        .filter((id) => id.length > 0);
+      const skipped = rows.length - chatIds.length;
+      if (chatIds.length === 0) {
+        notify.warning("Kontak terpilih tidak memiliki nomor WhatsApp yang valid.");
+        return;
+      }
+
+      setBulkBusy(true);
+      try {
+        const affected = await runBulkContactsRequest(chatIds, "reset_outreach");
+        const skipNote =
+          skipped > 0 ? `${skipped} kontak tanpa nomor WhatsApp dilewati.` : undefined;
+        if (affected > 0) {
+          notify.success(
+            `Status broadcast ${formatNumber(affected)} kontak berhasil direset.`,
+            skipNote,
+          );
+        } else {
+          notify.info("Tidak ada perubahan status broadcast untuk kontak terpilih.", skipNote);
+        }
+        clearSelection();
+        triggerRefresh(false);
+      } catch (err) {
+        notify.error(
+          err instanceof Error ? err.message : "Gagal mereset status broadcast kontak terpilih.",
+        );
+      } finally {
+        setBulkBusy(false);
+      }
+    },
+    [bulkBusy, triggerRefresh],
   );
 
   const handleBulkOptStatus = useCallback(
@@ -958,6 +1135,7 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
       if (selectedTag) params.set("tag", selectedTag);
       if (optedOutFilter === "active") params.set("optedOut", "false");
       if (optedOutFilter === "opted_out") params.set("optedOut", "true");
+      if (outreachStatusFilter !== "all") params.set("outreachStatus", outreachStatusFilter);
 
       const res = await fetch(`/api/campaigns/contacts?${params.toString()}`);
       const data = await safeReadJson<{
@@ -976,7 +1154,7 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
       }
     }
     return collected;
-  }, [query, selectedTag, optedOutFilter]);
+  }, [query, selectedTag, optedOutFilter, outreachStatusFilter]);
 
   const columns = useMemo<DataTableColumnDef<ContactView>[]>(
     () => [
@@ -1142,6 +1320,27 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
         ),
       },
       {
+        id: "outreachStatus",
+        accessorFn: (row) => outreachStatusOf(row),
+        enableSorting: false,
+        header: "Status Broadcast",
+        meta: {
+          exportHeader: "Status Broadcast",
+          exportValue: (row) => outreachExportValue(row, maxNoResponse),
+          cellClassName: "whitespace-nowrap",
+        },
+        cell: ({ row }) => {
+          const c = row.original;
+          const status = outreachStatusOf(c);
+          const tooltip = outreachTooltipOf(c);
+          return (
+            <span title={tooltip} className="inline-flex">
+              <Badge tone={outreachTone(status)}>{outreachLabelOf(c, maxNoResponse)}</Badge>
+            </span>
+          );
+        },
+      },
+      {
         id: "createdAt",
         accessorKey: "createdAt",
         enableSorting: false,
@@ -1210,6 +1409,23 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
               >
                 {c.optedOut ? "Aktifkan" : "Opt-out"}
               </button>
+              {outreachStatusOf(c) !== "active" ? (
+                <button
+                  type="button"
+                  disabled={resettingOutreachId === c.id}
+                  onClick={() => void handleResetOutreach(c)}
+                  aria-label={`Reset Status Broadcast ${labelName}`}
+                  title="Reset Status Broadcast"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-50 hover:text-amber-900 disabled:opacity-50"
+                >
+                  {resettingOutreachId === c.id ? (
+                    <SpinnerGap size={13} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <ArrowCounterClockwise size={13} weight="bold" aria-hidden="true" />
+                  )}
+                  <span className="sr-only">Reset Status Broadcast</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => requestSingleDelete(c)}
@@ -1224,53 +1440,79 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
         },
       },
     ],
-    [copiedKey, togglingId, handleCopyText, handleTagFilterChange, openEditDialog, handleToggleOptOut, requestSingleDelete],
+    [
+      copiedKey,
+      togglingId,
+      resettingOutreachId,
+      maxNoResponse,
+      handleCopyText,
+      handleTagFilterChange,
+      openEditDialog,
+      handleToggleOptOut,
+      handleResetOutreach,
+      requestSingleDelete,
+    ],
   );
 
   const visibleTags = useMemo(() => allTags.slice(0, MAX_VISIBLE_TAGS), [allTags]);
   const overflowTags = useMemo(() => allTags.slice(MAX_VISIBLE_TAGS), [allTags]);
-  const hasFilters = Boolean(query.trim() || selectedTag || optedOutFilter !== "all");
+  const hasFilters = Boolean(
+    query.trim() || selectedTag || optedOutFilter !== "all" || outreachStatusFilter !== "all",
+  );
 
   const statusFilterControls = (
-    <div
-      role="tablist"
-      aria-label="Filter status kontak"
-      className="inline-flex shrink-0 items-center rounded-full border border-line bg-surface p-0.5"
-    >
-      {(
-        [
-          { id: "all", label: "Semua", count: stats?.total },
-          { id: "active", label: "Aktif", count: stats?.active },
-          { id: "opted_out", label: "Opt-Out", count: stats?.optedOut },
-        ] as const
-      ).map((tab) => {
-        const active = optedOutFilter === tab.id;
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => handleStatusFilterChange(tab.id)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-              active
-                ? "bg-accent text-accent-ink"
-                : "text-fg-muted hover:bg-surface-2 hover:text-fg"
-            }`}
-          >
-            <span>{tab.label}</span>
-            {typeof tab.count === "number" ? (
-              <span
-                className={`bk-tabular font-mono text-[11px] ${
-                  active ? "text-accent-ink/85" : "text-fg-faint"
-                }`}
-              >
-                {formatNumber(tab.count)}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
+    <div className="flex flex-wrap items-center gap-2">
+      <div
+        role="tablist"
+        aria-label="Filter status kontak"
+        className="inline-flex shrink-0 items-center rounded-full border border-line bg-surface p-0.5"
+      >
+        {(
+          [
+            { id: "all", label: "Semua", count: stats?.total },
+            { id: "active", label: "Aktif", count: stats?.active },
+            { id: "opted_out", label: "Opt-Out", count: stats?.optedOut },
+          ] as const
+        ).map((tab) => {
+          const active = optedOutFilter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => handleStatusFilterChange(tab.id)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                active
+                  ? "bg-accent text-accent-ink"
+                  : "text-fg-muted hover:bg-surface-2 hover:text-fg"
+              }`}
+            >
+              <span>{tab.label}</span>
+              {typeof tab.count === "number" ? (
+                <span
+                  className={`bk-tabular font-mono text-[11px] ${
+                    active ? "text-accent-ink/85" : "text-fg-faint"
+                  }`}
+                >
+                  {formatNumber(tab.count)}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+      <Select
+        aria-label="Status Broadcast"
+        value={outreachStatusFilter}
+        onChange={(e) => handleOutreachStatusFilterChange(e.target.value as OutreachStatusFilter)}
+        className="min-h-8 w-auto min-w-[185px] rounded-full py-1 pl-3 pr-8 text-xs"
+      >
+        <option value="all">Status Broadcast: Semua</option>
+        <option value="active">Aktif</option>
+        <option value="warning">Menunggu Respons</option>
+        <option value="paused">Di-skip • Tanpa Respons</option>
+      </Select>
     </div>
   );
 
@@ -1488,6 +1730,20 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
               variant="outline"
               size="sm"
               disabled={bulkBusy}
+              onClick={() => void handleBulkResetOutreach(selectedRows, clearSelection)}
+            >
+              <ArrowCounterClockwise
+                size={14}
+                weight="bold"
+                className="text-amber-800"
+                aria-hidden="true"
+              />
+              Reset Status Broadcast
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={bulkBusy}
               onClick={() => openBulkTagDialog(selectedRows, clearSelection)}
             >
               <TagIcon size={14} weight="bold" className="text-sky-600" aria-hidden="true" />
@@ -1570,9 +1826,18 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
                     </div>
                   </div>
                 </div>
-                <Badge tone={c.optedOut ? "danger" : "success"} className="shrink-0">
-                  {c.optedOut ? "Opt-Out" : "Aktif"}
-                </Badge>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  <Badge tone={c.optedOut ? "danger" : "success"} className="shrink-0">
+                    {c.optedOut ? "Opt-Out" : "Aktif"}
+                  </Badge>
+                  {outreachStatusOf(c) !== "active" ? (
+                    <span title={outreachTooltipOf(c)} className="inline-flex">
+                      <Badge tone={outreachTone(outreachStatusOf(c))}>
+                        {outreachLabelOf(c, maxNoResponse)}
+                      </Badge>
+                    </span>
+                  ) : null}
+                </div>
               </div>
 
               {tagList.length > 0 || c.notes ? (
@@ -1641,6 +1906,17 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
                   >
                     {c.optedOut ? "Aktifkan" : "Opt-out"}
                   </button>
+                  {outreachStatusOf(c) !== "active" ? (
+                    <button
+                      type="button"
+                      disabled={resettingOutreachId === c.id}
+                      onClick={() => void handleResetOutreach(c)}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 text-[11px] font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      <ArrowCounterClockwise size={12} weight="bold" aria-hidden="true" />
+                      Reset
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => requestSingleDelete(c)}
@@ -1692,6 +1968,17 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
                 >
                   {detailContact.optedOut ? "Aktifkan" : "Opt-out"}
                 </Button>
+                {outreachStatusOf(detailContact) !== "active" ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={resettingOutreachId === detailContact.id}
+                    onClick={() => void handleResetOutreach(detailContact)}
+                  >
+                    <ArrowCounterClockwise size={14} weight="bold" aria-hidden="true" />
+                    Reset Status Broadcast
+                  </Button>
+                ) : null}
                 <Button
                   variant="primary"
                   size="sm"
@@ -1725,10 +2012,18 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
                   <Badge tone={detailContact.optedOut ? "danger" : "success"}>
                     {detailContact.optedOut ? "Opt-Out" : "Aktif"}
                   </Badge>
+                  <span title={outreachTooltipOf(detailContact)} className="inline-flex">
+                    <Badge tone={outreachTone(outreachStatusOf(detailContact))}>
+                      {outreachLabelOf(detailContact, maxNoResponse)}
+                    </Badge>
+                  </span>
                   <span className="bk-tabular text-xs text-fg-faint">
                     Terdaftar {formatDateTime(detailContact.createdAt)}
                   </span>
                 </div>
+                {outreachTooltipOf(detailContact) ? (
+                  <p className="text-xs text-fg-muted">{outreachTooltipOf(detailContact)}</p>
+                ) : null}
               </div>
             </div>
 

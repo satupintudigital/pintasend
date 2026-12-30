@@ -12,6 +12,7 @@ import {
   Plus,
   SpinnerGap,
   Trash,
+  X,
 } from "@phosphor-icons/react";
 import {
   DataTable,
@@ -75,6 +76,18 @@ interface ContactGroupOption {
   id: string;
   name: string;
   memberCount?: number;
+}
+
+interface PollDispatchSummary {
+  pollTitle: string;
+  queued: number;
+  skippedByGate: number;
+  summary: {
+    processed: number;
+    sent: number;
+    failed: number;
+    skipped: number;
+  } | null;
 }
 
 type ModeFilter = "all" | "auto" | "manual";
@@ -178,6 +191,7 @@ export function PollsPanel() {
 
   // Schedule dialog
   const [scheduleTarget, setScheduleTarget] = useState<PollTemplateItem | null>(null);
+  const [lastDispatchSummary, setLastDispatchSummary] = useState<PollDispatchSummary | null>(null);
 
   // Delete confirm dialogs
   const [deleteTarget, setDeleteTarget] = useState<PollTemplateItem | null>(null);
@@ -461,7 +475,16 @@ export function PollsPanel() {
       const json = (await res.json().catch(() => null)) as {
         ok?: boolean;
         error?: string;
-        data?: { queued: number };
+        data?: {
+          queued?: number;
+          skippedByGate?: number;
+          dispatchSummary?: {
+            processed: number;
+            sent: number;
+            failed: number;
+            skipped: number;
+          } | null;
+        };
       } | null;
       if (!res.ok || !json?.ok) {
         const message = json?.error ?? "Gagal menjadwalkan polling";
@@ -469,7 +492,25 @@ export function PollsPanel() {
         notify.error(message);
         return;
       }
-      notify.success(`Berhasil menjadwalkan ${formatNumber(json.data?.queued ?? 0)} penerima polling.`);
+      const queued = Number(json.data?.queued ?? 0);
+      const skippedByGate = Number(json.data?.skippedByGate ?? 0);
+      const dispatchSummary = json.data?.dispatchSummary ?? null;
+      const skipText =
+        skippedByGate > 0
+          ? ` (${formatNumber(skippedByGate)} dilewati gate tanpa respons)`
+          : "";
+      const summaryDesc = dispatchSummary
+        ? `Diproses ${formatNumber(dispatchSummary.processed)} · Terkirim ${formatNumber(dispatchSummary.sent)} · Gagal ${formatNumber(dispatchSummary.failed)} · Dilewati ${formatNumber(dispatchSummary.skipped)}`
+        : undefined;
+      notify.success(`Berhasil menjadwalkan ${formatNumber(queued)} penerima${skipText}.`, summaryDesc);
+      if (dispatchSummary || skippedByGate > 0) {
+        setLastDispatchSummary({
+          pollTitle: scheduleTarget.title,
+          queued,
+          skippedByGate,
+          summary: dispatchSummary,
+        });
+      }
       setScheduleTarget(null);
       await load();
     } catch (err) {
@@ -879,6 +920,51 @@ export function PollsPanel() {
           Buat Polling Baru
         </Button>
       </div>
+
+      {lastDispatchSummary ? (
+        <section
+          aria-label="Ringkasan pengiriman polling terakhir"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-fg">
+              Ringkasan &ldquo;{lastDispatchSummary.pollTitle}&rdquo;:
+            </span>
+            <Badge tone="info">
+              Dijadwalkan {formatNumber(lastDispatchSummary.queued)}
+            </Badge>
+            {lastDispatchSummary.skippedByGate > 0 ? (
+              <Badge tone="warning">
+                Dilewati gate {formatNumber(lastDispatchSummary.skippedByGate)}
+              </Badge>
+            ) : null}
+            {lastDispatchSummary.summary ? (
+              <>
+                <Badge tone="neutral">
+                  Diproses {formatNumber(lastDispatchSummary.summary.processed)}
+                </Badge>
+                <Badge tone="success">
+                  Terkirim {formatNumber(lastDispatchSummary.summary.sent)}
+                </Badge>
+                <Badge tone={lastDispatchSummary.summary.failed > 0 ? "danger" : "neutral"}>
+                  Gagal {formatNumber(lastDispatchSummary.summary.failed)}
+                </Badge>
+                <Badge tone={lastDispatchSummary.summary.skipped > 0 ? "warning" : "neutral"}>
+                  Dilewati {formatNumber(lastDispatchSummary.summary.skipped)}
+                </Badge>
+              </>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            onClick={() => setLastDispatchSummary(null)}
+            aria-label="Tutup ringkasan pengiriman polling"
+            className="rounded-lg p-1 text-fg-faint transition hover:bg-surface-2 hover:text-fg"
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </section>
+      ) : null}
 
       <DataTable<PollTemplateItem>
         tableId="polls"
