@@ -16,6 +16,7 @@ import { query } from "@/lib/db";
 import { readMessageCount } from "./quotaCounter";
 import {
   AI_CHAT_ASSISTANT_ADDON_KEY,
+  AI_MEDIA_REPLY_ADDON_KEY,
   BYOK_ADDON_KEY,
   CAMPAIGN_ADDON_KEY,
   OCR_BASIC_ADDON_KEY,
@@ -59,6 +60,8 @@ export interface TenantAddonConfig {
   campaign: boolean;
   /** Modul AI Chat Assistant — wajib aktif utk auto-reply AI non-demo. */
   aiChatAssistant?: boolean;
+  /** Modul AI Media Reply — membuka balasan AI bergambar dari KB. */
+  aiMediaReply?: boolean;
   ocrBasic?: boolean;
   ocrStandard?: boolean;
   ocrSmart?: boolean;
@@ -99,6 +102,7 @@ const EMPTY_CONFIG: Omit<CachedTenantConfig, "ts"> = {
     randomDelay: false,
     campaign: false,
     aiChatAssistant: false,
+    aiMediaReply: false,
     ocrBasic: false,
     ocrStandard: false,
     ocrSmart: false,
@@ -173,6 +177,7 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
     randomDelay: boolean | null;
     campaignAddon: boolean | null;
     aiChatAssistant: boolean | null;
+    aiMediaReply: boolean | null;
     ocrBasic: boolean | null;
     ocrStandard: boolean | null;
     ocrSmart: boolean | null;
@@ -188,6 +193,7 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${RANDOM_DELAY_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "randomDelay",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${CAMPAIGN_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "campaignAddon",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${AI_CHAT_ASSISTANT_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "aiChatAssistant",
+       EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${AI_MEDIA_REPLY_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "aiMediaReply",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${OCR_BASIC_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "ocrBasic",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${OCR_STANDARD_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "ocrStandard",
        EXISTS(SELECT 1 FROM "TenantAddon" a WHERE a."tenantId" = t.id AND a.key = '${OCR_SMART_ADDON_KEY}' AND ${tenantAddonActiveWhere("a")}) AS "ocrSmart",
@@ -223,6 +229,7 @@ async function fetchFromNeon(tenantId: string): Promise<CachedTenantConfig> {
       randomDelay: row.randomDelay ?? false,
       campaign: includesCampaign || (row.campaignAddon ?? false),
       aiChatAssistant: includesAiAssistant || (row.aiChatAssistant ?? false),
+      aiMediaReply: row.aiMediaReply ?? false,
       ocrBasic: row.ocrBasic ?? false,
       ocrStandard: row.ocrStandard ?? false,
       ocrSmart: row.ocrSmart ?? false,

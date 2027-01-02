@@ -13,6 +13,7 @@ export const ADDON_KEYS = [
   "extra_ai_500",
   "extra_faq_50",
   "ai_chat_assistant",
+  "ai_media_reply",
   "ocr_basic",
   "ocr_standard",
   "ocr_smart",
@@ -30,6 +31,7 @@ export const KNOWN_ADDON_KEYS = [
   "extra_ai_500",
   "extra_faq_50",
   "ai_chat_assistant",
+  "ai_media_reply",
   "ocr_basic",
   "ocr_standard",
   "ocr_smart",
@@ -44,6 +46,7 @@ export const EXTRA_STORAGE_10GB_ADDON_KEY = "extra_storage_10gb" as const;
 export const EXTRA_AI_500_ADDON_KEY = "extra_ai_500" as const;
 export const EXTRA_FAQ_50_ADDON_KEY = "extra_faq_50" as const;
 export const AI_CHAT_ASSISTANT_ADDON_KEY = "ai_chat_assistant" as const;
+export const AI_MEDIA_REPLY_ADDON_KEY = "ai_media_reply" as const;
 export const OCR_BASIC_ADDON_KEY = "ocr_basic" as const;
 export const OCR_STANDARD_ADDON_KEY = "ocr_standard" as const;
 export const OCR_SMART_ADDON_KEY = "ocr_smart" as const;
@@ -144,6 +147,10 @@ export const ADDON_KEY_LABELS: Record<string, { label: string; desc: string }> =
   ai_chat_assistant: {
     label: "AI Chat Assistant",
     desc: "Asisten chat AI yang membalas pelanggan otomatis 24/7 berdasarkan Knowledge Base.",
+  },
+  ai_media_reply: {
+    label: "AI Media Reply",
+    desc: "Balasan AI otomatis dengan gambar banner/promo/katalog dari Knowledge Base.",
   },
   ocr_basic: {
     label: "OCR Basic",

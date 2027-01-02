@@ -10,6 +10,19 @@ export interface KnowledgeMediaItem {
   caption?: string;
 }
 
+export interface KnowledgeMediaAliasEntry {
+  alias: string;
+  url: string;
+  title: string;
+  caption?: string;
+}
+
+export interface KnowledgeMediaAliasMap {
+  aliases: KnowledgeMediaAliasEntry[];
+  aliasToUrl: Map<string, string>;
+  promptLines: string[];
+}
+
 export function isAllowedKnowledgeMediaUrl(raw: string): boolean {
   if (typeof raw !== "string") return false;
   const trimmed = raw.trim();
@@ -120,4 +133,68 @@ export function selectValidatedMediaItems(
   }
 
   return result;
+}
+
+export function buildKnowledgeMediaAliasMap(
+  entries: Array<{ title: string; mediaUrls?: KnowledgeMediaItem[] }>,
+  maxPerPrompt = 16,
+): KnowledgeMediaAliasMap {
+  const aliases: KnowledgeMediaAliasEntry[] = [];
+  const aliasToUrl = new Map<string, string>();
+  const promptLines: string[] = [];
+  if (!Array.isArray(entries) || maxPerPrompt <= 0) {
+    return { aliases, aliasToUrl, promptLines };
+  }
+
+  const seenUrls = new Set<string>();
+  let seq = 1;
+  for (const entry of entries) {
+    if (!Array.isArray(entry.mediaUrls) || entry.mediaUrls.length === 0) continue;
+    const safeTitle = (entry.title || "Info").replace(/\s+/g, " ").trim();
+    const validated = selectValidatedMediaItems(
+      entry.mediaUrls.map((m) => m.url),
+      [entry],
+      entry.mediaUrls.length,
+    );
+    for (const item of validated) {
+      if (seenUrls.has(item.url)) continue;
+      seenUrls.add(item.url);
+      const alias = `M${seq++}`;
+      const safeCaption = item.caption?.replace(/\s+/g, " ").trim() ?? "";
+      aliasToUrl.set(alias.toLowerCase(), item.url);
+      aliases.push(
+        safeCaption
+          ? { alias, url: item.url, title: safeTitle, caption: safeCaption }
+          : { alias, url: item.url, title: safeTitle },
+      );
+      promptLines.push(safeCaption ? `- ${alias}: ${safeTitle} | ${safeCaption}` : `- ${alias}: ${safeTitle}`);
+      if (aliases.length >= maxPerPrompt) {
+        return { aliases, aliasToUrl, promptLines };
+      }
+    }
+  }
+
+  return { aliases, aliasToUrl, promptLines };
+}
+
+export function resolveMediaAliasesAndUrls(
+  llmSelections: unknown,
+  aliasToUrl: Map<string, string>,
+  allowedEntries: Array<{ mediaUrls?: KnowledgeMediaItem[] }>,
+  maxItems = MAX_AI_REPLY_MEDIA_ITEMS,
+): KnowledgeMediaItem[] {
+  if (!Array.isArray(llmSelections) || maxItems <= 0) return [];
+  const expanded: string[] = [];
+  for (const raw of llmSelections) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const mapped = aliasToUrl.get(trimmed.toLowerCase());
+    if (mapped) {
+      expanded.push(mapped);
+    } else {
+      expanded.push(trimmed);
+    }
+  }
+  return selectValidatedMediaItems(expanded, allowedEntries, maxItems);
 }

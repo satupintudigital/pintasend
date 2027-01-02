@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_AI_REPLY_MEDIA_ITEMS,
   MAX_KB_MEDIA_ITEMS,
+  buildKnowledgeMediaAliasMap,
   isAllowedKnowledgeMediaUrl,
   parseKnowledgeMediaJson,
+  resolveMediaAliasesAndUrls,
   sanitizeKnowledgeMediaItems,
   selectValidatedMediaItems,
 } from "./knowledgeMedia";
@@ -164,6 +166,56 @@ describe("knowledgeMedia", () => {
           3,
         ),
       ).toHaveLength(3);
+    });
+  });
+
+  describe("media aliases (M1, M2)", () => {
+    const entries = [
+      {
+        title: "Promo Ulang Tahun",
+        mediaUrls: [
+          { url: "https://pintasend.id/api/media/kb/t1/birthday.jpg", caption: "Paket Birthday" },
+          { url: "https://pintasend.id/api/media/kb/t1/shared.jpg" },
+        ],
+      },
+      {
+        title: "Paket Meeting",
+        mediaUrls: [
+          { url: "https://pintasend.id/api/media/kb/t1/shared.jpg", caption: "Ruang Meeting" },
+          { url: "https://pintasend.id/api/media/kb/t1/ballroom.jpg", caption: "Ayani Ballroom" },
+        ],
+      },
+    ];
+
+    it("builds compact prompt lines without full URLs and deduplicates shared URLs", () => {
+      const map = buildKnowledgeMediaAliasMap(entries);
+      expect(map.aliases).toHaveLength(3);
+      expect(map.promptLines).toEqual([
+        "- M1: Promo Ulang Tahun | Paket Birthday",
+        "- M2: Promo Ulang Tahun",
+        "- M3: Paket Meeting | Ayani Ballroom",
+      ]);
+      expect(map.promptLines.join("\n")).not.toContain("https://");
+    });
+
+    it("resolves short aliases case-insensitively, supports full URLs, ignores invalid items, and caps maxItems", () => {
+      const map = buildKnowledgeMediaAliasMap(entries);
+      const selected = resolveMediaAliasesAndUrls(
+        ["M99", "m1", "https://evil.example.com/x.jpg", "https://pintasend.id/api/media/kb/t1/ballroom.jpg", "M2"],
+        map.aliasToUrl,
+        entries,
+        2,
+      );
+      expect(selected).toEqual([
+        { url: "https://pintasend.id/api/media/kb/t1/birthday.jpg", caption: "Paket Birthday" },
+        { url: "https://pintasend.id/api/media/kb/t1/ballroom.jpg", caption: "Ayani Ballroom" },
+      ]);
+    });
+
+    it("returns empty array when maxItems is 0 or selection is not an array", () => {
+      const map = buildKnowledgeMediaAliasMap(entries);
+      expect(resolveMediaAliasesAndUrls(["M1"], map.aliasToUrl, entries, 0)).toEqual([]);
+      expect(resolveMediaAliasesAndUrls("M1", map.aliasToUrl, entries, 2)).toEqual([]);
     });
   });
 });

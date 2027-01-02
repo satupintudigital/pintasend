@@ -103,8 +103,8 @@ try {
   }
   console.log("OK Tenant:", tenantRes.rows[0]);
 
-  // 1b. Pastikan seluruh add-on showcase aktif (AI Chat Assistant, Campaign, Watermark, Delay, OCR Smart)
-  const demoAddons = ["ai_chat_assistant", "campaign", "remove_watermark", "random_delay", "ocr_smart"];
+  // 1b. Pastikan seluruh add-on showcase aktif (AI Chat Assistant, AI Media Reply, Campaign, Watermark, Delay, OCR Smart)
+  const demoAddons = ["ai_chat_assistant", "ai_media_reply", "campaign", "remove_watermark", "random_delay", "ocr_smart"];
   for (const key of demoAddons) {
     const existingAddon = await client.query(
       `SELECT id FROM "TenantAddon" WHERE "tenantId" = $1 AND key = $2 LIMIT 1`,

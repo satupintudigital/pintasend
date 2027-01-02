@@ -47,6 +47,7 @@ describe("getTenantConfig — OCR & Demo daily limit fields", () => {
         randomDelay: false,
         campaignAddon: false,
         aiChatAssistant: false,
+        aiMediaReply: true,
         ocrBasic: false,
         ocrStandard: false,
         ocrSmart: true,
@@ -58,7 +59,9 @@ describe("getTenantConfig — OCR & Demo daily limit fields", () => {
     expect(cfg.addons.ocrBasic).toBe(false);
     expect(cfg.addons.ocrStandard).toBe(false);
     expect(cfg.addons.ocrSmart).toBe(true);
+    expect(cfg.addons.aiMediaReply).toBe(true);
     const sql = queryMock.mock.calls[0][0] as string;
+    expect(sql).toContain("ai_media_reply");
     expect(sql).toContain("ocr_basic");
     expect(sql).toContain("ocr_standard");
     expect(sql).toContain("ocr_smart");
@@ -72,5 +75,6 @@ describe("getTenantConfig — OCR & Demo daily limit fields", () => {
     expect(cfg.addons.ocrBasic).toBe(false);
     expect(cfg.addons.ocrStandard).toBe(false);
     expect(cfg.addons.ocrSmart).toBe(false);
+    expect(cfg.addons.aiMediaReply).toBe(false);
   });
 });
