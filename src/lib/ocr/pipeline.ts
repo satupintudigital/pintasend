@@ -1,5 +1,10 @@
 import { type OcrTier } from "@/lib/addonKeys";
 import { recordAiUsage } from "@/lib/ai/gemini";
+import {
+  listAiFeatureModelRoutes,
+  listLlmModelMappings,
+  modelSupportsFeature,
+} from "@/lib/ai/modelAliases";
 import { checkTenantSpendCap } from "@/lib/ai/spendCap";
 import {
   OCR_NOT_CONFIGURED_MESSAGE,
@@ -152,6 +157,51 @@ export interface OcrDryRunResult {
 
 function selectPrimaryOcrModel(tier: OcrTier): string {
   return tier === "standard" ? OCR_MODEL_STANDARD : OCR_MODEL_BASIC;
+}
+
+export interface ResolvedOcrRuntimeModels {
+  basic: string;
+  standard: string;
+  escalation: string;
+  embedding: string;
+}
+
+export async function resolveOcrRuntimeModels(): Promise<ResolvedOcrRuntimeModels> {
+  const defaults: ResolvedOcrRuntimeModels = {
+    basic: OCR_MODEL_BASIC,
+    standard: OCR_MODEL_STANDARD,
+    escalation: OCR_MODEL_ESCALATION,
+    embedding: OCR_MODEL_EMBEDDING,
+  };
+  try {
+    const [routes, mappings] = await Promise.all([
+      listAiFeatureModelRoutes(),
+      listLlmModelMappings(),
+    ]);
+    const activeById = new Map(mappings.filter((m) => m.isActive).map((m) => [m.id, m]));
+    const visionRoute = routes.find((r) => r.feature === "ocr_vision");
+    const embedRoute = routes.find((r) => r.feature === "ocr_embedding");
+
+    const vPrimary = visionRoute?.modelId ? activeById.get(visionRoute.modelId) : undefined;
+    const vFallback = visionRoute?.fallbackModelId
+      ? activeById.get(visionRoute.fallbackModelId)
+      : undefined;
+    const ePrimary = embedRoute?.modelId ? activeById.get(embedRoute.modelId) : undefined;
+
+    if (vPrimary && modelSupportsFeature(vPrimary, "ocr_vision")) {
+      defaults.basic = vPrimary.realModel;
+    }
+    if (vFallback && modelSupportsFeature(vFallback, "ocr_vision")) {
+      defaults.standard = vFallback.realModel;
+      defaults.escalation = vFallback.realModel;
+    }
+    if (ePrimary && modelSupportsFeature(ePrimary, "ocr_embedding")) {
+      defaults.embedding = ePrimary.realModel;
+    }
+  } catch {
+    // Fail-safe: keep env defaults if route/mapping lookup fails.
+  }
+  return defaults;
 }
 
 function isEmptyValue(val: unknown): boolean {
@@ -701,9 +751,11 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
   let possibleVisualDuplicate = false;
   let visualDupId: string | null = null;
 
+  const ocrModels = await resolveOcrRuntimeModels();
   if (tier === "smart") {
     try {
       const embRes = await embedGeminiContent({
+        model: ocrModels.embedding,
         image: { mimeType: detectedMime, base64: imageBase64 },
       });
       await recordAiUsage({
@@ -814,7 +866,7 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
   }
 
   // 7. Tahap 2 — Ekstraksi terstruktur utama
-  const primaryModel = selectPrimaryOcrModel(tier);
+  const primaryModel = tier === "standard" ? ocrModels.standard : ocrModels.basic;
   const stage2Prompt = buildOcrExtractionPrompt(cfg, input.caption);
   const stage2Res = await callGeminiVisionJson<RawOcrVisionPayload>({
     model: primaryModel,
@@ -994,7 +1046,7 @@ export async function runOcrPipeline(input: RunOcrPipelineInput): Promise<RunOcr
       evaluated.anomalies.join("; ") || "Verifikasi ulang kualitas dan kelengkapan dokumen";
     const stage3Prompt = buildOcrExtractionPrompt(cfg, input.caption, escalationReason);
     const stage3Res = await callGeminiVisionJson<RawOcrVisionPayload>({
-      model: OCR_MODEL_ESCALATION,
+      model: ocrModels.escalation,
       systemInstruction: stage3Prompt.systemInstruction,
       prompt: stage3Prompt.userPrompt,
       image: { mimeType: detectedMime, base64: imageBase64 },

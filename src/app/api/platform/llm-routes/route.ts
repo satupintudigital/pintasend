@@ -2,6 +2,8 @@ import { auth } from "@/lib/auth";
 import {
   AI_FEATURES,
   listAiFeatureModelRoutes,
+  listLlmModelMappings,
+  modelSupportsFeature,
   upsertAiFeatureModelRoutes,
   type AiFeatureKey,
 } from "@/lib/ai/modelAliases";
@@ -74,6 +76,39 @@ export async function PUT(req: Request) {
   }
 
   try {
+    const allModels = await listLlmModelMappings();
+    const byId = new Map(allModels.map((m) => [m.id, m]));
+    for (const r of validRoutes) {
+      const primary = byId.get(r.modelId);
+      if (!primary || !primary.isActive) {
+        return Response.json(
+          { error: `Model utama untuk '${r.feature}' tidak ditemukan atau tidak aktif.` },
+          { status: 400 },
+        );
+      }
+      if (!modelSupportsFeature(primary, r.feature)) {
+        return Response.json(
+          { error: `Model '${primary.displayName}' belum diizinkan untuk fitur '${r.feature}'.` },
+          { status: 400 },
+        );
+      }
+      if (r.fallbackModelId) {
+        const fb = byId.get(r.fallbackModelId);
+        if (!fb || !fb.isActive) {
+          return Response.json(
+            { error: `Model fallback untuk '${r.feature}' tidak ditemukan atau tidak aktif.` },
+            { status: 400 },
+          );
+        }
+        if (!modelSupportsFeature(fb, r.feature)) {
+          return Response.json(
+            { error: `Model fallback '${fb.displayName}' belum diizinkan untuk fitur '${r.feature}'.` },
+            { status: 400 },
+          );
+        }
+      }
+    }
+
     const routes = await upsertAiFeatureModelRoutes(validRoutes);
     return Response.json({ ok: true, features: AI_FEATURES, routes });
   } catch (err) {

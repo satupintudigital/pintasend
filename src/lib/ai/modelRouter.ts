@@ -5,6 +5,7 @@ import {
   listAiFeatureModelRoutes,
   listAiPricingRules,
   listLlmModelMappings,
+  modelSupportsFeature,
   type AiFeatureKey,
   type LlmModelMapping,
 } from "./modelAliases";
@@ -105,34 +106,48 @@ export async function resolveLlmTarget(
     const routes = await listAiFeatureModelRoutes();
     route = routes.find((r) => r.feature === input.feature);
     if (!primaryModel && route?.modelId) {
-      primaryModel = byId.get(route.modelId);
+      const routed = byId.get(route.modelId);
+      if (routed && modelSupportsFeature(routed, input.feature)) {
+        primaryModel = routed;
+      }
     }
   }
 
-  // 5. Global isDefault && isActive
+  const featureCompatible = input.feature
+    ? activeMappings.filter((m) => modelSupportsFeature(m, input.feature!))
+    : activeMappings;
+  const fallbackPool = featureCompatible.length > 0 ? featureCompatible : activeMappings;
+
+  // 5. Global isDefault && isActive (within feature-compatible pool first)
   if (!primaryModel) {
-    primaryModel = activeMappings.find((m) => m.isDefault);
+    primaryModel = fallbackPool.find((m) => m.isDefault);
   }
 
-  // 6. First active model (already ordered by createdAt ASC)
+  // 6. First active model (already ordered by createdAt ASC, feature-compatible first)
   if (!primaryModel) {
-    primaryModel = activeMappings[0];
+    primaryModel = fallbackPool[0] ?? activeMappings[0];
   }
 
   if (!primaryModel) return null;
 
-  const pickFallback = (id: string | null | undefined): LlmModelMapping | undefined => {
+  const pickFallback = (
+    id: string | null | undefined,
+    requireFeatureMatch = false,
+  ): LlmModelMapping | undefined => {
     if (!id) return undefined;
     const candidate = byId.get(id);
     if (!candidate || candidate.id === primaryModel.id) return undefined;
+    if (requireFeatureMatch && input.feature && !modelSupportsFeature(candidate, input.feature)) {
+      return undefined;
+    }
     return candidate;
   };
 
   const fallbackModel =
     pickFallback(input.fallbackModelId) ??
-    pickFallback(botConfig?.fallbackModelId) ??
-    pickFallback(tenantRule?.fallbackModelId) ??
-    pickFallback(route?.fallbackModelId);
+    pickFallback(botConfig?.fallbackModelId, true) ??
+    pickFallback(tenantRule?.fallbackModelId, true) ??
+    pickFallback(route?.fallbackModelId, true);
 
   return {
     primary: toTarget(primaryModel),

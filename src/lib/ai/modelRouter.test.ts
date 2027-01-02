@@ -25,11 +25,15 @@ vi.mock("./byok", () => ({
   executeByokLlmJson: mocks.executeByokLlmJson,
 }));
 
-vi.mock("./modelAliases", () => ({
-  listLlmModelMappings: mocks.listLlmModelMappings,
-  listAiPricingRules: mocks.listAiPricingRules,
-  listAiFeatureModelRoutes: mocks.listAiFeatureModelRoutes,
-}));
+vi.mock("./modelAliases", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./modelAliases")>();
+  return {
+    ...actual,
+    listLlmModelMappings: mocks.listLlmModelMappings,
+    listAiPricingRules: mocks.listAiPricingRules,
+    listAiFeatureModelRoutes: mocks.listAiFeatureModelRoutes,
+  };
+});
 
 vi.mock("./providers", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./providers")>();
@@ -320,6 +324,29 @@ describe("modelRouter", () => {
     expect(resolved?.primary.id).toBe("mInsight");
     expect(resolved?.fallback?.id).toBe("mInsightF");
     expect(mocks.getAiBotConfig).not.toHaveBeenCalled();
+  });
+
+  it("never picks an embedding-only model as default or fallback for auto_reply", async () => {
+    const mEmbed = makeModel({
+      id: "mEmbed",
+      realModel: "gemini-embedding-2",
+      isDefault: true,
+      allowedFeaturesJson: '["ocr_embedding"]',
+    });
+    const mChat = makeModel({
+      id: "mChat",
+      realModel: "gemini-3.1-flash-lite",
+      isDefault: false,
+      allowedFeaturesJson: '["auto_reply"]',
+    });
+    mocks.listLlmModelMappings.mockResolvedValue([mEmbed, mChat]);
+    mocks.listAiFeatureModelRoutes.mockResolvedValue([
+      { id: "r-chat", feature: "auto_reply", modelId: "mEmbed", fallbackModelId: "mEmbed", updatedAt: "" },
+    ]);
+
+    const resolved = await resolveLlmTarget({ feature: "auto_reply" });
+    expect(resolved?.primary.id).toBe("mChat");
+    expect(resolved?.fallback).toBeNull();
   });
 
   it("resolves inactive modelId when includeInactiveModelId is true, uses fallbackModelId, and strips thinkingLevel on fallback", async () => {

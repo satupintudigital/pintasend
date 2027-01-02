@@ -1129,6 +1129,7 @@ model LlmModelMapping {
   baseUrl                String?
   apiKeyEnv              String?
   aiWeight               Float                 @default(1)
+  allowedFeaturesJson    String                @default("[\"auto_reply\",\"auto_reply_planner\",\"playground\",\"faq_instant\",\"system_prompt_generate\",\"campaign_generate\",\"template_generate\",\"ai_insights\",\"chat_summary\",\"chat_audit\"]")
   isActive               Boolean               @default(true)
   createdAt              DateTime              @default(now())
   updatedAt              DateTime              @updatedAt @default(now())

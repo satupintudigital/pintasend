@@ -14,22 +14,17 @@ import {
   sectionTitleCls,
   selectCls,
 } from "@/components/ui/controls";
-import type { AiFeatureKey, AiFeatureRouteRecord, LlmModelMapping } from "@/lib/ai/modelAliases";
+import {
+  AI_FEATURE_META,
+  modelSupportsFeature,
+  type AiFeatureKey,
+  type AiFeatureMeta,
+  type AiFeatureRouteRecord,
+  type LlmModelMapping,
+} from "@/lib/ai/modelAliases";
 import type { NotifyFn } from "./types";
 
-interface FeatureRow {
-  key: AiFeatureKey;
-  label: string;
-}
-
-const FEATURE_LABELS: ReadonlyArray<FeatureRow> = [
-  { key: "auto_reply", label: "Auto Reply WA / Livechat" },
-  { key: "playground", label: "Playground Simulasi AI" },
-  { key: "system_prompt_generate", label: "Generator System Prompt" },
-  { key: "campaign_generate", label: "Generator Campaign Broadcast" },
-  { key: "template_generate", label: "Generator Template Pesan" },
-  { key: "chat_audit", label: "Audit Chat QA" },
-];
+const FEATURE_LABELS: ReadonlyArray<AiFeatureMeta> = AI_FEATURE_META;
 
 export function LlmFeatureRoutesCard({
   models,
@@ -102,7 +97,7 @@ export function LlmFeatureRoutesCard({
     }
   }
 
-  const columns = useMemo<DataTableColumnDef<FeatureRow>[]>(() => {
+  const columns = useMemo<DataTableColumnDef<AiFeatureMeta>[]>(() => {
     const resolveName = (id: string, fallback: string) => {
       if (!id) return fallback;
       const found = activeModels.find((m) => m.id === id);
@@ -115,8 +110,16 @@ export function LlmFeatureRoutesCard({
         header: ({ column }) => <DataTableColumnHeader column={column} title="Fitur AI" />,
         cell: ({ row }) => (
           <div>
-            <div className="font-semibold text-fg">{row.original.label}</div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-semibold text-fg">{row.original.label}</span>
+              <span className="rounded bg-ink-2 px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
+                {row.original.group}
+              </span>
+            </div>
             <div className="mt-0.5 font-mono text-[10px] text-fg-faint">{row.original.key}</div>
+            {row.original.hint && (
+              <div className="mt-0.5 text-[10px] text-fg-muted">{row.original.hint}</div>
+            )}
           </div>
         ),
         meta: {
@@ -131,33 +134,43 @@ export function LlmFeatureRoutesCard({
         enableSorting: false,
         cell: ({ row }) => {
           const f = row.original;
+          const eligible = activeModels.filter((m) => modelSupportsFeature(m, f.key));
           return (
-            <select
-              aria-label={`Model utama ${f.label}`}
-              value={draft[f.key].modelId}
-              onChange={(e) => {
-                const nextModelId = e.target.value;
-                const nextEffective = nextModelId || defaultModelId;
-                setDraft((prev) => ({
-                  ...prev,
-                  [f.key]: {
-                    modelId: nextModelId,
-                    fallbackModelId:
-                      prev[f.key].fallbackModelId === nextEffective
-                        ? ""
-                        : prev[f.key].fallbackModelId,
-                  },
-                }));
-              }}
-              className={`${selectCls} min-w-[220px] py-2 text-xs`}
-            >
-              <option value="">Ikuti Model Default</option>
-              {activeModels.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.displayName} ({m.provider} / {m.realModel})
+            <div className="space-y-1">
+              <select
+                aria-label={`Model utama ${f.label}`}
+                value={draft[f.key].modelId}
+                onChange={(e) => {
+                  const nextModelId = e.target.value;
+                  const nextEffective = nextModelId || defaultModelId;
+                  setDraft((prev) => ({
+                    ...prev,
+                    [f.key]: {
+                      modelId: nextModelId,
+                      fallbackModelId:
+                        prev[f.key].fallbackModelId === nextEffective
+                          ? ""
+                          : prev[f.key].fallbackModelId,
+                    },
+                  }));
+                }}
+                className={`${selectCls} min-w-[220px] py-2 text-xs`}
+              >
+                <option value="">
+                  {eligible.length === 0 ? "Memakai env default" : "Ikuti Model Default"}
                 </option>
-              ))}
-            </select>
+                {eligible.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName} ({m.provider} / {m.realModel})
+                  </option>
+                ))}
+              </select>
+              {eligible.length === 0 && (
+                <p className="text-[10px] text-fg-faint">
+                  Belum ada model aktif yang mengizinkan fitur ini.
+                </p>
+              )}
+            </div>
           );
         },
         meta: {
@@ -173,7 +186,9 @@ export function LlmFeatureRoutesCard({
         cell: ({ row }) => {
           const f = row.original;
           const effectivePrimaryId = draft[f.key].modelId || defaultModelId;
-          const fallbackOptions = activeModels.filter((m) => m.id !== effectivePrimaryId);
+          const fallbackOptions = activeModels.filter(
+            (m) => m.id !== effectivePrimaryId && modelSupportsFeature(m, f.key),
+          );
           return (
             <select
               aria-label={`Model fallback ${f.label}`}
@@ -260,13 +275,20 @@ export function LlmFeatureRoutesCard({
           pageSize={20}
           pageSizeOptions={[10, 20]}
           renderMobileCard={(f) => {
+            const eligible = activeModels.filter((m) => modelSupportsFeature(m, f.key));
             const effectivePrimaryId = draft[f.key].modelId || defaultModelId;
-            const fallbackOptions = activeModels.filter((m) => m.id !== effectivePrimaryId);
+            const fallbackOptions = eligible.filter((m) => m.id !== effectivePrimaryId);
             return (
               <div className="space-y-3">
                 <div>
-                  <p className="text-sm font-semibold text-fg">{f.label}</p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="text-sm font-semibold text-fg">{f.label}</p>
+                    <span className="rounded bg-ink-2 px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
+                      {f.group}
+                    </span>
+                  </div>
                   <p className="mt-0.5 font-mono text-[10px] text-fg-faint">{f.key}</p>
+                  {f.hint && <p className="mt-0.5 text-[10px] text-fg-muted">{f.hint}</p>}
                 </div>
                 <Field label="Model utama">
                   <select
@@ -288,8 +310,10 @@ export function LlmFeatureRoutesCard({
                     }}
                     className={selectCls}
                   >
-                    <option value="">Ikuti Model Default</option>
-                    {activeModels.map((m) => (
+                    <option value="">
+                      {eligible.length === 0 ? "Memakai env default" : "Ikuti Model Default"}
+                    </option>
+                    {eligible.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.displayName} ({m.provider} / {m.realModel})
                       </option>

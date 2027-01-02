@@ -3,6 +3,7 @@ import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/ab
 import {
   isWithinFirstPaidPromo,
   listLlmModelMappings,
+  modelSupportsFeature,
   normalizeAiWeight,
   resolveEffectiveAiWeight,
 } from "@/lib/ai/modelAliases";
@@ -24,7 +25,7 @@ export async function GET() {
     const promoActive = isWithinFirstPaidPromo(firstPaidAt);
     // Strictly whitelabel: never expose provider, realModel, costs, baseUrl, or apiKeyEnv.
     const models = mappings
-      .filter((m) => m.isActive)
+      .filter((m) => m.isActive && modelSupportsFeature(m, "auto_reply"))
       .map((m) => {
         const aiWeight = normalizeAiWeight(m.aiWeight, 1);
         const effectiveAiWeight = resolveEffectiveAiWeight({

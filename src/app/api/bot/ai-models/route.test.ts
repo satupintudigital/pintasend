@@ -14,7 +14,7 @@ vi.mock("@/lib/tenantConfig", () => ({ getTenantConfig: vi.fn() }));
 describe("GET /api/bot/ai-models", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(getTenantConfig).mockResolvedValue(null);
+    vi.mocked(getTenantConfig).mockResolvedValue(null as never);
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -65,6 +65,24 @@ describe("GET /api/bot/ai-models", () => {
         baseUrl: null,
         apiKeyEnv: null,
         isActive: false,
+        createdAt: "",
+        updatedAt: "",
+      },
+      {
+        id: "m3",
+        provider: "google",
+        realModel: "gemini-4-helium",
+        displayName: "Insight Pro",
+        inputCostPer1MUsd: 25,
+        outputCostPer1MUsd: 60,
+        realInputCostPer1MUsd: 1.5,
+        realOutputCostPer1MUsd: 7.5,
+        isDefault: false,
+        baseUrl: null,
+        apiKeyEnv: null,
+        aiWeight: 28,
+        allowedFeaturesJson: '["ai_insights","ocr_vision"]',
+        isActive: true,
         createdAt: "",
         updatedAt: "",
       },

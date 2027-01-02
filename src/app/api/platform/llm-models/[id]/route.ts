@@ -1,5 +1,13 @@
 import { auth } from "@/lib/auth";
-import { deleteLlmModelMapping, updateLlmModelMapping } from "@/lib/ai/modelAliases";
+import {
+  deleteLlmModelMapping,
+  listLlmModelMappings,
+  modelSupportsFeature,
+  parseAllowedFeatures,
+  updateLlmModelMapping,
+  validateAllowedFeaturesInput,
+  type AiFeatureKey,
+} from "@/lib/ai/modelAliases";
 import {
   getProviderKeyStatus,
   isValidBaseUrl,
@@ -29,6 +37,7 @@ export async function PATCH(
     baseUrl?: unknown;
     apiKeyEnv?: unknown;
     aiWeight?: unknown;
+    allowedFeatures?: unknown;
     isActive?: unknown;
   } | null;
 
@@ -70,7 +79,34 @@ export async function PATCH(
     }
   }
 
+  let allowedFeaturesPatch: AiFeatureKey[] | undefined;
+  if (body.allowedFeatures !== undefined) {
+    const validated = validateAllowedFeaturesInput(body.allowedFeatures);
+    if (!validated.ok) {
+      return Response.json({ error: validated.error }, { status: 400 });
+    }
+    allowedFeaturesPatch = validated.features;
+  }
+
   try {
+    if (allowedFeaturesPatch !== undefined || body.isDefault === true) {
+      const all = await listLlmModelMappings();
+      const current = all.find((m) => m.id === id);
+      if (current) {
+        const nextIsDefault = typeof body.isDefault === "boolean" ? body.isDefault : current.isDefault;
+        const nextAllowsAutoReply =
+          allowedFeaturesPatch !== undefined
+            ? allowedFeaturesPatch.includes("auto_reply")
+            : modelSupportsFeature(current, "auto_reply");
+        if (nextIsDefault && !nextAllowsAutoReply) {
+          return Response.json(
+            { error: "Model default wajib mengizinkan fitur Auto Reply WA / Livechat." },
+            { status: 400 },
+          );
+        }
+      }
+    }
+
     const updated = await updateLlmModelMapping(id, {
       ...(typeof body.provider === "string" ? { provider: body.provider } : {}),
       ...(typeof body.realModel === "string" ? { realModel: body.realModel } : {}),
@@ -91,6 +127,7 @@ export async function PATCH(
       ...(baseUrlPatch !== undefined ? { baseUrl: baseUrlPatch } : {}),
       ...(apiKeyEnvPatch !== undefined ? { apiKeyEnv: apiKeyEnvPatch } : {}),
       ...(typeof body.aiWeight === "number" ? { aiWeight: body.aiWeight } : {}),
+      ...(allowedFeaturesPatch !== undefined ? { allowedFeatures: allowedFeaturesPatch } : {}),
       ...(typeof body.isActive === "boolean" ? { isActive: body.isActive } : {}),
     });
     if (!updated) {
@@ -104,6 +141,7 @@ export async function PATCH(
       ok: true,
       model: {
         ...updated,
+        allowedFeatures: parseAllowedFeatures(updated.allowedFeaturesJson),
         apiKeyConfigured: status.configured,
         apiKeyEnvName: status.envName,
       },

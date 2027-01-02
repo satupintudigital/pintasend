@@ -21,9 +21,129 @@ export const AI_FEATURES = [
   "ocr_vision",
   "ocr_embedding",
   "faq_instant",
+  "chat_summary",
+  "ai_insights",
 ] as const;
 
 export type AiFeatureKey = (typeof AI_FEATURES)[number];
+
+export type AiFeatureGroup = "Chat & Bot" | "Generator" | "Analitik & QA" | "OCR";
+
+export interface AiFeatureMeta {
+  key: AiFeatureKey;
+  label: string;
+  shortLabel: string;
+  group: AiFeatureGroup;
+  hint?: string;
+}
+
+export const AI_FEATURE_META: readonly AiFeatureMeta[] = [
+  { key: "auto_reply", label: "Auto Reply WA / Livechat", shortLabel: "Chat Bot", group: "Chat & Bot" },
+  { key: "auto_reply_planner", label: "Planner Auto Reply", shortLabel: "Planner", group: "Chat & Bot" },
+  { key: "playground", label: "Playground Simulasi AI", shortLabel: "Playground", group: "Chat & Bot" },
+  { key: "faq_instant", label: "FAQ Instan", shortLabel: "FAQ Instan", group: "Chat & Bot" },
+  { key: "system_prompt_generate", label: "Generator System Prompt", shortLabel: "Gen Prompt", group: "Generator" },
+  { key: "campaign_generate", label: "Generator Campaign Broadcast", shortLabel: "Gen Campaign", group: "Generator" },
+  { key: "template_generate", label: "Generator Template Pesan", shortLabel: "Gen Template", group: "Generator" },
+  { key: "ai_insights", label: "AI Intent & Insights", shortLabel: "AI Insight", group: "Analitik & QA" },
+  { key: "chat_summary", label: "Ringkasan Chat Operator", shortLabel: "Ringkasan", group: "Analitik & QA" },
+  { key: "chat_audit", label: "Audit Chat QA", shortLabel: "Audit QA", group: "Analitik & QA" },
+  {
+    key: "ocr_vision",
+    label: "OCR Vision (Analisa Gambar)",
+    shortLabel: "OCR Vision",
+    group: "OCR",
+    hint: "Primary = OCR Basic, Fallback = OCR Standard / Escalation.",
+  },
+  {
+    key: "ocr_embedding",
+    label: "OCR Embedding (Filter & Duplikat)",
+    shortLabel: "OCR Embed",
+    group: "OCR",
+    hint: "Hanya untuk model embedding (contoh: gemini-embedding-2).",
+  },
+] as const;
+
+export const DEFAULT_TEXT_AI_FEATURES: readonly AiFeatureKey[] = [
+  "auto_reply",
+  "auto_reply_planner",
+  "playground",
+  "faq_instant",
+  "system_prompt_generate",
+  "campaign_generate",
+  "template_generate",
+  "ai_insights",
+  "chat_summary",
+  "chat_audit",
+];
+
+const AI_FEATURE_SET = new Set<string>(AI_FEATURES);
+
+/** Parse allowedFeatures dari JSON string atau array; fallback aman ke DEFAULT_TEXT_AI_FEATURES. */
+export function parseAllowedFeatures(
+  raw: unknown,
+  fallback: readonly AiFeatureKey[] = DEFAULT_TEXT_AI_FEATURES,
+): AiFeatureKey[] {
+  let list: unknown = raw;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return [...fallback];
+    try {
+      list = JSON.parse(trimmed);
+    } catch {
+      return [...fallback];
+    }
+  }
+  if (!Array.isArray(list)) return [...fallback];
+  const seen = new Set<AiFeatureKey>();
+  const out: AiFeatureKey[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const key = item.trim();
+    if (!AI_FEATURE_SET.has(key)) continue;
+    const typed = key as AiFeatureKey;
+    if (seen.has(typed)) continue;
+    seen.add(typed);
+    out.push(typed);
+  }
+  return out.length > 0 ? out : [...fallback];
+}
+
+/** Validasi ketat input allowedFeatures dari API admin (menolak kosong & key tak dikenal). */
+export function validateAllowedFeaturesInput(
+  raw: unknown,
+): { ok: true; features: AiFeatureKey[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw)) {
+    return { ok: false, error: "allowedFeatures harus berupa array" };
+  }
+  if (raw.length === 0) {
+    return { ok: false, error: "Pilih minimal satu fitur AI untuk model ini." };
+  }
+  const seen = new Set<AiFeatureKey>();
+  const features: AiFeatureKey[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || !AI_FEATURE_SET.has(item.trim())) {
+      return { ok: false, error: `Fitur AI tidak valid: '${String(item)}'` };
+    }
+    const key = item.trim() as AiFeatureKey;
+    if (!seen.has(key)) {
+      seen.add(key);
+      features.push(key);
+    }
+  }
+  return { ok: true, features };
+}
+
+export function modelSupportsFeature(
+  model: { allowedFeaturesJson?: string | null; allowedFeatures?: readonly string[] } | null | undefined,
+  feature: AiFeatureKey | string,
+): boolean {
+  if (!model || !AI_FEATURE_SET.has(feature)) return false;
+  const list = Array.isArray(model.allowedFeatures)
+    ? parseAllowedFeatures(model.allowedFeatures)
+    : parseAllowedFeatures(model.allowedFeaturesJson);
+  return list.includes(feature as AiFeatureKey);
+}
 
 export const AI_WEIGHT_MIN = 0.01;
 export const AI_WEIGHT_MAX = 50;
@@ -93,6 +213,8 @@ export interface LlmModelMapping {
   baseUrl: string | null;
   apiKeyEnv: string | null;
   aiWeight?: number;
+  allowedFeaturesJson?: string;
+  allowedFeatures?: AiFeatureKey[];
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -101,7 +223,7 @@ export interface LlmModelMapping {
 const MODEL_MAPPING_COLUMNS =
   'id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", ' +
   '"realInputCostPer1MUsd", "realOutputCostPer1MUsd", "isDefault", "baseUrl", "apiKeyEnv", "aiWeight", ' +
-  '"isActive", "createdAt", "updatedAt"';
+  '"allowedFeaturesJson", "isActive", "createdAt", "updatedAt"';
 
 const DEFAULT_FALLBACK_DISPLAY = "Basic LLM";
 
@@ -137,6 +259,7 @@ export async function createLlmModelMapping(input: {
   baseUrl?: string | null;
   apiKeyEnv?: string | null;
   aiWeight?: number;
+  allowedFeatures?: AiFeatureKey[];
   isActive?: boolean;
 }): Promise<{ ok: true; data: LlmModelMapping } | { ok: false; conflict: boolean }> {
   const existing = await queryOne<{ id: string }>(
@@ -159,11 +282,13 @@ export async function createLlmModelMapping(input: {
   const realIn = Number(input.realInputCostPer1MUsd ?? sellIn);
   const realOut = Number(input.realOutputCostPer1MUsd ?? sellOut);
   const aiWeight = normalizeAiWeight(input.aiWeight, 1);
+  const allowedFeatures = parseAllowedFeatures(input.allowedFeatures, DEFAULT_TEXT_AI_FEATURES);
+  const allowedFeaturesJson = JSON.stringify(allowedFeatures);
 
   const row = await queryOne<LlmModelMapping>(
     'INSERT INTO "LlmModelMapping" (id, provider, "realModel", "displayName", "inputCostPer1MUsd", "outputCostPer1MUsd", ' +
-      '"realInputCostPer1MUsd", "realOutputCostPer1MUsd", "isDefault", "baseUrl", "apiKeyEnv", "aiWeight", "isActive", "createdAt", "updatedAt") ' +
-      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW()) " +
+      '"realInputCostPer1MUsd", "realOutputCostPer1MUsd", "isDefault", "baseUrl", "apiKeyEnv", "aiWeight", "allowedFeaturesJson", "isActive", "createdAt", "updatedAt") ' +
+      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW()) " +
       `RETURNING ${MODEL_MAPPING_COLUMNS}`,
     [
       newId,
@@ -178,6 +303,7 @@ export async function createLlmModelMapping(input: {
       input.baseUrl?.trim() || null,
       input.apiKeyEnv?.trim() || null,
       aiWeight,
+      allowedFeaturesJson,
       input.isActive ?? true,
     ],
   );
@@ -200,6 +326,7 @@ export async function updateLlmModelMapping(
     baseUrl: string | null;
     apiKeyEnv: string | null;
     aiWeight: number;
+    allowedFeatures: AiFeatureKey[];
     isActive: boolean;
   }>,
 ): Promise<LlmModelMapping | null> {
@@ -254,6 +381,10 @@ export async function updateLlmModelMapping(
   if (typeof patch.aiWeight === "number" && Number.isFinite(patch.aiWeight)) {
     params.push(normalizeAiWeight(patch.aiWeight, 1));
     sets.push(`"aiWeight" = $${params.length}`);
+  }
+  if (Array.isArray(patch.allowedFeatures) && patch.allowedFeatures.length > 0) {
+    params.push(JSON.stringify(parseAllowedFeatures(patch.allowedFeatures)));
+    sets.push(`"allowedFeaturesJson" = $${params.length}`);
   }
   if (typeof patch.isActive === "boolean") {
     params.push(patch.isActive);
@@ -413,6 +544,23 @@ export function sanitizeAiErrorForTenant(errorMessage: string | null): string | 
 // ─── PENGATURAN HARGA LLM (GLOBAL DEFAULT & CUSTOM PER TENANT) ────────────────
 
 export const DEFAULT_MONTHLY_SPEND_CAP_IDR = 500_000;
+export const DEFAULT_CHAT_SUMMARY_CREDIT_COST = 2;
+export const DEFAULT_AI_INSIGHTS_CREDIT_COST = 5;
+
+/** Normalize feature credit cost (rounded to 2 decimals, clamped to [0, 50]; empty/null -> null). */
+export function normalizeFeatureCreditCost(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "string" && raw.trim() === "") return null;
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n)) return null;
+  const clamped = Math.max(0, Math.min(AI_WEIGHT_MAX, n));
+  return Math.round(clamped * 100) / 100;
+}
+
+/** Normalize chat summary credit cost (rounded to 2 decimals, clamped to [0, 50]; empty/null -> null). */
+export function normalizeChatSummaryCreditCost(raw: unknown): number | null {
+  return normalizeFeatureCreditCost(raw);
+}
 
 export interface AiPricingRule {
   id: string;
@@ -423,6 +571,8 @@ export interface AiPricingRule {
   overrideInputPer1MUsd: number | null;
   overrideOutputPer1MUsd: number | null;
   monthlySpendCapIdr?: number | null;
+  chatSummaryCreditCost?: number | null;
+  aiInsightsCreditCost?: number | null;
   defaultModelId?: string | null;
   fallbackModelId?: string | null;
   fxRateMode?: "auto_bank" | "manual";
@@ -445,6 +595,8 @@ export interface EffectiveAiPricing {
   overrideOutputPer1MUsd: number | null;
   /** null = tanpa batas (explicitly set 0), >0 = batas bulanan dalam Rupiah */
   monthlySpendCapIdr?: number | null;
+  chatSummaryCreditCost?: number;
+  aiInsightsCreditCost?: number;
   defaultModelId?: string | null;
   fallbackModelId?: string | null;
   fxRateMode?: "auto_bank" | "manual";
@@ -458,7 +610,7 @@ export interface EffectiveAiPricing {
 
 const PRICING_RULE_COLUMNS =
   'id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", ' +
-  '"monthlySpendCapIdr", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", ' +
+  '"monthlySpendCapIdr", "chatSummaryCreditCost", "aiInsightsCreditCost", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", ' +
   '"baseUsdToIdrRate", "fxRateType", "fxFetchedDate", "fxFetchedAt", notes, "createdAt", "updatedAt"';
 
 const GLOBAL_PRICING_ID = "00000000-0000-7000-8000-000000000950";
@@ -476,7 +628,7 @@ export async function listAiPricingRules(): Promise<{
   try {
     const rows = await query<AiPricingRule>(
       'SELECT r.id, r."tenantId", t.name AS "tenantName", r."usdToIdrRate", r."markupPercent", ' +
-        'r."overrideInputPer1MUsd", r."overrideOutputPer1MUsd", r."monthlySpendCapIdr", ' +
+        'r."overrideInputPer1MUsd", r."overrideOutputPer1MUsd", r."monthlySpendCapIdr", r."chatSummaryCreditCost", r."aiInsightsCreditCost", ' +
         'r."defaultModelId", r."fallbackModelId", r."fxRateMode", r."fxBankCode", r."fxBufferPercent", ' +
         'r."baseUsdToIdrRate", r."fxRateType", r."fxFetchedDate", r."fxFetchedAt", ' +
         'r.notes, r."createdAt", r."updatedAt" ' +
@@ -493,6 +645,8 @@ export async function listAiPricingRules(): Promise<{
       overrideInputPer1MUsd: null,
       overrideOutputPer1MUsd: null,
       monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
+      chatSummaryCreditCost: DEFAULT_CHAT_SUMMARY_CREDIT_COST,
+      aiInsightsCreditCost: DEFAULT_AI_INSIGHTS_CREDIT_COST,
       defaultModelId: null,
       fallbackModelId: null,
       fxRateMode: "auto_bank",
@@ -522,6 +676,8 @@ export async function listAiPricingRules(): Promise<{
         overrideInputPer1MUsd: null,
         overrideOutputPer1MUsd: null,
         monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
+        chatSummaryCreditCost: DEFAULT_CHAT_SUMMARY_CREDIT_COST,
+        aiInsightsCreditCost: DEFAULT_AI_INSIGHTS_CREDIT_COST,
         defaultModelId: null,
         fallbackModelId: null,
         fxRateMode: "auto_bank",
@@ -547,6 +703,8 @@ export async function upsertAiPricingRule(input: {
   overrideInputPer1MUsd?: number | null;
   overrideOutputPer1MUsd?: number | null;
   monthlySpendCapIdr?: number | null;
+  chatSummaryCreditCost?: number | null;
+  aiInsightsCreditCost?: number | null;
   defaultModelId?: string | null;
   fallbackModelId?: string | null;
   fxRateMode?: "auto_bank" | "manual";
@@ -570,6 +728,9 @@ export async function upsertAiPricingRule(input: {
       : input.tenantId === null
         ? DEFAULT_MONTHLY_SPEND_CAP_IDR
         : null;
+  const chatSummaryCreditCost =
+    normalizeChatSummaryCreditCost(input.chatSummaryCreditCost) ??
+    (input.tenantId === null ? DEFAULT_CHAT_SUMMARY_CREDIT_COST : null);
   const defaultModelId = input.defaultModelId?.trim() || null;
   const fallbackModelId = input.fallbackModelId?.trim() || null;
   const fxRateMode: "auto_bank" | "manual" =
@@ -587,17 +748,22 @@ export async function upsertAiPricingRule(input: {
       `SELECT ${PRICING_RULE_COLUMNS} FROM "AiPricingRule" WHERE "tenantId" IS NULL LIMIT 1`,
       [],
     ).catch(() => null);
+    const aiInsightsCreditCost =
+      (input.aiInsightsCreditCost === undefined
+        ? normalizeFeatureCreditCost(prevGlobal?.aiInsightsCreditCost)
+        : normalizeFeatureCreditCost(input.aiInsightsCreditCost)) ??
+      DEFAULT_AI_INSIGHTS_CREDIT_COST;
     const saved =
       (await queryOne<AiPricingRule>(
-        'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
-          "VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW()) " +
+        'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "chatSummaryCreditCost", "aiInsightsCreditCost", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
+          "VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW()) " +
           'ON CONFLICT (id) DO UPDATE SET "usdToIdrRate" = EXCLUDED."usdToIdrRate", "markupPercent" = EXCLUDED."markupPercent", ' +
           '"overrideInputPer1MUsd" = EXCLUDED."overrideInputPer1MUsd", "overrideOutputPer1MUsd" = EXCLUDED."overrideOutputPer1MUsd", ' +
-          '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "defaultModelId" = EXCLUDED."defaultModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", ' +
+          '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "chatSummaryCreditCost" = EXCLUDED."chatSummaryCreditCost", "aiInsightsCreditCost" = EXCLUDED."aiInsightsCreditCost", "defaultModelId" = EXCLUDED."defaultModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", ' +
           '"fxRateMode" = EXCLUDED."fxRateMode", "fxBankCode" = EXCLUDED."fxBankCode", "fxBufferPercent" = EXCLUDED."fxBufferPercent", ' +
           'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
           `RETURNING ${PRICING_RULE_COLUMNS}`,
-        [GLOBAL_PRICING_ID, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, defaultModelId, fallbackModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
+        [GLOBAL_PRICING_ID, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, chatSummaryCreditCost, aiInsightsCreditCost, defaultModelId, fallbackModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
       )) ?? null;
     if (saved) {
       await kvDelete(PRICING_RULES_CACHE_KEY);
@@ -620,17 +786,21 @@ export async function upsertAiPricingRule(input: {
     `SELECT ${PRICING_RULE_COLUMNS} FROM "AiPricingRule" WHERE "tenantId" = $1 LIMIT 1`,
     [input.tenantId],
   ).catch(() => null);
+  const aiInsightsCreditCost =
+    input.aiInsightsCreditCost === undefined
+      ? normalizeFeatureCreditCost(prevTenant?.aiInsightsCreditCost)
+      : normalizeFeatureCreditCost(input.aiInsightsCreditCost);
   const savedTenant =
     (await queryOne<AiPricingRule>(
-      'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW()) " +
+      'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "chatSummaryCreditCost", "aiInsightsCreditCost", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), NOW()) " +
         'ON CONFLICT ("tenantId") DO UPDATE SET "usdToIdrRate" = EXCLUDED."usdToIdrRate", "markupPercent" = EXCLUDED."markupPercent", ' +
         '"overrideInputPer1MUsd" = EXCLUDED."overrideInputPer1MUsd", "overrideOutputPer1MUsd" = EXCLUDED."overrideOutputPer1MUsd", ' +
-        '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "defaultModelId" = EXCLUDED."defaultModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", ' +
+        '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "chatSummaryCreditCost" = EXCLUDED."chatSummaryCreditCost", "aiInsightsCreditCost" = EXCLUDED."aiInsightsCreditCost", "defaultModelId" = EXCLUDED."defaultModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", ' +
         '"fxRateMode" = EXCLUDED."fxRateMode", "fxBankCode" = EXCLUDED."fxBankCode", "fxBufferPercent" = EXCLUDED."fxBufferPercent", ' +
         'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
         `RETURNING ${PRICING_RULE_COLUMNS}`,
-      [uuidv7(), input.tenantId, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, defaultModelId, fallbackModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
+      [uuidv7(), input.tenantId, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, chatSummaryCreditCost, aiInsightsCreditCost, defaultModelId, fallbackModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
     )) ?? null;
   if (savedTenant) {
     await kvDelete(PRICING_RULES_CACHE_KEY);
@@ -678,6 +848,12 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
       globalRule?.monthlySpendCapIdr === 0
         ? null
         : (globalRule?.monthlySpendCapIdr ?? DEFAULT_MONTHLY_SPEND_CAP_IDR);
+    const globalChatSummaryCost =
+      normalizeChatSummaryCreditCost(globalRule?.chatSummaryCreditCost) ??
+      DEFAULT_CHAT_SUMMARY_CREDIT_COST;
+    const globalAiInsightsCost =
+      normalizeFeatureCreditCost(globalRule?.aiInsightsCreditCost) ??
+      DEFAULT_AI_INSIGHTS_CREDIT_COST;
     if (tenantRule) {
       const cap =
         tenantRule.monthlySpendCapIdr === 0
@@ -692,6 +868,12 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
         overrideInputPer1MUsd: tenantRule.overrideInputPer1MUsd,
         overrideOutputPer1MUsd: tenantRule.overrideOutputPer1MUsd,
         monthlySpendCapIdr: cap,
+        chatSummaryCreditCost:
+          normalizeChatSummaryCreditCost(tenantRule.chatSummaryCreditCost) ??
+          globalChatSummaryCost,
+        aiInsightsCreditCost:
+          normalizeFeatureCreditCost(tenantRule.aiInsightsCreditCost) ??
+          globalAiInsightsCost,
         defaultModelId: tenantRule.defaultModelId ?? globalRule?.defaultModelId ?? null,
         fallbackModelId: tenantRule.fallbackModelId ?? globalRule?.fallbackModelId ?? null,
         fxRateMode: tenantRule.fxRateMode ?? globalRule?.fxRateMode ?? "auto_bank",
@@ -711,6 +893,8 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
         overrideInputPer1MUsd: globalRule.overrideInputPer1MUsd,
         overrideOutputPer1MUsd: globalRule.overrideOutputPer1MUsd,
         monthlySpendCapIdr: globalCap,
+        chatSummaryCreditCost: globalChatSummaryCost,
+        aiInsightsCreditCost: globalAiInsightsCost,
         defaultModelId: globalRule.defaultModelId ?? null,
         fallbackModelId: globalRule.fallbackModelId ?? null,
         fxRateMode: globalRule.fxRateMode ?? "auto_bank",
@@ -732,6 +916,8 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
     overrideInputPer1MUsd: null,
     overrideOutputPer1MUsd: null,
     monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
+    chatSummaryCreditCost: DEFAULT_CHAT_SUMMARY_CREDIT_COST,
+    aiInsightsCreditCost: DEFAULT_AI_INSIGHTS_CREDIT_COST,
     defaultModelId: null,
     fxRateMode: "auto_bank",
     fxBankCode: "bca",
@@ -779,6 +965,20 @@ function buildRuleDiffSummary(prev: AiPricingRule | null, next: AiPricingRule): 
     const fmtCap = (v: number | null | undefined) =>
       v === 0 ? "Tanpa batas" : v == null ? "Ikut global" : formatIdrPlain(v);
     parts.push(`Spend Cap Bulanan: ${fmtCap(prev.monthlySpendCapIdr)} -> ${fmtCap(next.monthlySpendCapIdr)}`);
+  }
+  if ((prev.chatSummaryCreditCost ?? null) !== (next.chatSummaryCreditCost ?? null)) {
+    const fmtCost = (v: number | null | undefined) =>
+      v === 0 ? "Gratis (0 kredit)" : v == null ? "Ikut global" : `${v} kredit`;
+    parts.push(
+      `Biaya Ringkasan AI: ${fmtCost(prev.chatSummaryCreditCost)} -> ${fmtCost(next.chatSummaryCreditCost)}`,
+    );
+  }
+  if ((prev.aiInsightsCreditCost ?? null) !== (next.aiInsightsCreditCost ?? null)) {
+    const fmtCost = (v: number | null | undefined) =>
+      v === 0 ? "Gratis (0 kredit)" : v == null ? "Ikut global" : `${v} kredit`;
+    parts.push(
+      `Biaya AI Insights: ${fmtCost(prev.aiInsightsCreditCost)} -> ${fmtCost(next.aiInsightsCreditCost)}`,
+    );
   }
   return parts.length > 0 ? parts.join("; ") : null;
 }

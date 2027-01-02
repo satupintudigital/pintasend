@@ -1,5 +1,11 @@
 import { auth } from "@/lib/auth";
-import { createLlmModelMapping, listLlmModelMappings } from "@/lib/ai/modelAliases";
+import {
+  createLlmModelMapping,
+  listLlmModelMappings,
+  parseAllowedFeatures,
+  validateAllowedFeaturesInput,
+  type AiFeatureKey,
+} from "@/lib/ai/modelAliases";
 import {
   getProviderKeyStatus,
   isValidBaseUrl,
@@ -15,6 +21,9 @@ async function enrichModelWithKeyStatus<
   });
   return {
     ...model,
+    allowedFeatures: parseAllowedFeatures(
+      (model as { allowedFeaturesJson?: string | null }).allowedFeaturesJson,
+    ),
     apiKeyConfigured: status.configured,
     apiKeyEnvName: status.envName,
   };
@@ -56,6 +65,7 @@ export async function POST(req: Request) {
     baseUrl?: unknown;
     apiKeyEnv?: unknown;
     aiWeight?: unknown;
+    allowedFeatures?: unknown;
     isActive?: unknown;
   } | null;
 
@@ -85,6 +95,21 @@ export async function POST(req: Request) {
     );
   }
 
+  let allowedFeatures: AiFeatureKey[] | undefined;
+  if (body?.allowedFeatures !== undefined) {
+    const validated = validateAllowedFeaturesInput(body.allowedFeatures);
+    if (!validated.ok) {
+      return Response.json({ error: validated.error }, { status: 400 });
+    }
+    allowedFeatures = validated.features;
+  }
+  if (body?.isDefault === true && allowedFeatures && !allowedFeatures.includes("auto_reply")) {
+    return Response.json(
+      { error: "Model default wajib mengizinkan fitur Auto Reply WA / Livechat." },
+      { status: 400 },
+    );
+  }
+
   try {
     const res = await createLlmModelMapping({
       provider,
@@ -102,6 +127,7 @@ export async function POST(req: Request) {
       baseUrl: rawBaseUrl || null,
       apiKeyEnv: rawApiKeyEnv || null,
       aiWeight: typeof body?.aiWeight === "number" ? body.aiWeight : undefined,
+      allowedFeatures,
       isActive: typeof body?.isActive === "boolean" ? body.isActive : true,
     });
     if (!res.ok) {

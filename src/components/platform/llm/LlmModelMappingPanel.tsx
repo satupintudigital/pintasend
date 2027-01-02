@@ -16,11 +16,12 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { Dialog } from "@/components/ui/Dialog";
 import {
   Checkbox,
@@ -30,7 +31,6 @@ import {
   btnSecondary,
   compactInputCls,
   compactMonoCls,
-  iconBtn,
   inputCls,
   inputMonoCls,
   sectionDescCls,
@@ -38,11 +38,23 @@ import {
   selectCls,
 } from "@/components/ui/controls";
 import { computePer1MPreview } from "@/lib/ai/pricingCalc";
+import {
+  AI_FEATURE_META,
+  DEFAULT_TEXT_AI_FEATURES,
+  parseAllowedFeatures,
+  type AiFeatureGroup,
+  type AiFeatureKey,
+} from "@/lib/ai/modelAliases";
 import { formatRupiah } from "@/lib/format";
 import type { EnrichedLlmModel, NotifyFn, PreviewConfig } from "./types";
 
 const PROVIDER_OPTIONS = ["google", "openai", "anthropic", "deepseek", "groq", "custom"];
+const FEATURE_GROUPS: readonly AiFeatureGroup[] = ["Chat & Bot", "Generator", "Analitik & QA", "OCR"];
 const fmtRp = (n: number) => formatRupiah(n || 0);
+
+function getModelFeatures(m: EnrichedLlmModel): AiFeatureKey[] {
+  return parseAllowedFeatures(m.allowedFeatures ?? m.allowedFeaturesJson);
+}
 
 function snapshot(m: EnrichedLlmModel): string {
   return JSON.stringify([
@@ -56,8 +68,139 @@ function snapshot(m: EnrichedLlmModel): string {
     m.isDefault,
     m.baseUrl,
     m.apiKeyEnv,
+    [...getModelFeatures(m)].sort(),
     m.isActive,
   ]);
+}
+
+function FeatureScopeChecklist({
+  selected,
+  onChange,
+  lockAutoReply = false,
+}: {
+  selected: AiFeatureKey[];
+  onChange: (next: AiFeatureKey[]) => void;
+  lockAutoReply?: boolean;
+}) {
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+
+  const toggle = (key: AiFeatureKey) => {
+    if (lockAutoReply && key === "auto_reply") return;
+    if (selectedSet.has(key)) {
+      const next = selected.filter((k) => k !== key);
+      if (next.length === 0) return;
+      onChange(next);
+    } else {
+      onChange([...selected, key]);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-fg">
+          Digunakan untuk ({selected.length}/{AI_FEATURE_META.length} fitur AI)
+        </p>
+        <div className="flex items-center gap-2 text-[11px]">
+          <button
+            type="button"
+            onClick={() => onChange(AI_FEATURE_META.map((f) => f.key))}
+            className="font-medium text-emerald-700 hover:underline"
+          >
+            Pilih semua
+          </button>
+          <span className="text-fg-faint">·</span>
+          <button
+            type="button"
+            onClick={() => onChange([...DEFAULT_TEXT_AI_FEATURES])}
+            className="font-medium text-fg-muted hover:text-fg hover:underline"
+          >
+            Default teks
+          </button>
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        {FEATURE_GROUPS.map((group) => {
+          const items = AI_FEATURE_META.filter((f) => f.group === group);
+          return (
+            <div key={group} className="rounded-xl border border-line-soft bg-surface p-3">
+              <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+                {group}
+              </p>
+              <div className="space-y-1.5">
+                {items.map((item) => {
+                  const checked = selectedSet.has(item.key);
+                  const locked = lockAutoReply && item.key === "auto_reply";
+                  return (
+                    <label
+                      key={item.key}
+                      title={
+                        locked
+                          ? "Model default wajib mengizinkan Auto Reply WA / Livechat."
+                          : item.hint
+                      }
+                      className={`flex items-start gap-2 rounded-lg px-1.5 py-1 text-xs transition-colors ${
+                        locked ? "cursor-not-allowed opacity-75" : "cursor-pointer hover:bg-ink-2/60"
+                      }`}
+                    >
+                      <Checkbox
+                        checked={checked}
+                        disabled={locked}
+                        onChange={() => toggle(item.key)}
+                      />
+                      <span className="min-w-0 leading-snug">
+                        <span className="block font-medium text-fg">{item.label}</span>
+                        {item.hint && (
+                          <span className="block text-[10px] text-fg-faint">{item.hint}</span>
+                        )}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function FeatureSummaryBadges({
+  features,
+  onClick,
+}: {
+  features: AiFeatureKey[];
+  onClick: () => void;
+}) {
+  const metaByKey = useMemo(
+    () => new Map(AI_FEATURE_META.map((f) => [f.key, f])),
+    [],
+  );
+  const labels = features.map((k) => metaByKey.get(k)?.shortLabel ?? k);
+  const tooltip = labels.join(", ");
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`Ubah fitur AI: ${tooltip}`}
+      className="flex flex-wrap items-center gap-1 text-left transition-opacity hover:opacity-80"
+    >
+      {features.length <= 3 ? (
+        features.map((k) => (
+          <Badge key={k} tone="accent">
+            {metaByKey.get(k)?.shortLabel ?? k}
+          </Badge>
+        ))
+      ) : (
+        <Badge tone="neutral">
+          {features.length}/{AI_FEATURE_META.length} fitur
+        </Badge>
+      )}
+    </button>
+  );
 }
 
 function KeyBadge({ ok, env }: { ok: boolean; env?: string }) {
@@ -176,7 +319,6 @@ export function LlmModelMappingPanel({
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [advancedModelId, setAdvancedModelId] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<EnrichedLlmModel | null>(null);
   const [baseline, setBaseline] = useState<Record<string, string>>(() =>
     Object.fromEntries(models.map((m) => [m.id, snapshot(m)])),
   );
@@ -191,6 +333,9 @@ export function LlmModelMappingPanel({
   const [inputCost, setInputCost] = useState("0.075");
   const [outputCost, setOutputCost] = useState("0.30");
   const [isDefaultNew, setIsDefaultNew] = useState(false);
+  const [allowedFeaturesNew, setAllowedFeaturesNew] = useState<AiFeatureKey[]>([
+    ...DEFAULT_TEXT_AI_FEATURES,
+  ]);
   const [baseUrlNew, setBaseUrlNew] = useState("");
   const [apiKeyEnvNew, setApiKeyEnvNew] = useState("");
   const [showAddAdvanced, setShowAddAdvanced] = useState(false);
@@ -238,6 +383,9 @@ export function LlmModelMappingPanel({
           inputCostPer1MUsd: Number(inputCost) || 0,
           outputCostPer1MUsd: Number(outputCost) || 0,
           isDefault: isDefaultNew,
+          allowedFeatures: isDefaultNew
+            ? Array.from(new Set<AiFeatureKey>(["auto_reply", ...allowedFeaturesNew]))
+            : allowedFeaturesNew,
           baseUrl: baseUrlNew.trim() || null,
           apiKeyEnv: apiKeyEnvNew.trim() || null,
           isActive: true,
@@ -269,6 +417,7 @@ export function LlmModelMappingPanel({
       setBaseUrlNew("");
       setApiKeyEnvNew("");
       setIsDefaultNew(false);
+      setAllowedFeaturesNew([...DEFAULT_TEXT_AI_FEATURES]);
       setShowAddAdvanced(false);
       setAddOpen(false);
       notify("ok", `Mapping '${added.realModel}' → '${added.displayName}' ditambahkan.`);
@@ -295,6 +444,7 @@ export function LlmModelMappingPanel({
             inputCostPer1MUsd: m.inputCostPer1MUsd,
             outputCostPer1MUsd: m.outputCostPer1MUsd,
             isDefault: m.isDefault,
+            allowedFeatures: getModelFeatures(m),
             baseUrl: m.baseUrl || null,
             apiKeyEnv: m.apiKeyEnv || null,
             isActive: m.isActive,
@@ -384,7 +534,6 @@ export function LlmModelMappingPanel({
           delete next[m.id];
           return next;
         });
-        setDeleteTarget(null);
         notify("ok", `Mapping '${m.displayName}' dihapus.`);
       } finally {
         setBusyId(null);
@@ -604,6 +753,24 @@ export function LlmModelMappingPanel({
         },
       },
       {
+        id: "features",
+        accessorFn: (m) => getModelFeatures(m).length,
+        header: "Fitur AI",
+        meta: {
+          exportHeader: "Fitur AI",
+          exportValue: (m) => getModelFeatures(m).join(", "),
+        },
+        cell: ({ row }) => {
+          const m = row.original;
+          return (
+            <FeatureSummaryBadges
+              features={getModelFeatures(m)}
+              onClick={() => setAdvancedModelId(m.id)}
+            />
+          );
+        },
+      },
+      {
         accessorKey: "isActive",
         header: "Aktif",
         meta: {
@@ -633,31 +800,33 @@ export function LlmModelMappingPanel({
           const m = row.original;
           const busy = busyId === m.id;
           return (
-            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <Button
-                size="sm"
-                loading={busy}
-                onClick={() => void handleSave(m)}
-              >
-                <Check size={12} weight="bold" />
-                Simpan
-              </Button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setDeleteTarget(m)}
-                aria-label={`Hapus ${m.displayName}`}
-                title="Hapus mapping"
-                className={iconBtn}
-              >
-                <Trash size={14} />
-              </button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Simpan",
+                  ariaLabel: `Simpan mapping ${m.displayName}`,
+                  icon: <Check size={15} weight="bold" aria-hidden="true" />,
+                  tone: "accent",
+                  loading: busy,
+                  onClick: () => void handleSave(m),
+                },
+                {
+                  label: "Hapus mapping",
+                  ariaLabel: `Hapus mapping ${m.displayName}`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  disabled: busy,
+                  onClick: () => handleDelete(m),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [baseline, busyId, handleSave, handleSetDefault, overrideActive, patchModel, renderPreview],
+    [baseline, busyId, handleDelete, handleSave, handleSetDefault, overrideActive, patchModel, renderPreview],
   );
 
   return (
@@ -732,7 +901,15 @@ export function LlmModelMappingPanel({
             <label className="flex min-h-[42px] cursor-pointer items-center gap-2.5 self-end rounded-xl border border-line bg-surface px-3 text-xs font-medium text-fg transition-colors hover:border-fg-faint/40">
               <Checkbox
                 checked={isDefaultNew}
-                onChange={(e) => setIsDefaultNew(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setIsDefaultNew(checked);
+                  if (checked) {
+                    setAllowedFeaturesNew((prev) =>
+                      prev.includes("auto_reply") ? prev : ["auto_reply", ...prev],
+                    );
+                  }
+                }}
               />
               Jadikan model default
             </label>
@@ -781,6 +958,14 @@ export function LlmModelMappingPanel({
                 className={inputMonoCls}
               />
             </Field>
+          </div>
+
+          <div className="mt-4 border-t border-line-soft pt-4">
+            <FeatureScopeChecklist
+              selected={allowedFeaturesNew}
+              onChange={setAllowedFeaturesNew}
+              lockAutoReply={isDefaultNew}
+            />
           </div>
 
           <div className="mt-4 border-t border-line-soft pt-3">
@@ -990,7 +1175,7 @@ export function LlmModelMappingPanel({
                       className="w-full"
                     >
                       <Key size={14} />
-                      URL / Env Key
+                      Fitur AI ({getModelFeatures(m).length}) &amp; Key
                     </Button>
                   </div>
                 </div>
@@ -1020,16 +1205,17 @@ export function LlmModelMappingPanel({
                 </dl>
 
                 <div className="flex items-center justify-end gap-2 border-t border-line-soft pt-3">
-                  <Button
+                  <HoldToDeleteButton
                     variant="outline"
                     size="sm"
                     disabled={busy}
-                    onClick={() => setDeleteTarget(m)}
+                    label={`Hapus mapping ${m.displayName}`}
+                    onDelete={() => handleDelete(m)}
                     className="text-rose-700 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-800"
                   >
                     <Trash size={13} />
                     Hapus
-                  </Button>
+                  </HoldToDeleteButton>
                   <Button size="sm" loading={busy} onClick={() => void handleSave(m)}>
                     <Check size={14} weight="bold" />
                     Simpan
@@ -1050,9 +1236,9 @@ export function LlmModelMappingPanel({
         onOpenChange={(open) => {
           if (!open) setAdvancedModelId(null);
         }}
-        title={advancedModel ? `URL & Env Key — ${advancedModel.displayName}` : "URL & Env Key"}
-        description="Opsional: gunakan base URL atau nama environment variable API key khusus untuk model ini."
-        size="sm"
+        title={advancedModel ? `Fitur AI & Key — ${advancedModel.displayName}` : "Fitur AI & Key"}
+        description="Atur fitur AI mana saja yang diizinkan memakai model ini, serta opsional base URL / API key env khusus."
+        size="lg"
         footer={
           <Button size="sm" onClick={() => setAdvancedModelId(null)}>
             Selesai
@@ -1060,52 +1246,45 @@ export function LlmModelMappingPanel({
         }
       >
         {advancedModel && (
-          <div className="space-y-4">
-            <Field label="Custom Base URL">
-              <input
-                type="url"
-                value={advancedModel.baseUrl ?? ""}
-                onChange={(e) => patchModel(advancedModel.id, { baseUrl: e.target.value })}
-                placeholder="Default provider"
-                className={inputMonoCls}
-              />
-            </Field>
-            <Field label="Custom API Key Env Name">
-              <input
-                type="text"
-                value={advancedModel.apiKeyEnv ?? ""}
-                onChange={(e) => patchModel(advancedModel.id, { apiKeyEnv: e.target.value })}
-                placeholder="Default provider"
-                className={inputMonoCls}
-              />
-            </Field>
+          <div className="space-y-5">
+            <FeatureScopeChecklist
+              selected={getModelFeatures(advancedModel)}
+              onChange={(next) =>
+                patchModel(advancedModel.id, {
+                  allowedFeatures: next,
+                  allowedFeaturesJson: JSON.stringify(next),
+                })
+              }
+              lockAutoReply={advancedModel.isDefault}
+            />
+            <div className="grid gap-4 border-t border-line-soft pt-4 sm:grid-cols-2">
+              <Field label="Custom Base URL">
+                <input
+                  type="url"
+                  value={advancedModel.baseUrl ?? ""}
+                  onChange={(e) => patchModel(advancedModel.id, { baseUrl: e.target.value })}
+                  placeholder="Default provider"
+                  className={inputMonoCls}
+                />
+              </Field>
+              <Field label="Custom API Key Env Name">
+                <input
+                  type="text"
+                  value={advancedModel.apiKeyEnv ?? ""}
+                  onChange={(e) => patchModel(advancedModel.id, { apiKeyEnv: e.target.value })}
+                  placeholder="Default provider"
+                  className={inputMonoCls}
+                />
+              </Field>
+            </div>
             <p className="text-[11px] text-fg-muted">
-              Setelah mengubah nilai di atas, klik tombol <strong>Simpan</strong> pada baris model
+              Setelah mengubah pilihan di atas, klik tombol <strong>Simpan</strong> pada baris model
               untuk menyimpan perubahan ke server.
             </p>
           </div>
         )}
       </Dialog>
 
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-        title="Hapus mapping model?"
-        description={
-          deleteTarget
-            ? `Mapping "${deleteTarget.displayName}" (${deleteTarget.provider} / ${deleteTarget.realModel}) akan dihapus permanen.`
-            : ""
-        }
-        confirmLabel="Ya, hapus"
-        tone="danger"
-        onConfirm={async () => {
-          if (deleteTarget) {
-            await handleDelete(deleteTarget);
-          }
-        }}
-      />
     </section>
   );
 }
