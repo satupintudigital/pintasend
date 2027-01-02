@@ -148,7 +148,7 @@ describe("AI Spend Cap (KV snapshot + Cron sync)", () => {
 
     vi.mocked(queryOne).mockImplementation(async (sql: string) => {
       if (sql.includes('"planId"')) return { planId: DEMO_UNLIMITED_PLAN_ID };
-      return null;
+      return undefined;
     });
     const unlimitedStatus = await checkTenantSpendCap("tenant-custom-demo");
     expect(unlimitedStatus.allowed).toBe(true);
