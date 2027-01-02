@@ -44,7 +44,7 @@ const PERSONA = {
     "- Jumlah Tamu:\n" +
     "- No. WhatsApp / Email:\n" +
     `Sertakan pula kanal resmi Ayani Hotel: Telp (0651) 8012111, WhatsApp +62 878 6974 2010 (${WA_URL}), email info@ayanihotel.com, dan tautan booking resmi ${BOOKING_URL}. ` +
-    "Jika informasi tidak ada di KB (mis. tarif kamar harian atau kebijakan check-in/out & pembatalan spesifik), sampaikan dengan jujur bahwa data belum tersedia di info otomatis dan arahkan ke tim reservasi resmi. " +
+    "Jika informasi tidak ada di KB (mis. tarif kamar harian atau nominal/persentase PPN & Service Charge spesifik), sampaikan dengan jujur bahwa data belum tersedia di info otomatis dan arahkan ke booking engine atau tim reservasi resmi. " +
     "Untuk reservasi grup besar, wedding/ballroom custom, komplain, atau refund, eskalasikan ke tim hotel.",
   escalationMessage:
     "Baik Pak/Bu, permintaan ini saya teruskan kepada tim reservasi & resepsionis Ayani Hotel Banda Aceh agar segera dibantu lebih lanjut. Anda juga dapat menghubungi (0651) 8012111 atau WhatsApp +62 878 6974 2010.",
@@ -104,12 +104,12 @@ const KNOWLEDGE_ENTRIES = [
     keywords:
       "ayani, ayani hotel, banda aceh, alamat, lokasi, peunayong, kontak, telepon, whatsapp, wa, email, instagram, facebook, bandara",
     content:
-      "Ayani Hotel Banda Aceh adalah lifestyle hotel berdesain modern urban (bintang 3, gedung 6 lantai, 108 kamar) di jantung kota Banda Aceh. " +
-      "Alamat: Jl. A. Yani No. 20, Peunayong, Banda Aceh, Indonesia. " +
-      "Lokasi dekat perkantoran pusat kota, Masjid Raya Baiturrahman, area wisata kuliner jalan kaki, dan sekitar 30 menit dari bandara. " +
-      "Jam operasional layanan: 7 hari seminggu / 24 jam. " +
-      "Kontak resmi: Telepon (0651) 8012111 / +62 651 8012111, WhatsApp +62 878 6974 2010 (https://wa.me/6287869742010), Email info@ayanihotel.com. " +
-      "Website: https://ayanihotel.com/, Instagram: @ayanihotelbandaaceh (https://www.instagram.com/ayanihotelbandaaceh/), Facebook: ayanihotelbandaaceh (https://web.facebook.com/ayanihotelbandaaceh/).",
+      "Ayani Hotel Banda Aceh (Ayani Hotel Group) adalah lifestyle hotel berdesain modern urban (bintang 3, gedung 6 lantai, 108 kamar) di jantung kota Banda Aceh. " +
+      "Alamat lengkap: Jl. A. Yani No. 20, Peunayong, Kec. Kuta Alam, Kota Banda Aceh, Aceh 23122, Indonesia (koordinat 5.556981, 95.319208). " +
+      "Jarak ke Bandara Sultan Iskandar Muda: 17 km (±30 menit). Dekat perkantoran pusat kota, Masjid Raya Baiturrahman, dan wisata kuliner. " +
+      "Jam operasional resepsionis: 24 jam / 7 hari. Bahasa layanan: Bahasa Indonesia & English. " +
+      "Kontak resmi: Telepon (0651) 8012111 / +62 651 8012111, WhatsApp +62 878 6974 2010 (https://wa.me/6287869742010), Email info@ayanihotel.com & booking@ayanihotel.com. " +
+      "Website: https://ayanihotel.com/, Instagram: @ayanihotelbandaaceh, Facebook: ayanihotelbandaaceh.",
     mediaUrls: [
       { url: `${R2_MEDIA_BASE}/ayani-hotel-exterior.jpg`, caption: "Ayani Hotel Banda Aceh — Jl. A. Yani No. 20, Peunayong" },
     ],
@@ -119,8 +119,10 @@ const KNOWLEDGE_ENTRIES = [
     category: "Hotel Ayani - Kamar",
     keywords: "kamar, room, standard, standard room, twin, king, 24 sqm, tanpa jendela, no window, smart tv",
     content:
-      "Standard Room Ayani Hotel Banda Aceh memiliki luas 24 sqm dengan total 58 unit (12 King, 46 Twin). Catatan dari katalog mobile website: tersedia varian Standard Room (No Window); mohon minta konfirmasi tipe berjendela saat reservasi bila diinginkan. " +
-      "Fasilitas kamar: Free Wi-Fi kecepatan tinggi, Smart TV 43 inci (pada info versi mobile tertera LED TV 32 inci — konfirmasi saat booking), channel TV digital lokal & internasional, setrika (iron), safe deposit box, fasilitas pembuat teh & kopi, meja kerja, serta linen & bantal nyaman. " +
+      "Standard Room Ayani Hotel Banda Aceh memiliki luas 24 sqm dengan total 58 unit (12 King, 46 Twin). Kapasitas maks. 3 orang (maks. 2 dewasa, maks. 2 anak usia s.d. 12 tahun). " +
+      "Varian di booking engine: Standard King Non-Smoking, Standard King Smoking, Standard Twin Non-Smoking (No Window), dan Standard Twin Smoking (No Window). " +
+      "Rate plan tersedia: Room Breakfast, Room Breakfast 1pax, dan Room Only. " +
+      "Fasilitas kamar: AC, Free Wi-Fi kecepatan tinggi, Smart/LED TV, channel TV digital lokal & internasional, laundry service, safe deposit box, hair dryer, kamar mandi pribadi + WC + bidet + shower, fasilitas pembuat teh & kopi, setrika & papan setrika (on request), meja kerja, dan slippers/sandal. " +
       "Tarif harian kamar bersifat dinamis mengikuti tanggal & ketersediaan di booking engine resmi.",
     mediaUrls: [
       { url: `${R2_MEDIA_BASE}/ayani-standard-room.jpg`, caption: "Standard Room (24 sqm) — Ayani Hotel Banda Aceh" },
@@ -131,8 +133,9 @@ const KNOWLEDGE_ENTRIES = [
     category: "Hotel Ayani - Kamar",
     keywords: "kamar, room, superior, superior room, twin, king, 26 sqm, sofa, setrika",
     content:
-      "Superior Room Ayani Hotel Banda Aceh memiliki luas 26 sqm dengan total 26 unit (18 King, 8 Twin). " +
-      "Fasilitas kamar: Free Wi-Fi kecepatan tinggi, Smart TV 43 inci, channel TV digital lokal & internasional, setrika & papan setrika (iron board), safe deposit box, fasilitas pembuat teh & kopi, meja kerja, dan sofa. " +
+      "Superior Room Ayani Hotel Banda Aceh memiliki luas 26 sqm dengan total 26 unit (18 King, 8 Twin). Kapasitas maks. 3 orang (maks. 2 dewasa, maks. 2 anak usia s.d. 12 tahun). " +
+      "Varian di booking engine: Superior King Non-Smoking, Superior King Smoking, Superior Twin Non-Smoking, dan Superior Twin Smoking. Rate plan publik: Room Breakfast. " +
+      "Fasilitas kamar: AC, Free Wi-Fi kecepatan tinggi, Smart/LED TV 43 inci, channel TV digital lokal & internasional, laundry service, safe deposit box, hair dryer, kamar mandi pribadi + WC + bidet + shower, setrika & papan setrika (on request), fasilitas pembuat teh & kopi, meja kerja, slippers/sandal, dan sofa. " +
       "Tarif harian kamar bersifat dinamis mengikuti tanggal & ketersediaan di booking engine resmi.",
     mediaUrls: [
       { url: `${R2_MEDIA_BASE}/ayani-superior-room.png`, caption: "Superior Room (26 sqm) — Ayani Hotel Banda Aceh" },
@@ -143,8 +146,9 @@ const KNOWLEDGE_ENTRIES = [
     category: "Hotel Ayani - Kamar",
     keywords: "kamar, room, business, business room, king, twin, 30 sqm, mini bar, hair dryer, bolster, guling, sofa",
     content:
-      "Business Room Ayani Hotel Banda Aceh adalah tipe kamar paling lega dengan luas 30 sqm dan total 24 unit (12 King, 12 Twin). " +
-      "Fasilitas kamar: Free Wi-Fi kecepatan tinggi, Smart TV 55 inci, channel TV digital lokal & internasional, safe deposit box, hair dryer, setrika & papan setrika, fasilitas pembuat teh & kopi, mini bar, sofa, meja kerja, dan duo bolster (guling). " +
+      "Business Room Ayani Hotel Banda Aceh adalah tipe kamar paling lega dengan luas 30 sqm dan total 24 unit (12 King, 12 Twin). Kapasitas maks. 3 orang (maks. 2 dewasa, maks. 2 anak usia s.d. 12 tahun). " +
+      "Varian di booking engine: Business King Non-Smoking, Business King Smoking, Business Twin Non-Smoking, dan Business Twin Smoking. Rate plan publik: Room Breakfast. " +
+      "Fasilitas kamar: AC, Free Wi-Fi kecepatan tinggi, Smart/LED TV 55 inci, channel TV digital lokal & internasional, laundry service, safe deposit box, hair dryer, kamar mandi pribadi + WC + bidet + shower, setrika & papan setrika (on request), fasilitas pembuat teh & kopi, mini bar, kulkas/refrigerator, sofa bed, meja kerja, slippers/sandal, dan duo bolster (guling). " +
       "Tarif harian kamar bersifat dinamis mengikuti tanggal & ketersediaan di booking engine resmi.",
     mediaUrls: [
       { url: `${R2_MEDIA_BASE}/ayani-business-room.jpg`, caption: "Business Room (30 sqm) — Ayani Hotel Banda Aceh" },
@@ -256,12 +260,13 @@ const KNOWLEDGE_ENTRIES = [
     category: "Hotel Ayani - Fasilitas",
     keywords: "fasilitas, restaurant, restoran, cafe, magnolia cafe, sarapan, breakfast, room service, catering, parkir, mushola, praying room, lobby, wifi, smoking area",
     content:
-      "Fasilitas umum Ayani Hotel Banda Aceh:\n" +
-      "- Magnolia Cafe (All-Day Dining): menyajikan buffet breakfast setiap pagi, masakan khas lokal Aceh & hidangan Asia.\n" +
-      "- Room Service (layanan 24/7 tercantum di halaman Facility).\n" +
-      "- Layanan Catering (untuk informasi hubungi +62 878 6974 2010).\n" +
-      "- Ayani Ballroom & ruang meeting lengkap (lihat entri Meeting Room).\n" +
-      "- Lobby, area parkir luas (ample parking lot), ruang shalat / praying room, area merokok (smoking area), Wi-Fi kecepatan tinggi gratis, serta resepsionis 24 jam.\n" +
+      "Fasilitas umum Ayani Hotel Banda Aceh (sumber website & booking engine resmi):\n" +
+      "- Magnolia Cafe (All-Day Dining): menyajikan buffet breakfast setiap pagi, masakan khas lokal Aceh & hidangan Asia; private dining untuk grup tersedia.\n" +
+      "- Room Service (terbatas; di halaman Facility tertulis 24/7 — konfirmasi jam pesan langsung ke resepsionis).\n" +
+      "- Layanan Catering (informasi: +62 878 6974 2010).\n" +
+      "- Ayani Ballroom & ruang meeting lengkap + fasilitas banquet (lihat entri Meeting Room).\n" +
+      "- Lift/elevator, akses kursi roda (wheelchair access), sistem fire safety, AC, brankas di kamar & resepsionis, kulkas, TV, sofa bed.\n" +
+      "- Lobby, parkir gratis di lokasi (free onsite parking), ruang shalat / praying room, area merokok (smoking area), Wi-Fi kecepatan tinggi gratis, layanan fotokopi (berbayar), serta resepsionis 24 jam (00:00–23:59).\n" +
       "Catatan: Hotel ini memiliki total 108 Smart Rooms.",
     mediaUrls: [
       { url: `${R2_MEDIA_BASE}/ayani-magnolia-cafe.jpg`, caption: "Magnolia Cafe — All-Day Dining & Buffet Breakfast" },
@@ -285,14 +290,27 @@ const KNOWLEDGE_ENTRIES = [
   {
     title: "Ayani Hotel — Kuliner Aceh, Wisata Sekitar & Kebijakan Reservasi",
     category: "Hotel Ayani - Kebijakan & Reservasi",
-    keywords: "check-in, check-out, reservasi, booking, batal, cancel, wisata, aceh, baiturrahman, museum tsunami, pltd apung, sabang, pulau weh, kuliner, mie aceh, kuah beulangong",
+    keywords:
+      "check-in, check-out, reservasi, booking, batal, cancel, refund, no show, pembayaran, kartu kredit, visa, mastercard, pajak, ppn, vat, service charge, extrabed, extra bed, airport transfer, antar jemput bandara, pelabuhan, sarapan tambahan, breakfast, wisata, aceh, kuliner",
     content:
-      "Alur & Kebijakan Reservasi Resmi:\n" +
-      "- Booking engine resmi: https://www.book-secure.com/index.php?s=results&property=idace00001&locale=en_GB&currency=IDR\n" +
-      "- Kontak reservasi: Telp (0651) 8012111, WhatsApp +62 878 6974 2010, Email info@ayanihotel.com.\n" +
-      "- Jam check-in/check-out, kebijakan pembatalan/refund, extra bed, dan tarif harian kamar tidak dipublikasikan rinci di halaman statis website — asisten AI wajib meminta tamu mengonfirmasi langsung ke tim reservasi hotel.\n" +
-      "Rekomendasi Wisata Aceh dari website Ayani Hotel: Masjid Raya Baiturrahman, Rumoh Aceh, Museum Tsunami Aceh, Museum Kapal PLTD Apung, Pantai Lhok Mata Ie, Pulau Weh (Sabang), Puncak Gunung Geurutee, dan Danau Lut Tawar (Takengon).\n" +
-      "Kuliner Khas Aceh unggulan di halaman Explore: Kuah Beulangong, Sie Reuboh, Mie Goreng Aceh, Kue Bhoi, Timphan, Rujak Aceh, Kue Adee, Eungkot Keumamah, Gule Pliek, dan Asam Udeung.",
+      "Kebijakan & Waktu Resmi (sumber: booking engine resmi book-secure.com idace00001):\n" +
+      "- Check-in: mulai pukul 14:00 WIB\n" +
+      "- Check-out: sebelum pukul 12:00 WIB\n" +
+      "- Resepsionis: 24 jam (00:00–23:59)\n" +
+      "- Kapasitas kamar: maks. 3 orang (maks. 2 dewasa, maks. 2 anak; usia anak maks. 12 tahun)\n" +
+      "- Pembayaran online penuh (full) via payment gateway resmi; kartu diterima: MasterCard, Visa, UnionPay.\n" +
+      "- Kebijakan pembatalan ('2 Days Policy'): dapat dibatalkan/diubah hingga 48 jam sebelum kedatangan. Pembatalan melewati batas waktu dikenakan penalti 100% malam pertama; no-show dikenakan penalti 100%.\n" +
+      "- Pajak & biaya (VAT/PPN, Service Charge, City/Local Tax): dikelola di sistem booking engine (includeAllTaxesInPayment: false); persentase & rincian pajak/harga akhir per malam ditampilkan saat memilih tanggal di booking engine resmi.\n" +
+      "Layanan Tambahan / Add-on Resmi (IDR):\n" +
+      "- One-Way Airport Transfer (Innova Reborn, maks. 4 tamu + bagasi, termasuk supir): Rp185.000 / booking\n" +
+      "- One-Way Port Transfer (Innova Reborn, maks. 4 tamu + bagasi, termasuk supir): Rp120.000 / booking\n" +
+      "- Extrabed (100 × 200 cm, termasuk buffet breakfast all-you-can-eat 1 pax): Rp330.000 / malam\n" +
+      "- Additional Breakfast: Rp120.000 / dewasa / hari | Rp60.000 / anak / hari\n" +
+      "Kanal Reservasi Resmi:\n" +
+      "- Booking engine: https://www.book-secure.com/index.php?s=results&property=idace00001&locale=en_GB&currency=IDR\n" +
+      "- Kontak: Telp (0651) 8012111, WA +62 878 6974 2010, Email booking@ayanihotel.com / info@ayanihotel.com.\n" +
+      "Rekomendasi Wisata Aceh: Masjid Raya Baiturrahman, Rumoh Aceh, Museum Tsunami Aceh, Museum Kapal PLTD Apung, Pantai Lhok Mata Ie, Pulau Weh (Sabang), Puncak Gunung Geurutee, dan Danau Lut Tawar (Takengon).\n" +
+      "Kuliner Khas Aceh: Kuah Beulangong, Sie Reuboh, Mie Goreng Aceh, Kue Bhoi, Timphan, Rujak Aceh, Kue Adee, Eungkot Keumamah, Gule Pliek, dan Asam Udeung.",
   },
 ];
 
