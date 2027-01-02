@@ -21,6 +21,7 @@ import { zodResolver } from "@/components/form/zodResolver";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Dialog";
+import { MediaLightbox, type LightboxImageItem } from "@/components/inbox/MediaLightbox";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { RefreshButton } from "@/components/ui/RefreshButton";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -332,6 +333,22 @@ export function AiUsagePanel({
   const [spendCapDialogOpen, setSpendCapDialogOpen] = useState(false);
   const [spendCapResetting, setSpendCapResetting] = useState(false);
   const [selectedLog, setSelectedLog] = useState<AiUsageLogItem | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [mediaDirHandle, setMediaDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
+
+  const selectedMediaLightboxItems = useMemo<LightboxImageItem[]>(
+    () =>
+      (selectedLog?.mediaItems ?? []).map((img, idx) => ({
+        id: `${selectedLog?.id ?? "log"}-media-${idx}`,
+        url: img.url,
+        title: img.caption || `Gambar ${idx + 1}`,
+        caption: img.caption || null,
+        createdAt: selectedLog?.createdAt ?? null,
+        mediaType: "image",
+        contactName: selectedLog?.contactName || selectedLog?.userName || null,
+      })),
+    [selectedLog],
+  );
 
   const effectiveCanViewCost = canViewCost && (usage?.canViewCost ?? canViewCost);
   const isDemo = Boolean(usage?.accountContext?.isDemo);
@@ -1741,9 +1758,9 @@ export function AiUsagePanel({
 
       {/* Detail Drawer Log Pemanggilan AI */}
       <Drawer
-        open={Boolean(selectedLog)}
+        open={Boolean(selectedLog) && lightboxIndex === null}
         onOpenChange={(open) => {
-          if (!open) setSelectedLog(null);
+          if (!open && lightboxIndex === null) setSelectedLog(null);
         }}
         title={
           selectedLog?.feature === "chat_summary"
@@ -1989,12 +2006,11 @@ export function AiUsagePanel({
                     </h3>
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       {selectedLog.mediaItems.map((img, idx) => (
-                        <a
+                        <button
                           key={`${img.url}-${idx}`}
-                          href={img.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="group overflow-hidden rounded-xl border border-line bg-ink-2 transition-colors hover:border-accent/50"
+                          type="button"
+                          onClick={() => setLightboxIndex(idx)}
+                          className="group overflow-hidden rounded-xl border border-line bg-ink-2 text-left transition-colors hover:border-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                         >
                           <div className="aspect-video w-full overflow-hidden bg-surface">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -2010,10 +2026,10 @@ export function AiUsagePanel({
                               {img.caption || `Gambar ${idx + 1}`}
                             </span>
                             <span className="shrink-0 font-medium text-accent-bright group-hover:underline">
-                              Buka preview ↗
+                              Preview
                             </span>
                           </div>
-                        </a>
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -2072,6 +2088,15 @@ export function AiUsagePanel({
           </div>
         ) : null}
       </Drawer>
+
+      <MediaLightbox
+        items={selectedMediaLightboxItems}
+        activeIndex={lightboxIndex}
+        onChangeIndex={(next) => setLightboxIndex(next)}
+        onClose={() => setLightboxIndex(null)}
+        directoryHandle={mediaDirHandle}
+        onDirectoryHandleChange={setMediaDirHandle}
+      />
     </div>
   );
 }

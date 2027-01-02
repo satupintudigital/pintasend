@@ -304,7 +304,7 @@ function MediaLightboxSession({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-50 flex flex-col bg-zinc-950/95 text-zinc-100 backdrop-blur-md select-none"
+      className="fixed inset-0 z-[120] flex flex-col bg-zinc-950/95 text-zinc-100 backdrop-blur-md select-none"
       onClick={onClose}
     >
           {/* Top Blackbox Header Bar */}
