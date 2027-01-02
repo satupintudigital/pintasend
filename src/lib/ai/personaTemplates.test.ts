@@ -8,11 +8,11 @@ import {
 } from "./personaTemplates";
 
 describe("personaTemplates", () => {
-  it("exposes all 8 required templates with unique keys and aliases", () => {
+  it("exposes all 9 required templates with unique keys and aliases", () => {
     const templates = listPersonaTemplates();
-    expect(templates).toHaveLength(8);
+    expect(templates).toHaveLength(9);
     const keys = new Set(templates.map((t) => t.key));
-    expect(keys.size).toBe(8);
+    expect(keys.size).toBe(9);
     const seenAliases = new Set<string>();
     for (const t of templates) {
       expect(t.defaultName.length).toBeGreaterThan(0);
@@ -43,6 +43,18 @@ describe("personaTemplates", () => {
     }
   });
 
+  it("enforces reservation disclaimer and official handoff on hotel_ayani template", () => {
+    const t = getPersonaTemplateByKey("hotel_ayani");
+    expect(t).not.toBeNull();
+    expect(t!.supportsCommerceConnector).toBe(false);
+    expect(t!.defaultName).toBe("Aya — Asisten Ayani Hotel");
+    expect(t!.systemPrompt.toLowerCase()).toContain("ketersediaan");
+    expect(t!.systemPrompt.toLowerCase()).toContain("check-in");
+    expect(t!.systemPrompt.toLowerCase()).toContain("check-out");
+    expect(t!.fallbackButtons).toHaveLength(4);
+    expect(t!.fallbackButtons.some((b) => b.action === "escalate_operator")).toBe(true);
+  });
+
   it("resolves Indonesian aliases case-insensitively", () => {
     expect(resolvePersonaTemplateAlias("TOKO")?.key).toBe("toko_online");
     expect(resolvePersonaTemplateAlias("pmb")?.key).toBe("pmb_kampus");
@@ -51,6 +63,9 @@ describe("personaTemplates", () => {
     expect(resolvePersonaTemplateAlias("kafe")?.key).toBe("resto_kafe");
     expect(resolvePersonaTemplateAlias("rumah")?.key).toBe("properti");
     expect(resolvePersonaTemplateAlias("bengkel")?.key).toBe("jasa_servis");
+    expect(resolvePersonaTemplateAlias("HOTEL")?.key).toBe("hotel_ayani");
+    expect(resolvePersonaTemplateAlias("ayani")?.key).toBe("hotel_ayani");
+    expect(resolvePersonaTemplateAlias("hospitality")?.key).toBe("hotel_ayani");
     expect(resolvePersonaTemplateAlias("default")?.key).toBe("pintasend_saas");
     expect(resolvePersonaTemplateAlias("tidak-ada")).toBeNull();
   });
@@ -60,6 +75,8 @@ describe("personaTemplates", () => {
     expect(parsePersonaCommand("  #Persona  LIST  ")).toEqual({ type: "list" });
     expect(parsePersonaCommand("#persona reset")).toEqual({ type: "reset" });
     expect(parsePersonaCommand("#persona toko")).toEqual({ type: "switch", alias: "toko" });
+    expect(parsePersonaCommand("#persona hotel")).toEqual({ type: "switch", alias: "hotel" });
+    expect(parsePersonaCommand("#persona ayani")).toEqual({ type: "switch", alias: "ayani" });
     expect(parsePersonaCommand("halo kak, ada stok baju?")).toBeNull();
     expect(parsePersonaCommand("#promo")).toBeNull();
   });
@@ -70,5 +87,9 @@ describe("personaTemplates", () => {
     expect(msg).toContain("#persona rs");
     expect(msg).toContain("#persona reset");
     expect(msg).toContain("Aktif");
+
+    const hotelMsg = formatPersonaListReply("hotel_ayani");
+    expect(hotelMsg).toContain("#persona hotel");
+    expect(hotelMsg).toContain("Ayani Hotel & Hospitality (Aktif)");
   });
 });

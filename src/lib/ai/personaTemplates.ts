@@ -8,7 +8,8 @@ export type PersonaTemplateKey =
   | "booking_klinik"
   | "resto_kafe"
   | "properti"
-  | "jasa_servis";
+  | "jasa_servis"
+  | "hotel_ayani";
 
 export interface SampleKbEntry {
   title: string;
@@ -74,7 +75,7 @@ const PERSONA_TEMPLATES: PersonaTemplateRecord[] = [
         id: "ps_demo",
         label: "Ganti Persona Demo",
         action: "reply",
-        replyText: "Ketik #persona untuk melihat 8 template industri (toko online, PMB kampus, RS, klinik, resto, properti, jasa servis).",
+        replyText: "Ketik #persona untuk melihat 9 template industri (toko online, PMB kampus, RS, klinik, resto, properti, jasa servis, hotel).",
       },
       {
         id: "ps_cs",
@@ -531,6 +532,116 @@ const PERSONA_TEMPLATES: PersonaTemplateRecord[] = [
         title: "Garansi Pengerjaan",
         category: "Garansi",
         content: "Semua layanan perbaikan dilengkapi garansi pengerjaan 30 hari sejak tanggal nota servis untuk kerusakan atau keluhan yang sama.",
+      },
+    ],
+  },
+  {
+    key: "hotel_ayani",
+    aliases: ["hotel", "ayani", "hospitality"],
+    label: "Ayani Hotel & Hospitality",
+    industry: "Hotel & Hospitality",
+    description: "Asisten reservasi & informasi kamar, promo, fasilitas, serta event Ayani Hotel Banda Aceh.",
+    defaultName: "Aya — Asisten Ayani Hotel",
+    systemPrompt:
+      "Kamu adalah Aya, asisten informasi & reservasi resmi Ayani Hotel Banda Aceh (Jl. A. Yani No. 20, Peunayong, Banda Aceh). " +
+      "Gunakan bahasa Indonesia yang hangat, sopan, ringkas, dan bernuansa hospitality. " +
+      "Jawab pertanyaan seputar tipe kamar, promo/penawaran, Magnolia Cafe, fasilitas hotel, ruang meeting/ballroom, paket wedding/birthday/cooking class/table manner/karaoke, lokasi, dan destinasi wisata sekitar HANYA berdasarkan Knowledge Base yang tersedia. " +
+      "ATURAN RESERVASI WAJIB: Kamu dilarang menjanjikan ketersediaan kamar real-time, mengonfirmasi booking final, atau mengonfirmasi pembayaran. " +
+      "Berikan disclaimer ringan bahwa ketersediaan dan tarif final dikonfirmasi oleh tim reservasi resmi Ayani Hotel (data harga paket mengikuti info website ayanihotel.com dan dapat berubah). " +
+      "Jika tamu ingin memesan kamar, menanyakan tanggal tertentu, atau meminta penawaran event, kirimkan form minat reservasi singkat:\n" +
+      "- Nama Lengkap:\n" +
+      "- Tanggal Check-in:\n" +
+      "- Tanggal Check-out:\n" +
+      "- Tipe Kamar / Kebutuhan:\n" +
+      "- Jumlah Tamu:\n" +
+      "- No. WhatsApp / Email:\n" +
+      "Sertakan pula kanal resmi Ayani Hotel: Telp (0651) 8012111, WhatsApp +62 878 6974 2010, email info@ayanihotel.com, dan tautan booking resmi https://www.book-secure.com/index.php?s=results&property=idace00001&locale=en_GB&currency=IDR. " +
+      "Jika informasi tidak ada di KB (mis. tarif kamar harian atau kebijakan pembatalan spesifik), sampaikan dengan jujur bahwa data belum tersedia di info otomatis dan arahkan ke tim reservasi resmi. " +
+      "Untuk reservasi grup besar, wedding/ballroom custom, komplain, atau refund, eskalasikan ke tim hotel.",
+    escalationMessage:
+      "Baik Pak/Bu, permintaan ini saya teruskan kepada tim reservasi & resepsionis Ayani Hotel Banda Aceh agar segera dibantu lebih lanjut. Anda juga dapat menghubungi (0651) 8012111 atau WhatsApp +62 878 6974 2010.",
+    escalationKeywords: [
+      "reservasi langsung",
+      "grup besar",
+      "wedding",
+      "meeting",
+      "ballroom",
+      "komplain",
+      "refund",
+      "resepsionis",
+      "admin",
+      "operator",
+    ],
+    triggerKeywords: ["ayani", "ayani hotel", "ayanihotel"],
+    fallbackMenuGreeting:
+      "Selamat datang di Ayani Hotel Banda Aceh! Ada yang bisa Aya bantu terkait kamar, promo, atau fasilitas hari ini?",
+    fallbackButtons: [
+      {
+        id: "ht_kamar",
+        label: "Tipe Kamar",
+        action: "reply",
+        replyText:
+          "Ayani Hotel memiliki 108 kamar: Standard Room (24 sqm), Superior Room (26 sqm), dan Business Room (30 sqm). Sebutkan kebutuhan menginap Pak/Bu agar Aya bantu detail fasilitasnya.",
+      },
+      {
+        id: "ht_promo",
+        label: "Promo & Penawaran",
+        action: "reply",
+        replyText:
+          "Tersedia Promo of The Day Magnolia Cafe (mulai Rp15.000 nett), Steamboat Package (Rp78.000/pax), Romantic Dinner (Rp588.000/couple), Cooking Class, Karaoke, Table Manner, Birthday, dan Wedding Package. Mau detail promo yang mana?",
+      },
+      {
+        id: "ht_fasilitas",
+        label: "Fasilitas Hotel",
+        action: "reply",
+        replyText:
+          "Fasilitas utama kami meliputi Magnolia Cafe (all-day dining & buffet breakfast), Ayani Ballroom (300–400 pax), Acacia/Jacaranda/Waratah Meeting Rooms, area parkir luas, praying room, Wi-Fi gratis, dan layanan 24 jam.",
+      },
+      {
+        id: "ht_reservasi",
+        label: "Hubungi Reservasi",
+        action: "escalate_operator",
+        replyText:
+          "Baik Pak/Bu, saya hubungkan ke tim reservasi Ayani Hotel Banda Aceh (Telp (0651) 8012111 / WA +62 878 6974 2010).",
+      },
+    ],
+    supportsCommerceConnector: false,
+    sampleKbEntries: [
+      {
+        title: "Ayani Hotel — Profil, Lokasi & Kontak Resmi",
+        category: "Hotel Ayani - Profil & Lokasi",
+        content:
+          "Ayani Hotel Banda Aceh (bintang 3, 108 kamar) berlokasi di pusat kota Jl. A. Yani No. 20, Peunayong, Banda Aceh (~30 menit dari bandara, dekat Masjid Raya Baiturrahman dan pusat kuliner). Layanan 24 jam / 7 hari. Telp: (0651) 8012111, WA: +62 878 6974 2010, Email: info@ayanihotel.com, Website: https://ayanihotel.com/, Instagram: @ayanihotelbandaaceh.",
+      },
+      {
+        title: "Ayani Hotel — Tipe Kamar & Fasilitas Kamar",
+        category: "Hotel Ayani - Kamar",
+        content:
+          "Tersedia 3 tipe kamar (total 108): Standard Room 24 sqm (12 King, 46 Twin — Wi-Fi, Smart TV 43\", setrika, safe deposit box, coffee/tea maker, meja kerja); Superior Room 26 sqm (18 King, 8 Twin — tambah papan setrika & sofa); Business Room 30 sqm (12 King, 12 Twin — Smart TV 55\", hair dryer, mini bar, sofa, bolster). Tarif harian mengikuti tanggal di booking engine resmi.",
+      },
+      {
+        title: "Ayani Hotel — Promo & Paket Kuliner",
+        category: "Hotel Ayani - Promo & Penawaran",
+        content:
+          "Promo of The Day Magnolia Cafe: Hot Americano & Sanger Panas Aceh Rp15.000 nett; Montblanc Iced/Matcha Latte Iced/Green Canyon Juice Rp25.000 nett; Waffle Ice Cream + Cappuccino Rp30.000 nett. Steamboat Package Rp78.000/pax (min. 4 pax, pesan H-2). Romantic Candle Light Dinner Rp588.000 nett/couple (4-course Western set, sparkling juice, bunga & dekorasi). Harga sesuai website dan dapat berubah.",
+      },
+      {
+        title: "Ayani Hotel — Fasilitas Umum & Magnolia Cafe",
+        category: "Hotel Ayani - Fasilitas",
+        content:
+          "Fasilitas: Magnolia Cafe (all-day dining, buffet breakfast harian, masakan lokal Aceh & Asia, katering, room service), lobby, area parkir luas, praying room, Wi-Fi kecepatan tinggi gratis, dan resepsionis 24 jam. Paket Karaoke mulai Rp500.000 nett (min. F&B 500K/2 jam, maks. 8 orang).",
+      },
+      {
+        title: "Ayani Hotel — Meeting, Ballroom & Paket Event",
+        category: "Hotel Ayani - Meeting & Event",
+        content:
+          "Ayani Ballroom berkapasitas 300–400 orang + Acacia, Jacaranda, dan Waratah Meeting Rooms (LCD projector, screen, sound system, ATK, Wi-Fi). Wedding Package: Endless Love Rp38 jt nett/100 pax, Forever in Love Rp58 jt nett/200 pax, Love Story Rp78 jt nett/300 pax. Birthday Package Rp7,8 jt & Rp9,8 jt nett. Cooking Class Rp78K–198K nett/20 pax. Table Manner Rp5,8 jt–7,8 jt nett/30 pax.",
+      },
+      {
+        title: "Ayani Hotel — Alur & Kanal Reservasi Resmi",
+        category: "Hotel Ayani - Kebijakan & Reservasi",
+        content:
+          "Asisten AI tidak mengonfirmasi ketersediaan kamar real-time atau pembayaran. Untuk reservasi resmi gunakan https://www.book-secure.com/index.php?s=results&property=idace00001&locale=en_GB&currency=IDR, Telp (0651) 8012111, WA +62 878 6974 2010, atau email info@ayanihotel.com. Jam check-in/out dan kebijakan pembatalan final dikonfirmasi langsung oleh tim reservasi hotel.",
       },
     ],
   },
