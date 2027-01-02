@@ -44,7 +44,7 @@ const PERSONA = {
     "- Jumlah Tamu:\n" +
     "- No. WhatsApp / Email:\n" +
     `Sertakan pula kanal resmi Ayani Hotel: Telp (0651) 8012111, WhatsApp +62 878 6974 2010 (${WA_URL}), email info@ayanihotel.com, dan tautan booking resmi ${BOOKING_URL}. ` +
-    "Jika informasi tidak ada di KB (mis. tarif kamar harian atau nominal/persentase PPN & Service Charge spesifik), sampaikan dengan jujur bahwa data belum tersedia di info otomatis dan arahkan ke booking engine atau tim reservasi resmi. " +
+    "Jika informasi tidak ada di KB atau tamu menanyakan harga pasti untuk tanggal menginap tertentu, sampaikan tarif referensi dari KB dengan disclaimer bahwa harga dinamis sesuai tanggal/ketersediaan lalu arahkan ke booking engine atau tim reservasi resmi. " +
     "Untuk reservasi grup besar, wedding/ballroom custom, komplain, atau refund, eskalasikan ke tim hotel.",
   escalationMessage:
     "Baik Pak/Bu, permintaan ini saya teruskan kepada tim reservasi & resepsionis Ayani Hotel Banda Aceh agar segera dibantu lebih lanjut. Anda juga dapat menghubungi (0651) 8012111 atau WhatsApp +62 878 6974 2010.",
@@ -123,7 +123,10 @@ const KNOWLEDGE_ENTRIES = [
       "Varian di booking engine: Standard King Non-Smoking, Standard King Smoking, Standard Twin Non-Smoking (No Window), dan Standard Twin Smoking (No Window). " +
       "Rate plan tersedia: Room Breakfast, Room Breakfast 1pax, dan Room Only. " +
       "Fasilitas kamar: AC, Free Wi-Fi kecepatan tinggi, Smart/LED TV, channel TV digital lokal & internasional, laundry service, safe deposit box, hair dryer, kamar mandi pribadi + WC + bidet + shower, fasilitas pembuat teh & kopi, setrika & papan setrika (on request), meja kerja, dan slippers/sandal. " +
-      "Tarif harian kamar bersifat dinamis mengikuti tanggal & ketersediaan di booking engine resmi.",
+      "Tarif referensi booking engine (1 malam, 1 orang, sudah termasuk Service Charge 10% + PPN/VAT 10% = 21% nett; harga dinamis mengikuti tanggal & ketersediaan):\n" +
+      "- Room Only (tanpa sarapan): Rp480.000 nett (termasuk Service Charge Rp39.669 + PPN/VAT Rp43.636; total pajak & biaya Rp83.306)\n" +
+      "- Room Breakfast 1pax (termasuk sarapan): Rp650.000 nett (termasuk Service Charge Rp53.719 + PPN/VAT Rp59.091; total pajak & biaya Rp112.810)\n" +
+      "- Room Breakfast (termasuk sarapan): Rp730.000 nett (termasuk Service Charge Rp60.331 + PPN/VAT Rp66.364; total pajak & biaya Rp126.694).",
     mediaUrls: [
       { url: `${R2_MEDIA_BASE}/ayani-standard-room.jpg`, caption: "Standard Room (24 sqm) — Ayani Hotel Banda Aceh" },
     ],
@@ -136,7 +139,8 @@ const KNOWLEDGE_ENTRIES = [
       "Superior Room Ayani Hotel Banda Aceh memiliki luas 26 sqm dengan total 26 unit (18 King, 8 Twin). Kapasitas maks. 3 orang (maks. 2 dewasa, maks. 2 anak usia s.d. 12 tahun). " +
       "Varian di booking engine: Superior King Non-Smoking, Superior King Smoking, Superior Twin Non-Smoking, dan Superior Twin Smoking. Rate plan publik: Room Breakfast. " +
       "Fasilitas kamar: AC, Free Wi-Fi kecepatan tinggi, Smart/LED TV 43 inci, channel TV digital lokal & internasional, laundry service, safe deposit box, hair dryer, kamar mandi pribadi + WC + bidet + shower, setrika & papan setrika (on request), fasilitas pembuat teh & kopi, meja kerja, slippers/sandal, dan sofa. " +
-      "Tarif harian kamar bersifat dinamis mengikuti tanggal & ketersediaan di booking engine resmi.",
+      "Tarif referensi booking engine (1 malam, 1 orang, sudah termasuk Service Charge 10% + PPN/VAT 10% = 21% nett; harga dinamis mengikuti tanggal & ketersediaan):\n" +
+      "- Room Breakfast (termasuk sarapan): Rp1.020.000 nett (termasuk Service Charge Rp84.298 + PPN/VAT Rp92.727; total pajak & biaya Rp177.025).",
     mediaUrls: [
       { url: `${R2_MEDIA_BASE}/ayani-superior-room.png`, caption: "Superior Room (26 sqm) — Ayani Hotel Banda Aceh" },
     ],
@@ -149,7 +153,8 @@ const KNOWLEDGE_ENTRIES = [
       "Business Room Ayani Hotel Banda Aceh adalah tipe kamar paling lega dengan luas 30 sqm dan total 24 unit (12 King, 12 Twin). Kapasitas maks. 3 orang (maks. 2 dewasa, maks. 2 anak usia s.d. 12 tahun). " +
       "Varian di booking engine: Business King Non-Smoking, Business King Smoking, Business Twin Non-Smoking, dan Business Twin Smoking. Rate plan publik: Room Breakfast. " +
       "Fasilitas kamar: AC, Free Wi-Fi kecepatan tinggi, Smart/LED TV 55 inci, channel TV digital lokal & internasional, laundry service, safe deposit box, hair dryer, kamar mandi pribadi + WC + bidet + shower, setrika & papan setrika (on request), fasilitas pembuat teh & kopi, mini bar, kulkas/refrigerator, sofa bed, meja kerja, slippers/sandal, dan duo bolster (guling). " +
-      "Tarif harian kamar bersifat dinamis mengikuti tanggal & ketersediaan di booking engine resmi.",
+      "Tarif referensi booking engine (1 malam, 1 orang, sudah termasuk Service Charge 10% + PPN/VAT 10% = 21% nett; harga dinamis mengikuti tanggal & ketersediaan):\n" +
+      "- Room Breakfast (termasuk sarapan): Rp1.150.000 nett (termasuk Service Charge Rp95.041 + PPN/VAT Rp104.545; total pajak & biaya Rp199.587).",
     mediaUrls: [
       { url: `${R2_MEDIA_BASE}/ayani-business-room.jpg`, caption: "Business Room (30 sqm) — Ayani Hotel Banda Aceh" },
     ],
@@ -300,7 +305,12 @@ const KNOWLEDGE_ENTRIES = [
       "- Kapasitas kamar: maks. 3 orang (maks. 2 dewasa, maks. 2 anak; usia anak maks. 12 tahun)\n" +
       "- Pembayaran online penuh (full) via payment gateway resmi; kartu diterima: MasterCard, Visa, UnionPay.\n" +
       "- Kebijakan pembatalan ('2 Days Policy'): dapat dibatalkan/diubah hingga 48 jam sebelum kedatangan. Pembatalan melewati batas waktu dikenakan penalti 100% malam pertama; no-show dikenakan penalti 100%.\n" +
-      "- Pajak & biaya (VAT/PPN, Service Charge, City/Local Tax): dikelola di sistem booking engine (includeAllTaxesInPayment: false); persentase & rincian pajak/harga akhir per malam ditampilkan saat memilih tanggal di booking engine resmi.\n" +
+      "- Pajak & biaya (sudah termasuk / included pada tarif yang tampil di booking engine): Service Charge 10% + PPN/VAT 10% majemuk (total +21% dari tarif dasar). Contoh: tarif dasar Rp396.694 + SC 10% (Rp39.669) + PPN 10% (Rp43.636) = Rp480.000 nett. Rincian harga final mengikuti tanggal & jumlah tamu saat pemesanan.\n" +
+      "- Catatan pembatalan per penawaran: pada tarif promo/prepaid yang tampil di hasil pencarian tertulis 'Non-cancellable, non modifiable' (no-show penalty 100%) dan 'Pay now'; sedangkan kebijakan umum ('2 Days Policy') pada konfigurasi rate mengizinkan perubahan/batal hingga 48 jam sebelum kedatangan (penalti 100% malam pertama bila lewat batas). Selalu minta tamu memeriksa label kebijakan pada rate plan tanggal yang dipilih.\n" +
+      "- Ringkasan Tarif Referensi Kamar (1 malam, 1 orang, nett termasuk SC 10% + PPN 10%):\n" +
+      "  • Standard (Twin Smoking No Window): Room Only Rp480.000 | Room Breakfast 1pax Rp650.000 | Room Breakfast Rp730.000\n" +
+      "  • Superior (King Non-Smoking / King Smoking / Twin Non-Smoking): Room Breakfast Rp1.020.000\n" +
+      "  • Business (King / Twin, Smoking / Non-Smoking): Room Breakfast Rp1.150.000\n" +
       "Layanan Tambahan / Add-on Resmi (IDR):\n" +
       "- One-Way Airport Transfer (Innova Reborn, maks. 4 tamu + bagasi, termasuk supir): Rp185.000 / booking\n" +
       "- One-Way Port Transfer (Innova Reborn, maks. 4 tamu + bagasi, termasuk supir): Rp120.000 / booking\n" +
