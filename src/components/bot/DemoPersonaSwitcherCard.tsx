@@ -13,6 +13,9 @@ interface TemplateItem {
   industry: string;
   description: string;
   supportsCommerceConnector: boolean;
+  isExclusive?: boolean;
+  isApprovedForTenant?: boolean;
+  canUseForTenant?: boolean;
 }
 
 interface NalaniagaFormConfig {
@@ -40,6 +43,7 @@ export function DemoPersonaSwitcherCard({
   switchPath,
   nalaniagaBasePath = "/api/bot/integrations/nalaniaga",
 }: DemoPersonaSwitcherCardProps) {
+  const isPlatformMode = apiBasePath.startsWith("/api/platform/");
   const canManageNalaniaga =
     apiBasePath === "/api/bot/demo-persona" ||
     nalaniagaBasePath !== "/api/bot/integrations/nalaniaga";
@@ -64,6 +68,7 @@ export function DemoPersonaSwitcherCard({
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [approvalLoadingKey, setApprovalLoadingKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -193,8 +198,48 @@ export function DemoPersonaSwitcherCard({
     }
   }
 
+  async function handleToggleApproval(templateKey: string, approved: boolean) {
+    setApprovalLoadingKey(templateKey);
+    setFeedback(null);
+    try {
+      const res = await fetch(apiBasePath, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ templateKey, approved }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        templates?: TemplateItem[];
+        error?: string;
+      } | null;
+
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error ?? "Gagal memperbarui akses template persona.");
+      }
+
+      if (Array.isArray(data.templates)) {
+        setTemplates(data.templates);
+      } else {
+        await load();
+      }
+
+      notify.success(
+        approved
+          ? "Akses template eksklusif berhasil di-approve."
+          : "Akses template eksklusif berhasil dicabut.",
+      );
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Gagal memperbarui akses template persona.";
+      notify.error(message);
+    } finally {
+      setApprovalLoadingKey(null);
+    }
+  }
+
   async function applyPersona() {
-    if (!selectedKey) return;
+    const currentSelected = templates.find((tpl) => tpl.key === selectedKey);
+    if (!selectedKey || currentSelected?.canUseForTenant === false) return;
     setSubmitting(true);
     setFeedback(null);
     try {
@@ -279,6 +324,7 @@ export function DemoPersonaSwitcherCard({
   }
 
   const selectedTemplate = templates.find((tpl) => tpl.key === selectedKey) ?? null;
+  const isSelectedBlocked = selectedTemplate?.canUseForTenant === false;
 
   const inputClass =
     "min-h-10 w-full rounded-xl border border-line bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20";
@@ -307,15 +353,26 @@ export function DemoPersonaSwitcherCard({
             {templates.map((tpl) => {
               const isSelected = selectedKey === tpl.key;
               const isActive = activeTemplateKey === tpl.key;
+              const isApprovalBusy = approvalLoadingKey === tpl.key;
+              const selectCard = () => {
+                setSelectedKey(tpl.key);
+                setFeedback(null);
+              };
+
               return (
-                <button
+                <div
                   key={tpl.key}
-                  type="button"
-                  onClick={() => {
-                    setSelectedKey(tpl.key);
-                    setFeedback(null);
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  onClick={selectCard}
+                  onKeyDown={(e) => {
+                    if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault();
+                      selectCard();
+                    }
                   }}
-                  className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition ${
+                  className={`flex cursor-pointer flex-col items-start rounded-xl border p-3.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
                     isSelected
                       ? "border-accent bg-accent/10 ring-1 ring-accent/40"
                       : "border-line bg-ink-2/60 hover:border-fg-faint/50"
@@ -323,11 +380,18 @@ export function DemoPersonaSwitcherCard({
                 >
                   <div className="flex w-full items-start justify-between gap-2">
                     <span className="text-sm font-semibold text-fg">{tpl.label}</span>
-                    {isActive ? (
-                      <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                        Aktif
-                      </span>
-                    ) : null}
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                      {tpl.isExclusive ? (
+                        <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                          Eksklusif
+                        </span>
+                      ) : null}
+                      {isActive ? (
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                          Aktif
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
                   <span className="mt-0.5 text-xs font-medium text-fg-muted">{tpl.industry}</span>
                   <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-fg-muted">
@@ -339,7 +403,49 @@ export function DemoPersonaSwitcherCard({
                       Integrasi NalaNiaga
                     </span>
                   ) : null}
-                </button>
+                  {isPlatformMode && tpl.isExclusive ? (
+                    <div className="mt-auto flex w-full flex-wrap items-center justify-between gap-2 pt-3">
+                      {tpl.canUseForTenant ? (
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                          {!tpl.isApprovedForTenant ? "Demo Default" : "Diizinkan"}
+                        </span>
+                      ) : (
+                        <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                          Perlu Approval
+                        </span>
+                      )}
+                      {tpl.canUseForTenant && !tpl.isApprovedForTenant ? (
+                        <span className="text-[11px] text-fg-muted">
+                          Akses bawaan akun demo
+                        </span>
+                      ) : tpl.isApprovedForTenant ? (
+                        <button
+                          type="button"
+                          disabled={Boolean(approvalLoadingKey)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleToggleApproval(tpl.key, false);
+                          }}
+                          className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {isApprovalBusy ? "Memproses…" : "Cabut Akses"}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={Boolean(approvalLoadingKey)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleToggleApproval(tpl.key, true);
+                          }}
+                          className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {isApprovalBusy ? "Memproses…" : "Approve Akses"}
+                        </button>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
               );
             })}
           </div>
@@ -495,11 +601,17 @@ export function DemoPersonaSwitcherCard({
             <Button
               variant="primary"
               loading={submitting}
-              disabled={!selectedKey}
+              disabled={!selectedKey || isSelectedBlocked}
               onClick={() => setConfirmOpen(true)}
             >
               {submitting ? "Menerapkan…" : "Terapkan Persona"}
             </Button>
+            {isSelectedBlocked ? (
+              <p className="flex items-center gap-1.5 text-xs font-medium text-amber-700">
+                <Warning size={14} weight="fill" aria-hidden="true" />
+                Approve akses template eksklusif ini terlebih dahulu sebelum menerapkan ke tenant ini.
+              </p>
+            ) : null}
             {feedback ? (
               <p
                 className={`flex items-center gap-1.5 text-sm ${
