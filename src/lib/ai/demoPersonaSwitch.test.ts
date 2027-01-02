@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { query } from "@/lib/db";
+import { query, queryOne } from "@/lib/db";
 import { setConversationPersona } from "@/lib/inbox/conversationStore";
 import { kvDelete } from "@/lib/cache/kv";
+import * as demoPersonaAccess from "./demoPersonaAccess";
 import { getPlatformDemoTenantId } from "./demoPersonaAccess";
 import { applyDemoPersonaTemplate, switchConversationToTemplate } from "./demoPersonaSwitch";
 import { upsertAiBotConfig } from "./knowledgeStore";
@@ -103,6 +104,29 @@ describe("demoPersonaSwitch", () => {
       expect(query).not.toHaveBeenCalled();
       expect(kvDelete).not.toHaveBeenCalled();
     });
+
+    it("throws TEMPLATE_NOT_APPROVED for unapproved regular tenant using exclusive template", async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ approvedPersonaTemplatesJson: "[]" });
+      await expect(
+        applyDemoPersonaTemplate({ tenantId: "regular-tenant", templateKey: "hotel_ayani" }),
+      ).rejects.toThrow("TEMPLATE_NOT_APPROVED");
+      expect(upsertAiBotConfig).not.toHaveBeenCalled();
+    });
+
+    it("allows approved regular tenant to apply exclusive template", async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({
+        approvedPersonaTemplatesJson: '["hotel_ayani"]',
+      });
+      const result = await applyDemoPersonaTemplate({
+        tenantId: "regular-tenant",
+        templateKey: "hotel_ayani",
+      });
+      expect(result.template.key).toBe("hotel_ayani");
+      expect(upsertAiBotConfig).toHaveBeenCalledWith(
+        "regular-tenant",
+        expect.objectContaining({ templateKey: "hotel_ayani" }),
+      );
+    });
   });
 
   describe("switchConversationToTemplate", () => {
@@ -114,6 +138,22 @@ describe("demoPersonaSwitch", () => {
       });
 
       expect(result).toEqual({ ok: false, error: "DEMO_ONLY" });
+      expect(listPersonas).not.toHaveBeenCalled();
+      expect(setConversationPersona).not.toHaveBeenCalled();
+    });
+
+    it("returns TEMPLATE_NOT_APPROVED when template access check denies switching", async () => {
+      const spy = vi
+        .spyOn(demoPersonaAccess, "canTenantUsePersonaTemplate")
+        .mockReturnValueOnce(false);
+      const result = await switchConversationToTemplate({
+        tenantId: demoId,
+        conversationId: "conv-1",
+        alias: "hotel",
+      });
+      spy.mockRestore();
+
+      expect(result).toEqual({ ok: false, error: "TEMPLATE_NOT_APPROVED" });
       expect(listPersonas).not.toHaveBeenCalled();
       expect(setConversationPersona).not.toHaveBeenCalled();
     });

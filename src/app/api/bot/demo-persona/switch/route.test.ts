@@ -60,6 +60,20 @@ describe("POST /api/bot/demo-persona/switch", () => {
     expect(res.status).toBe(400);
   });
 
+  it("returns 403 when template requires superadmin approval", async () => {
+    mockAuth.mockResolvedValue({
+      user: { id: "u1", role: "owner", tenantId: DEFAULT_PLATFORM_DEMO_TENANT_ID },
+    });
+    mockApplyDemoPersonaTemplate.mockRejectedValue(new Error("TEMPLATE_NOT_APPROVED"));
+    const res = await POST(makeReq({ templateKey: "hotel_ayani" }));
+    expect(res.status).toBe(403);
+    const json = await res.json();
+    expect(json).toEqual({
+      ok: false,
+      error: "Template persona ini memerlukan persetujuan superadmin.",
+    });
+  });
+
   it("returns 200 and applies template for demo tenant owner", async () => {
     mockAuth.mockResolvedValue({
       user: { id: "u1", role: "owner", tenantId: DEFAULT_PLATFORM_DEMO_TENANT_ID },

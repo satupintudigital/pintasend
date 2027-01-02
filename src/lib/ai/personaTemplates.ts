@@ -31,6 +31,7 @@ export interface PersonaTemplateRecord {
   fallbackMenuGreeting: string;
   fallbackButtons: FallbackButtonItem[];
   supportsCommerceConnector: boolean;
+  exclusive?: boolean;
   sampleKbEntries: SampleKbEntry[];
 }
 
@@ -606,6 +607,7 @@ const PERSONA_TEMPLATES: PersonaTemplateRecord[] = [
       },
     ],
     supportsCommerceConnector: false,
+    exclusive: true,
     sampleKbEntries: [
       {
         title: "Ayani Hotel — Profil, Lokasi & Kontak Resmi",
@@ -690,9 +692,13 @@ export function parsePersonaCommand(text: string | null | undefined): PersonaCom
   return { type: "switch", alias: arg };
 }
 
-export function formatPersonaListReply(activeTemplateKey?: string | null): string {
+export function formatPersonaListReply(
+  activeTemplateKey?: string | null,
+  allowedTemplates?: PersonaTemplateRecord[],
+): string {
   const activeKey = activeTemplateKey?.trim().toLowerCase() || null;
-  const lines = PERSONA_TEMPLATES.map((t) => {
+  const templates = allowedTemplates ?? PERSONA_TEMPLATES;
+  const lines = templates.map((t) => {
     const primaryAlias = t.aliases[0] ?? t.key;
     const badge = activeKey === t.key ? " (Aktif)" : "";
     return `• *#persona ${primaryAlias}* — ${t.label}${badge}`;

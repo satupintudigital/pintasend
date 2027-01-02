@@ -2,7 +2,11 @@ import { uuidv7 } from "@/lib/uuidv7";
 import { query } from "@/lib/db";
 import { setConversationPersona } from "@/lib/inbox/conversationStore";
 import { kvDelete } from "@/lib/cache/kv";
-import { isPlatformDemoTenant } from "./demoPersonaAccess";
+import {
+  canTenantUsePersonaTemplate,
+  getApprovedPersonaTemplates,
+  isPlatformDemoTenant,
+} from "./demoPersonaAccess";
 import {
   DEFAULT_DEMO_NALANIAGA_CONFIG,
   getNalaniagaConnector,
@@ -52,7 +56,7 @@ export type SwitchConversationTemplateResult =
     }
   | {
       ok: false;
-      error: "DEMO_ONLY" | "TEMPLATE_NOT_FOUND";
+      error: "DEMO_ONLY" | "TEMPLATE_NOT_FOUND" | "TEMPLATE_NOT_APPROVED";
     };
 
 export async function applyDemoPersonaTemplate(
@@ -61,6 +65,11 @@ export async function applyDemoPersonaTemplate(
   const template = getPersonaTemplateByKey(input.templateKey);
   if (!template) {
     throw new Error("TEMPLATE_NOT_FOUND");
+  }
+
+  const approvedKeys = await getApprovedPersonaTemplates(input.tenantId);
+  if (!canTenantUsePersonaTemplate(template, input.tenantId, approvedKeys)) {
+    throw new Error("TEMPLATE_NOT_APPROVED");
   }
 
   const enabledIntegrations =
@@ -132,6 +141,11 @@ export async function switchConversationToTemplate(
   const template = resolvePersonaTemplateAlias(input.alias) ?? getPersonaTemplateByKey(input.alias);
   if (!template) {
     return { ok: false, error: "TEMPLATE_NOT_FOUND" };
+  }
+
+  const approvedKeys = await getApprovedPersonaTemplates(input.tenantId);
+  if (!canTenantUsePersonaTemplate(template, input.tenantId, approvedKeys)) {
+    return { ok: false, error: "TEMPLATE_NOT_APPROVED" };
   }
 
   const existingList = await listPersonas(input.tenantId, false);

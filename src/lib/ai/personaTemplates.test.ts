@@ -43,6 +43,13 @@ describe("personaTemplates", () => {
     }
   });
 
+  it("marks only hotel_ayani as exclusive", () => {
+    for (const t of listPersonaTemplates()) {
+      expect(Boolean(t.exclusive)).toBe(t.key === "hotel_ayani");
+    }
+    expect(getPersonaTemplateByKey("hotel_ayani")?.exclusive).toBe(true);
+  });
+
   it("enforces reservation disclaimer and official handoff on hotel_ayani template", () => {
     const t = getPersonaTemplateByKey("hotel_ayani");
     expect(t).not.toBeNull();
@@ -96,5 +103,11 @@ describe("personaTemplates", () => {
     const hotelMsg = formatPersonaListReply("hotel_ayani");
     expect(hotelMsg).toContain("#persona hotel");
     expect(hotelMsg).toContain("Ayani Hotel & Hospitality (Aktif)");
+
+    const filtered = listPersonaTemplates().filter((t) => !t.exclusive);
+    const filteredMsg = formatPersonaListReply("toko_online", filtered);
+    expect(filteredMsg).toContain("#persona toko");
+    expect(filteredMsg).not.toContain("#persona hotel");
+    expect(filteredMsg).not.toContain("Ayani Hotel");
   });
 });

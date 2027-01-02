@@ -48,6 +48,12 @@ export async function POST(req: Request) {
     if (err instanceof Error && err.message === "TEMPLATE_NOT_FOUND") {
       return Response.json({ ok: false, error: "Template persona tidak ditemukan" }, { status: 400 });
     }
+    if (err instanceof Error && err.message === "TEMPLATE_NOT_APPROVED") {
+      return Response.json(
+        { ok: false, error: "Template persona ini memerlukan persetujuan superadmin." },
+        { status: 403 },
+      );
+    }
     console.error("bot/demo-persona/switch POST:", err);
     return Response.json({ ok: false, error: "Gagal menerapkan persona demo" }, { status: 500 });
   }
