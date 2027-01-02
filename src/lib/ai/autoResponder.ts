@@ -24,6 +24,8 @@ import {
 } from "./demoPersonaAccess";
 import {
   MAX_AI_REPLY_MEDIA_ITEMS,
+  buildKnowledgeMediaAliasMap,
+  resolveMediaAliasesAndUrls,
   selectValidatedMediaItems,
   type KnowledgeMediaItem,
 } from "./knowledgeMedia";
@@ -59,9 +61,16 @@ import { evaluateTurnFilter, groupHistoryBySender } from "./turnFilter";
 import { checkAiReplyQuota } from "@/lib/quota";
 import { computeDiscountedAiChargeIdr, debitAiWallet, getAiWalletBalance } from "./wallet";
 import { getTenantByokRecord } from "./byok";
-import { listLlmModelMappings, resolveEffectiveAiPricing, resolveMaskedModel } from "./modelAliases";
+import {
+  DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR,
+  DEFAULT_AI_MEDIA_CREDIT_COST,
+  DEFAULT_AI_MEDIA_SURCHARGE_IDR,
+  listLlmModelMappings,
+  resolveEffectiveAiPricing,
+  resolveMaskedModel,
+} from "./modelAliases";
 import { estimateAiTokenCost } from "./knowledgeStore";
-import { DEMO_PLAN_ID } from "@/lib/demoTrial";
+import { DEMO_PLAN_ID, DEMO_UNLIMITED_PLAN_ID } from "@/lib/demoTrial";
 import { getTenantConfig } from "@/lib/tenantConfig";
 import { assertTenantCanOperate, getTenantActivation } from "@/lib/tenantGate";
 
@@ -326,10 +335,11 @@ async function sendReplyWithOptionalMedia(
   input: AutoReplyInput,
   replyText: string,
   mediaItems?: KnowledgeMediaItem[],
-): Promise<boolean> {
+): Promise<{ sent: boolean; sentMediaCount: number }> {
   const items = (mediaItems ?? []).slice(0, MAX_AI_REPLY_MEDIA_ITEMS);
   if (items.length === 0) {
-    return sendAndRecordBotMessage(input, replyText);
+    const sent = await sendAndRecordBotMessage(input, replyText);
+    return { sent, sentMediaCount: 0 };
   }
 
   const firstSent = await sendAndRecordBotMessage(input, replyText, {
@@ -342,15 +352,19 @@ async function sendReplyWithOptionalMedia(
       conversationId: input.conversationId,
       mediaUrl: items[0].url,
     });
-    return sendAndRecordBotMessage(input, replyText);
+    const fallbackSent = await sendAndRecordBotMessage(input, replyText);
+    return { sent: fallbackSent, sentMediaCount: 0 };
   }
 
+  let sentMediaCount = 1;
   if (items.length >= 2) {
     const secondSent = await sendAndRecordBotMessage(input, items[1].caption ?? "", {
       mediaUrl: items[1].url,
       mediaType: "image",
     });
-    if (!secondSent) {
+    if (secondSent) {
+      sentMediaCount = 2;
+    } else {
       console.warn("[autoResponder] failed to send secondary KB image", {
         tenantId: input.tenantId,
         conversationId: input.conversationId,
@@ -359,7 +373,7 @@ async function sendReplyWithOptionalMedia(
     }
   }
 
-  return true;
+  return { sent: true, sentMediaCount };
 }
 
 async function hydrateKnowledgeMedia(
@@ -512,6 +526,8 @@ export async function generateKnowledgeReplyPreview(input: {
   connectorError?: boolean;
   useWallet?: boolean;
   isByok?: boolean;
+  maxMediaItems?: number;
+  deferUsageLog?: boolean;
   kbEntriesOverride?: KnowledgeEntryRecord[];
   answerSourceMeta?: {
     answerSource: "rag_llm" | "keyword_llm";
@@ -531,6 +547,14 @@ export async function generateKnowledgeReplyPreview(input: {
   guardReason?: string | null;
   error?: string;
   statusCode?: number;
+  llmMeta?: {
+    provider?: string;
+    model: string;
+    usage: { promptTokens: number; candidatesTokens: number; totalTokens: number };
+    latencyMs: number;
+    status: "success" | "error";
+    errorMessage: string | null;
+  };
 }> {
   const [baseConfig, allEntries, spendCap] = await Promise.all([
     getAiBotConfig(input.tenantId),
@@ -555,8 +579,8 @@ export async function generateKnowledgeReplyPreview(input: {
   }
 
   const relevant = input.kbEntriesOverride
-    ? entries.slice(0, 8)
-    : selectRelevantKnowledge(entries, input.question, 8);
+    ? entries.slice(0, 5)
+    : selectRelevantKnowledge(entries, input.question, 5);
   const kbBlock =
     relevant.length > 0
       ? relevant
@@ -574,32 +598,22 @@ export async function generateKnowledgeReplyPreview(input: {
     : "";
   const safeQuestion = sanitizeTextForAi(input.question);
 
-  const availableMediaLines: string[] = [];
-  const seenMediaUrls = new Set<string>();
-  for (const entry of relevant) {
-    if (!entry.mediaUrls || entry.mediaUrls.length === 0) continue;
-    const validatedEntryMedia = selectValidatedMediaItems(
-      entry.mediaUrls.map((m) => m.url),
-      [entry],
-      entry.mediaUrls.length,
-    );
-    const safeTitle = entry.title.replace(/\s+/g, " ").trim();
-    for (const item of validatedEntryMedia) {
-      if (seenMediaUrls.has(item.url)) continue;
-      seenMediaUrls.add(item.url);
-      const safeCaption = item.caption?.replace(/\s+/g, " ").trim() ?? "";
-      const captionPart = safeCaption ? ` | Caption: ${safeCaption}` : "";
-      availableMediaLines.push(`- URL: ${item.url} | Konteks: ${safeTitle}${captionPart}`);
-    }
-  }
+  const effectiveMaxMedia =
+    typeof input.maxMediaItems === "number" && Number.isFinite(input.maxMediaItems)
+      ? Math.max(0, Math.min(MAX_AI_REPLY_MEDIA_ITEMS, Math.trunc(input.maxMediaItems)))
+      : MAX_AI_REPLY_MEDIA_ITEMS;
+  const mediaAliasMap =
+    effectiveMaxMedia > 0
+      ? buildKnowledgeMediaAliasMap(relevant)
+      : { aliases: [], aliasToUrl: new Map<string, string>(), promptLines: [] };
   const mediaBlock =
-    availableMediaLines.length > 0
-      ? `\n=== GAMBAR PENDUKUNG TERSEDIA ===\n${availableMediaLines.join("\n")}\n=================================\n`
+    mediaAliasMap.promptLines.length > 0
+      ? `\n=== GAMBAR PENDUKUNG TERSEDIA ===\n${mediaAliasMap.promptLines.join("\n")}\n=================================\n`
       : "";
   const mediaRules =
-    availableMediaLines.length > 0
+    mediaAliasMap.promptLines.length > 0
       ? [
-          `12. Gambar Pendukung (opsional): Jika dan hanya jika gambar benar-benar relevan dan membantu jawaban (mis. promo, paket, kamar, kafe, atau fasilitas), pilih maksimal ${MAX_AI_REPLY_MEDIA_ITEMS} URL paling relevan persis dari daftar GAMBAR PENDUKUNG TERSEDIA ke array "mediaUrls". Jika tidak relevan atau hanya sapaan biasa, kembalikan "mediaUrls": []. Jangan membuat atau mengubah URL.`,
+          `12. Gambar Pendukung (opsional): Jika dan hanya jika gambar benar-benar relevan dan membantu jawaban (mis. promo, paket, kamar, kafe, atau fasilitas), pilih maksimal ${effectiveMaxMedia} kode pendek paling relevan persis dari daftar GAMBAR PENDUKUNG TERSEDIA (contoh: ["M1"]) ke array "mediaUrls". Jika tidak relevan atau hanya sapaan biasa, kembalikan "mediaUrls": []. Jangan menulis URL panjang atau membuat kode baru.`,
         ]
       : [];
 
@@ -664,53 +678,64 @@ export async function generateKnowledgeReplyPreview(input: {
     feature: input.feature,
   });
 
-  let walletChargedIdr = 0;
-  if (input.useWallet && !input.isByok && res.ok) {
-    try {
-      const [mappings, pricing] = await Promise.all([
-        listLlmModelMappings(),
-        resolveEffectiveAiPricing(input.tenantId),
-      ]);
-      const masked = resolveMaskedModel(res.model, mappings);
-      const est = estimateAiTokenCost(
-        res.model,
-        res.usage.promptTokens,
-        res.usage.candidatesTokens,
-        { ...masked, ...pricing },
-      );
-      const chargeIdr = computeDiscountedAiChargeIdr(est.estimatedCostIdr);
-      if (chargeIdr > 0) {
-        const debit = await debitAiWallet({
-          tenantId: input.tenantId,
-          amountIdr: chargeIdr,
-          reason: "ai_reply",
-          feature: input.feature,
-          rawCostIdr: est.estimatedCostIdr,
-          discountPercent: Math.round(AI_WALLET_PREPAID_DISCOUNT * 100),
-          refId: `ai:${input.conversationId}:${Date.now()}`,
-        });
-        if (debit.ok) walletChargedIdr = chargeIdr;
-      }
-    } catch {
-      walletChargedIdr = 0;
-    }
-  }
-
-  await recordAiUsage({
-    tenantId: input.tenantId,
-    userId: input.userId ?? null,
-    conversationId: input.conversationId ?? null,
-    feature: input.feature,
+  const llmMeta = {
     provider: res.provider,
     model: res.model,
     usage: res.usage,
     latencyMs: res.latencyMs,
-    status: res.ok ? "success" : "error",
+    status: (res.ok ? "success" : "error") as "success" | "error",
     errorMessage: res.error ?? null,
-    inputPreview: input.question,
-    outputPreview: typeof res.data?.reply === "string" ? res.data.reply : (res.error ?? null),
-    walletChargedIdr,
-  });
+  };
+
+  if (!input.deferUsageLog) {
+    let walletChargedIdr = 0;
+    if (input.useWallet && !input.isByok && res.ok) {
+      try {
+        const [mappings, pricing] = await Promise.all([
+          listLlmModelMappings(),
+          resolveEffectiveAiPricing(input.tenantId),
+        ]);
+        const masked = resolveMaskedModel(res.model, mappings);
+        const est = estimateAiTokenCost(
+          res.model,
+          res.usage.promptTokens,
+          res.usage.candidatesTokens,
+          { ...masked, ...pricing },
+        );
+        const chargeIdr = computeDiscountedAiChargeIdr(est.estimatedCostIdr);
+        if (chargeIdr > 0) {
+          const debit = await debitAiWallet({
+            tenantId: input.tenantId,
+            amountIdr: chargeIdr,
+            reason: "ai_reply",
+            feature: input.feature,
+            rawCostIdr: est.estimatedCostIdr,
+            discountPercent: Math.round(AI_WALLET_PREPAID_DISCOUNT * 100),
+            refId: `ai:${input.conversationId}:${Date.now()}`,
+          });
+          if (debit.ok) walletChargedIdr = chargeIdr;
+        }
+      } catch {
+        walletChargedIdr = 0;
+      }
+    }
+
+    await recordAiUsage({
+      tenantId: input.tenantId,
+      userId: input.userId ?? null,
+      conversationId: input.conversationId ?? null,
+      feature: input.feature,
+      provider: res.provider,
+      model: res.model,
+      usage: res.usage,
+      latencyMs: res.latencyMs,
+      status: llmMeta.status,
+      errorMessage: llmMeta.errorMessage,
+      inputPreview: input.question,
+      outputPreview: typeof res.data?.reply === "string" ? res.data.reply : (res.error ?? null),
+      walletChargedIdr,
+    });
+  }
 
   if (!res.ok || !res.data) {
     return {
@@ -718,6 +743,7 @@ export async function generateKnowledgeReplyPreview(input: {
       usedEntries: relevant.map((e) => ({ id: e.id, title: e.title })),
       error: res.error ?? "Gagal mendapatkan respons AI",
       statusCode: res.statusCode,
+      llmMeta,
     };
   }
 
@@ -725,11 +751,15 @@ export async function generateKnowledgeReplyPreview(input: {
   const shouldEscalate = Boolean(res.data.shouldEscalate);
   const isOffTopic = Boolean(res.data.isOffTopic);
   const leadCapture = parseLeadCapture(res.data.leadCapture);
-  const mediaItems = selectValidatedMediaItems(
-    res.data.mediaUrls,
-    relevant,
-    MAX_AI_REPLY_MEDIA_ITEMS,
-  );
+  const mediaItems =
+    effectiveMaxMedia > 0
+      ? resolveMediaAliasesAndUrls(
+          res.data.mediaUrls,
+          mediaAliasMap.aliasToUrl,
+          relevant,
+          effectiveMaxMedia,
+        )
+      : [];
   return {
     ok: Boolean(reply || shouldEscalate),
     reply,
@@ -741,6 +771,7 @@ export async function generateKnowledgeReplyPreview(input: {
     answerSource: input.answerSourceMeta?.answerSource ?? "keyword_llm",
     faqScore: input.answerSourceMeta?.faqScore,
     guardReason: input.answerSourceMeta?.guardReason ?? null,
+    llmMeta,
   };
 }
 
@@ -950,6 +981,15 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
     return fallbackToStandardBot(input, config, text);
   }
 
+  const hasMediaAddon =
+    Boolean(tenantCfg?.addons?.aiMediaReply) ||
+    isPlatformDemoTenant(input.tenantId) ||
+    activation.planId === DEMO_UNLIMITED_PLAN_ID;
+  const maxMediaForReply =
+    hasMediaAddon && (config.mediaReplyEnabled ?? true)
+      ? Math.max(0, Math.min(MAX_AI_REPLY_MEDIA_ITEMS, Math.trunc(config.maxMediaPerReply ?? MAX_AI_REPLY_MEDIA_ITEMS)))
+      : 0;
+
   const trustState = await getContactTrustState(input.tenantId, input.conversationId).catch(() => null);
   let effectiveTrustLevel = trustState?.trustLevel ?? 5;
   if (trustState) {
@@ -1085,6 +1125,45 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   ) {
     const directReply = faqMatch.entry.content.trim();
     if (directReply) {
+      let faqMediaItems: KnowledgeMediaItem[] = [];
+      if (maxMediaForReply > 0) {
+        const [hydratedFaqEntry] = await hydrateKnowledgeMedia(input.tenantId, [faqMatch.entry]);
+        faqMediaItems = selectValidatedMediaItems(
+          hydratedFaqEntry.mediaUrls?.map((m) => m.url) ?? [],
+          [hydratedFaqEntry],
+          maxMediaForReply,
+        );
+      }
+      const faqSend = await sendReplyWithOptionalMedia(input, directReply, faqMediaItems);
+      let faqWalletChargedIdr = 0;
+      let faqMediaSurchargePerUnitIdr: number | undefined;
+      if (faqSend.sentMediaCount > 0) {
+        const pricing = await resolveEffectiveAiPricing(input.tenantId).catch(() => null);
+        faqMediaSurchargePerUnitIdr =
+          pricing?.aiFaqMediaSurchargeIdr ?? DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR;
+        const rawFaqMediaCost = faqSend.sentMediaCount * faqMediaSurchargePerUnitIdr;
+        let faqIsByok = false;
+        if (tenantCfg?.addons?.byok) {
+          const byokCfg = await getTenantByokRecord(input.tenantId).catch(() => null);
+          faqIsByok = Boolean(byokCfg && byokCfg.isActive);
+        }
+        if (!faqIsByok && rawFaqMediaCost > 0) {
+          const chargeIdr = computeDiscountedAiChargeIdr(rawFaqMediaCost);
+          const walletBal = await getAiWalletBalance(input.tenantId).catch(() => 0);
+          if (walletBal >= chargeIdr && chargeIdr > 0) {
+            const debit = await debitAiWallet({
+              tenantId: input.tenantId,
+              amountIdr: chargeIdr,
+              reason: "ai_reply",
+              feature: "faq_instant",
+              rawCostIdr: rawFaqMediaCost,
+              discountPercent: Math.round(AI_WALLET_PREPAID_DISCOUNT * 100),
+              refId: `faq_media:${input.conversationId}:${Date.now()}`,
+            }).catch(() => ({ ok: false }));
+            if (debit.ok) faqWalletChargedIdr = chargeIdr;
+          }
+        }
+      }
       await recordAiUsage({
         tenantId: input.tenantId,
         conversationId: input.conversationId,
@@ -1101,16 +1180,16 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
         inputPreview: text,
         outputPreview: directReply,
         weight: 0,
-        walletChargedIdr: 0,
+        walletChargedIdr: faqWalletChargedIdr,
+        ...(faqSend.sentMediaCount > 0
+          ? {
+              mediaCount: faqSend.sentMediaCount,
+              mediaSurchargePerUnitIdr: faqMediaSurchargePerUnitIdr,
+              overrideBaseCostIdr: 0,
+            }
+          : {}),
       }).catch(() => {});
-      const [hydratedFaqEntry] = await hydrateKnowledgeMedia(input.tenantId, [faqMatch.entry]);
-      const faqMediaItems = selectValidatedMediaItems(
-        hydratedFaqEntry.mediaUrls?.map((m) => m.url) ?? [],
-        [hydratedFaqEntry],
-        MAX_AI_REPLY_MEDIA_ITEMS,
-      );
-      const sentDirect = await sendReplyWithOptionalMedia(input, directReply, faqMediaItems);
-      return { handled: sentDirect, escalated: false };
+      return { handled: faqSend.sent, escalated: false };
     }
   }
 
@@ -1192,6 +1271,8 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
     connectorError,
     useWallet,
     isByok,
+    maxMediaItems: maxMediaForReply,
+    deferUsageLog: true,
     kbEntriesOverride:
       faqMatch.mode === "rag_candidates" && faqMatch.topEntries.length > 0
         ? faqMatch.topEntries.map((r) => r.entry)
@@ -1206,7 +1287,66 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
         : undefined,
   });
 
+  const settleAutoReplyUsage = async (sentMediaCount: number) => {
+    if (!ai.llmMeta) return;
+    let walletChargedIdr = 0;
+    let mediaSurchargePerUnitIdr: number | undefined;
+    let mediaCreditPerUnit: number | undefined;
+    try {
+      const [mappings, pricing] = await Promise.all([
+        listLlmModelMappings(),
+        resolveEffectiveAiPricing(input.tenantId),
+      ]);
+      mediaSurchargePerUnitIdr = pricing.aiMediaSurchargeIdr ?? DEFAULT_AI_MEDIA_SURCHARGE_IDR;
+      mediaCreditPerUnit = pricing.aiMediaCreditCost ?? DEFAULT_AI_MEDIA_CREDIT_COST;
+      if (useWallet && !isByok && ai.llmMeta.status === "success") {
+        const masked = resolveMaskedModel(ai.llmMeta.model, mappings);
+        const est = estimateAiTokenCost(
+          ai.llmMeta.model,
+          ai.llmMeta.usage.promptTokens,
+          ai.llmMeta.usage.candidatesTokens,
+          { ...masked, ...pricing },
+        );
+        const totalRawCostIdr = est.estimatedCostIdr + sentMediaCount * mediaSurchargePerUnitIdr;
+        const chargeIdr = computeDiscountedAiChargeIdr(totalRawCostIdr);
+        if (chargeIdr > 0) {
+          const debit = await debitAiWallet({
+            tenantId: input.tenantId,
+            amountIdr: chargeIdr,
+            reason: "ai_reply",
+            feature: "auto_reply",
+            rawCostIdr: totalRawCostIdr,
+            discountPercent: Math.round(AI_WALLET_PREPAID_DISCOUNT * 100),
+            refId: `ai:${input.conversationId}:${Date.now()}`,
+          });
+          if (debit.ok) walletChargedIdr = chargeIdr;
+        }
+      }
+    } catch {
+      walletChargedIdr = 0;
+    }
+
+    await recordAiUsage({
+      tenantId: input.tenantId,
+      conversationId: input.conversationId,
+      feature: "auto_reply",
+      provider: ai.llmMeta.provider,
+      model: ai.llmMeta.model,
+      usage: ai.llmMeta.usage,
+      latencyMs: ai.llmMeta.latencyMs,
+      status: ai.llmMeta.status,
+      errorMessage: ai.llmMeta.errorMessage,
+      inputPreview: text,
+      outputPreview: typeof ai.reply === "string" ? ai.reply : ai.llmMeta.errorMessage,
+      walletChargedIdr,
+      mediaCount: sentMediaCount,
+      mediaSurchargePerUnitIdr,
+      mediaCreditPerUnit,
+    });
+  };
+
   if (!ai.ok) {
+    await settleAutoReplyUsage(0);
     if (!input.skipRetryEnqueue && isRetryableAiStatus(ai.statusCode)) {
       await enqueueAiRetryJob({
         tenantId: input.tenantId,
@@ -1244,12 +1384,16 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   }
 
   if (ai.shouldEscalate) {
+    await settleAutoReplyUsage(0);
     const waitingMsg = finalReply || DEFAULT_WAITING_MESSAGE;
     await enqueueWaitingList(input, waitingMsg, "user_approved");
     return { handled: true, escalated: true };
   }
 
-  if (!finalReply) return { handled: false };
+  if (!finalReply) {
+    await settleAutoReplyUsage(0);
+    return { handled: false };
+  }
 
   const lastBotMsg = filteredHistoryRows.find(
     (m) => m.direction === "outgoing" && (m.senderType === "bot" || !m.senderType),
@@ -1257,10 +1401,12 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   if (lastBotMsg && normalizeText(lastBotMsg.body) === normalizeText(finalReply)) {
     const lastBotTs = lastBotMsg.createdAt ? new Date(lastBotMsg.createdAt).getTime() : 0;
     if (lastBotTs > 0 && Date.now() - lastBotTs <= 30_000) {
+      await settleAutoReplyUsage(0);
       return { handled: false, escalated: false };
     }
   }
 
-  const sent = await sendReplyWithOptionalMedia(input, finalReply, ai.mediaItems);
-  return { handled: sent, escalated: false };
+  const sendResult = await sendReplyWithOptionalMedia(input, finalReply, ai.mediaItems);
+  await settleAutoReplyUsage(sendResult.sentMediaCount);
+  return { handled: sendResult.sent, escalated: false };
 }

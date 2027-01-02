@@ -81,7 +81,7 @@ vi.mock("@/lib/integrations/nalaniaga/nalaniagaPlanner", () => ({
 vi.mock("@/lib/tenantConfig", () => ({
   getTenantConfig: vi.fn().mockResolvedValue({
     plan: { maxDevices: 2, maxUsers: 3, maxMessagesPerMonth: 2000, includesDelay: false, kind: "subscription" },
-    addons: { removeWatermark: false, randomDelay: false, campaign: false, aiChatAssistant: true },
+    addons: { removeWatermark: false, randomDelay: false, campaign: false, aiChatAssistant: true, aiMediaReply: true },
     features: { delayEnabled: false },
     messageCount: 0,
     ts: Date.now(),
@@ -1976,13 +1976,16 @@ describe("maybeRunAiAutoReply", () => {
       expect(res).toEqual({ handled: true, escalated: false });
       const calledPrompt = vi.mocked(callGeminiJson).mock.calls[0]?.[0]?.prompt ?? "";
       expect(calledPrompt).toContain("=== GAMBAR PENDUKUNG TERSEDIA ===");
-      expect(calledPrompt).toContain(
-        "- URL: /api/media/t1/kb/room-1.jpg | Konteks: Promo Kamar Ayani | Caption: Superior Room",
-      );
-      expect(calledPrompt).toContain(
-        "- URL: https://cdn.example.com/room-3.jpg | Konteks: Promo Kamar Ayani\n",
-      );
+      expect(calledPrompt).toContain("- M1: Promo Kamar Ayani | Superior Room");
+      expect(calledPrompt).toContain("- M3: Promo Kamar Ayani\n");
+      expect(calledPrompt).not.toContain("https://cdn.example.com/room-2.jpg");
       expect(sendMock).toHaveBeenCalledTimes(1);
+      expect(recordAiUsage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          feature: "auto_reply",
+          mediaCount: 1,
+        }),
+      );
       expect(sendMock).toHaveBeenCalledWith(
         expect.anything(),
         expect.anything(),
@@ -2141,6 +2144,12 @@ describe("maybeRunAiAutoReply", () => {
 
       expect(resPrimaryFail).toEqual({ handled: true, escalated: false });
       expect(sendFailPrimary).toHaveBeenCalledTimes(2);
+      expect(recordAiUsage).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          feature: "auto_reply",
+          mediaCount: 0,
+        }),
+      );
       expect(sendFailPrimary).toHaveBeenNthCalledWith(
         1,
         expect.anything(),
@@ -2186,6 +2195,12 @@ describe("maybeRunAiAutoReply", () => {
 
       expect(resSecondaryFail).toEqual({ handled: true, escalated: false });
       expect(sendFailSecondary).toHaveBeenCalledTimes(2);
+      expect(recordAiUsage).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          feature: "auto_reply",
+          mediaCount: 1,
+        }),
+      );
       warnSpy.mockRestore();
     });
 
@@ -2256,6 +2271,158 @@ describe("maybeRunAiAutoReply", () => {
           type: "image",
           mediaUrl: "/api/media/t1/kb/room-1.jpg",
           body: "Superior Room promo Rp 650.000 nett.",
+        }),
+      );
+    });
+
+    it("omits media block and skips sending images when tenant lacks ai_media_reply addon or disables switch", async () => {
+      vi.mocked(getTenantConfig).mockResolvedValueOnce({
+        plan: { maxDevices: 2, maxUsers: 3, maxMessagesPerMonth: 2000, includesDelay: false, kind: "subscription" },
+        addons: { removeWatermark: false, randomDelay: false, campaign: false, aiChatAssistant: true, aiMediaReply: false },
+        features: { delayEnabled: false },
+        messageCount: 0,
+        ts: Date.now(),
+      });
+      vi.mocked(getAiBotConfig).mockResolvedValueOnce(mediaBotConfig);
+      vi.mocked(listKnowledgeEntries).mockResolvedValueOnce(kbWithThreeImages);
+      vi.mocked(callGeminiJson).mockResolvedValueOnce({
+        ok: true,
+        model: "gemini-3.5-flash-lite",
+        latencyMs: 100,
+        usage: { promptTokens: 90, candidatesTokens: 20, totalTokens: 110 },
+        data: {
+          reply: "Promo Superior Room Rp 650.000 nett.",
+          shouldEscalate: false,
+          mediaUrls: ["M1"],
+        },
+      });
+      const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-no-addon", status: "sent" });
+      vi.mocked(getChannelAdapter).mockReturnValue({
+        type: "whatsapp_baileys",
+        normalizeInbound: vi.fn(),
+        sendMessage: sendMock,
+      });
+
+      const resNoAddon = await maybeRunAiAutoReply({
+        ...baseInput,
+        channelType: "whatsapp_baileys",
+        incomingText: "Ada promo kamar?",
+      });
+      expect(resNoAddon).toEqual({ handled: true, escalated: false });
+      const promptNoAddon = vi.mocked(callGeminiJson).mock.calls[0]?.[0]?.prompt ?? "";
+      expect(promptNoAddon).not.toContain("=== GAMBAR PENDUKUNG TERSEDIA ===");
+      expect(sendMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ type: "text", body: "Promo Superior Room Rp 650.000 nett." }),
+      );
+      expect(recordAiUsage).toHaveBeenLastCalledWith(expect.objectContaining({ mediaCount: 0 }));
+
+      vi.mocked(callGeminiJson).mockClear();
+      sendMock.mockClear();
+      vi.mocked(getAiBotConfig).mockResolvedValueOnce({
+        ...mediaBotConfig,
+        mediaReplyEnabled: false,
+        maxMediaPerReply: 0,
+      });
+      vi.mocked(listKnowledgeEntries).mockResolvedValueOnce(kbWithThreeImages);
+      vi.mocked(callGeminiJson).mockResolvedValueOnce({
+        ok: true,
+        model: "gemini-3.5-flash-lite",
+        latencyMs: 100,
+        usage: { promptTokens: 90, candidatesTokens: 20, totalTokens: 110 },
+        data: {
+          reply: "Promo Superior Room Rp 650.000 nett.",
+          shouldEscalate: false,
+          mediaUrls: ["M1"],
+        },
+      });
+      const resDisabled = await maybeRunAiAutoReply({
+        ...baseInput,
+        channelType: "whatsapp_baileys",
+        incomingText: "Ada promo kamar lagi?",
+      });
+      expect(resDisabled).toEqual({ handled: true, escalated: false });
+      expect(vi.mocked(callGeminiJson).mock.calls[0]?.[0]?.prompt ?? "").not.toContain(
+        "=== GAMBAR PENDUKUNG TERSEDIA ===",
+      );
+      expect(sendMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ type: "text" }),
+      );
+    });
+
+    it("resolves M1 short alias in LLM reply and charges faq_instant media surcharge", async () => {
+      vi.mocked(getAiBotConfig).mockResolvedValueOnce(mediaBotConfig);
+      vi.mocked(listKnowledgeEntries).mockResolvedValueOnce(kbWithThreeImages);
+      vi.mocked(callGeminiJson).mockResolvedValueOnce({
+        ok: true,
+        model: "gemini-3.5-flash-lite",
+        latencyMs: 100,
+        usage: { promptTokens: 100, candidatesTokens: 20, totalTokens: 120 },
+        data: {
+          reply: "Promo kamar terbaik kami.",
+          shouldEscalate: false,
+          mediaUrls: ["m1"],
+        },
+      });
+      const sendAlias = vi.fn().mockResolvedValue({ externalMessageId: "m-alias", status: "sent" });
+      vi.mocked(getChannelAdapter).mockReturnValue({
+        type: "whatsapp_baileys",
+        normalizeInbound: vi.fn(),
+        sendMessage: sendAlias,
+      });
+
+      const resAlias = await maybeRunAiAutoReply({
+        ...baseInput,
+        channelType: "whatsapp_baileys",
+        incomingText: "Minta gambar promo kamar",
+      });
+      expect(resAlias).toEqual({ handled: true, escalated: false });
+      expect(sendAlias).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({
+          type: "image",
+          mediaUrl: "/api/media/t1/kb/room-1.jpg",
+        }),
+      );
+      expect(recordAiUsage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ feature: "auto_reply", mediaCount: 1 }),
+      );
+
+      // FAQ instant with image -> overrideBaseCostIdr: 0, mediaCount: 1, weight: 0
+      vi.mocked(getAiBotConfig).mockResolvedValueOnce(mediaBotConfig);
+      vi.mocked(matchFaqInstantOrRag).mockResolvedValueOnce({
+        mode: "direct_exact",
+        entry: kbWithThreeImages[0],
+        score: 1,
+        topEntries: [],
+        embedTokens: 0,
+        latencyMs: 5,
+        model: "exact_match",
+        guardReason: null,
+      });
+      const sendFaq = vi.fn().mockResolvedValue({ externalMessageId: "m-faq-img", status: "sent" });
+      vi.mocked(getChannelAdapter).mockReturnValue({
+        type: "whatsapp_baileys",
+        normalizeInbound: vi.fn(),
+        sendMessage: sendFaq,
+      });
+      const resFaq = await maybeRunAiAutoReply({
+        ...baseInput,
+        channelType: "whatsapp_baileys",
+        incomingText: "Promo Kamar Ayani",
+      });
+      expect(resFaq).toEqual({ handled: true, escalated: false });
+      expect(sendFaq).toHaveBeenCalledTimes(2);
+      expect(recordAiUsage).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          feature: "faq_instant",
+          weight: 0,
+          mediaCount: 2,
+          overrideBaseCostIdr: 0,
         }),
       );
     });
