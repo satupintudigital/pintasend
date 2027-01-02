@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AiUsagePanel } from "@/components/ai/AiUsagePanel";
 import { DataTable } from "@/components/data-table/DataTable";
 import { DataTableColumnHeader } from "@/components/data-table/DataTableColumnHeader";
+import { DataTableRowActions } from "@/components/data-table/DataTableRowActions";
 import type { DataTableColumnDef } from "@/components/data-table/types";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Checkbox } from "@/components/ui/controls";
@@ -13,6 +14,7 @@ import {
   ArrowSquareOut,
   CheckCircle,
   Clock,
+  Eye,
   Printer,
   Receipt,
   X,
@@ -399,26 +401,26 @@ export function BillingInvoicesPanel({
         header: () => <span className="sr-only">Aksi</span>,
         cell: ({ row }) => {
           const item = row.original;
+          const canPay = item.status === "unpaid" && Boolean(item.checkoutUrl || item.source === "order");
           return (
-            <div className="inline-flex items-center justify-end gap-1.5">
-              {item.status === "unpaid" && (item.checkoutUrl || item.source === "order") && (
-                <a
-                  href={item.checkoutUrl || `/checkout?orderId=${encodeURIComponent(item.id)}`}
-                  target={item.checkoutUrl ? "_blank" : undefined}
-                  rel={item.checkoutUrl ? "noreferrer" : undefined}
-                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-ink transition hover:bg-accent-bright"
-                >
-                  Bayar <ArrowSquareOut size={11} />
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={() => setSelectedInvoice(item)}
-                className="rounded-lg border border-line bg-ink-2 px-2.5 py-1 text-[11px] font-medium text-fg transition hover:border-accent"
-              >
-                Detail
-              </button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Bayar",
+                  icon: <ArrowSquareOut size={15} weight="bold" aria-hidden="true" />,
+                  tone: "accent",
+                  hidden: !canPay,
+                  href: item.checkoutUrl || `/checkout?orderId=${encodeURIComponent(item.id)}`,
+                  hrefTarget: item.checkoutUrl ? "_blank" : undefined,
+                },
+                {
+                  label: "Detail",
+                  ariaLabel: `Detail invoice ${item.id}`,
+                  icon: <Eye size={15} aria-hidden="true" />,
+                  onClick: () => setSelectedInvoice(item),
+                },
+              ]}
+            />
           );
         },
       },

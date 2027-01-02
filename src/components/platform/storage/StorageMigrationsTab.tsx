@@ -18,6 +18,7 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { FormDialog } from "@/components/form/FormDialog";
@@ -144,7 +145,6 @@ export function StorageMigrationsTab({
   const [runningJobId, setRunningJobId] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<MigrationJobItem | null>(null);
-  const [cleanupTarget, setCleanupTarget] = useState<MigrationJobItem | null>(null);
 
   const stopRef = useRef<Record<string, boolean>>({});
   const mountedRef = useRef(true);
@@ -417,16 +417,12 @@ export function StorageMigrationsTab({
     await onRefresh();
   }, [cancelTarget, onRefresh]);
 
-  const handleConfirmCleanup = useCallback(async () => {
-    if (!cleanupTarget) return;
-    const job = cleanupTarget;
-    setCleanupTarget(null);
-    setBusyAction(`cleanup:${job.id}`);
-    let totalDeleted = 0;
-    let remaining = 1;
-    let stuckCount = 0;
-    let chunks = 0;
-    try {
+  const handleCleanupSource = useCallback(
+    async (job: MigrationJobItem) => {
+      let totalDeleted = 0;
+      let remaining = 1;
+      let stuckCount = 0;
+      let chunks = 0;
       while (remaining > 0 && mountedRef.current && chunks < MAX_CLEANUP_CHUNKS) {
         chunks += 1;
         const res = await fetch(
@@ -471,14 +467,9 @@ export function StorageMigrationsTab({
         );
       }
       await onRefresh();
-    } catch (err) {
-      notify.error(
-        err instanceof Error ? err.message : "Gagal membersihkan file sumber.",
-      );
-    } finally {
-      setBusyAction(null);
-    }
-  }, [cleanupTarget, onRefresh]);
+    },
+    [onRefresh],
+  );
 
   const filteredJobs = useMemo(() => {
     const q = searchInput.trim().toLowerCase();
@@ -637,88 +628,72 @@ export function StorageMigrationsTab({
             !isLoopRunning;
 
           return (
-            <div className="flex flex-wrap items-center justify-end gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => void loadJobDetail(j)}
-                title="Detail & item gagal"
-              >
-                <Eye size={14} />
-              </Button>
-              {canRun ? (
-                <Button
-                  size="sm"
-                  disabled={runningJobId !== null}
-                  onClick={() => void runJobLoop(j)}
-                >
-                  <Play size={14} weight="fill" />
-                  Jalankan
-                </Button>
-              ) : null}
-              {canResume ? (
-                <Button
-                  size="sm"
-                  loading={busyAction === `resume:${j.id}`}
-                  disabled={runningJobId !== null}
-                  onClick={() => void handleResume(j)}
-                >
-                  <Play size={14} weight="fill" />
-                  Lanjutkan
-                </Button>
-              ) : null}
-              {canPause ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  loading={busyAction === `pause:${j.id}`}
-                  onClick={() => void handlePause(j)}
-                >
-                  <Pause size={14} />
-                  Jeda
-                </Button>
-              ) : null}
-              {canRetry ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  loading={busyAction === `retry:${j.id}`}
-                  onClick={() => void handleRetryFailed(j)}
-                >
-                  <ArrowCounterClockwise size={14} />
-                  Retry
-                </Button>
-              ) : null}
-              {canCleanup ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  loading={busyAction === `cleanup:${j.id}`}
-                  onClick={() => setCleanupTarget(j)}
-                  className="text-amber-800 hover:bg-amber-50"
-                >
-                  <Broom size={14} />
-                  Bersihkan Sumber
-                </Button>
-              ) : null}
-              {canCancel ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setCancelTarget(j)}
-                  title="Batalkan job"
-                  className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                >
-                  <Stop size={14} />
-                </Button>
-              ) : null}
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Detail & item gagal",
+                  ariaLabel: "Detail & item gagal",
+                  icon: <Eye size={15} aria-hidden="true" />,
+                  onClick: () => void loadJobDetail(j),
+                },
+                {
+                  label: "Jalankan",
+                  icon: <Play size={15} weight="fill" aria-hidden="true" />,
+                  tone: "accent",
+                  disabled: runningJobId !== null,
+                  hidden: !canRun,
+                  onClick: () => void runJobLoop(j),
+                },
+                {
+                  label: "Lanjutkan",
+                  icon: <Play size={15} weight="fill" aria-hidden="true" />,
+                  tone: "accent",
+                  loading: busyAction === `resume:${j.id}`,
+                  disabled: runningJobId !== null,
+                  hidden: !canResume,
+                  onClick: () => void handleResume(j),
+                },
+                {
+                  label: "Jeda",
+                  icon: <Pause size={15} aria-hidden="true" />,
+                  loading: busyAction === `pause:${j.id}`,
+                  hidden: !canPause,
+                  onClick: () => void handlePause(j),
+                },
+                {
+                  label: "Retry",
+                  icon: <ArrowCounterClockwise size={15} aria-hidden="true" />,
+                  loading: busyAction === `retry:${j.id}`,
+                  hidden: !canRetry,
+                  onClick: () => void handleRetryFailed(j),
+                },
+                {
+                  label: "Bersihkan Sumber",
+                  ariaLabel: `Bersihkan file sumber job ${j.id}`,
+                  icon: <Broom size={15} aria-hidden="true" />,
+                  tone: "warning",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  hidden: !canCleanup,
+                  onClick: () => handleCleanupSource(j),
+                },
+                {
+                  label: "Batalkan job",
+                  icon: <Stop size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  overflowOnly: true,
+                  hidden: !canCancel,
+                  onClick: () => setCancelTarget(j),
+                },
+              ]}
+            />
           );
         },
       },
     ],
     [
       busyAction,
+      handleCleanupSource,
       handlePause,
       handleResume,
       handleRetryFailed,
@@ -1021,19 +996,6 @@ export function StorageMigrationsTab({
         onConfirm={handleConfirmCancel}
       />
 
-      {/* CLEANUP SOURCE CONFIRM */}
-      <ConfirmDialog
-        open={cleanupTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setCleanupTarget(null);
-        }}
-        title="Bersihkan File Sumber?"
-        description="Aksi ini akan menghapus permanen salinan file lama di storage sumber setelah memverifikasi file tujuan tersedia. Tindakan tidak dapat dibatalkan."
-        confirmLabel="Ya, Bersihkan Sumber"
-        cancelLabel="Batal"
-        tone="warning"
-        onConfirm={handleConfirmCleanup}
-      />
     </div>
   );
 }

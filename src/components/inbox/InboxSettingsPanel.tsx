@@ -7,12 +7,13 @@ import { PencilSimple, SpinnerGap, Trash } from "@phosphor-icons/react";
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { FormDialog, FormField, FormInput, zodResolver } from "@/components/form";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { Checkbox } from "@/components/ui/controls";
 import { notify } from "@/lib/notify";
@@ -147,7 +148,6 @@ function TeamsTab() {
   const [busyAgentId, setBusyAgentId] = useState<string | null>(null);
   const [renamingTeam, setRenamingTeam] = useState<TeamItem | null>(null);
   const [renameError, setRenameError] = useState<string | null>(null);
-  const [deletingTeam, setDeletingTeam] = useState<TeamItem | null>(null);
 
   const renameForm = useForm<RenameTeamValues>({
     resolver: zodResolver(renameTeamSchema),
@@ -314,19 +314,20 @@ function TeamsTab() {
     [load, renameForm, renamingTeam],
   );
 
-  const handleConfirmDelete = useCallback(async () => {
-    if (!deletingTeam) return;
-    const res = await fetch(`/api/inbox/teams/${encodeURIComponent(deletingTeam.id)}`, {
-      method: "DELETE",
-    });
-    const json = await readJson<ApiEnvelope<null>>(res);
-    if (!res.ok || !json.ok) {
-      throw new Error(json.error ?? "Gagal menghapus tim");
-    }
-    notify.success(`Tim "${deletingTeam.name}" berhasil dihapus`);
-    setDeletingTeam(null);
-    await load();
-  }, [deletingTeam, load]);
+  const deleteTeam = useCallback(
+    async (target: TeamItem) => {
+      const res = await fetch(`/api/inbox/teams/${encodeURIComponent(target.id)}`, {
+        method: "DELETE",
+      });
+      const json = await readJson<ApiEnvelope<null>>(res);
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error ?? "Gagal menghapus tim");
+      }
+      notify.success(`Tim "${target.name}" berhasil dihapus`);
+      await load();
+    },
+    [load],
+  );
 
   const patchAgentScope = useCallback(
     async (agentId: string, inboxScope: string) => {
@@ -553,35 +554,33 @@ function TeamsTab() {
           const team = row.original;
           const isBusy = busyTeamId === team.id;
           return (
-            <div className="flex items-center justify-end gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={isBusy}
-                onClick={() => openRenameDialog(team)}
-                aria-label={`Ubah nama tim ${team.name}`}
-              >
-                <PencilSimple size={13} weight="bold" aria-hidden="true" />
-                Ubah Nama
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={isBusy}
-                onClick={() => setDeletingTeam(team)}
-                aria-label={`Hapus tim ${team.name}`}
-                className="border-rose-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-800"
-              >
-                <Trash size={13} weight="bold" aria-hidden="true" />
-                Hapus
-              </Button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Ubah Nama",
+                  ariaLabel: `Ubah nama tim ${team.name}`,
+                  icon: <PencilSimple size={15} weight="bold" aria-hidden="true" />,
+                  disabled: isBusy,
+                  onClick: () => openRenameDialog(team),
+                },
+                {
+                  label: "Hapus",
+                  ariaLabel: `Hapus tim ${team.name}`,
+                  icon: <Trash size={15} weight="bold" aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  disabled: isBusy,
+                  onClick: () => deleteTeam(team),
+                },
+              ]}
+            />
           );
         },
       },
     ],
     [
       busyTeamId,
+      deleteTeam,
       mappings,
       openRenameDialog,
       patchTeam,
@@ -746,16 +745,17 @@ function TeamsTab() {
                   <PencilSimple size={13} weight="bold" aria-hidden="true" />
                   Ubah Nama
                 </Button>
-                <Button
+                <HoldToDeleteButton
                   variant="outline"
                   size="sm"
                   disabled={isBusy}
-                  onClick={() => setDeletingTeam(team)}
+                  label={`Hapus tim ${team.name}`}
+                  onDelete={() => deleteTeam(team)}
                   className="border-rose-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-800"
                 >
                   <Trash size={13} weight="bold" aria-hidden="true" />
                   Hapus
-                </Button>
+                </HoldToDeleteButton>
               </div>
             </div>
           );
@@ -792,22 +792,6 @@ function TeamsTab() {
         </FormField>
       </FormDialog>
 
-      <ConfirmDialog
-        open={Boolean(deletingTeam)}
-        onOpenChange={(next) => {
-          if (!next) setDeletingTeam(null);
-        }}
-        title="Hapus tim ini?"
-        description={
-          deletingTeam
-            ? `Tim "${deletingTeam.name}" akan dihapus permanen beserta keanggotaan dan pemetaan channel default-nya.`
-            : ""
-        }
-        confirmLabel="Hapus Tim"
-        cancelLabel="Batal"
-        tone="danger"
-        onConfirm={handleConfirmDelete}
-      />
     </div>
   );
 }

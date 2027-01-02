@@ -8,6 +8,7 @@ import { Archive, PencilSimple, Plus } from "@phosphor-icons/react";
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { FormDialog } from "@/components/form/FormDialog";
@@ -19,7 +20,7 @@ import {
 } from "@/components/form/FormFields";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { Select } from "@/components/ui/controls";
 import { formatDateTime, formatRupiah } from "@/lib/format";
@@ -129,7 +130,6 @@ export function AddonsTable({ initial }: AddonsTableProps) {
   });
 
   // Soft-archive confirm dialog
-  const [archiveTarget, setArchiveTarget] = useState<AddonRow | null>(null);
 
   const fetchAddons = useCallback(async () => {
     setLoading(true);
@@ -265,19 +265,20 @@ export function AddonsTable({ initial }: AddonsTableProps) {
     [editing, editForm, fetchAddons],
   );
 
-  const handleConfirmArchive = useCallback(async () => {
-    if (!archiveTarget) return;
-    const res = await fetch(`/api/platform/addons/${archiveTarget.key}`, {
-      method: "DELETE",
-    });
-    const data = (await res.json().catch(() => null)) as { error?: string } | null;
-    if (!res.ok) {
-      throw new Error(data?.error ?? "Gagal mengarsipkan addon");
-    }
-    notify.success(`Addon "${archiveTarget.name}" diarsipkan`);
-    setArchiveTarget(null);
-    await fetchAddons();
-  }, [archiveTarget, fetchAddons]);
+  const archiveAddon = useCallback(
+    async (target: AddonRow) => {
+      const res = await fetch(`/api/platform/addons/${target.key}`, {
+        method: "DELETE",
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) {
+        throw new Error(data?.error ?? "Gagal mengarsipkan addon");
+      }
+      notify.success(`Addon "${target.name}" diarsipkan`);
+      await fetchAddons();
+    },
+    [fetchAddons],
+  );
 
   const columns = useMemo<DataTableColumnDef<AddonRow>[]>(
     () => [
@@ -362,34 +363,30 @@ export function AddonsTable({ initial }: AddonsTableProps) {
         cell: ({ row }) => {
           const a = row.original;
           return (
-            <div className="flex items-center justify-end gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => openEditDialog(a)}
-                title={`Edit addon ${a.name}`}
-              >
-                <PencilSimple size={14} />
-                Edit
-              </Button>
-              {a.isActive ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setArchiveTarget(a)}
-                  title={`Arsipkan addon ${a.name}`}
-                  className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                >
-                  <Archive size={14} />
-                  Arsipkan
-                </Button>
-              ) : null}
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Edit",
+                  ariaLabel: `Edit addon ${a.name}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  onClick: () => openEditDialog(a),
+                },
+                {
+                  label: "Arsipkan",
+                  ariaLabel: `Arsipkan addon ${a.name}`,
+                  icon: <Archive size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  hidden: !a.isActive,
+                  onClick: () => archiveAddon(a),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [openEditDialog],
+    [archiveAddon, openEditDialog],
   );
 
   return (
@@ -485,15 +482,16 @@ export function AddonsTable({ initial }: AddonsTableProps) {
                 Edit
               </Button>
               {a.isActive ? (
-                <Button
+                <HoldToDeleteButton
                   variant="ghost"
                   size="sm"
-                  onClick={() => setArchiveTarget(a)}
+                  label={`Arsipkan addon ${a.name}`}
+                  onDelete={() => archiveAddon(a)}
                   className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
                 >
                   <Archive size={14} />
                   Arsipkan
-                </Button>
+                </HoldToDeleteButton>
               ) : null}
             </div>
           </div>
@@ -596,17 +594,6 @@ export function AddonsTable({ initial }: AddonsTableProps) {
         <FormSwitch name="isActive" label="Addon aktif di katalog" size="sm" />
       </FormDialog>
 
-      <ConfirmDialog
-        open={Boolean(archiveTarget)}
-        onOpenChange={(next) => {
-          if (!next) setArchiveTarget(null);
-        }}
-        title={archiveTarget ? `Arsipkan addon "${archiveTarget.name}"?` : "Arsipkan addon?"}
-        description="Addon yang diarsipkan akan disembunyikan dari halaman harga & checkout tanpa mencabut tenant yang sudah membelinya. Anda dapat mengaktifkannya kembali lewat tombol Edit."
-        confirmLabel="Arsipkan"
-        tone="danger"
-        onConfirm={handleConfirmArchive}
-      />
     </div>
   );
 }

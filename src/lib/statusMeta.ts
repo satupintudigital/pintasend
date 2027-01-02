@@ -155,6 +155,13 @@ const DICTIONARY: Record<StatusDomain, Record<string, StatusMeta>> = {
     broadcast_gen: { label: "Generator Broadcast", tone: "info" },
     prompt_gen: { label: "Generator Prompt", tone: "info" },
     chat_audit: { label: "Audit Chat", tone: "warning" },
+    chat_summary: { label: "Ringkasan Percakapan", tone: "info" },
+    ai_insights: { label: "AI Insights", tone: "info" },
+    ai_insights_sandbox: { label: "AI Insights (Sandbox)", tone: "neutral" },
+    template_generate: { label: "Generator Template", tone: "info" },
+    campaign_generate: { label: "Generator Broadcast", tone: "info" },
+    system_prompt_generate: { label: "Generator Prompt", tone: "info" },
+    faq_instant: { label: "FAQ Instan", tone: "success" },
     canned_gen: { label: "Generator Quick Reply", tone: "info" },
   },
   aiStatus: {

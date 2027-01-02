@@ -7,6 +7,7 @@ import { ArrowClockwise, Buildings, Power } from "@phosphor-icons/react";
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { StatusBadge } from "@/components/ui/Badge";
@@ -344,27 +345,23 @@ export function DeviceInspectorTable({
         cell: ({ row }) => {
           const d = row.original;
           return (
-            <div className="flex items-center justify-end gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                title="Restart Session"
-                onClick={() => setPendingAction({ device: d, action: "restart" })}
-              >
-                <ArrowClockwise size={13} weight="bold" aria-hidden="true" />
-                Restart
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                title="Force Logout"
-                onClick={() => setPendingAction({ device: d, action: "logout" })}
-              >
-                <Power size={13} weight="bold" aria-hidden="true" />
-                Logout
-              </Button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Restart",
+                  ariaLabel: `Restart session ${d.label}`,
+                  icon: <ArrowClockwise size={15} weight="bold" aria-hidden="true" />,
+                  onClick: () => setPendingAction({ device: d, action: "restart" }),
+                },
+                {
+                  label: "Logout",
+                  ariaLabel: `Logout ${d.label}`,
+                  icon: <Power size={15} weight="bold" aria-hidden="true" />,
+                  tone: "danger",
+                  onClick: () => setPendingAction({ device: d, action: "logout" }),
+                },
+              ]}
+            />
           );
         },
       },

@@ -15,6 +15,7 @@ import { query, queryOne } from "@/lib/db";
 import { getBillingCatalog, getPublicCatalog } from "@/lib/catalog";
 import { getPaymentProvider } from "@/lib/payments";
 import { addCredit } from "@/lib/credit";
+import { creditAiWallet } from "@/lib/ai/wallet";
 import { recordAudit } from "@/lib/audit";
 import { syncTenantD1 } from "@/lib/tenantStore";
 
@@ -49,6 +50,10 @@ vi.mock("@/lib/payments", () => ({
 }));
 vi.mock("@/lib/credit", () => ({
   addCredit: vi.fn(async () => 0),
+}));
+vi.mock("@/lib/ai/wallet", () => ({
+  computeAiWalletTopupCreditIdr: (amount: number) => (amount === 99_000 ? 100_000 : amount),
+  creditAiWallet: vi.fn(async () => ({ ok: true, duplicate: false, balanceIdr: 100_000 })),
 }));
 vi.mock("@/lib/audit", () => ({
   recordAudit: vi.fn(async () => undefined),
@@ -385,6 +390,27 @@ describe("finalizePaidOrder", () => {
     expect(addCredit).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: "tenant-1", messages: 50 }),
     );
+  });
+
+  it("ai_wallet_topup: bayar Rp 99.000 → saldo dikreditkan Rp 100.000", async () => {
+    q.mockResolvedValueOnce([
+      row("ord-w1", {
+        kind: "ai_wallet_topup",
+        walletAmountIdr: 99_000,
+        amount: 99_000,
+        tenantId: "tenant-1",
+      }),
+    ]);
+
+    const res = await finalizePaidOrder("ord-w1", { paidAt: now.toISOString() });
+    expect(res.ok).toBe(true);
+    expect(creditAiWallet).toHaveBeenCalledWith({
+      tenantId: "tenant-1",
+      amountIdr: 100_000,
+      reason: "topup",
+      orderId: "ord-w1",
+      refId: "order:ord-w1",
+    });
   });
 
   it("topup dgn planId tapi tenant sudah aktif → tidak assign ulang plan", async () => {

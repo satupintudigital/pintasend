@@ -12,6 +12,7 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { FormDialog } from "@/components/form/FormDialog";
@@ -132,6 +133,8 @@ const FEATURE_LABELS: Record<string, string> = {
   campaign_generate: "Broadcast Generator",
   system_prompt_generate: "System Prompt Generator",
   chat_audit: "Chat Audit",
+  chat_summary: "Ringkasan Percakapan",
+  ai_insights: "AI Insights",
 };
 
 const FEATURE_DESCRIPTIONS: Record<string, string> = {
@@ -149,7 +152,23 @@ const FEATURE_DESCRIPTIONS: Record<string, string> = {
     "Pembuatan instruksi persona atau system prompt asisten AI secara otomatis.",
   chat_audit:
     "Analisis kualitas percakapan dan ringkasan performa agen dengan AI.",
+  chat_summary:
+    "Ringkasan percakapan untuk operator saat pelanggan masuk antrean atau saat operator memperbarui ringkasan.",
+  ai_insights:
+    "Analisa intent pelanggan, jam sibuk, dan gap Knowledge Base lintas percakapan dengan AI.",
 };
+
+const FEATURE_FILTER_KEYS = [
+  "auto_reply",
+  "chat_summary",
+  "ai_insights",
+  "chat_audit",
+  "template_generate",
+  "campaign_generate",
+  "system_prompt_generate",
+  "playground",
+  "faq_instant",
+] as const;
 
 function formatFeatureLabel(feature: string): string {
   return FEATURE_LABELS[feature] ?? feature.replaceAll("_", " ");
@@ -157,6 +176,95 @@ function formatFeatureLabel(feature: string): string {
 
 function getFeatureDescription(feature: string): string | null {
   return FEATURE_DESCRIPTIONS[feature] ?? null;
+}
+
+interface ChatSummaryPreview {
+  intent: string;
+  summary: string;
+  keyPoints: string[];
+  nextAction: string;
+}
+
+function extractJsonStringField(raw: string, field: string): string {
+  const match = new RegExp(`"${field}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(raw);
+  if (!match) return "";
+  try {
+    return (JSON.parse(`"${match[1]}"`) as string).trim();
+  } catch {
+    return match[1].trim();
+  }
+}
+
+function parseChatSummaryPreview(raw: string | null | undefined): ChatSummaryPreview | null {
+  if (!raw) return null;
+
+  let record: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      record = parsed as Record<string, unknown>;
+    }
+  } catch {
+    record = null;
+  }
+
+  if (record) {
+    const summary = typeof record.summary === "string" ? record.summary.trim() : "";
+    const intent = typeof record.intent === "string" ? record.intent.trim() : "";
+    const nextAction = typeof record.nextAction === "string" ? record.nextAction.trim() : "";
+    const keyPoints = Array.isArray(record.keyPoints)
+      ? record.keyPoints
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : [];
+    if (!summary && !intent && keyPoints.length === 0 && !nextAction) return null;
+    return { intent, summary, keyPoints, nextAction };
+  }
+
+  // Log lama bisa tersimpan terpotong (mis. batas 500 karakter). Ambil field yang masih utuh.
+  const intent = extractJsonStringField(raw, "intent");
+  const summary = extractJsonStringField(raw, "summary");
+  const nextAction = extractJsonStringField(raw, "nextAction");
+  const keyPoints: string[] = [];
+  const arrayMatch = /"keyPoints"\s*:\s*\[([\s\S]*)$/.exec(raw);
+  if (arrayMatch) {
+    const arrayPart = arrayMatch[1].split("]")[0];
+    const itemPattern = /"((?:[^"\\]|\\.)*)"/g;
+    let item: RegExpExecArray | null;
+    while ((item = itemPattern.exec(arrayPart)) !== null) {
+      let value = item[1];
+      try {
+        value = JSON.parse(`"${value}"`) as string;
+      } catch {
+        // biarkan nilai apa adanya
+      }
+      const trimmed = value.trim();
+      if (trimmed) keyPoints.push(trimmed);
+    }
+  }
+  if (!intent && !summary && !nextAction && keyPoints.length === 0) return null;
+  return { intent, summary, keyPoints, nextAction };
+}
+
+function humanizeTranscriptLabels(raw: string): string {
+  return raw.replace(/^User:\s?/gm, "Pelanggan: ").replace(/^AI:\s?/gm, "Asisten AI: ");
+}
+
+function formatPreviewInput(log: AiUsageLogItem): string | null {
+  if (!log.inputPreview) return null;
+  return log.feature === "chat_summary"
+    ? humanizeTranscriptLabels(log.inputPreview)
+    : log.inputPreview;
+}
+
+function formatPreviewOutput(log: AiUsageLogItem): string | null {
+  if (!log.outputPreview) return null;
+  if (log.feature === "chat_summary") {
+    const parsed = parseChatSummaryPreview(log.outputPreview);
+    if (parsed) return parsed.summary || parsed.intent;
+  }
+  return log.outputPreview;
 }
 
 function formatDailyBreakdownDate(dateStr: string): string {
@@ -509,9 +617,9 @@ export function AiUsagePanel({
       },
       {
         accessorKey: "calls",
-        meta: { numeric: true, align: "right", exportHeader: "Calls" },
+        meta: { numeric: true, align: "right", exportHeader: "Panggilan" },
         header: ({ column }) => (
-          <DataTableColumnHeader column={column} title="Calls" align="right" />
+          <DataTableColumnHeader column={column} title="Panggilan" align="right" />
         ),
         cell: ({ row }) => (
           <span className="font-mono text-xs text-fg-muted">
@@ -609,9 +717,9 @@ export function AiUsagePanel({
       },
       {
         accessorKey: "calls",
-        meta: { numeric: true, align: "right", exportHeader: "Calls" },
+        meta: { numeric: true, align: "right", exportHeader: "Panggilan" },
         header: ({ column }) => (
-          <DataTableColumnHeader column={column} title="Calls" align="right" />
+          <DataTableColumnHeader column={column} title="Panggilan" align="right" />
         ),
         cell: ({ row }) => (
           <span className="font-mono text-xs text-fg-muted">
@@ -766,8 +874,10 @@ export function AiUsagePanel({
           exportHeader: "Pesan Masuk & Balasan AI",
           exportValue: (row) => {
             const parts: string[] = [];
-            if (row.inputPreview) parts.push(`In: ${row.inputPreview}`);
-            if (row.outputPreview) parts.push(`Out: ${row.outputPreview}`);
+            const inputText = formatPreviewInput(row);
+            const outputText = formatPreviewOutput(row);
+            if (inputText) parts.push(`In: ${inputText}`);
+            if (outputText) parts.push(`Out: ${outputText}`);
             if (parts.length === 0 && row.errorMessage) parts.push(row.errorMessage);
             return parts.join(" | ");
           },
@@ -782,15 +892,20 @@ export function AiUsagePanel({
               onClick={() => setSelectedLog(log)}
               className="block w-full max-w-md text-left focus-visible:outline-none"
             >
-              {log.inputPreview ? (
+              {formatPreviewInput(log) ? (
                 <p className="line-clamp-2 text-[11px] leading-relaxed text-fg">
-                  <span className="font-semibold text-fg-muted">In:</span> {log.inputPreview}
+                  <span className="font-semibold text-fg-muted">
+                    {log.feature === "chat_summary" ? "Percakapan:" : "In:"}
+                  </span>{" "}
+                  {formatPreviewInput(log)}
                 </p>
               ) : null}
-              {log.outputPreview ? (
+              {formatPreviewOutput(log) ? (
                 <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-fg-muted">
-                  <span className="font-semibold text-emerald-700">Out:</span>{" "}
-                  {log.outputPreview}
+                  <span className="font-semibold text-emerald-700">
+                    {log.feature === "chat_summary" ? "Ringkasan:" : "Out:"}
+                  </span>{" "}
+                  {formatPreviewOutput(log)}
                 </p>
               ) : null}
               {!log.inputPreview && !log.outputPreview ? (
@@ -855,18 +970,24 @@ export function AiUsagePanel({
       meta: { exportable: false, align: "right" },
       header: "Aksi",
       cell: ({ row }) => (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setSelectedLog(row.original)}
-        >
-          Detail
-        </Button>
+        <DataTableRowActions
+          actions={[
+            {
+              label: "Detail",
+              onClick: () => setSelectedLog(row.original),
+            },
+          ]}
+        />
       ),
     });
 
     return cols;
   }, [effectiveCanViewCost, isDemo]);
+
+  const selectedSummaryPreview =
+    selectedLog && selectedLog.feature === "chat_summary"
+      ? parseChatSummaryPreview(selectedLog.outputPreview)
+      : null;
 
   if (initialLoading) {
     return (
@@ -907,7 +1028,7 @@ export function AiUsagePanel({
             <p className="mt-1.5 text-sm leading-relaxed text-fg-muted">
               {isDemo
                 ? "Pantau kuota harian Auto-Reply AI, konsumsi token, dan histori respons lintas fitur selama masa demo gratis."
-                : "Pantau konsumsi token, latensi, status pemanggilan AI lintas fitur (Auto-Reply, Chat Audit, Template, Playground), serta rekap harian."}
+                : "Pantau konsumsi token, latensi, status pemanggilan AI lintas fitur (Auto-Reply, Ringkasan Percakapan, Chat Audit, Template, Playground), serta rekap harian."}
             </p>
           </div>
           {isDemo && (
@@ -1262,7 +1383,7 @@ export function AiUsagePanel({
                   setUsageDate(e.target.value);
                   setUsagePage(1);
                 }}
-                className="rounded-xl border border-line bg-ink-2 px-3 py-1.5 text-xs text-fg focus:border-accent-bright focus:outline-none"
+                className="h-9 rounded-xl border border-line bg-ink-2 px-3 text-xs text-fg transition focus:border-accent-bright focus:outline-none focus:ring-2 focus:ring-accent/25"
               />
             )}
             {usagePeriod === "monthly" && (
@@ -1275,7 +1396,7 @@ export function AiUsagePanel({
                   setUsageMonth(e.target.value);
                   setUsagePage(1);
                 }}
-                className="rounded-xl border border-line bg-ink-2 px-3 py-1.5 text-xs text-fg focus:border-accent-bright focus:outline-none"
+                className="h-9 rounded-xl border border-line bg-ink-2 px-3 text-xs text-fg transition focus:border-accent-bright focus:outline-none focus:ring-2 focus:ring-accent/25"
               />
             )}
             {usagePeriod === "custom" && (
@@ -1289,7 +1410,7 @@ export function AiUsagePanel({
                     setUsageStartDate(e.target.value);
                     setUsagePage(1);
                   }}
-                  className="rounded-xl border border-line bg-ink-2 px-2.5 py-1.5 text-xs text-fg focus:border-accent-bright focus:outline-none"
+                  className="h-9 rounded-xl border border-line bg-ink-2 px-3 text-xs text-fg transition focus:border-accent-bright focus:outline-none focus:ring-2 focus:ring-accent/25"
                 />
                 <span className="text-xs text-fg-faint">s/d</span>
                 <input
@@ -1301,7 +1422,7 @@ export function AiUsagePanel({
                     setUsageEndDate(e.target.value);
                     setUsagePage(1);
                   }}
-                  className="rounded-xl border border-line bg-ink-2 px-2.5 py-1.5 text-xs text-fg focus:border-accent-bright focus:outline-none"
+                  className="h-9 rounded-xl border border-line bg-ink-2 px-3 text-xs text-fg transition focus:border-accent-bright focus:outline-none focus:ring-2 focus:ring-accent/25"
                 />
               </div>
             )}
@@ -1314,15 +1435,14 @@ export function AiUsagePanel({
                 setUsageFeature(e.target.value);
                 setUsagePage(1);
               }}
-              className="rounded-xl border border-line bg-ink-2 px-3 py-1.5 text-xs text-fg focus:border-accent-bright focus:outline-none"
+              className="h-9 rounded-xl border border-line bg-ink-2 px-3 text-xs text-fg transition focus:border-accent-bright focus:outline-none focus:ring-2 focus:ring-accent/25"
             >
               <option value="all">Semua Fitur</option>
-              <option value="auto_reply">Auto-Reply</option>
-              <option value="playground">Playground</option>
-              <option value="template_generate">Template Generator</option>
-              <option value="campaign_generate">Broadcast Generator</option>
-              <option value="system_prompt_generate">System Prompt Generator</option>
-              <option value="chat_audit">Chat Audit</option>
+              {FEATURE_FILTER_KEYS.map((key) => (
+                <option key={key} value={key}>
+                  {formatFeatureLabel(key)}
+                </option>
+              ))}
             </select>
 
             <select
@@ -1333,7 +1453,7 @@ export function AiUsagePanel({
                 setUsageStatus(e.target.value as "all" | "success" | "error");
                 setUsagePage(1);
               }}
-              className="rounded-xl border border-line bg-ink-2 px-3 py-1.5 text-xs text-fg focus:border-accent-bright focus:outline-none"
+              className="h-9 rounded-xl border border-line bg-ink-2 px-3 text-xs text-fg transition focus:border-accent-bright focus:outline-none focus:ring-2 focus:ring-accent/25"
             >
               <option value="all">Semua Status</option>
               <option value="success">Berhasil</option>
@@ -1496,15 +1616,20 @@ export function AiUsagePanel({
                 {" · "}
                 <span>{log.contactName || log.userName || "—"}</span>
               </div>
-              {log.inputPreview ? (
+              {formatPreviewInput(log) ? (
                 <p className="line-clamp-2 text-xs leading-relaxed text-fg">
-                  <span className="font-semibold text-fg-muted">In:</span> {log.inputPreview}
+                  <span className="font-semibold text-fg-muted">
+                    {log.feature === "chat_summary" ? "Percakapan:" : "In:"}
+                  </span>{" "}
+                  {formatPreviewInput(log)}
                 </p>
               ) : null}
-              {log.outputPreview ? (
+              {formatPreviewOutput(log) ? (
                 <p className="line-clamp-2 text-xs leading-relaxed text-fg-muted">
-                  <span className="font-semibold text-emerald-700">Out:</span>{" "}
-                  {log.outputPreview}
+                  <span className="font-semibold text-emerald-700">
+                    {log.feature === "chat_summary" ? "Ringkasan:" : "Out:"}
+                  </span>{" "}
+                  {formatPreviewOutput(log)}
                 </p>
               ) : null}
               {!log.inputPreview && !log.outputPreview && log.errorMessage ? (
@@ -1598,7 +1723,11 @@ export function AiUsagePanel({
         onOpenChange={(open) => {
           if (!open) setSelectedLog(null);
         }}
-        title="Detail Pemanggilan AI"
+        title={
+          selectedLog?.feature === "chat_summary"
+            ? "Detail Ringkasan Percakapan"
+            : "Detail Pemanggilan AI"
+        }
         description={
           selectedLog
             ? `${formatFeatureLabel(selectedLog.feature)} · ${formatDateTime(selectedLog.createdAt)}`
@@ -1622,100 +1751,232 @@ export function AiUsagePanel({
               <StatusBadge domain="aiStatus" value={selectedLog.status} />
             </div>
 
-            <dl className="grid grid-cols-2 gap-3 rounded-2xl border border-line bg-ink-2 p-4 text-xs">
-              <div className="col-span-2">
-                <dt className="text-fg-faint">Model</dt>
-                <dd className="mt-0.5 break-all font-mono font-medium text-fg">
-                  {selectedLog.model}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-fg-faint">Subjek / Kontak</dt>
-                <dd className="mt-0.5 font-medium text-fg">
-                  {selectedLog.contactName || selectedLog.userName || "—"}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-fg-faint">Latensi</dt>
-                <dd className="bk-tabular mt-0.5 font-mono font-medium text-fg">
-                  {formatNumber(selectedLog.latencyMs)} ms
-                </dd>
-              </div>
-              <div>
-                <dt className="text-fg-faint">Token In / Out</dt>
-                <dd className="bk-tabular mt-0.5 font-mono font-medium text-fg">
-                  {formatNumber(selectedLog.promptTokens)} / {formatNumber(selectedLog.candidatesTokens)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-fg-faint">Total Token</dt>
-                <dd className="bk-tabular mt-0.5 font-mono font-semibold text-fg">
-                  {formatNumber(selectedLog.totalTokens)}
-                </dd>
-              </div>
-              {effectiveCanViewCost ? (
-                <div className="col-span-2 border-t border-line-soft pt-3">
-                  <dt className="text-fg-faint">
-                    {isDemo ? "Ref. Biaya (Simulasi)" : "Estimasi Biaya"}
-                  </dt>
-                  <dd className="bk-tabular mt-0.5 font-mono text-sm font-semibold text-fg">
-                    {formatRupiah(selectedLog.estimatedCostIdr ?? 0)}{" "}
-                    <span className="text-xs font-normal text-fg-muted">
-                      ({formatUsd(selectedLog.estimatedCostUsd ?? 0, 5)})
-                    </span>
-                  </dd>
+            {selectedLog.feature === "chat_summary" && selectedSummaryPreview ? (
+              <>
+                <section className="space-y-4 rounded-2xl border border-line bg-ink-2 p-4">
+                  <div>
+                    <p className="text-[11px] font-medium text-fg-faint">Kontak</p>
+                    <p className="mt-0.5 text-sm font-semibold text-fg">
+                      {selectedLog.contactName || selectedLog.userName || "—"}
+                    </p>
+                  </div>
+                  {selectedSummaryPreview.intent ? (
+                    <div>
+                      <p className="text-[11px] font-medium text-fg-faint">Inti Permintaan</p>
+                      <p className="mt-0.5 text-sm leading-relaxed text-fg">
+                        {selectedSummaryPreview.intent}
+                      </p>
+                    </div>
+                  ) : null}
+                  {selectedSummaryPreview.summary ? (
+                    <div>
+                      <p className="text-[11px] font-medium text-fg-faint">Ringkasan</p>
+                      <p className="mt-0.5 text-sm leading-relaxed text-fg">
+                        {selectedSummaryPreview.summary}
+                      </p>
+                    </div>
+                  ) : null}
+                  {selectedSummaryPreview.keyPoints.length > 0 ? (
+                    <div>
+                      <p className="text-[11px] font-medium text-fg-faint">Poin Penting</p>
+                      <ul className="mt-1 list-disc space-y-1 pl-4 text-sm leading-relaxed text-fg">
+                        {selectedSummaryPreview.keyPoints.map((point, idx) => (
+                          <li key={idx}>{point}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {selectedSummaryPreview.nextAction ? (
+                    <div>
+                      <p className="text-[11px] font-medium text-fg-faint">Saran Tindak Lanjut</p>
+                      <p className="mt-0.5 text-sm leading-relaxed text-fg">
+                        {selectedSummaryPreview.nextAction}
+                      </p>
+                    </div>
+                  ) : null}
+                </section>
+
+                {selectedLog.errorMessage ? (
+                  <div className="space-y-1.5">
+                    <h3 className="text-xs font-semibold text-rose-800">Pesan Error</h3>
+                    <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-rose-200 bg-rose-50 p-3 font-mono text-xs leading-relaxed text-rose-900">
+                      {selectedLog.errorMessage}
+                    </pre>
+                  </div>
+                ) : null}
+
+                <div className="space-y-1.5">
+                  <h3 className="text-xs font-semibold text-fg-muted">Percakapan yang Dirangkum</h3>
+                  {selectedLog.inputPreview ? (
+                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-ink-2 p-3 font-sans text-xs leading-relaxed text-fg">
+                      {humanizeTranscriptLabels(selectedLog.inputPreview)}
+                    </pre>
+                  ) : (
+                    <p className="rounded-xl border border-dashed border-line bg-ink-2 px-3 py-4 text-xs text-fg-faint">
+                      Tidak ada percakapan tersimpan untuk log ini.
+                    </p>
+                  )}
                 </div>
-              ) : null}
-              {selectedLog.conversationId ? (
-                <div className="col-span-2">
-                  <dt className="text-fg-faint">ID Percakapan</dt>
-                  <dd className="mt-0.5 break-all font-mono text-[11px] text-fg-muted">
-                    {selectedLog.conversationId}
-                  </dd>
+
+                <details className="rounded-xl border border-line bg-ink-2 p-3 text-xs text-fg-muted">
+                  <summary className="cursor-pointer list-none rounded font-medium text-fg-muted outline-none transition hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/30 [&::-webkit-details-marker]:hidden">
+                    Detail teknis
+                  </summary>
+                  <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-line-soft pt-3">
+                    <div className="col-span-2">
+                      <dt className="text-fg-faint">Model</dt>
+                      <dd className="mt-0.5 break-all font-mono font-medium text-fg">
+                        {selectedLog.model}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-fg-faint">Latensi</dt>
+                      <dd className="bk-tabular mt-0.5 font-mono font-medium text-fg">
+                        {formatNumber(selectedLog.latencyMs)} ms
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-fg-faint">Token In / Out</dt>
+                      <dd className="bk-tabular mt-0.5 font-mono font-medium text-fg">
+                        {formatNumber(selectedLog.promptTokens)} / {formatNumber(selectedLog.candidatesTokens)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-fg-faint">Total Token</dt>
+                      <dd className="bk-tabular mt-0.5 font-mono font-semibold text-fg">
+                        {formatNumber(selectedLog.totalTokens)}
+                      </dd>
+                    </div>
+                    {effectiveCanViewCost ? (
+                      <div className="col-span-2 border-t border-line-soft pt-3">
+                        <dt className="text-fg-faint">
+                          {isDemo ? "Ref. Biaya (Simulasi)" : "Estimasi Biaya"}
+                        </dt>
+                        <dd className="bk-tabular mt-0.5 font-mono text-sm font-semibold text-fg">
+                          {formatRupiah(selectedLog.estimatedCostIdr ?? 0)}{" "}
+                          <span className="text-xs font-normal text-fg-muted">
+                            ({formatUsd(selectedLog.estimatedCostUsd ?? 0, 5)})
+                          </span>
+                        </dd>
+                      </div>
+                    ) : null}
+                    {selectedLog.conversationId ? (
+                      <div className="col-span-2">
+                        <dt className="text-fg-faint">ID Percakapan</dt>
+                        <dd className="mt-0.5 break-all font-mono text-[11px] text-fg-muted">
+                          {selectedLog.conversationId}
+                        </dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                </details>
+              </>
+            ) : (
+              <>
+                <dl className="grid grid-cols-2 gap-3 rounded-2xl border border-line bg-ink-2 p-4 text-xs">
+                  <div className="col-span-2">
+                    <dt className="text-fg-faint">Model</dt>
+                    <dd className="mt-0.5 break-all font-mono font-medium text-fg">
+                      {selectedLog.model}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-fg-faint">Subjek / Kontak</dt>
+                    <dd className="mt-0.5 font-medium text-fg">
+                      {selectedLog.contactName || selectedLog.userName || "—"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-fg-faint">Latensi</dt>
+                    <dd className="bk-tabular mt-0.5 font-mono font-medium text-fg">
+                      {formatNumber(selectedLog.latencyMs)} ms
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-fg-faint">Token In / Out</dt>
+                    <dd className="bk-tabular mt-0.5 font-mono font-medium text-fg">
+                      {formatNumber(selectedLog.promptTokens)} / {formatNumber(selectedLog.candidatesTokens)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-fg-faint">Total Token</dt>
+                    <dd className="bk-tabular mt-0.5 font-mono font-semibold text-fg">
+                      {formatNumber(selectedLog.totalTokens)}
+                    </dd>
+                  </div>
+                  {effectiveCanViewCost ? (
+                    <div className="col-span-2 border-t border-line-soft pt-3">
+                      <dt className="text-fg-faint">
+                        {isDemo ? "Ref. Biaya (Simulasi)" : "Estimasi Biaya"}
+                      </dt>
+                      <dd className="bk-tabular mt-0.5 font-mono text-sm font-semibold text-fg">
+                        {formatRupiah(selectedLog.estimatedCostIdr ?? 0)}{" "}
+                        <span className="text-xs font-normal text-fg-muted">
+                          ({formatUsd(selectedLog.estimatedCostUsd ?? 0, 5)})
+                        </span>
+                      </dd>
+                    </div>
+                  ) : null}
+                  {selectedLog.conversationId ? (
+                    <div className="col-span-2">
+                      <dt className="text-fg-faint">ID Percakapan</dt>
+                      <dd className="mt-0.5 break-all font-mono text-[11px] text-fg-muted">
+                        {selectedLog.conversationId}
+                      </dd>
+                    </div>
+                  ) : null}
+                </dl>
+
+                {selectedLog.errorMessage ? (
+                  <div className="space-y-1.5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-rose-800">
+                      Pesan Error
+                    </h3>
+                    <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-rose-200 bg-rose-50 p-3 font-mono text-xs leading-relaxed text-rose-900">
+                      {selectedLog.errorMessage}
+                    </pre>
+                  </div>
+                ) : null}
+
+                <div className="space-y-1.5">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
+                    Prompt / Pesan Masuk
+                  </h3>
+                  {selectedLog.inputPreview ? (
+                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-ink-2 p-3 font-mono text-xs leading-relaxed text-fg">
+                      {selectedLog.feature === "chat_summary"
+                        ? humanizeTranscriptLabels(selectedLog.inputPreview)
+                        : selectedLog.inputPreview}
+                    </pre>
+                  ) : (
+                    <p className="rounded-xl border border-dashed border-line bg-ink-2 px-3 py-4 text-xs text-fg-faint">
+                      Tidak ada preview pesan masuk.
+                    </p>
+                  )}
                 </div>
-              ) : null}
-            </dl>
 
-            {selectedLog.errorMessage ? (
-              <div className="space-y-1.5">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-rose-800">
-                  Pesan Error
-                </h3>
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-rose-200 bg-rose-50 p-3 font-mono text-xs leading-relaxed text-rose-900">
-                  {selectedLog.errorMessage}
-                </pre>
-              </div>
-            ) : null}
-
-            <div className="space-y-1.5">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-                Prompt / Pesan Masuk
-              </h3>
-              {selectedLog.inputPreview ? (
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-ink-2 p-3 font-mono text-xs leading-relaxed text-fg">
-                  {selectedLog.inputPreview}
-                </pre>
-              ) : (
-                <p className="rounded-xl border border-dashed border-line bg-ink-2 px-3 py-4 text-xs text-fg-faint">
-                  Tidak ada preview pesan masuk.
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-                Respons / Balasan AI
-              </h3>
-              {selectedLog.outputPreview ? (
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-ink-2 p-3 font-mono text-xs leading-relaxed text-fg">
-                  {selectedLog.outputPreview}
-                </pre>
-              ) : (
-                <p className="rounded-xl border border-dashed border-line bg-ink-2 px-3 py-4 text-xs text-fg-faint">
-                  Tidak ada preview balasan AI.
-                </p>
-              )}
-            </div>
+                <div className="space-y-1.5">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
+                    {selectedLog.feature === "chat_summary"
+                      ? "Respons Ringkasan"
+                      : "Respons / Balasan AI"}
+                  </h3>
+                  {selectedLog.feature === "chat_summary" ? (
+                    <p className="rounded-xl border border-dashed border-line bg-ink-2 px-3 py-4 text-xs text-fg-faint">
+                      Isi ringkasan tidak tersedia pada log ini.
+                    </p>
+                  ) : selectedLog.outputPreview ? (
+                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-ink-2 p-3 font-mono text-xs leading-relaxed text-fg">
+                      {selectedLog.outputPreview}
+                    </pre>
+                  ) : (
+                    <p className="rounded-xl border border-dashed border-line bg-ink-2 px-3 py-4 text-xs text-fg-faint">
+                      Tidak ada preview balasan AI.
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         ) : null}
       </Drawer>

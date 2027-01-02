@@ -17,6 +17,7 @@ import {
   UploadSimple,
   WarningCircle,
 } from "@phosphor-icons/react";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import {
   KnowledgeImportModal,
   type KnowledgeImportQuota,
@@ -303,9 +304,10 @@ export function AiSetupWizard({
 
   async function removeKnowledge(id: string) {
     const res = await fetch(`/api/bot/knowledge?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    if (res.ok) {
-      setEntries((prev) => prev.filter((item) => item.id !== id));
+    if (!res.ok) {
+      throw new Error("Gagal menghapus entri Knowledge Base");
     }
+    setEntries((prev) => prev.filter((item) => item.id !== id));
   }
 
   async function runTest(e: React.FormEvent) {
@@ -771,15 +773,13 @@ export function AiSetupWizard({
                         {item.content}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void removeKnowledge(item.id)}
+                    <HoldToDeleteButton
+                      label={`Hapus ${item.title}`}
+                      onDelete={() => removeKnowledge(item.id)}
                       className="shrink-0 rounded-lg p-1.5 text-fg-faint hover:bg-rose-50 hover:text-rose-600"
-                      title="Hapus"
-                      aria-label={`Hapus ${item.title}`}
                     >
                       <Trash size={14} />
-                    </button>
+                    </HoldToDeleteButton>
                   </li>
                 ))}
               </ul>

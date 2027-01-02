@@ -25,6 +25,7 @@ import {
   priorityLabel,
   statusLabel,
 } from "./inboxHelpers";
+import { ChatSummaryCard } from "./ChatSummaryCard";
 import type { ConversationItem } from "./types";
 
 interface ContactSidebarProps {
@@ -230,6 +231,9 @@ export function ContactSidebar({ conversation, onConversationUpdated }: ContactS
           )}
         </div>
       </div>
+
+      {/* Ringkasan AI */}
+      <ChatSummaryCard conversationId={conversation.id} />
 
       {/* Conversation Summary */}
       <div className="space-y-2.5 border-b border-line-soft pb-4 text-xs">

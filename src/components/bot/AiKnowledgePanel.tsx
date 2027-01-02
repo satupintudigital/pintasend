@@ -30,6 +30,7 @@ import { BotRulePanel } from "@/components/dashboard/BotRulePanel";
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import {
@@ -43,7 +44,7 @@ import {
 } from "@/components/form";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { evaluateDirectReplySuitability } from "@/lib/ai/directReplyCheck";
 import { notify } from "@/lib/notify";
@@ -287,12 +288,10 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
 
   const [kbDialogOpen, setKbDialogOpen] = useState(false);
   const [editingKb, setEditingKb] = useState<KnowledgeEntry | null>(null);
-  const [deletingKb, setDeletingKb] = useState<KnowledgeEntry | null>(null);
   const [togglingKbId, setTogglingKbId] = useState<string | null>(null);
 
   const [leadDialogOpen, setLeadDialogOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<MarketingLeadItem | null>(null);
-  const [deletingLead, setDeletingLead] = useState<MarketingLeadItem | null>(null);
   const [updatingLeadStatusId, setUpdatingLeadStatusId] = useState<string | null>(null);
 
   const kbForm = useForm<KnowledgeFormValues>({
@@ -949,16 +948,14 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
     }
   }, []);
 
-  async function confirmDeleteKb() {
-    if (!deletingKb) return;
-    const res = await fetch(`/api/bot/knowledge/${deletingKb.id}`, { method: "DELETE" });
+  async function deleteKb(target: KnowledgeEntry) {
+    const res = await fetch(`/api/bot/knowledge/${target.id}`, { method: "DELETE" });
     const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !json.ok) {
       throw new Error(json.error ?? "Gagal menghapus Knowledge Base.");
     }
-    setEntries((prev) => prev.filter((item) => item.id !== deletingKb.id));
+    setEntries((prev) => prev.filter((item) => item.id !== target.id));
     setKbQuota((prev) => (prev ? { ...prev, used: Math.max(0, prev.used - 1) } : prev));
-    setDeletingKb(null);
     notify.success("Entri Knowledge Base berhasil dihapus.");
   }
 
@@ -1068,15 +1065,13 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
     }
   }, []);
 
-  async function confirmDeleteLead() {
-    if (!deletingLead) return;
-    const res = await fetch(`/api/inbox/leads/${deletingLead.id}`, { method: "DELETE" });
+  async function deleteLead(target: MarketingLeadItem) {
+    const res = await fetch(`/api/inbox/leads/${target.id}`, { method: "DELETE" });
     const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !json.ok) {
       throw new Error(json.error ?? "Gagal menghapus lead.");
     }
-    setLeads((prev) => prev.filter((item) => item.id !== deletingLead.id));
-    setDeletingLead(null);
+    setLeads((prev) => prev.filter((item) => item.id !== target.id));
     notify.success("Lead berhasil dihapus.");
   }
 
@@ -1262,26 +1257,25 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
           if (!canManage) return null;
           const item = row.original;
           return (
-            <div className="inline-flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => openEditKb(item)}
-                className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
-                aria-label={`Edit ${item.title}`}
-                title="Edit"
-              >
-                <PencilSimple size={15} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setDeletingKb(item)}
-                className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-rose-50 hover:text-rose-600"
-                aria-label={`Hapus ${item.title}`}
-                title="Hapus"
-              >
-                <Trash size={15} aria-hidden="true" />
-              </button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Edit",
+                  ariaLabel: `Edit ${item.title}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  onClick: () => openEditKb(item),
+                },
+                {
+                  label: "Hapus",
+                  ariaLabel: `Hapus ${item.title}`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  onClick: () => deleteKb(item),
+                },
+              ]}
+            />
           );
         },
       },
@@ -1413,26 +1407,25 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         cell: ({ row }) => {
           const lead = row.original;
           return (
-            <div className="inline-flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => openEditLead(lead)}
-                className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
-                aria-label={`Edit lead ${lead.name || lead.id}`}
-                title="Edit"
-              >
-                <PencilSimple size={15} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setDeletingLead(lead)}
-                className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-rose-50 hover:text-rose-600"
-                aria-label={`Hapus lead ${lead.name || lead.id}`}
-                title="Hapus"
-              >
-                <Trash size={15} aria-hidden="true" />
-              </button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Edit",
+                  ariaLabel: `Edit lead ${lead.name || lead.id}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  onClick: () => openEditLead(lead),
+                },
+                {
+                  label: "Hapus",
+                  ariaLabel: `Hapus lead ${lead.name || lead.id}`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  onClick: () => deleteLead(lead),
+                },
+              ]}
+            />
           );
         },
       },
@@ -2423,10 +2416,15 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                         <PencilSimple size={13} aria-hidden="true" />
                         Edit
                       </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setDeletingKb(item)}>
+                      <HoldToDeleteButton
+                        variant="ghost"
+                        size="sm"
+                        label={`Hapus ${item.title}`}
+                        onDelete={() => deleteKb(item)}
+                      >
                         <Trash size={13} className="text-rose-600" aria-hidden="true" />
                         <span className="text-rose-600">Hapus</span>
-                      </Button>
+                      </HoldToDeleteButton>
                     </div>
                   ) : null}
                 </div>
@@ -2674,10 +2672,15 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                         <PencilSimple size={13} aria-hidden="true" />
                         Edit
                       </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setDeletingLead(lead)}>
+                      <HoldToDeleteButton
+                        variant="ghost"
+                        size="sm"
+                        label={`Hapus lead ${lead.name || lead.id}`}
+                        onDelete={() => deleteLead(lead)}
+                      >
                         <Trash size={13} className="text-rose-600" aria-hidden="true" />
                         <span className="text-rose-600">Hapus</span>
-                      </Button>
+                      </HoldToDeleteButton>
                     </div>
                   </div>
                 </div>
@@ -2825,22 +2828,6 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         ) : null}
       </FormDialog>
 
-      <ConfirmDialog
-        open={Boolean(deletingKb)}
-        onOpenChange={(open) => {
-          if (!open) setDeletingKb(null);
-        }}
-        title="Hapus entri Knowledge Base?"
-        description={
-          deletingKb
-            ? `Entri "${deletingKb.title}" akan dihapus permanen dari Knowledge Base.`
-            : ""
-        }
-        confirmLabel="Hapus Entri"
-        tone="danger"
-        onConfirm={confirmDeleteKb}
-      />
-
       <FormDialog
         open={leadDialogOpen}
         onOpenChange={(open) => {
@@ -2910,21 +2897,6 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         </FormField>
       </FormDialog>
 
-      <ConfirmDialog
-        open={Boolean(deletingLead)}
-        onOpenChange={(open) => {
-          if (!open) setDeletingLead(null);
-        }}
-        title="Hapus lead?"
-        description={
-          deletingLead
-            ? `Data lead "${deletingLead.name || deletingLead.phone || deletingLead.id}" akan dihapus permanen.`
-            : ""
-        }
-        confirmLabel="Hapus Lead"
-        tone="danger"
-        onConfirm={confirmDeleteLead}
-      />
     </div>
   );
 }

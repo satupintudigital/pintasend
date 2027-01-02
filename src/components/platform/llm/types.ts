@@ -25,4 +25,6 @@ export type GlobalPricingDraft = {
   overrideIn: string;
   overrideOut: string;
   spendCap: string;
+  chatSummaryCreditCost: string;
+  aiInsightsCreditCost: string;
 };

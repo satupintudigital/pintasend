@@ -11,7 +11,11 @@ import { DashboardMainFrame } from "@/components/dashboard/DashboardMainFrame";
 import { Logo } from "@/components/Logo";
 import { ImpersonationBanner } from "@/components/dashboard/ImpersonationBanner";
 import { DemoTrialBanner } from "@/components/dashboard/DemoTrialBanner";
+import { OperatorNotificationProvider } from "@/components/notifications/OperatorNotificationProvider";
+import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { queryOne } from "@/lib/db";
+import { runAfterResponse } from "@/lib/cf";
+import { stopTenantDevicesForExpiredTrial } from "@/lib/trialEnforcement";
 
 function Brand() {
   return <Logo className="h-9 md:h-10" />;
@@ -48,6 +52,13 @@ export default async function DashboardLayout({
   const trialEndsAt = activation.trialEndsAt ?? null;
   const trialExpired = Boolean(activation.trialExpired);
   const restricted = activation.pending || trialExpired;
+  if (trialExpired && session.user.tenantId) {
+    // Trial habis: putuskan koneksi WhatsApp tenant (best-effort, setelah
+    // response) supaya AI/bot/gateway berhenti untuk tenant tersebut.
+    runAfterResponse(
+      stopTenantDevicesForExpiredTrial(session.user.tenantId).catch(() => {}),
+    );
+  }
   const trialEndsLabel = trialEndsAt
     ? new Intl.DateTimeFormat("id-ID", {
         day: "numeric",
@@ -61,7 +72,12 @@ export default async function DashboardLayout({
     : 0;
 
   return (
-    <div className="min-h-[100dvh] bg-ink">
+    <OperatorNotificationProvider
+      tenantId={session.user.tenantId ?? ""}
+      userId={session.user.id ?? ""}
+      isImpersonating={Boolean(impersonatedId || isPlatformAdmin)}
+    >
+      <div className="min-h-[100dvh] bg-ink">
       <div className="md:flex min-h-[100dvh]">
         {/* Sidebar — desktop (collapsible rail) */}
         <DashboardSidebarShell
@@ -86,7 +102,10 @@ export default async function DashboardLayout({
         <div className="sticky top-0 z-20 border-b border-line bg-surface px-5 py-4 md:hidden">
           <div className="flex items-center justify-between">
             <Brand />
-            <SignOutButton compact />
+            <div className="flex items-center gap-2">
+              <NotificationBell align="right" />
+              <SignOutButton compact />
+            </div>
           </div>
           <SidebarNav
             horizontal
@@ -141,5 +160,6 @@ export default async function DashboardLayout({
         </DashboardMainFrame>
       </div>
     </div>
+    </OperatorNotificationProvider>
   );
 }

@@ -15,11 +15,11 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { StatusBadge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { Checkbox } from "@/components/ui/controls";
 import { formatDateTime } from "@/lib/format";
@@ -188,8 +188,6 @@ export function WebhookPanel() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [error, setError] = useState("");
   const [testResult, setTestResult] = useState<{ ok: boolean; status: number; durationMs: number; error?: string } | null>(null);
 
@@ -453,28 +451,22 @@ export function WebhookPanel() {
   }
 
   async function onConfirmDelete() {
-    setDeleting(true);
     setError("");
-    try {
-      const res = await fetch("/api/admin/webhooks", { method: "DELETE" });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error ?? "Gagal menghapus webhook");
-      }
-      setUrl("");
-      setEvents(EVENT_OPTIONS.map((o) => o.value));
-      setConditions([]);
-      setActive(true);
-      setHasConfig(false);
-      setSecretMasked("");
-      setUpdatedAt("");
-      setTestResult(null);
-      setDeleteConfirmOpen(false);
-      notify.success("Konfigurasi webhook dihapus", "Event tidak akan diteruskan lagi.");
-      void loadLogs(true);
-    } finally {
-      setDeleting(false);
+    const res = await fetch("/api/admin/webhooks", { method: "DELETE" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error ?? "Gagal menghapus webhook");
     }
+    setUrl("");
+    setEvents(EVENT_OPTIONS.map((o) => o.value));
+    setConditions([]);
+    setActive(true);
+    setHasConfig(false);
+    setSecretMasked("");
+    setUpdatedAt("");
+    setTestResult(null);
+    notify.success("Konfigurasi webhook dihapus", "Event tidak akan diteruskan lagi.");
+    void loadLogs(true);
   }
 
   const onRetryDelivery = useCallback(
@@ -619,21 +611,19 @@ export function WebhookPanel() {
           const item = row.original;
           const busy = retryingId === item.id;
           return (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => void onRetryDelivery(item)}
-                disabled={busy}
-                className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink-2 px-2.5 py-1 text-[11px] font-medium text-fg transition-colors hover:border-accent hover:text-accent-bright disabled:opacity-50"
-              >
-                {busy ? (
-                  <SpinnerGap size={12} className="animate-spin" />
-                ) : (
-                  <ArrowClockwise size={12} weight="bold" />
-                )}
-                Retry
-              </button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Retry",
+                  ariaLabel: `Retry pengiriman ${item.id}`,
+                  icon: <ArrowClockwise size={15} weight="bold" aria-hidden="true" />,
+                  tone: "accent",
+                  loading: busy,
+                  disabled: busy,
+                  onClick: () => void onRetryDelivery(item),
+                },
+              ]}
+            />
           );
         },
       },
@@ -923,15 +913,16 @@ export function WebhookPanel() {
                 {saving ? "Menyimpan…" : "Simpan Konfigurasi"}
               </button>
               {hasConfig && (
-                <Button
+                <HoldToDeleteButton
                   variant="outline"
-                  onClick={() => setDeleteConfirmOpen(true)}
-                  disabled={deleting}
+                  size="md"
+                  label="Hapus konfigurasi webhook"
+                  onDelete={onConfirmDelete}
                   className="border-rose-200 px-5 py-3 text-rose-700 hover:bg-rose-50 hover:border-rose-300"
                 >
                   <Trash size={15} />
                   Hapus
-                </Button>
+                </HoldToDeleteButton>
               )}
             </div>
           </div>
@@ -1127,16 +1118,6 @@ export function WebhookPanel() {
         />
       </section>
 
-      <ConfirmDialog
-        open={deleteConfirmOpen}
-        onOpenChange={setDeleteConfirmOpen}
-        tone="danger"
-        title="Hapus konfigurasi webhook?"
-        description="Event tidak akan diteruskan lagi ke endpoint-mu dan delivery pending akan dibatalkan."
-        confirmLabel="Hapus webhook"
-        loading={deleting}
-        onConfirm={onConfirmDelete}
-      />
     </div>
   );
 }

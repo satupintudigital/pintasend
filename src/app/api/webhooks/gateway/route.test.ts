@@ -10,7 +10,7 @@ import {
 // ── Mocks ───────────────────────────────────────────────────────────────────
 // Mock fn untyped (pola queryD1Mock di health/route.test) — implementasi
 // default di-set di beforeEach; per-test bisa di-override.
-const mocks = {
+const mocks: Record<string, any> = {
   gatewayWebhookSecret: vi.fn(),
   gateway: {
     getSession: vi.fn(),
@@ -23,6 +23,7 @@ const mocks = {
   query: vi.fn(),
   queryOne: vi.fn(),
   queryD1One: vi.fn(),
+  queryD1: vi.fn().mockResolvedValue([]),
   kvGetRaw: vi.fn().mockResolvedValue(undefined),
   kvPutRaw: vi.fn().mockResolvedValue(undefined),
   spendCredit: vi.fn().mockResolvedValue(undefined),
@@ -59,6 +60,8 @@ const mocks = {
   runOcrPipeline: vi.fn(),
   maybeRunAiAutoReply: vi.fn(),
   getTenantConfig: vi.fn(),
+  isTenantTrialExpired: vi.fn(async () => false),
+  stopTenantDevicesForExpiredTrial: vi.fn(async () => 0),
 };
 
 vi.mock("@/lib/gateway", () => {
@@ -87,11 +90,16 @@ vi.mock("@/lib/hmac", () => ({
 }));
 vi.mock("@/lib/d1", () => ({
   queryD1One: (...a: unknown[]) => mocks.queryD1One(...a),
+  queryD1: (...a: unknown[]) => mocks.queryD1(...a),
   changesD1: (...a: unknown[]) => mocks.changesD1(...a),
 }));
 vi.mock("@/lib/db", () => ({
   query: (...a: unknown[]) => mocks.query(...a),
   queryOne: (...a: unknown[]) => mocks.queryOne(...a),
+}));
+vi.mock("@/lib/trialEnforcement", () => ({
+  isTenantTrialExpired: (...a: unknown[]) => mocks.isTenantTrialExpired(...a),
+  stopTenantDevicesForExpiredTrial: (...a: unknown[]) => mocks.stopTenantDevicesForExpiredTrial(...a),
 }));
 vi.mock("@/lib/devices", () => ({
   cloneDeviceToD1: (...a: unknown[]) => mocks.cloneDeviceToD1(...a),
@@ -316,6 +324,17 @@ describe("POST /api/webhooks/gateway — alur outbox + structured logging", () =
     const delivered = lines.find((l) => l.event === "webhook_delivered");
     expect(enqueued).toMatchObject({ requestId: "req-web-ok", tenantId: "t1", gatewayEvent: "message.received", deliveryId: "del-1" });
     expect(delivered).toMatchObject({ requestId: "req-web-ok", gatewayEvent: "message.received", status: 200 });
+  });
+
+  it("tenant trial habis → skip semua pemrosesan dan hentikan device", async () => {
+    mocks.isTenantTrialExpired.mockResolvedValueOnce(true);
+    const res = await post({ "x-request-id": "req-trial" });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { ok: boolean; skipped: string };
+    expect(json).toEqual({ ok: true, skipped: "trial expired" });
+    expect(mocks.insertMessageLog).not.toHaveBeenCalled();
+    expect(mocks.gateway.sendText).not.toHaveBeenCalled();
+    expect(mocks.stopTenantDevicesForExpiredTrial).toHaveBeenCalledWith("t1");
   });
 
   it("auto-reply cocok → balasan bot tercatat sebagai pesan keluar di riwayat", async () => {

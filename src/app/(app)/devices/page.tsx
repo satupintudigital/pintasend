@@ -20,6 +20,7 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import {
@@ -33,6 +34,7 @@ import { StatusComposerModal } from "@/components/status/StatusComposerModal";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { Dialog } from "@/components/ui/Dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { Select } from "@/components/ui/controls";
@@ -182,7 +184,6 @@ export default function DevicesPage() {
   const [renameError, setRenameError] = useState<string | null>(null);
 
   const [logoutDevice, setLogoutDevice] = useState<Device | null>(null);
-  const [deletingDevice, setDeletingDevice] = useState<Device | null>(null);
   const [startingDeviceId, setStartingDeviceId] = useState<string | null>(null);
 
   const [quickSendOpen, setQuickSendOpen] = useState(false);
@@ -469,20 +470,20 @@ export default function DevicesPage() {
     await loadDevices();
   }
 
-  async function confirmDeleteDevice() {
-    if (!deletingDevice) return;
-    const target = deletingDevice;
-    const res = await fetch(`/api/devices/${target.id}`, {
-      method: "DELETE",
-    });
-    const data = await readJson<Record<string, unknown>>(res);
-    if (!res.ok) {
-      throw new Error(data.error ?? "Gagal menghapus device");
-    }
-    setDeletingDevice(null);
-    notify.success(`Device "${target.label}" dihapus.`);
-    await loadDevices();
-  }
+  const deleteDevice = useCallback(
+    async (target: Device) => {
+      const res = await fetch(`/api/devices/${target.id}`, {
+        method: "DELETE",
+      });
+      const data = await readJson<Record<string, unknown>>(res);
+      if (!res.ok) {
+        throw new Error(data.error ?? "Gagal menghapus device");
+      }
+      notify.success(`Device "${target.label}" dihapus.`);
+      await loadDevices();
+    },
+    [loadDevices],
+  );
 
   const readyCount = useMemo(
     () => devices.filter((d) => d.status === "ready").length,
@@ -632,90 +633,78 @@ export default function DevicesPage() {
           const isStarting = startingDeviceId === d.id;
 
           return (
-            <div className="flex items-center justify-end gap-1">
-              {isReady ? (
-                <>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setQuickSendDevice(d);
-                      setQuickSendOpen(true);
-                    }}
-                    title="Kirim Uji Coba"
-                  >
-                    <PaperPlaneTilt size={13} />
-                    <span className="hidden xl:inline">Uji Coba</span>
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title="Kirim Status WhatsApp"
-                    aria-label={`Kirim status ${d.label}`}
-                    onClick={() => setStatusDevice(d)}
-                  >
-                    <Broadcast size={15} />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title="Logout dari WhatsApp"
-                    aria-label={`Logout ${d.label}`}
-                    onClick={() => setLogoutDevice(d)}
-                    className="hover:bg-amber-50 hover:text-amber-800"
-                  >
-                    <Power size={15} />
-                  </Button>
-                </>
-              ) : isQrReady ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Uji Coba",
+                  ariaLabel: `Kirim uji coba ${d.label}`,
+                  icon: <PaperPlaneTilt size={15} aria-hidden="true" />,
+                  tone: "accent",
+                  hidden: !isReady,
+                  onClick: () => {
+                    setQuickSendDevice(d);
+                    setQuickSendOpen(true);
+                  },
+                },
+                {
+                  label: "Scan QR",
+                  ariaLabel: `Scan QR ${d.label}`,
+                  icon: <QrCode size={15} weight="bold" aria-hidden="true" />,
+                  tone: "warning",
+                  hidden: !isQrReady,
+                  onClick: () => {
                     setPairState({ phase: "qr", device: d });
                     pollPairing(d.id);
-                  }}
-                  className="border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
-                >
-                  <QrCode size={13} weight="bold" />
-                  Scan QR
-                </Button>
-              ) : (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  loading={isStarting}
-                  onClick={() => void handleStartDevice(d)}
-                >
-                  {!isStarting ? <Power size={13} /> : null}
-                  Hubungkan
-                </Button>
-              )}
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Ubah label device"
-                aria-label={`Ubah label ${d.label}`}
-                onClick={() => openRenameDialog(d)}
-              >
-                <PencilSimple size={15} />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Hapus device"
-                aria-label={`Hapus ${d.label}`}
-                onClick={() => setDeletingDevice(d)}
-                className="text-fg-faint hover:bg-rose-50 hover:text-rose-700"
-              >
-                <Trash size={15} />
-              </Button>
-            </div>
+                  },
+                },
+                {
+                  label: "Hubungkan",
+                  ariaLabel: `Hubungkan ${d.label}`,
+                  icon: <Power size={15} aria-hidden="true" />,
+                  tone: "accent",
+                  loading: isStarting,
+                  hidden: isReady || isQrReady,
+                  onClick: () => void handleStartDevice(d),
+                },
+                {
+                  label: "Kirim Status WhatsApp",
+                  ariaLabel: `Kirim status ${d.label}`,
+                  icon: <Broadcast size={15} aria-hidden="true" />,
+                  overflowOnly: true,
+                  hidden: !isReady,
+                  onClick: () => setStatusDevice(d),
+                },
+                {
+                  label: "Logout dari WhatsApp",
+                  ariaLabel: `Logout ${d.label}`,
+                  icon: <Power size={15} aria-hidden="true" />,
+                  tone: "warning",
+                  overflowOnly: true,
+                  hidden: !isReady,
+                  onClick: () => setLogoutDevice(d),
+                },
+                {
+                  label: "Edit",
+                  ariaLabel: `Ubah label ${d.label}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  onClick: () => openRenameDialog(d),
+                },
+                {
+                  label: "Hapus",
+                  ariaLabel: `Hapus ${d.label}`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  onClick: () => deleteDevice(d),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [handleStartDevice, openRenameDialog, pollPairing, startingDeviceId],
+    [deleteDevice, handleStartDevice, openRenameDialog, pollPairing, startingDeviceId],
   );
 
   return (
@@ -934,15 +923,13 @@ export default function DevicesPage() {
                 >
                   <PencilSimple size={15} />
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Hapus ${d.label}`}
-                  onClick={() => setDeletingDevice(d)}
+                <HoldToDeleteButton
+                  label={`Hapus ${d.label}`}
+                  onDelete={() => deleteDevice(d)}
                   className="text-fg-faint hover:bg-rose-50 hover:text-rose-700"
                 >
                   <Trash size={15} />
-                </Button>
+                </HoldToDeleteButton>
               </div>
             </div>
           );
@@ -1140,18 +1127,6 @@ export default function DevicesPage() {
         onConfirm={confirmLogoutDevice}
       />
 
-      {/* Delete Confirmation */}
-      <ConfirmDialog
-        open={deletingDevice !== null}
-        onOpenChange={(next) => {
-          if (!next) setDeletingDevice(null);
-        }}
-        title={`Hapus device "${deletingDevice?.label ?? ""}"?`}
-        description="Nomor WhatsApp akan ter-logout dari PintaSend dan data device ini akan dihapus permanen."
-        confirmLabel="Hapus Device"
-        tone="danger"
-        onConfirm={confirmDeleteDevice}
-      />
 
       {/* Quick Send Test Modal */}
       {quickSendOpen && quickSendDevice ? (

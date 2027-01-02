@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { jwtVerify } from "jose";
 import { GET as getMessages, POST as postMessage } from "./conversations/[id]/messages/route";
+import { POST as postRead } from "./conversations/[id]/read/route";
 import { PATCH as patchAssign } from "./conversations/[id]/assign/route";
 import { GET as getWsToken } from "./ws-token/route";
 import { GET as getCanned, POST as postCanned } from "./canned-responses/route";
@@ -535,5 +536,249 @@ describe("Inbox REST API routes", () => {
       { params: Promise.resolve({ id: "conv-1" }) },
     );
     expect(res.status).toBe(201);
+  });
+
+  it("GET /conversations/[id]/messages preserves unreadCount when impersonating", async () => {
+    vi.mocked(auth).mockResolvedValue({
+      user: {
+        id: "admin-1",
+        tenantId: "t1",
+        role: "owner",
+        impersonatedTenantId: "t1",
+        originalAdminRole: "platform_admin",
+      },
+    } as never);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1",
+      tenantId: "t1",
+      channelAccountId: "ca-1",
+      contactId: "ct-1",
+      externalThreadId: "62812@c.us",
+      status: "open",
+      assignedAgentId: null,
+      teamId: null,
+      botPaused: false,
+      unreadCount: 3,
+      channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1",
+      channelConfigJson: "{}",
+      channelDeviceId: "dev-1",
+      channelName: "WA Utama",
+      contactName: "Budi",
+      contactChatId: "62812@c.us",
+    });
+    vi.mocked(query).mockResolvedValueOnce([{ id: "m1", body: "Halo", direction: "incoming" }]);
+
+    const res = await getMessages(new Request("http://localhost/api/inbox/conversations/conv-1/messages"), {
+      params: Promise.resolve({ id: "conv-1" }),
+    });
+    expect(res.status).toBe(200);
+    expect(query).not.toHaveBeenCalledWith(
+      expect.stringContaining('"unreadCount" = 0'),
+      expect.anything(),
+    );
+  });
+
+  it("POST /conversations/[id]/read skips DB update and returns existing unreadCount when impersonating", async () => {
+    vi.mocked(auth).mockResolvedValue({
+      user: {
+        id: "admin-1",
+        tenantId: "t1",
+        role: "owner",
+        impersonatedTenantId: "t1",
+        originalAdminRole: "platform_admin",
+      },
+    } as never);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1",
+      tenantId: "t1",
+      assignedAgentId: null,
+      teamId: null,
+      unreadCount: 4,
+    });
+
+    const res = await postRead(
+      new Request("http://localhost/api/inbox/conversations/conv-1/read", { method: "POST" }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { ok: boolean; data: { id: string; unreadCount: number; skipped?: boolean } };
+    expect(json.data).toEqual({ id: "conv-1", unreadCount: 4, skipped: true });
+    expect(query).not.toHaveBeenCalledWith(
+      expect.stringContaining('"unreadCount" = 0'),
+      expect.anything(),
+    );
+  });
+
+  it("POST /conversations/[id]/messages internal note preserves unreadCount when impersonating", async () => {
+    vi.mocked(auth).mockResolvedValue({
+      user: {
+        id: "admin-1",
+        tenantId: "t1",
+        role: "owner",
+        impersonatedTenantId: "t1",
+        originalAdminRole: "platform_admin",
+      },
+    } as never);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1",
+      tenantId: "t1",
+      channelAccountId: "ca-1",
+      contactId: "ct-1",
+      externalThreadId: "62812@c.us",
+      status: "open",
+      assignedAgentId: null,
+      teamId: null,
+      botPaused: false,
+      unreadCount: 2,
+      channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1",
+      channelConfigJson: "{}",
+      channelDeviceId: "dev-1",
+      channelName: "WA Utama",
+      contactName: "Budi",
+      contactChatId: "62812@c.us",
+    });
+
+    const res = await postMessage(
+      new Request("http://localhost/api/inbox/conversations/conv-1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "Catatan admin", isInternalNote: true }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+    expect(res.status).toBe(201);
+    expect(query).not.toHaveBeenCalledWith(
+      expect.stringContaining('"unreadCount" = 0'),
+      expect.anything(),
+    );
+  });
+
+  it("POST /conversations/[id]/messages outbound reply preserves unreadCount when impersonating", async () => {
+    vi.mocked(auth).mockResolvedValue({
+      user: {
+        id: "admin-1",
+        tenantId: "t1",
+        role: "owner",
+        impersonatedTenantId: "t1",
+        originalAdminRole: "platform_admin",
+      },
+    } as never);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1",
+      tenantId: "t1",
+      channelAccountId: "ca-1",
+      contactId: "ct-1",
+      externalThreadId: "62812@c.us",
+      status: "open",
+      assignedAgentId: null,
+      teamId: null,
+      botPaused: false,
+      hasWaitingRequest: 1,
+      unreadCount: 2,
+      channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1",
+      channelConfigJson: "{}",
+      channelDeviceId: "dev-1",
+      channelName: "WA Utama",
+      contactName: "Budi",
+      contactChatId: "62812@c.us",
+    });
+    const sendMessage = vi.fn().mockResolvedValue({ externalMessageId: "ext-imp", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys",
+      normalizeInbound: vi.fn(),
+      sendMessage,
+    });
+    vi.mocked(query).mockResolvedValueOnce([]);
+
+    const res = await postMessage(
+      new Request("http://localhost/api/inbox/conversations/conv-1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "Balasan saat impersonate" }),
+      }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+    expect(res.status).toBe(201);
+    expect(query).not.toHaveBeenCalledWith(
+      expect.stringContaining('"unreadCount" = 0'),
+      expect.anything(),
+    );
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('"botPaused" = true'),
+      ["conv-1", "t1", "admin-1"],
+    );
+  });
+
+  it("GET /conversations/[id]/messages preserves unreadCount for platform_admin even when impersonatedTenantId is null", async () => {
+    vi.mocked(auth).mockResolvedValue({
+      user: {
+        id: "admin-1",
+        tenantId: "t1",
+        role: "platform_admin",
+        impersonatedTenantId: null,
+      },
+    } as never);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1",
+      tenantId: "t1",
+      channelAccountId: "ca-1",
+      contactId: "ct-1",
+      externalThreadId: "62812@c.us",
+      status: "open",
+      assignedAgentId: null,
+      teamId: null,
+      botPaused: false,
+      unreadCount: 5,
+      channelType: "whatsapp_baileys",
+      channelExternalId: "sess-1",
+      channelConfigJson: "{}",
+      channelDeviceId: "dev-1",
+      channelName: "WA Utama",
+      contactName: "Budi",
+      contactChatId: "62812@c.us",
+    });
+    vi.mocked(query).mockResolvedValueOnce([{ id: "m1", body: "Halo", direction: "incoming" }]);
+
+    const res = await getMessages(new Request("http://localhost/api/inbox/conversations/conv-1/messages"), {
+      params: Promise.resolve({ id: "conv-1" }),
+    });
+    expect(res.status).toBe(200);
+    expect(query).not.toHaveBeenCalledWith(
+      expect.stringContaining('"unreadCount" = 0'),
+      expect.anything(),
+    );
+  });
+
+  it("POST /conversations/[id]/read preserves unreadCount for platform_admin even when impersonatedTenantId is null", async () => {
+    vi.mocked(auth).mockResolvedValue({
+      user: {
+        id: "admin-1",
+        tenantId: "t1",
+        role: "platform_admin",
+        impersonatedTenantId: null,
+      },
+    } as never);
+    vi.mocked(queryOne).mockResolvedValueOnce({
+      id: "conv-1",
+      tenantId: "t1",
+      assignedAgentId: null,
+      teamId: null,
+      unreadCount: 7,
+    });
+
+    const res = await postRead(
+      new Request("http://localhost/api/inbox/conversations/conv-1/read", { method: "POST" }),
+      { params: Promise.resolve({ id: "conv-1" }) },
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { ok: boolean; data: { id: string; unreadCount: number; skipped?: boolean } };
+    expect(json.data).toEqual({ id: "conv-1", unreadCount: 7, skipped: true });
+    expect(query).not.toHaveBeenCalledWith(
+      expect.stringContaining('"unreadCount" = 0'),
+      expect.anything(),
+    );
   });
 });

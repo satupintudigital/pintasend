@@ -1,5 +1,6 @@
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
+import { isBenignClosingOrAckLine } from "./turnFilter";
 
 export const DEFAULT_TRUST_LEVEL = 5;
 export const MIN_TRUST_LEVEL = 1;
@@ -41,13 +42,16 @@ export function detectLocalSpamOrGibberish(
     return { isSpam: true, reason: "gibberish" };
   }
 
-  // 2. Burst flood: >= 5 incoming messages within 30 seconds (including current)
-  const within30s = recentIncomingMessages.filter((m) => {
-    const ts = m.createdAt ? new Date(m.createdAt).getTime() : 0;
-    return ts > 0 && nowMs - ts <= 30_000;
-  });
-  if (within30s.length >= 4) {
-    return { isSpam: true, reason: "burst_spam" };
+  // 2. Burst flood: >= 8 non-benign incoming messages within 30 seconds (including current)
+  // Ucapan terima kasih / doa / penutup sopan tidak dihitung sebagai spam.
+  if (!isBenignClosingOrAckLine(trimmed)) {
+    const nonBenignWithin30s = recentIncomingMessages.filter((m) => {
+      const ts = m.createdAt ? new Date(m.createdAt).getTime() : 0;
+      return ts > 0 && nowMs - ts <= 30_000 && !isBenignClosingOrAckLine(m.body);
+    });
+    if (nonBenignWithin30s.length >= 7) {
+      return { isSpam: true, reason: "burst_spam" };
+    }
   }
 
   // 3. Repeated identical text: >= 3 identical messages within 5 minutes (including current)

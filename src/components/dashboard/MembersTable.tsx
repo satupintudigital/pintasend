@@ -12,6 +12,7 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import {
@@ -23,7 +24,7 @@ import {
 } from "@/components/form";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { notify } from "@/lib/notify";
@@ -167,7 +168,6 @@ export function MembersTable({ initial, currentUserId, currentRole }: Props) {
   const [passwordMember, setPasswordMember] = useState<Member | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
-  const [deletingMember, setDeletingMember] = useState<Member | null>(null);
 
   const canEdit =
     currentRole === "owner" ||
@@ -379,18 +379,18 @@ export function MembersTable({ initial, currentUserId, currentRole }: Props) {
     }
   }
 
-  async function confirmDelete() {
-    if (!deletingMember) return;
-    const target = deletingMember;
-    const res = await fetch(`/api/admin/users/${target.id}`, { method: "DELETE" });
-    const data = await readJson<{ ok: boolean }>(res);
-    if (!res.ok) {
-      throw new Error(data.error ?? "Gagal menghapus member");
-    }
-    setDeletingMember(null);
-    notify.success(`${target.name} dihapus dari tenant.`);
-    await refresh();
-  }
+  const deleteMember = useCallback(
+    async (target: Member) => {
+      const res = await fetch(`/api/admin/users/${target.id}`, { method: "DELETE" });
+      const data = await readJson<{ ok: boolean }>(res);
+      if (!res.ok) {
+        throw new Error(data.error ?? "Gagal menghapus member");
+      }
+      notify.success(`${target.name} dihapus dari tenant.`);
+      await refresh();
+    },
+    [refresh],
+  );
 
   const filteredMembers = useMemo(() => {
     if (roleFilter === "all") return members;
@@ -499,41 +499,36 @@ export function MembersTable({ initial, currentUserId, currentRole }: Props) {
             return <span className="text-xs text-fg-faint">—</span>;
           }
           return (
-            <div className="flex items-center justify-end gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Edit member"
-                aria-label={`Edit ${m.email}`}
-                onClick={() => openEdit(m)}
-              >
-                <PencilSimple size={15} />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Reset password"
-                aria-label={`Reset password ${m.email}`}
-                onClick={() => openResetPassword(m)}
-              >
-                <Key size={15} />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Hapus member"
-                aria-label={`Hapus ${m.email}`}
-                onClick={() => setDeletingMember(m)}
-                className="hover:bg-rose-50 hover:text-rose-600"
-              >
-                <Trash size={15} />
-              </Button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Edit member",
+                  ariaLabel: `Edit ${m.email}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  onClick: () => openEdit(m),
+                },
+                {
+                  label: "Reset password",
+                  ariaLabel: `Reset password ${m.email}`,
+                  icon: <Key size={15} aria-hidden="true" />,
+                  onClick: () => openResetPassword(m),
+                },
+                {
+                  label: "Hapus",
+                  ariaLabel: `Hapus ${m.email}`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  onClick: () => deleteMember(m),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [canModifyMember, currentUserId, openEdit, openResetPassword],
+    [canModifyMember, currentUserId, deleteMember, openEdit, openResetPassword],
   );
 
   return (
@@ -636,16 +631,13 @@ export function MembersTable({ initial, currentUserId, currentRole }: Props) {
                     >
                       <Key size={15} />
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      title="Hapus member"
-                      aria-label={`Hapus ${m.email}`}
-                      onClick={() => setDeletingMember(m)}
+                    <HoldToDeleteButton
+                      label={`Hapus ${m.email}`}
+                      onDelete={() => deleteMember(m)}
                       className="hover:bg-rose-50 hover:text-rose-600"
                     >
                       <Trash size={15} />
-                    </Button>
+                    </HoldToDeleteButton>
                   </div>
                 ) : null}
               </div>
@@ -815,21 +807,6 @@ export function MembersTable({ initial, currentUserId, currentRole }: Props) {
         </FormField>
       </FormDialog>
 
-      <ConfirmDialog
-        open={Boolean(deletingMember)}
-        onOpenChange={(next) => {
-          if (!next) setDeletingMember(null);
-        }}
-        title="Hapus member?"
-        description={
-          deletingMember
-            ? `Hapus ${deletingMember.name} (${deletingMember.email}) dari tenant ini? Tindakan ini tidak dapat dibatalkan.`
-            : ""
-        }
-        confirmLabel="Hapus Member"
-        tone="danger"
-        onConfirm={confirmDelete}
-      />
     </div>
   );
 }

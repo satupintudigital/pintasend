@@ -10,6 +10,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { motion } from "motion/react";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 
 export interface StatusDeviceOption {
   id: string;
@@ -92,8 +93,6 @@ export function StatusComposerModal({
   // Riwayat
   const [history, setHistory] = useState<StatusHistoryItem[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const activeDeviceId = deviceId ?? selectedDeviceId;
   const locked = Boolean(deviceId);
@@ -130,7 +129,6 @@ export function StatusComposerModal({
     setTab(next);
     setErr("");
     setNotice("");
-    setConfirmId(null);
   }
 
   async function handleUpload(e: React.ChangeEvent<HTMLInputElement>, expected: "image" | "video") {
@@ -217,24 +215,16 @@ export function StatusComposerModal({
   }
 
   async function deleteStatus(statusId: string) {
-    if (!activeDeviceId || deletingId) return;
-    setDeletingId(statusId);
+    if (!activeDeviceId) return;
     setErr("");
     setNotice("");
-    try {
-      const res = await fetch(
-        `/api/devices/${activeDeviceId}/status-story/${encodeURIComponent(statusId)}`,
-        { method: "DELETE" },
-      );
-      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!res.ok || !json.ok) throw new Error(json.error ?? "Gagal menghapus status");
-      setHistory((prev) => prev.filter((h) => h.id !== statusId));
-      setConfirmId(null);
-    } catch (error) {
-      setErr(error instanceof Error ? error.message : "Gagal menghapus status");
-    } finally {
-      setDeletingId(null);
-    }
+    const res = await fetch(
+      `/api/devices/${activeDeviceId}/status-story/${encodeURIComponent(statusId)}`,
+      { method: "DELETE" },
+    );
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !json.ok) throw new Error(json.error ?? "Gagal menghapus status");
+    setHistory((prev) => prev.filter((h) => h.id !== statusId));
   }
 
   const tabBtn = (value: StatusTab, label: string) => (
@@ -349,35 +339,13 @@ export function StatusComposerModal({
                         {item.timeLabel ? ` · ${item.timeLabel}` : ""}
                       </p>
                     </div>
-                    {confirmId === item.id ? (
-                      <span className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={deletingId === item.id}
-                          onClick={() => void deleteStatus(item.id)}
-                          className="rounded-lg bg-rose-500 px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-50"
-                        >
-                          {deletingId === item.id ? "…" : "Yakin hapus?"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmId(null)}
-                          className="rounded-lg border border-line px-2 py-1 text-[10px] text-fg-muted"
-                        >
-                          Batal
-                        </button>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmId(item.id)}
-                        title="Hapus status"
-                        aria-label="Hapus status"
-                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface hover:text-rose-500"
-                      >
-                        <Trash size={14} />
-                      </button>
-                    )}
+                    <HoldToDeleteButton
+                      label="Hapus status"
+                      onDelete={() => deleteStatus(item.id)}
+                      className="h-7 w-7 shrink-0 rounded-lg text-fg-muted hover:bg-surface hover:text-rose-500"
+                    >
+                      <Trash size={14} />
+                    </HoldToDeleteButton>
                   </li>
                 ))}
               </ul>

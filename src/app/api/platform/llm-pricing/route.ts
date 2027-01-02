@@ -3,6 +3,8 @@ import {
   deleteTenantAiPricingRule,
   listAiPricingRules,
   listLlmModelMappings,
+  normalizeChatSummaryCreditCost,
+  normalizeFeatureCreditCost,
   upsertAiPricingRule,
   type AiPricingRule,
 } from "@/lib/ai/modelAliases";
@@ -58,6 +60,8 @@ export async function PUT(req: Request) {
     overrideInputPer1MUsd?: unknown;
     overrideOutputPer1MUsd?: unknown;
     monthlySpendCapIdr?: unknown;
+    chatSummaryCreditCost?: unknown;
+    aiInsightsCreditCost?: unknown;
     defaultModelId?: unknown;
     fallbackModelId?: unknown;
     fxRateMode?: unknown;
@@ -98,6 +102,12 @@ export async function PUT(req: Request) {
         : Number.isFinite(Number(body.monthlySpendCapIdr)) && body.monthlySpendCapIdr !== undefined
           ? Number(body.monthlySpendCapIdr)
           : null;
+
+  const chatSummaryCreditCost = normalizeChatSummaryCreditCost(body.chatSummaryCreditCost);
+  const aiInsightsCreditCost =
+    "aiInsightsCreditCost" in body
+      ? normalizeFeatureCreditCost(body.aiInsightsCreditCost)
+      : undefined;
 
   const defaultModelId =
     typeof body.defaultModelId === "string" && body.defaultModelId.trim()
@@ -145,6 +155,8 @@ export async function PUT(req: Request) {
       overrideInputPer1MUsd,
       overrideOutputPer1MUsd,
       monthlySpendCapIdr,
+      chatSummaryCreditCost,
+      aiInsightsCreditCost,
       defaultModelId,
       fallbackModelId,
       fxRateMode,

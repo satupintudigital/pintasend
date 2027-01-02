@@ -246,6 +246,45 @@ export function LlmGlobalPricingCard({
             </Field>
           </div>
         </fieldset>
+
+        {/* Ringkasan chat operator */}
+        <fieldset>
+          <legend className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+            Ringkasan chat AI
+          </legend>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <Field
+              label="Biaya Kredit Summarize Chat (Global)"
+              hint="Default 2 kredit per ringkasan (rentang 0–50). Isi 0 untuk gratis."
+            >
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                max="50"
+                step="0.5"
+                value={draft.chatSummaryCreditCost}
+                onChange={(e) => onChange({ chatSummaryCreditCost: e.target.value })}
+                className={inputMonoCls}
+              />
+            </Field>
+            <Field
+              label="Biaya AI Insights (Kredit)"
+              hint="Default 5 kredit per analisa AI Insights (rentang 0–50). Isi 0 untuk gratis."
+            >
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                max="50"
+                step="0.01"
+                value={draft.aiInsightsCreditCost}
+                onChange={(e) => onChange({ aiInsightsCreditCost: e.target.value })}
+                className={inputMonoCls}
+              />
+            </Field>
+          </div>
+        </fieldset>
       </div>
 
       <div className="flex flex-col-reverse gap-3 border-t border-line-soft p-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">

@@ -11,6 +11,11 @@ import {
   isDuplicateRealtimeMessage,
   renderTemplatePreview,
 } from "./inboxHelpers";
+import {
+  formatBadgeCount,
+  formatTitleWithWaitingCount,
+} from "../notifications/notificationHelpers";
+import { shouldShowSummaryNudge } from "./chatSummaryHelpers";
 
 describe("inboxHelpers", () => {
   it("buildAgentWsUrl menyusun URL WebSocket dengan tenantId, token, dan userId", () => {
@@ -116,5 +121,96 @@ describe("inboxHelpers", () => {
     expect(
       canReplyInConversation(me, { assignedAgentId: "u2", status: "pending", waitingStatus: "waiting" }),
     ).toBe(false);
+  });
+});
+
+describe("notificationHelpers", () => {
+  it("formatBadgeCount memformat angka badge waiting queue", () => {
+    expect(formatBadgeCount(0)).toBe("");
+    expect(formatBadgeCount(5)).toBe("5");
+    expect(formatBadgeCount(99)).toBe("99");
+    expect(formatBadgeCount(120)).toBe("99+");
+  });
+
+  it("formatTitleWithWaitingCount menambah, memperbarui, atau menghapus prefix jumlah menunggu", () => {
+    expect(formatTitleWithWaitingCount("PintaSend — Inbox", 0)).toBe("PintaSend — Inbox");
+    expect(formatTitleWithWaitingCount("PintaSend — Inbox", 3)).toBe("(3) PintaSend — Inbox");
+    expect(formatTitleWithWaitingCount("(2) PintaSend — Inbox", 5)).toBe("(5) PintaSend — Inbox");
+    expect(formatTitleWithWaitingCount("(2) PintaSend — Inbox", 0)).toBe("PintaSend — Inbox");
+  });
+});
+
+describe("chatSummaryHelpers", () => {
+  it("shouldShowSummaryNudge hanya tampil saat > 10 interaksi dan belum diringkas / ada > 10 pesan baru", () => {
+    // <= 10 interaksi -> tidak tampil
+    expect(
+      shouldShowSummaryNudge({
+        messageCount: 10,
+        hasSummary: false,
+        summaryMessageCount: null,
+        hasNewMessages: false,
+        dismissedAtCount: null,
+      }),
+    ).toBe(false);
+    // > 10 interaksi, belum ada ringkasan -> tampil
+    expect(
+      shouldShowSummaryNudge({
+        messageCount: 11,
+        hasSummary: false,
+        summaryMessageCount: null,
+        hasNewMessages: false,
+        dismissedAtCount: null,
+      }),
+    ).toBe(true);
+    // Sudah ada ringkasan & tidak ada pesan baru -> tidak tampil
+    expect(
+      shouldShowSummaryNudge({
+        messageCount: 15,
+        hasSummary: true,
+        summaryMessageCount: 15,
+        hasNewMessages: false,
+        dismissedAtCount: null,
+      }),
+    ).toBe(false);
+    // Sudah ada ringkasan & pesan baru <= 10 -> tidak tampil
+    expect(
+      shouldShowSummaryNudge({
+        messageCount: 20,
+        hasSummary: true,
+        summaryMessageCount: 12,
+        hasNewMessages: true,
+        dismissedAtCount: null,
+      }),
+    ).toBe(false);
+    // Sudah ada ringkasan & pesan baru > 10 -> tampil lagi
+    expect(
+      shouldShowSummaryNudge({
+        messageCount: 23,
+        hasSummary: true,
+        summaryMessageCount: 12,
+        hasNewMessages: true,
+        dismissedAtCount: null,
+      }),
+    ).toBe(true);
+    // Sudah di-dismiss di 12 pesan, sekarang 20 pesan -> tetap sembunyi
+    expect(
+      shouldShowSummaryNudge({
+        messageCount: 20,
+        hasSummary: false,
+        summaryMessageCount: null,
+        hasNewMessages: false,
+        dismissedAtCount: 12,
+      }),
+    ).toBe(false);
+    // Sudah di-dismiss di 12 pesan, sekarang 23 pesan (+11) -> muncul kembali
+    expect(
+      shouldShowSummaryNudge({
+        messageCount: 23,
+        hasSummary: false,
+        summaryMessageCount: null,
+        hasNewMessages: false,
+        dismissedAtCount: 12,
+      }),
+    ).toBe(true);
   });
 });

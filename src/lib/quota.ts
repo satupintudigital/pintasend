@@ -128,7 +128,7 @@ export async function countAiRepliesThisMonth(tenantId: string): Promise<number>
       const startUtcIso = new Date(startWib).toISOString();
       const row = await queryChatD1One<{ count: number }>(
         'SELECT COALESCE(SUM(COALESCE(weight, 1)), 0) AS count FROM "AiUsageLog" ' +
-          "WHERE \"tenantId\" = ?1 AND feature = 'auto_reply' AND status = 'success' " +
+          "WHERE \"tenantId\" = ?1 AND feature IN ('auto_reply', 'chat_summary', 'ai_insights') AND status = 'success' " +
           'AND COALESCE("walletChargedIdr", 0) = 0 AND "createdAt" >= ?2',
         [tenantId, startUtcIso],
         d1,
@@ -140,7 +140,7 @@ export async function countAiRepliesThisMonth(tenantId: string): Promise<number>
   }
   const rows = await query<{ count: number }>(
     'SELECT COALESCE(SUM(COALESCE(weight, 1)), 0)::double precision AS count FROM "AiUsageLog" ' +
-      "WHERE \"tenantId\" = $1 AND feature = 'auto_reply' AND status = 'success' " +
+      "WHERE \"tenantId\" = $1 AND feature IN ('auto_reply', 'chat_summary', 'ai_insights') AND status = 'success' " +
       'AND COALESCE("walletChargedIdr", 0) = 0 AND "createdAt" >= $2',
     [tenantId, startWib],
   );
@@ -157,24 +157,24 @@ export async function countRawAiRepliesToday(
     if (d1) {
       const startUtcIso = new Date(startWib).toISOString();
       const row = await queryChatD1One<{ count: number }>(
-        'SELECT COUNT(*) AS count FROM "AiUsageLog" ' +
-          "WHERE \"tenantId\" = ?1 AND feature = 'auto_reply' AND status = 'success' " +
+        'SELECT COALESCE(SUM(COALESCE(weight, 1)), 0) AS count FROM "AiUsageLog" ' +
+          "WHERE \"tenantId\" = ?1 AND feature IN ('auto_reply', 'chat_summary', 'ai_insights') AND status = 'success' " +
           'AND "createdAt" >= ?2',
         [tenantId, startUtcIso],
         d1,
       );
-      return Number(row?.count ?? 0);
+      return Math.round(Number(row?.count ?? 0) * 100) / 100;
     }
   } catch {
     // Fallback ke Neon bila D1 sedang tidak tersedia.
   }
   const rows = await query<{ count: number }>(
-    'SELECT COUNT(*)::int AS count FROM "AiUsageLog" ' +
-      "WHERE \"tenantId\" = $1 AND feature = 'auto_reply' AND status = 'success' " +
+    'SELECT COALESCE(SUM(COALESCE(weight, 1)), 0)::double precision AS count FROM "AiUsageLog" ' +
+      "WHERE \"tenantId\" = $1 AND feature IN ('auto_reply', 'chat_summary', 'ai_insights') AND status = 'success' " +
       'AND "createdAt" >= $2',
     [tenantId, startWib],
   );
-  return rows[0]?.count ?? 0;
+  return Math.round(Number(rows[0]?.count ?? 0) * 100) / 100;
 }
 
 export async function countDemoOcrOverflowAiUnitsToday(
@@ -294,6 +294,26 @@ export async function checkAiReplyQuota(tenantId: string): Promise<QuotaCheck> {
   await kvPutRaw(key, JSON.stringify(cfg), AI_QUOTA_CONFIG_TTL_S).catch(() => {});
   const max = row.maxAiRepliesPerMonth + addonCount * ADDON_AI_REPLIES;
   return { ok: used < max, used, max };
+}
+
+export async function checkAiCreditBalance(
+  tenantId: string,
+  requiredCredit: number,
+): Promise<{ ok: boolean; used: number; max: number | null; requiredCredit: number }> {
+  const normalized =
+    Number.isFinite(requiredCredit) && requiredCredit > 0
+      ? Math.round(requiredCredit * 100) / 100
+      : 0;
+  const quota = await checkAiReplyQuota(tenantId);
+  if (normalized === 0 || quota.max === null) {
+    return { ok: true, used: quota.used, max: quota.max, requiredCredit: normalized };
+  }
+  return {
+    ok: Math.round((quota.used + normalized) * 100) / 100 <= quota.max,
+    used: quota.used,
+    max: quota.max,
+    requiredCredit: normalized,
+  };
 }
 
 export async function checkMessageQuota(tenantId: string): Promise<QuotaCheck> {

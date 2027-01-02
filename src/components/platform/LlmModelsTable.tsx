@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AiFeatureRouteRecord, AiPricingRule } from "@/lib/ai/modelAliases";
+import { DEFAULT_AI_INSIGHTS_CREDIT_COST, type AiFeatureRouteRecord, type AiPricingRule } from "@/lib/ai/modelAliases";
 import { formatRupiah } from "@/lib/format";
 import { notify as toast } from "@/lib/notify";
 import { LlmFeatureRoutesCard } from "./llm/LlmFeatureRoutesCard";
@@ -63,6 +63,8 @@ export function LlmModelsTable({
         ? String(initialGlobalPricing.overrideOutputPer1MUsd)
         : "",
     spendCap: String(initialGlobalPricing.monthlySpendCapIdr ?? 500000),
+    chatSummaryCreditCost: String(initialGlobalPricing.chatSummaryCreditCost ?? 2),
+    aiInsightsCreditCost: String(initialGlobalPricing.aiInsightsCreditCost ?? DEFAULT_AI_INSIGHTS_CREDIT_COST),
   }));
   const [fxBaseRate, setFxBaseRate] = useState<number>(
     initialGlobalPricing.baseUsdToIdrRate ?? initialGlobalPricing.usdToIdrRate ?? 16000,
@@ -196,10 +198,17 @@ export function LlmModelsTable({
           overrideInputPer1MUsd: global.overrideIn.trim() ? Number(global.overrideIn) : null,
           overrideOutputPer1MUsd: global.overrideOut.trim() ? Number(global.overrideOut) : null,
           monthlySpendCapIdr: global.spendCap.trim() ? Number(global.spendCap) : 500000,
+          chatSummaryCreditCost:
+            global.chatSummaryCreditCost.trim() === "" ? 2 : Number(global.chatSummaryCreditCost),
+          aiInsightsCreditCost:
+            global.aiInsightsCreditCost.trim() === ""
+              ? DEFAULT_AI_INSIGHTS_CREDIT_COST
+              : Number(global.aiInsightsCreditCost),
         }),
       });
       const data = (await res.json()) as {
         ok?: boolean;
+        rule?: AiPricingRule;
         tenantRules?: AiPricingRule[];
         error?: string;
       };
@@ -208,6 +217,12 @@ export function LlmModelsTable({
         return;
       }
       if (data.tenantRules) setTenantRules(data.tenantRules);
+      if (data.rule && data.rule.aiInsightsCreditCost != null) {
+        setGlobal((prev) => ({
+          ...prev,
+          aiInsightsCreditCost: String(data.rule!.aiInsightsCreditCost),
+        }));
+      }
       notify("ok", "Pengaturan harga LLM global/default disimpan.");
     } catch {
       notify("err", "Gagal menghubungi server");
@@ -351,6 +366,18 @@ export function LlmModelsTable({
           onRulesChange={setTenantRules}
           defaultUsdRate={effectiveSellFx}
           defaultMarkup={activeMarkup}
+          defaultChatSummaryCreditCost={
+            global.chatSummaryCreditCost.trim() === "" ||
+            !Number.isFinite(Number(global.chatSummaryCreditCost))
+              ? 2
+              : Number(global.chatSummaryCreditCost)
+          }
+          defaultAiInsightsCreditCost={
+            global.aiInsightsCreditCost.trim() === "" ||
+            !Number.isFinite(Number(global.aiInsightsCreditCost))
+              ? DEFAULT_AI_INSIGHTS_CREDIT_COST
+              : Number(global.aiInsightsCreditCost)
+          }
           notify={notify}
         />
       </div>

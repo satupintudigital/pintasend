@@ -30,6 +30,8 @@ export interface Principal {
   name: string | null;
   role: Role;
   tenantId: string;
+  impersonatedTenantId?: string | null;
+  originalAdminRole?: Role | null;
 }
 
 const KNOWN_ROLES = new Set<Role>(["member", "supervisor", "tenant_admin", "owner", "platform_admin"]);
@@ -47,6 +49,16 @@ export function roleAtLeast(role: Role, min: Role): boolean {
 /** Apakah principal adalah operator platform (lintas-tenant). */
 export function isPlatformAdmin(p: Principal): boolean {
   return p.role === "platform_admin";
+}
+
+/** Apakah principal sedang berada dalam mode impersonasi tenant oleh superadmin. */
+export function isImpersonating(p: Principal): boolean {
+  return Boolean(p.impersonatedTenantId);
+}
+
+/** Apakah status unread inbox harus dipertahankan (mode impersonasi atau platform_admin). */
+export function shouldPreserveInboxUnread(p: Principal): boolean {
+  return isImpersonating(p) || isPlatformAdmin(p);
 }
 
 /** Apakah principal punya hak owner-level pada tenant (owner | platform_admin). */
@@ -81,6 +93,8 @@ export interface SessionLike {
     name?: string | null;
     role?: string | null;
     tenantId?: string | null;
+    impersonatedTenantId?: string | null;
+    originalAdminRole?: string | null;
   } | null;
 }
 
@@ -94,6 +108,8 @@ export function parsePrincipal(session: SessionLike | null): Principal | null {
     name: u.name ?? null,
     role: normalizeRole(u.role),
     tenantId: u.tenantId ?? "",
+    impersonatedTenantId: u.impersonatedTenantId ?? null,
+    originalAdminRole: u.originalAdminRole ? normalizeRole(u.originalAdminRole) : null,
   };
 }
 

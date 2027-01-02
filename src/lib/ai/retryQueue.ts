@@ -1,13 +1,15 @@
-import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
+import { changesChatD1, getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { uuidv7 } from "@/lib/uuidv7";
 import { markWorkSignal } from "@/lib/workSignal";
 import { getAiBotConfig } from "./knowledgeStore";
 import { RETRYABLE_HTTP_STATUSES } from "./providers/types";
 
 export const AI_RETRY_DELAY_MS = 5 * 60 * 1000; // 5 minutes
+export const AI_RETRY_LOCK_STALE_MS = 5 * 60 * 1000; // Reclaim stuck processing locks after 5 minutes
 
 export type AiRetryJobStatus =
   | "pending"
+  | "processing"
   | "sent"
   | "cancelled_superseded"
   | "cancelled_handled"
@@ -101,9 +103,19 @@ async function updateJobStatus(
   );
 }
 
+async function claimAiRetryJob(id: string, staleCutoffIso: string): Promise<boolean> {
+  const changes = await changesChatD1(
+    'UPDATE "AiRetryJob" SET "status" = \'processing\', "updatedAt" = ? ' +
+      'WHERE "id" = ? AND ("status" = \'pending\' OR ("status" = \'processing\' AND "updatedAt" <= ?))',
+    [new Date().toISOString(), id, staleCutoffIso],
+  );
+  return changes > 0;
+}
+
 export interface ProcessAiRetrySummary {
   due: number;
   sent: number;
+  skippedClaimed: number;
   cancelledSuperseded: number;
   cancelledHandled: number;
   cancelledDisabled: number;
@@ -117,22 +129,35 @@ export async function processDueAiRetryJobs(
   const summary: ProcessAiRetrySummary = {
     due: 0,
     sent: 0,
+    skippedClaimed: 0,
     cancelledSuperseded: 0,
     cancelledHandled: 0,
     cancelledDisabled: 0,
     failed: 0,
   };
 
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const staleCutoffIso = new Date(nowMs - AI_RETRY_LOCK_STALE_MS).toISOString();
   const safeLimit = Math.min(100, Math.max(1, Math.floor(limit)));
   const dueJobs = await queryChatD1<AiRetryJobRow>(
-    'SELECT * FROM "AiRetryJob" WHERE "status" = \'pending\' AND "scheduledAt" <= ? ORDER BY "scheduledAt" ASC LIMIT ?',
-    [nowIso, safeLimit],
+    'SELECT * FROM "AiRetryJob" ' +
+      'WHERE ("status" = \'pending\' AND "scheduledAt" <= ?) ' +
+      'OR ("status" = \'processing\' AND "updatedAt" <= ?) ' +
+      'ORDER BY "scheduledAt" ASC LIMIT ?',
+    [nowIso, staleCutoffIso, safeLimit],
   );
   summary.due = dueJobs.length;
   if (dueJobs.length === 0) return summary;
 
   for (const job of dueJobs) {
+    // 0. Atomic claim so overlapping cron ticks never double-send the same job
+    const claimed = await claimAiRetryJob(job.id, staleCutoffIso);
+    if (!claimed) {
+      summary.skippedClaimed++;
+      continue;
+    }
+
     // 1. Ensure AI bot is still enabled for this tenant
     const config = await getAiBotConfig(job.tenantId).catch(() => null);
     if (!config || !config.isActive) {
@@ -144,7 +169,7 @@ export async function processDueAiRetryJobs(
     // 2. Guard against newer incoming user message or operator reply
     const since = job.triggerMessageCreatedAt || job.createdAt;
     const newerMsgs = await queryChatD1<{ direction: string; senderType: string | null }>(
-      'SELECT "direction", "senderType" FROM "Message" WHERE "conversationId" = ? AND "createdAt" > ? ORDER BY "createdAt" DESC LIMIT 5',
+      'SELECT "direction", "senderType" FROM "MessageLog" WHERE "conversationId" = ? AND "createdAt" > ? ORDER BY "createdAt" DESC LIMIT 5',
       [job.conversationId, since],
     ).catch(() => []);
 

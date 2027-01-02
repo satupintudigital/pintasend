@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TOS_LAST_UPDATED_LABEL } from "@/lib/tos";
 
 export default function PrivacyPage() {
   return (
@@ -12,7 +13,7 @@ export default function PrivacyPage() {
       <h1 className="mt-6 text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
         Kebijakan Privasi
       </h1>
-      <p className="mt-2 text-sm text-fg-faint">Terakhir diperbarui: 21 Agustus 2026</p>
+      <p className="mt-2 text-sm text-fg-faint">Terakhir diperbarui: {TOS_LAST_UPDATED_LABEL}</p>
 
       <div className="mt-10 space-y-8 text-sm leading-relaxed text-fg-muted">
         {/* 1. Pengantar */}
@@ -101,6 +102,12 @@ export default function PrivacyPage() {
             <li>Mengelola akun, perangkat, dan API key</li>
             <li>Menjaga keamanan, mencegah spam, dan memantau operasional</li>
             <li>Pemenuhan kewajiban hukum terkait data transaksi</li>
+            <li>
+              Pelatihan dan peningkatan model AI menggunakan data akun demo yang sudah
+              di-masking (PII dihapus/disamarkan) — hanya untuk akun demo yang pemiliknya
+              menyetujui Syarat &amp; Ketentuan; dapat ditarik kapan saja melalui kanal
+              privasi
+            </li>
           </ul>
         </section>
 

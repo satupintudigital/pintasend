@@ -24,7 +24,7 @@ import {
 } from "@/components/form";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { RefreshButton } from "@/components/ui/RefreshButton";
 import { Checkbox } from "@/components/ui/controls";
@@ -150,7 +150,6 @@ export function PersonaPanel({ canManage }: { canManage: boolean }) {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [deletingPersona, setDeletingPersona] = useState<PersonaItem | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [uploadingTarget, setUploadingTarget] = useState<string | null>(null);
 
@@ -363,12 +362,10 @@ export function PersonaPanel({ canManage }: { canManage: boolean }) {
     }
   }
 
-  async function confirmRemove() {
-    if (!deletingPersona) return;
-    const res = await fetch(`/api/bot/personas/${deletingPersona.id}`, { method: "DELETE" });
+  async function removePersona(target: PersonaItem) {
+    const res = await fetch(`/api/bot/personas/${target.id}`, { method: "DELETE" });
     const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !json.ok) throw new Error(json.error ?? "Gagal menghapus persona");
-    setDeletingPersona(null);
     notify.success("Persona berhasil dihapus.");
     await load();
   }
@@ -452,10 +449,15 @@ export function PersonaPanel({ canManage }: { canManage: boolean }) {
                     <PencilSimple size={13} aria-hidden="true" />
                     Ubah
                   </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setDeletingPersona(p)}>
+                  <HoldToDeleteButton
+                    variant="ghost"
+                    size="sm"
+                    label={`Hapus persona ${p.name}`}
+                    onDelete={() => removePersona(p)}
+                  >
                     <Trash size={13} className="text-rose-600" aria-hidden="true" />
                     <span className="text-rose-600">Hapus</span>
-                  </Button>
+                  </HoldToDeleteButton>
                 </div>
               ) : null}
             </li>
@@ -914,21 +916,6 @@ export function PersonaPanel({ canManage }: { canManage: boolean }) {
         </div>
       </FormDialog>
 
-      <ConfirmDialog
-        open={Boolean(deletingPersona)}
-        onOpenChange={(open) => {
-          if (!open) setDeletingPersona(null);
-        }}
-        title="Hapus persona AI?"
-        description={
-          deletingPersona
-            ? `Hapus persona "${deletingPersona.name}"? Percakapan lama akan kembali ke persona global.`
-            : ""
-        }
-        confirmLabel="Hapus Persona"
-        tone="danger"
-        onConfirm={confirmRemove}
-      />
     </section>
   );
 }

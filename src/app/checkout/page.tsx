@@ -200,7 +200,7 @@ function CheckoutContent() {
     if (mode === "ai_wallet") {
       const amt = Math.max(AI_WALLET_MIN_TOPUP_IDR, Math.trunc(walletAmountIdr));
       return {
-        rows: [{ label: "Top-Up Saldo AI Wallet (1:1 · hemat 35%)", value: rupiah(amt) }],
+        rows: [{ label: "Top-Up Saldo AI Wallet (bonus saldo · hemat 35%)", value: rupiah(amt) }],
         total: amt,
       };
     }
@@ -405,7 +405,7 @@ function CheckoutContent() {
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-fg-faint">
-                  Saldo masuk 1:1 (tanpa potongan). Pemakaian AI di luar kuota paket otomatis mendapat diskon 35%.
+                  Bonus saldo: top-up Rp 99.000 jadi Rp 100.000, Rp 250.000 jadi Rp 260.000, Rp 500.000 jadi Rp 540.000, Rp 1.000.000 jadi Rp 1.100.000. Nominal lain masuk 1:1. Pemakaian AI di luar kuota paket otomatis mendapat diskon 35%.
                 </p>
               </div>
             </div>

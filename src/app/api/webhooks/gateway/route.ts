@@ -46,6 +46,7 @@ import {
 import { getRequestId, logEvent } from "@/lib/requestLogger";
 import { getBotRulesCached, matchBotRule } from "@/lib/botRules";
 import { maybeRunAiAutoReply } from "@/lib/ai/autoResponder";
+import { coalesceAndRunAiTurn } from "@/lib/ai/turnCoalescer";
 import {
   MEDIA_BLOCKED_AI_MESSAGE,
   OCR_NOT_CONFIGURED_MESSAGE,
@@ -69,6 +70,7 @@ import {
 } from "@/lib/inbox/conversationStore";
 import { publishRealtimeEvent } from "@/lib/realtime/publisher";
 import { gateway, GatewayError } from "@/lib/gateway";
+import { isTenantTrialExpired, stopTenantDevicesForExpiredTrial } from "@/lib/trialEnforcement";
 import {
   extractPhoneCusFromWebhookData,
   isLidJid,
@@ -194,6 +196,14 @@ export async function POST(req: Request) {
     }
     logEvent(level, "webhook_unknown_session", requestId, { sessionId, detail });
     return Response.json({ ok: true, skipped: "unknown session" }, { headers: { "x-request-id": requestId } });
+  }
+
+  // Masa demo tenant sudah habis: hentikan seluruh proses (bot, AI, OCR) dan
+  // putuskan koneksi WhatsApp device tenant.
+  if (await isTenantTrialExpired(device.tenantId)) {
+    runAfterResponse(stopTenantDevicesForExpiredTrial(device.tenantId).catch(() => {}));
+    logEvent("info", "webhook_trial_expired_skipped", requestId, { tenantId: device.tenantId });
+    return Response.json({ ok: true, skipped: "trial expired" }, { headers: { "x-request-id": requestId } });
   }
 
   // 2b. Catat pesan MASUK ke riwayat (best-effort — gagal log tidak menghalangi
@@ -718,7 +728,7 @@ export async function POST(req: Request) {
             });
           }
         } else if (conv && channelAccountId) {
-          await runAfterResponse(
+          const runDirectAi = (combinedText: string) =>
             maybeRunAiAutoReply({
               tenantId: device.tenantId,
               conversationId: conv.id,
@@ -729,9 +739,20 @@ export async function POST(req: Request) {
               channelExternalId: device.sessionId,
               channelConfigJson: "{}",
               externalThreadId: conv.externalThreadId,
-              incomingText: bodyText,
+              incomingText: combinedText,
               contactName: null,
-            }).catch((aiErr) =>
+            });
+          const aiWork = inboundLogId
+            ? coalesceAndRunAiTurn({
+                tenantId: device.tenantId,
+                conversationId: conv.id,
+                triggerMessageId: inboundLogId,
+                fallbackText: bodyText,
+                runTurn: (combinedText) => runDirectAi(combinedText),
+              })
+            : runDirectAi(bodyText);
+          await runAfterResponse(
+            aiWork.catch((aiErr) =>
               logEvent("warn", "ai_auto_reply_failed", requestId, {
                 tenantId: device.tenantId,
                 detail: String(aiErr),

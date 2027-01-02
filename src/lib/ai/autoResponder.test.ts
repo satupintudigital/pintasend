@@ -19,6 +19,25 @@ import { getPlatformDemoTenantId } from "./demoPersonaAccess";
 import { switchConversationToTemplate } from "./demoPersonaSwitch";
 import { resolveCommerceConnectorForPersona } from "@/lib/integrations/nalaniaga/connectorStore";
 import { runNalaniagaPlanner } from "@/lib/integrations/nalaniaga/nalaniagaPlanner";
+import { publishRealtimeEvent } from "@/lib/realtime/publisher";
+import { generateConversationSummary } from "./chatSummary";
+import { notifyWaitingQueueOperators } from "@/lib/notifications/waitingQueueNotifier";
+
+vi.mock("./chatSummary", () => ({
+  generateConversationSummary: vi.fn().mockResolvedValue({
+    ok: false,
+    code: "no_messages",
+    creditCost: 2,
+  }),
+}));
+
+vi.mock("@/lib/notifications/waitingQueueNotifier", () => ({
+  notifyWaitingQueueOperators: vi.fn().mockResolvedValue({
+    sent: 0,
+    pruned: 0,
+    skipped: true,
+  }),
+}));
 
 vi.mock("@/lib/inbox/conversationStore", () => ({
   setConversationPersona: vi.fn().mockResolvedValue(undefined),
@@ -639,7 +658,7 @@ describe("maybeRunAiAutoReply", () => {
     expect(callGeminiJson).not.toHaveBeenCalled();
   });
 
-  it("applies local spam penalty with 0 LLM calls on gibberish input", async () => {
+  it("applies local spam penalty silently with 0 LLM calls and no warning message to user", async () => {
     vi.mocked(getAiBotConfig).mockResolvedValue({
       tenantId: "t1",
       isActive: true,
@@ -663,14 +682,10 @@ describe("maybeRunAiAutoReply", () => {
     });
 
     const res = await maybeRunAiAutoReply({ ...baseInput, incomingText: "???????" });
-    expect(res.handled).toBe(true);
+    expect(res).toEqual({ handled: false, escalated: false });
     expect(callGeminiJson).not.toHaveBeenCalled();
     expect(applyTrustPenalty).toHaveBeenCalledOnce();
-    expect(sendMock).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ body: expect.stringContaining("Level: 4/5") }),
-    );
+    expect(sendMock).not.toHaveBeenCalled();
   });
 
   it("sends multimedia + button menu fallback with 0 LLM calls when AI is disabled", async () => {
@@ -1206,6 +1221,122 @@ describe("maybeRunAiAutoReply", () => {
     expect(callGeminiJson).toHaveBeenCalledTimes(1);
   });
 
+  it("falls back to standard bot and logs error when getTenantConfig throws for non-demo tenant", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      isActive: true,
+      channels: ["whatsapp_baileys"],
+      tone: "ramah",
+      escalationKeywords: [],
+      escalationMessage: "",
+      businessName: "Toko",
+      businessDescription: "",
+      greetingMessage: "",
+      fallbackMenuEnabled: false,
+      fallbackMenuText: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackInvalidReply: "",
+      llmModel: null,
+    } as never);
+    vi.mocked(getTenantConfig).mockRejectedValueOnce(new Error("column t.firstPaidAt does not exist"));
+    vi.mocked(getTenantActivation).mockResolvedValueOnce({
+      activatedAt: "2026-12-01T00:00:00.000Z",
+      suspendedAt: null,
+      planId: "00000000-0000-7000-8000-000000000102",
+      trialEndsAt: null,
+      trialExpired: false,
+      pending: false,
+    });
+    vi.mocked(getBotRulesCached).mockResolvedValueOnce([
+      { id: "r1", keyword: "halo", matchType: "contains", response: "Fallback aman!", isActive: true, action: "reply" },
+    ] as never);
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-fb", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({
+      ...baseInput,
+      channelType: "whatsapp_baileys",
+      incomingText: "halo admin",
+    });
+
+    expect(res).toEqual({ handled: true });
+    expect(errSpy).toHaveBeenCalledWith(
+      "[autoResponder] getTenantConfig failed:",
+      expect.objectContaining({ detail: "column t.firstPaidAt does not exist" }),
+    );
+    expect(callGeminiJson).not.toHaveBeenCalled();
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ body: "Fallback aman!" }),
+    );
+    errSpy.mockRestore();
+  });
+
+  it("still runs AI for Demo 14 Hari tenant when getTenantConfig throws", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(getAiBotConfig).mockResolvedValue({
+      isActive: true,
+      channels: ["whatsapp_baileys"],
+      tone: "ramah",
+      escalationKeywords: [],
+      escalationMessage: "",
+      businessName: "Toko Demo",
+      businessDescription: "",
+      greetingMessage: "",
+      fallbackMenuEnabled: false,
+      fallbackMenuText: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackInvalidReply: "",
+      llmModel: null,
+    } as never);
+    vi.mocked(getTenantConfig).mockRejectedValueOnce(new Error("column t.firstPaidAt does not exist"));
+    vi.mocked(getTenantActivation).mockResolvedValueOnce({
+      activatedAt: "2026-12-22T00:00:00.000Z",
+      suspendedAt: null,
+      planId: "00000000-0000-7000-8000-000000000104",
+      trialEndsAt: "2027-01-05T00:00:00.000Z",
+      trialExpired: false,
+      pending: false,
+    });
+    vi.mocked(listKnowledgeEntries).mockResolvedValueOnce([]);
+    vi.mocked(callGeminiJson).mockResolvedValueOnce({
+      ok: true,
+      model: "gemini-3.5-flash-lite",
+      latencyMs: 80,
+      usage: { promptTokens: 40, candidatesTokens: 12, totalTokens: 52 },
+      data: { reply: "Tetap jalan di Demo!", shouldEscalate: false, isOffTopic: false, leadCapture: null },
+    });
+    const sendMock = vi.fn().mockResolvedValue({ externalMessageId: "m-demo-fb", status: "sent" });
+    vi.mocked(getChannelAdapter).mockReturnValue({
+      type: "whatsapp_baileys",
+      normalizeInbound: vi.fn(),
+      sendMessage: sendMock,
+    });
+
+    const res = await maybeRunAiAutoReply({
+      ...baseInput,
+      channelType: "whatsapp_baileys",
+      incomingText: "Ada promo?",
+    });
+
+    expect(res).toEqual({ handled: true, escalated: false });
+    expect(errSpy).toHaveBeenCalledWith(
+      "[autoResponder] getTenantConfig failed:",
+      expect.objectContaining({ detail: "column t.firstPaidAt does not exist" }),
+    );
+    expect(callGeminiJson).toHaveBeenCalledTimes(1);
+    errSpy.mockRestore();
+  });
+
   describe("demo #persona commands (Plan A Task 4)", () => {
     const demoTenantId = getPlatformDemoTenantId();
 
@@ -1521,6 +1652,160 @@ describe("maybeRunAiAutoReply", () => {
           prompt: expect.stringContaining("sedang tidak tersedia sementara"),
         }),
       );
+    });
+  });
+
+  describe("enqueueWaitingList handoff notifications & summary", () => {
+    const escalationBotConfig = {
+      tenantId: "t1",
+      isActive: true,
+      personaName: "AI",
+      systemPrompt: "SOP",
+      escalationMessage: "Saya hubungkan ke CS ya.",
+      escalationKeywords: ["cs", "admin"],
+      channels: ["livechat"],
+      fallbackMenuEnabled: false,
+      fallbackMenuGreeting: "",
+      fallbackMenuMediaUrl: null,
+      fallbackMenuMediaType: null,
+      fallbackButtons: [],
+      fallbackWhatsappMode: "text_menu" as const,
+    };
+
+    beforeEach(() => {
+      vi.mocked(getAiBotConfig).mockResolvedValue(escalationBotConfig);
+      vi.mocked(getChannelAdapter).mockReturnValue({
+        type: "livechat",
+        normalizeInbound: vi.fn(),
+        sendMessage: vi.fn().mockResolvedValue({ externalMessageId: "m-wq", status: "sent" }),
+      });
+      vi.mocked(query).mockResolvedValue([]);
+      vi.mocked(generateConversationSummary).mockResolvedValue({
+        ok: false,
+        code: "no_messages",
+        creditCost: 2,
+      });
+      vi.mocked(notifyWaitingQueueOperators).mockResolvedValue({
+        sent: 1,
+        pruned: 0,
+        skipped: false,
+      });
+    });
+
+    it("publishes waiting_queue.updated, runs handoff summary, and notifies operators with intent when !alreadyWaiting", async () => {
+      vi.mocked(generateConversationSummary).mockResolvedValueOnce({
+        ok: true,
+        creditCost: 2,
+        summary: {
+          conversationId: "conv-1",
+          tenantId: "t1",
+          summaryText: "Pelanggan meminta bantuan pembayaran invoice.",
+          intent: "Bantuan pembayaran",
+          keyPoints: ["Perlu cek invoice"],
+          nextAction: "Verifikasi bukti transfer",
+          messageCount: 3,
+          lastMessageId: "m3",
+          generatedBy: "handoff",
+          creditCost: 2,
+          model: "gemini-3.5-flash-lite",
+          createdAt: "2027-01-01T00:00:00.000Z",
+          updatedAt: "2027-01-01T00:00:00.000Z",
+        },
+      });
+
+      const res = await maybeRunAiAutoReply({
+        ...baseInput,
+        incomingText: "Tolong sambungkan ke CS",
+      });
+
+      expect(res).toEqual({ handled: true, escalated: true });
+      expect(publishRealtimeEvent).toHaveBeenCalledWith({
+        tenantId: "t1",
+        type: "waiting_queue.updated",
+        payload: {
+          conversationId: "conv-1",
+          contactName: "Budi",
+          preview: "Tolong sambungkan ke CS",
+        },
+      });
+      expect(generateConversationSummary).toHaveBeenCalledWith({
+        tenantId: "t1",
+        conversationId: "conv-1",
+        trigger: "handoff",
+      });
+      expect(notifyWaitingQueueOperators).toHaveBeenCalledWith({
+        tenantId: "t1",
+        conversationId: "conv-1",
+        contactName: "Budi",
+        preview: "Tolong sambungkan ke CS",
+        intent: "Bantuan pembayaran",
+        reason: "keyword",
+      });
+    });
+
+    it("still succeeds and notifies with intent: null when summary throws or returns quota_exceeded", async () => {
+      vi.mocked(generateConversationSummary).mockRejectedValueOnce(new Error("LLM timeout"));
+      vi.mocked(notifyWaitingQueueOperators).mockRejectedValueOnce(new Error("Push gateway down"));
+
+      const res1 = await maybeRunAiAutoReply({
+        ...baseInput,
+        incomingText: "Tolong sambungkan ke CS",
+      });
+      expect(res1).toEqual({ handled: true, escalated: true });
+      expect(notifyWaitingQueueOperators).toHaveBeenLastCalledWith({
+        tenantId: "t1",
+        conversationId: "conv-1",
+        contactName: "Budi",
+        preview: "Tolong sambungkan ke CS",
+        intent: null,
+        reason: "keyword",
+      });
+
+      vi.mocked(generateConversationSummary).mockResolvedValueOnce({
+        ok: false,
+        code: "quota_exceeded",
+        creditCost: 2,
+        used: 50,
+        max: 50,
+      });
+
+      const res2 = await maybeRunAiAutoReply({
+        ...baseInput,
+        incomingText: "Hubungkan admin sekarang",
+      });
+      expect(res2).toEqual({ handled: true, escalated: true });
+      expect(notifyWaitingQueueOperators).toHaveBeenLastCalledWith({
+        tenantId: "t1",
+        conversationId: "conv-1",
+        contactName: "Budi",
+        preview: "Hubungkan admin sekarang",
+        intent: null,
+        reason: "keyword",
+      });
+    });
+
+    it("does not trigger waiting_queue.updated, summary, or push when alreadyWaiting is true", async () => {
+      vi.mocked(query).mockImplementation(async (sql: string) => {
+        if (sql.includes('SELECT id FROM "AgentWaitingQueue"')) {
+          return [{ id: "wq-existing" }] as never;
+        }
+        return [] as never;
+      });
+
+      const res = await maybeRunAiAutoReply({
+        ...baseInput,
+        incomingText: "Tolong sambungkan ke CS",
+      });
+
+      expect(res).toEqual({ handled: true, escalated: true });
+      expect(publishRealtimeEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "conversation.updated" }),
+      );
+      expect(publishRealtimeEvent).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "waiting_queue.updated" }),
+      );
+      expect(generateConversationSummary).not.toHaveBeenCalled();
+      expect(notifyWaitingQueueOperators).not.toHaveBeenCalled();
     });
   });
 });

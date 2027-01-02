@@ -16,6 +16,7 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { FormDialog } from "@/components/form/FormDialog";
@@ -23,6 +24,7 @@ import { FormField, FormInput, FormTextarea } from "@/components/form/FormFields
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { Dialog } from "@/components/ui/Dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { formatDateTime, formatNumber } from "@/lib/format";
@@ -113,7 +115,6 @@ export function BroadcastTable() {
 
   // Confirm dialogs
   const [startingTarget, setStartingTarget] = useState<BroadcastRow | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<BroadcastRow | null>(null);
 
   // Detail dialog
   const [detailOpen, setDetailOpen] = useState(false);
@@ -299,29 +300,30 @@ export function BroadcastTable() {
     await fetchBroadcasts();
   }, [startingTarget, fetchBroadcasts]);
 
-  const handleConfirmDeleteOrCancel = useCallback(async () => {
-    if (!deleteTarget) return;
-    const isDraft = deleteTarget.status === "draft";
-    const res = await fetch(`/api/platform/broadcasts/${deleteTarget.id}`, {
-      method: "DELETE",
-    });
-    const data = (await res.json().catch(() => null)) as {
-      mode?: "deleted" | "cancelled";
-      error?: string;
-    } | null;
-    if (!res.ok) {
-      throw new Error(
-        data?.error ?? (isDraft ? "Gagal menghapus draft broadcast" : "Gagal membatalkan broadcast"),
+  const handleDeleteOrCancel = useCallback(
+    async (target: BroadcastRow) => {
+      const isDraft = target.status === "draft";
+      const res = await fetch(`/api/platform/broadcasts/${target.id}`, {
+        method: "DELETE",
+      });
+      const data = (await res.json().catch(() => null)) as {
+        mode?: "deleted" | "cancelled";
+        error?: string;
+      } | null;
+      if (!res.ok) {
+        throw new Error(
+          data?.error ?? (isDraft ? "Gagal menghapus draft broadcast" : "Gagal membatalkan broadcast"),
+        );
+      }
+      notify.success(
+        data?.mode === "deleted"
+          ? "Draft broadcast berhasil dihapus."
+          : "Broadcast berhasil dibatalkan.",
       );
-    }
-    setDeleteTarget(null);
-    notify.success(
-      data?.mode === "deleted"
-        ? "Draft broadcast berhasil dihapus."
-        : "Broadcast berhasil dibatalkan.",
-    );
-    await fetchBroadcasts();
-  }, [deleteTarget, fetchBroadcasts]);
+      await fetchBroadcasts();
+    },
+    [fetchBroadcasts],
+  );
 
   const columns = useMemo<DataTableColumnDef<BroadcastRow>[]>(
     () => [
@@ -398,66 +400,56 @@ export function BroadcastTable() {
           const isDraft = b.status === "draft";
           const isCancellable = b.status === "running" || b.status === "scheduled";
           return (
-            <div className="flex flex-wrap items-center justify-end gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                title="Detail & Ringkasan Job"
-                onClick={() => void openDetailDialog(b)}
-              >
-                <Eye size={13} weight="bold" aria-hidden="true" />
-                Detail
-              </Button>
-              {isDraft ? (
-                <>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    title="Edit Draft"
-                    onClick={() => openEditDialog(b)}
-                  >
-                    <PencilSimple size={13} weight="bold" aria-hidden="true" />
-                    Edit
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    title="Mulai Broadcast"
-                    onClick={() => setStartingTarget(b)}
-                  >
-                    <PaperPlaneTilt size={13} weight="bold" aria-hidden="true" />
-                    Start
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                    title="Hapus Draft"
-                    onClick={() => setDeleteTarget(b)}
-                  >
-                    <Trash size={13} weight="bold" aria-hidden="true" />
-                    Hapus
-                  </Button>
-                </>
-              ) : null}
-              {isCancellable ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                  title="Batalkan Broadcast"
-                  onClick={() => setDeleteTarget(b)}
-                >
-                  <Prohibit size={13} weight="bold" aria-hidden="true" />
-                  Batalkan
-                </Button>
-              ) : null}
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Detail",
+                  ariaLabel: `Detail broadcast ${b.name}`,
+                  icon: <Eye size={15} weight="bold" aria-hidden="true" />,
+                  onClick: () => void openDetailDialog(b),
+                },
+                {
+                  label: "Edit",
+                  ariaLabel: `Edit draft ${b.name}`,
+                  icon: <PencilSimple size={15} weight="bold" aria-hidden="true" />,
+                  hidden: !isDraft,
+                  onClick: () => openEditDialog(b),
+                },
+                {
+                  label: "Start",
+                  ariaLabel: `Mulai broadcast ${b.name}`,
+                  icon: <PaperPlaneTilt size={15} weight="bold" aria-hidden="true" />,
+                  tone: "accent",
+                  hidden: !isDraft,
+                  onClick: () => setStartingTarget(b),
+                },
+                {
+                  label: "Hapus draft",
+                  ariaLabel: `Hapus draft ${b.name}`,
+                  icon: <Trash size={15} weight="bold" aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  hidden: !isDraft,
+                  onClick: () => handleDeleteOrCancel(b),
+                },
+                {
+                  label: "Batalkan",
+                  ariaLabel: `Batalkan broadcast ${b.name}`,
+                  icon: <Prohibit size={15} weight="bold" aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  hidden: !isCancellable,
+                  onClick: () => handleDeleteOrCancel(b),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [openDetailDialog, openEditDialog],
+    [handleDeleteOrCancel, openDetailDialog, openEditDialog],
   );
 
   const jobColumns = useMemo<DataTableColumnDef<BroadcastJobRow>[]>(
@@ -578,27 +570,29 @@ export function BroadcastTable() {
                       <PaperPlaneTilt size={13} weight="bold" aria-hidden="true" />
                       Start
                     </Button>
-                    <Button
+                    <HoldToDeleteButton
                       variant="ghost"
                       size="sm"
+                      label={`Hapus draft ${b.name}`}
+                      onDelete={() => handleDeleteOrCancel(b)}
                       className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                      onClick={() => setDeleteTarget(b)}
                     >
                       <Trash size={13} weight="bold" aria-hidden="true" />
                       Hapus
-                    </Button>
+                    </HoldToDeleteButton>
                   </>
                 ) : null}
                 {isCancellable ? (
-                  <Button
+                  <HoldToDeleteButton
                     variant="ghost"
                     size="sm"
+                    label={`Batalkan broadcast ${b.name}`}
+                    onDelete={() => handleDeleteOrCancel(b)}
                     className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                    onClick={() => setDeleteTarget(b)}
                   >
                     <Prohibit size={13} weight="bold" aria-hidden="true" />
                     Batalkan
-                  </Button>
+                  </HoldToDeleteButton>
                 ) : null}
               </div>
             </div>
@@ -687,35 +681,6 @@ export function BroadcastTable() {
         onConfirm={handleConfirmStart}
       />
 
-      {/* Delete Draft / Cancel Running Confirm */}
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-        title={
-          deleteTarget?.status === "draft"
-            ? "Hapus Draft Broadcast?"
-            : "Batalkan Broadcast?"
-        }
-        description={
-          deleteTarget?.status === "draft" ? (
-            <>
-              Draft <strong>{deleteTarget.name}</strong> akan <strong>dihapus permanen</strong>{" "}
-              dari database karena belum pernah dikirim. Tindakan ini tidak dapat dibatalkan.
-            </>
-          ) : (
-            <>
-              Broadcast <strong>{deleteTarget?.name}</strong> berstatus{" "}
-              <strong>{deleteTarget?.status}</strong> akan <strong>dibatalkan</strong> (soft-cancel).
-              Riwayat job yang sudah terkirim tetap tersimpan.
-            </>
-          )
-        }
-        confirmLabel={deleteTarget?.status === "draft" ? "Hapus Permanen" : "Batalkan Broadcast"}
-        tone="danger"
-        onConfirm={handleConfirmDeleteOrCancel}
-      />
 
       {/* Detail & Job Summary Dialog */}
       <Dialog

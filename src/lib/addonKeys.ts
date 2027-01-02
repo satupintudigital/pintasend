@@ -69,8 +69,15 @@ export const OCR_OVERAGE_PRICE_IDR: Record<OcrTier, number> = {
 
 /** Diskon tarif otomatis saat saldo AI Wallet dipakai di luar kuota paket (−35%). */
 export const AI_WALLET_PREPAID_DISCOUNT = 0.35;
-/** Minimal top-up saldo AI Wallet 1:1 (Rupiah). */
+/** Minimal top-up saldo AI Wallet (Rupiah). */
 export const AI_WALLET_MIN_TOPUP_IDR = 50_000;
+/** Bonus saldo tetap per nominal top-up (nominal lain 1:1). */
+export const AI_WALLET_TOPUP_BONUS_IDR: Record<number, number> = {
+  99_000: 1_000, // → saldo Rp 100.000
+  250_000: 10_000, // → saldo Rp 260.000
+  500_000: 40_000, // → saldo Rp 540.000
+  1_000_000: 100_000, // → saldo Rp 1.100.000
+};
 
 /** Key add-on kuota yang mendukung stacking (TenantAddon.quantity > 1). */
 export const STACKABLE_ADDON_KEYS = new Set<string>([

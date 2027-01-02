@@ -17,6 +17,7 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import {
@@ -27,7 +28,7 @@ import {
 } from "@/components/form";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { Input } from "@/components/ui/controls";
 import { normalizeChatId } from "@/lib/chat";
@@ -111,7 +112,6 @@ export default function LabelDetailPage() {
   const [contactsLoading, setContactsLoading] = useState(false);
   const [contactsError, setContactsError] = useState<string | null>(null);
 
-  const [removingChat, setRemovingChat] = useState<ChatEntry | null>(null);
 
   const form = useForm<AddChatValues>({
     resolver: zodResolver(addChatSchema),
@@ -240,21 +240,21 @@ export default function LabelDetailPage() {
     }
   }
 
-  async function confirmRemove() {
-    if (!removingChat) return;
-    const target = removingChat;
-    const res = await fetch(
-      `/api/labels/${labelId}/chats/${encodeURIComponent(target.chatId)}`,
-      { method: "DELETE" },
-    );
-    const data = await readJson<Record<string, unknown>>(res);
-    if (!res.ok) {
-      throw new Error(data.error ?? "Gagal menghapus chat dari label");
-    }
-    setRemovingChat(null);
-    notify.success("Chat dihapus dari label.");
-    await loadLabel();
-  }
+  const removeChat = useCallback(
+    async (target: ChatEntry) => {
+      const res = await fetch(
+        `/api/labels/${labelId}/chats/${encodeURIComponent(target.chatId)}`,
+        { method: "DELETE" },
+      );
+      const data = await readJson<Record<string, unknown>>(res);
+      if (!res.ok) {
+        throw new Error(data.error ?? "Gagal menghapus chat dari label");
+      }
+      notify.success("Chat dihapus dari label.");
+      await loadLabel();
+    },
+    [labelId, loadLabel],
+  );
 
   const columns = useMemo<DataTableColumnDef<ChatEntry>[]>(
     () => [
@@ -330,21 +330,23 @@ export default function LabelDetailPage() {
         cell: ({ row }) => {
           const chat = row.original;
           return (
-            <Button
-              variant="ghost"
-              size="icon"
-              title="Hapus dari label"
-              aria-label={`Hapus ${chat.chatId} dari label`}
-              onClick={() => setRemovingChat(chat)}
-              className="text-fg-faint hover:bg-rose-50 hover:text-rose-700"
-            >
-              <Trash size={15} />
-            </Button>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Hapus dari label",
+                  ariaLabel: `Hapus ${chat.chatId} dari label`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  onClick: () => removeChat(chat),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [],
+    [removeChat],
   );
 
   return (
@@ -447,15 +449,13 @@ export default function LabelDetailPage() {
                   </div>
                 </div>
               </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Hapus ${chat.chatId} dari label`}
-                onClick={() => setRemovingChat(chat)}
+              <HoldToDeleteButton
+                label={`Hapus ${chat.chatId} dari label`}
+                onDelete={() => removeChat(chat)}
                 className="text-fg-faint hover:bg-rose-50 hover:text-rose-700"
               >
                 <Trash size={15} />
-              </Button>
+              </HoldToDeleteButton>
             </div>
           );
         }}
@@ -586,30 +586,6 @@ export default function LabelDetailPage() {
         </FormField>
       </FormDialog>
 
-      {/* Remove Confirmation */}
-      <ConfirmDialog
-        open={removingChat !== null}
-        onOpenChange={(next) => {
-          if (!next) setRemovingChat(null);
-        }}
-        title="Hapus chat dari label?"
-        description={
-          removingChat ? (
-            <>
-              Hapus{" "}
-              <span className="font-mono font-semibold text-fg">
-                {formatChatPrimary(removingChat.chatId)}
-              </span>{" "}
-              dari label <span className="font-semibold text-fg">{label?.name ?? "ini"}</span>?
-            </>
-          ) : (
-            ""
-          )
-        }
-        confirmLabel="Hapus dari Label"
-        tone="danger"
-        onConfirm={confirmRemove}
-      />
     </div>
   );
 }

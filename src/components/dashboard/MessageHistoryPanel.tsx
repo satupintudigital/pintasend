@@ -19,7 +19,11 @@ import {
   VideoCamera,
   WhatsappLogo,
 } from "@phosphor-icons/react";
-import { DataTable, type DataTableColumnDef } from "@/components/data-table";
+import {
+  DataTable,
+  DataTableRowActions,
+  type DataTableColumnDef,
+} from "@/components/data-table";
 import { SendTemplateModal } from "@/components/dashboard/SendTemplateModal";
 import { QuickSendModal } from "@/components/dashboard/QuickSendModal";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
@@ -737,30 +741,26 @@ export function MessageHistoryPanel() {
           const digits = extractDigits(m.chatId);
           const showWaLink = !isGroupChat(m.chatId) && !isPrivateLid(m.chatId) && digits.length > 0;
           return (
-            <div className="inline-flex items-center justify-end gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setCopiedField(null);
-                  setInspectMessage(m);
-                }}
-                className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-fg-muted transition hover:border-fg-faint/40 hover:bg-surface-2 hover:text-fg"
-              >
-                <Eye size={13} aria-hidden="true" />
-                Detail
-              </button>
-              {showWaLink ? (
-                <a
-                  href={`https://wa.me/${digits}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-fg-muted transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800"
-                >
-                  <WhatsappLogo size={13} weight="fill" aria-hidden="true" />
-                  Chat
-                </a>
-              ) : null}
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Detail",
+                  icon: <Eye size={15} aria-hidden="true" />,
+                  onClick: () => {
+                    setCopiedField(null);
+                    setInspectMessage(m);
+                  },
+                },
+                {
+                  label: "Chat di WhatsApp",
+                  icon: <WhatsappLogo size={15} weight="fill" aria-hidden="true" />,
+                  tone: "accent",
+                  href: digits ? `https://wa.me/${digits}` : undefined,
+                  hrefTarget: "_blank",
+                  hidden: !showWaLink,
+                },
+              ]}
+            />
           );
         },
       },

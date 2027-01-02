@@ -1,4 +1,4 @@
-import { canViewConversation, forbidden } from "@/lib/abac";
+import { canViewConversation, forbidden, shouldPreserveInboxUnread } from "@/lib/abac";
 import { getChannelAdapter } from "@/lib/channels/registry";
 import { queryD1 } from "@/lib/d1";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
@@ -168,7 +168,7 @@ export async function GET(
           [conv.tenantId],
         ).catch(() => []),
       ]);
-      if ((conv.unreadCount ?? 1) > 0) {
+      if (!shouldPreserveInboxUnread(principal) && (conv.unreadCount ?? 1) > 0) {
         await queryChatD1(
           'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = ?1 WHERE id = ?2 AND "tenantId" = ?3',
           [nowIso, conv.id, conv.tenantId],
@@ -220,7 +220,7 @@ export async function GET(
         `ORDER BY m."createdAt" DESC, m.id DESC LIMIT $${params.length}`,
       params,
     );
-    if ((conv.unreadCount ?? 1) > 0) {
+    if (!shouldPreserveInboxUnread(principal) && (conv.unreadCount ?? 1) > 0) {
       await query(
         'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
         [conv.id, conv.tenantId],
@@ -397,18 +397,22 @@ export async function POST(
     externalMessageId,
   });
 
+  const preserveUnread = shouldPreserveInboxUnread(principal);
   const d1 = await getChatD1();
   if (d1) {
     const nowIso = now.toISOString();
     if (isInternalNote) {
-      await queryChatD1(
-        'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = ?1 WHERE id = ?2 AND "tenantId" = ?3',
-        [nowIso, conv.id, conv.tenantId],
-        d1,
-      );
+      if (!preserveUnread) {
+        await queryChatD1(
+          'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = ?1 WHERE id = ?2 AND "tenantId" = ?3',
+          [nowIso, conv.id, conv.tenantId],
+          d1,
+        );
+      }
     } else {
+      const unreadSet = preserveUnread ? "" : '"unreadCount" = 0, ';
       await queryChatD1(
-        'UPDATE "Conversation" SET "unreadCount" = 0, "botPaused" = 1, ' +
+        `UPDATE "Conversation" SET ${unreadSet}"botPaused" = 1, ` +
           '"assignedAgentId" = COALESCE("assignedAgentId", ?2), ' +
           'status = CASE WHEN status IN (\'pending\', \'resolved\') THEN \'open\' ELSE status END, ' +
           '"resolvedAt" = CASE WHEN status = \'resolved\' THEN NULL ELSE "resolvedAt" END, ' +
@@ -429,13 +433,16 @@ export async function POST(
       ).catch(() => {});
     }
   } else if (isInternalNote) {
-    await query(
-      'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
-      [conv.id, conv.tenantId],
-    );
+    if (!preserveUnread) {
+      await query(
+        'UPDATE "Conversation" SET "unreadCount" = 0, "updatedAt" = NOW() WHERE id = $1 AND "tenantId" = $2',
+        [conv.id, conv.tenantId],
+      );
+    }
   } else {
+    const unreadSet = preserveUnread ? "" : '"unreadCount" = 0, ';
     await query(
-      'UPDATE "Conversation" SET "unreadCount" = 0, "botPaused" = true, ' +
+      `UPDATE "Conversation" SET ${unreadSet}"botPaused" = true, ` +
         '"assignedAgentId" = COALESCE("assignedAgentId", $3), ' +
         'status = CASE WHEN status IN (\'pending\', \'resolved\') THEN \'open\' ELSE status END, ' +
         '"resolvedAt" = CASE WHEN status = \'resolved\' THEN NULL ELSE "resolvedAt" END, ' +

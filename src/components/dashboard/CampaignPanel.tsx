@@ -21,6 +21,7 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import {
@@ -33,7 +34,7 @@ import {
 } from "@/components/form";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { Dialog } from "@/components/ui/Dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { RefreshButton } from "@/components/ui/RefreshButton";
@@ -305,13 +306,6 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
     resolver: zodResolver(editCampaignSchema),
     defaultValues: DEFAULT_EDIT_VALUES,
   });
-
-  // ConfirmDialog hapus draft / batalkan campaign
-  const [confirmTarget, setConfirmTarget] = useState<CampaignView | null>(null);
-  const [bulkConfirm, setBulkConfirm] = useState<{
-    rows: CampaignView[];
-    clearSelection: () => void;
-  } | null>(null);
 
   // Aturan Gate Tanpa Respons
   const [outreachSettings, setOutreachSettings] = useState<OutreachGateDraft>({
@@ -623,9 +617,7 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
     }
   }
 
-  async function handleConfirmDeleteOrCancel() {
-    if (!confirmTarget) return;
-    const target = confirmTarget;
+  const deleteOrCancel = useCallback(async (target: CampaignView) => {
     const res = await fetch(`/api/campaigns/${target.id}`, { method: "DELETE" });
     const data = (await res.json().catch(() => ({}))) as {
       mode?: "deleted" | "cancelled";
@@ -642,23 +634,18 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
     } else {
       notify.success(`Campaign "${target.name}" dibatalkan`);
     }
-    setConfirmTarget(null);
     if (detailId === target.id) {
       setDetailId(null);
       setDetail(null);
     }
     await load();
-  }
+  }, [detailId, load]);
 
-  async function handleConfirmBulkDeleteOrCancel() {
-    if (!bulkConfirm) return;
-    const { rows, clearSelection } = bulkConfirm;
+  async function bulkDeleteOrCancel(rows: CampaignView[], clearSelection: () => void) {
     const eligible = rows.filter((r) => canCancelOrDelete(r.status));
     if (eligible.length === 0) {
-      setBulkConfirm(null);
       clearSelection();
-      notify.info("Tidak ada campaign yang dapat dihapus atau dibatalkan");
-      return;
+      throw new Error("Tidak ada campaign yang dapat dihapus atau dibatalkan");
     }
 
     const results = await Promise.allSettled(
@@ -680,9 +667,11 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
       const firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
       const reason = firstErr?.reason instanceof Error ? firstErr.reason.message : undefined;
       notify.error(`${formatNumber(failed)} campaign gagal diproses`, reason);
+      if (succeeded === 0) {
+        throw new Error(reason ?? "Gagal memproses campaign terpilih");
+      }
     }
 
-    setBulkConfirm(null);
     clearSelection();
     if (detailId && eligible.some((r) => r.id === detailId)) {
       setDetailId(null);
@@ -972,76 +961,72 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
         cell: ({ row }) => {
           const c = row.original;
           const busy = actionBusyId === c.id;
+          const canRunOrResume = c.status === "draft" || c.status === "paused";
+          const canPause = c.status === "running" || c.status === "scheduled";
           return (
-            <div className="flex items-center justify-end gap-1">
-              {(c.status === "draft" || c.status === "paused") && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  loading={busy}
-                  disabled={busy}
-                  onClick={() => void doAction(c.id, c.status === "paused" ? "resume" : "start")}
-                  title={c.status === "paused" ? "Lanjutkan campaign" : "Mulai campaign"}
-                >
-                  <Play size={13} /> {c.status === "paused" ? "Lanjut" : "Mulai"}
-                </Button>
-              )}
-              {(c.status === "running" || c.status === "scheduled") && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  loading={busy}
-                  disabled={busy}
-                  onClick={() => void doAction(c.id, "pause")}
-                  title="Jeda campaign"
-                >
-                  <Pause size={13} /> Jeda
-                </Button>
-              )}
-              {c.status === "draft" && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  disabled={busy}
-                  onClick={() => void openEditDraft(c)}
-                  aria-label={`Sunting draf ${c.name}`}
-                  title="Sunting draf"
-                >
-                  <PencilSimple size={15} />
-                </Button>
-              )}
-              {canCancelOrDelete(c.status) && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  disabled={busy}
-                  onClick={() => setConfirmTarget(c)}
-                  aria-label={c.status === "draft" ? `Hapus draf ${c.name}` : `Batalkan ${c.name}`}
-                  title={c.status === "draft" ? "Hapus draf" : "Batalkan campaign"}
-                  className={
-                    c.status === "draft"
-                      ? "text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                      : "text-amber-800 hover:bg-amber-50 hover:text-amber-900"
-                  }
-                >
-                  {c.status === "draft" ? <Trash size={15} /> : <Stop size={15} />}
-                </Button>
-              )}
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => openDetail(c.id)}
-                aria-label={`Lihat detail ${c.name}`}
-                title="Lihat detail & penerima"
-              >
-                <Eye size={15} />
-              </Button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Lihat detail & penerima",
+                  ariaLabel: `Lihat detail ${c.name}`,
+                  icon: <Eye size={15} aria-hidden="true" />,
+                  onClick: () => openDetail(c.id),
+                },
+                {
+                  label: c.status === "paused" ? "Lanjut" : "Mulai",
+                  ariaLabel:
+                    c.status === "paused"
+                      ? `Lanjutkan campaign ${c.name}`
+                      : `Mulai campaign ${c.name}`,
+                  icon: <Play size={15} aria-hidden="true" />,
+                  tone: "accent",
+                  loading: busy,
+                  disabled: busy,
+                  hidden: !canRunOrResume,
+                  onClick: () => void doAction(c.id, c.status === "paused" ? "resume" : "start"),
+                },
+                {
+                  label: "Jeda",
+                  ariaLabel: `Jeda campaign ${c.name}`,
+                  icon: <Pause size={15} aria-hidden="true" />,
+                  loading: busy,
+                  disabled: busy,
+                  hidden: !canPause,
+                  onClick: () => void doAction(c.id, "pause"),
+                },
+                {
+                  label: "Sunting draf",
+                  ariaLabel: `Sunting draf ${c.name}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  overflowOnly: true,
+                  disabled: busy,
+                  hidden: c.status !== "draft",
+                  onClick: () => void openEditDraft(c),
+                },
+                {
+                  label: c.status === "draft" ? "Hapus draf" : "Batalkan",
+                  ariaLabel:
+                    c.status === "draft" ? `Hapus draf ${c.name}` : `Batalkan ${c.name}`,
+                  icon:
+                    c.status === "draft" ? (
+                      <Trash size={15} aria-hidden="true" />
+                    ) : (
+                      <Stop size={15} aria-hidden="true" />
+                    ),
+                  tone: c.status === "draft" ? "danger" : "warning",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  disabled: busy,
+                  hidden: !canCancelOrDelete(c.status),
+                  onClick: () => deleteOrCancel(c),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [actionBusyId, doAction, openDetail, openEditDraft],
+    [actionBusyId, deleteOrCancel, doAction, openDetail, openEditDraft],
   );
 
   const recipientColumns = useMemo<DataTableColumnDef<RecipientView>[]>(
@@ -1100,11 +1085,6 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
     ],
     [],
   );
-
-  const confirmIsDraft = confirmTarget?.status === "draft";
-  const bulkEligibleCount = bulkConfirm
-    ? bulkConfirm.rows.filter((r) => canCancelOrDelete(r.status)).length
-    : 0;
 
   return (
     <div className="space-y-6">
@@ -1437,13 +1417,14 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
           const eligible = selectedRows.filter((r) => canCancelOrDelete(r.status));
           if (eligible.length === 0) return null;
           return (
-            <Button
+            <HoldToDeleteButton
               variant="danger"
               size="sm"
-              onClick={() => setBulkConfirm({ rows: eligible, clearSelection })}
+              label={`Hapus / batalkan ${formatNumber(eligible.length)} campaign terpilih`}
+              onDelete={() => bulkDeleteOrCancel(eligible, clearSelection)}
             >
               <Trash size={13} /> Hapus / Batalkan ({formatNumber(eligible.length)})
-            </Button>
+            </HoldToDeleteButton>
           );
         }}
         renderMobileCard={(c) => {
@@ -1511,14 +1492,15 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
                   </Button>
                 )}
                 {canCancelOrDelete(c.status) && (
-                  <Button
+                  <HoldToDeleteButton
                     variant={c.status === "draft" ? "danger" : "outline"}
                     size="sm"
-                    onClick={() => setConfirmTarget(c)}
+                    label={c.status === "draft" ? `Hapus draf ${c.name}` : `Batalkan ${c.name}`}
+                    onDelete={() => deleteOrCancel(c)}
                   >
                     {c.status === "draft" ? <Trash size={13} /> : <Stop size={13} />}
                     {c.status === "draft" ? "Hapus" : "Batal"}
-                  </Button>
+                  </HoldToDeleteButton>
                 )}
                 <Button variant="ghost" size="sm" onClick={() => openDetail(c.id)}>
                   <Eye size={13} /> Detail
@@ -1766,51 +1748,6 @@ export function CampaignPanel({ hasAddon }: { hasAddon: boolean }) {
         )}
       </FormDialog>
 
-      {/* ConfirmDialog hapus draf / batalkan campaign */}
-      <ConfirmDialog
-        open={confirmTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setConfirmTarget(null);
-        }}
-        title={confirmIsDraft ? "Hapus Draf" : "Batalkan Campaign"}
-        description={
-          confirmTarget ? (
-            confirmIsDraft ? (
-              <>
-                Draf campaign <strong>{confirmTarget.name}</strong> akan dihapus permanen dan
-                tidak dapat dikembalikan.
-              </>
-            ) : (
-              <>
-                Campaign <strong>{confirmTarget.name}</strong> akan dibatalkan (soft-cancel).
-                Riwayat penerima yang sudah tercatat akan tetap disimpan.
-              </>
-            )
-          ) : null
-        }
-        confirmLabel={confirmIsDraft ? "Hapus Draf" : "Batalkan Campaign"}
-        tone={confirmIsDraft ? "danger" : "warning"}
-        onConfirm={handleConfirmDeleteOrCancel}
-      />
-
-      {/* ConfirmDialog bulk hapus / batalkan */}
-      <ConfirmDialog
-        open={bulkConfirm !== null}
-        onOpenChange={(open) => {
-          if (!open) setBulkConfirm(null);
-        }}
-        title="Hapus / Batalkan Campaign Terpilih"
-        description={
-          <>
-            {formatNumber(bulkEligibleCount)} campaign terpilih akan diproses. Draf akan dihapus
-            permanen, sedangkan campaign terjadwal/berjalan/dijeda akan dibatalkan (soft-cancel)
-            dengan tetap menyimpan riwayat penerima.
-          </>
-        }
-        confirmLabel="Ya, Proses Sekarang"
-        tone="warning"
-        onConfirm={handleConfirmBulkDeleteOrCancel}
-      />
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { CircleNotch } from "@phosphor-icons/react";
 
 export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger";
-export type ButtonSize = "sm" | "md" | "icon";
+export type ButtonSize = "sm" | "md" | "icon" | "iconSm";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
@@ -29,6 +29,7 @@ const SIZE_CLASSES: Record<ButtonSize, string> = {
   sm: "min-h-8 gap-1.5 rounded-full px-3 py-1.5 text-xs",
   md: "min-h-10 gap-2 rounded-full px-4 py-2 text-sm",
   icon: "h-9 w-9 shrink-0 rounded-full p-0",
+  iconSm: "h-8 w-8 shrink-0 rounded-full p-0",
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(

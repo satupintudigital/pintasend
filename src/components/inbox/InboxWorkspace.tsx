@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatThread } from "./ChatThread";
 import { ContactSidebar } from "./ContactSidebar";
 import { ConversationList } from "./ConversationList";
+import { formatTitleWithWaitingCount } from "@/components/notifications/notificationHelpers";
+import { useOperatorNotifications } from "@/components/notifications/OperatorNotificationProvider";
 import { defaultSlaPolicy, type SlaPolicyLike } from "@/lib/inbox/slaMath";
 import type {
   AgentOption,
@@ -17,6 +19,7 @@ interface InboxWorkspaceProps {
   agents: AgentOption[];
   livechatWidgetKey?: string | null;
   aiBotEnabled?: boolean;
+  isImpersonating?: boolean;
 }
 
 export function InboxWorkspace({
@@ -24,6 +27,7 @@ export function InboxWorkspace({
   agents,
   livechatWidgetKey = null,
   aiBotEnabled = false,
+  isImpersonating = false,
 }: InboxWorkspaceProps) {
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -48,6 +52,24 @@ export function InboxWorkspace({
   const [bulkError, setBulkError] = useState("");
   const [bulkNotice, setBulkNotice] = useState("");
   const listAbortRef = useRef<AbortController | null>(null);
+  const pendingSelectIdRef = useRef<string | null>(null);
+  const conversationsRef = useRef<ConversationItem[]>([]);
+  const filterStateRef = useRef({
+    activeTab: "all" as InboxFilterTab,
+    channelFilter: "" as ChannelFilter,
+    searchQuery: "",
+    debouncedQuery: "",
+  });
+  const fetchConversationsRef = useRef<(silent?: boolean) => Promise<void>>(async () => {});
+  const { count: waitingCount } = useOperatorNotifications();
+
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
+  useEffect(() => {
+    filterStateRef.current = { activeTab, channelFilter, searchQuery, debouncedQuery };
+  }, [activeTab, channelFilter, searchQuery, debouncedQuery]);
 
   const buildListParams = useCallback(() => {
     const params = new URLSearchParams();
@@ -100,12 +122,30 @@ export function InboxWorkspace({
             const next = new Set(Array.from(prev).filter((id) => visible.has(id)));
             return next.size === prev.size ? prev : next;
           });
-          setSelectedId((prev) => {
-            if (prev && json.data.some((c: ConversationItem) => c.id === prev)) {
-              return prev;
+          const items = json.data as ConversationItem[];
+          const pendingId = pendingSelectIdRef.current;
+          const isUnfiltered =
+            !params.get("status") &&
+            params.get("filter") === "all" &&
+            !params.get("channelType") &&
+            !params.get("q");
+          const pendingFound = Boolean(pendingId && items.some((c) => c.id === pendingId));
+          if (pendingFound && pendingId) {
+            pendingSelectIdRef.current = null;
+            setSelectedId(pendingId);
+            setMobileShowThread(true);
+          } else {
+            if (pendingId && isUnfiltered) {
+              // Selesai mencoba fetch unfiltered; bersihkan agar refresh berikutnya tidak membajak pilihan manual.
+              pendingSelectIdRef.current = null;
             }
-            return json.data[0]?.id ?? null;
-          });
+            setSelectedId((prev) => {
+              if (prev && items.some((c) => c.id === prev)) {
+                return prev;
+              }
+              return items[0]?.id ?? null;
+            });
+          }
         } else {
           setListError(json.error ?? "Gagal memuat daftar percakapan");
         }
@@ -113,11 +153,15 @@ export function InboxWorkspace({
         if (err instanceof DOMException && err.name === "AbortError") return;
         setListError("Gagal memuat daftar percakapan");
       } finally {
-        if (!silent && !controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     },
     [buildListParams],
   );
+
+  useEffect(() => {
+    fetchConversationsRef.current = fetchConversations;
+  }, [fetchConversations]);
 
   const loadMoreConversations = useCallback(async () => {
     if (!hasMore || !nextCursor || loadingMore) return;
@@ -129,14 +173,21 @@ export function InboxWorkspace({
       const json = await res.json().catch(() => ({}));
       if (res.ok && Array.isArray(json.data)) {
         setListError("");
+        const moreItems = json.data as ConversationItem[];
         setConversations((prev) => {
           const seen = new Set(prev.map((c) => c.id));
           const merged = [...prev];
-          for (const item of json.data as ConversationItem[]) {
+          for (const item of moreItems) {
             if (!seen.has(item.id)) merged.push(item);
           }
           return merged;
         });
+        const pendingId = pendingSelectIdRef.current;
+        if (pendingId && moreItems.some((c) => c.id === pendingId)) {
+          pendingSelectIdRef.current = null;
+          setSelectedId(pendingId);
+          setMobileShowThread(true);
+        }
         setHasMore(Boolean(json.hasMore));
         setNextCursor(json.nextCursor ?? null);
       } else {
@@ -153,18 +204,70 @@ export function InboxWorkspace({
     return () => listAbortRef.current?.abort();
   }, []);
 
-  // Tampilkan jumlah belum dibaca pada judul tab browser.
+  // Deep-link ?conv=<id> & event klik notifikasi saat sudah di halaman /inbox.
   useEffect(() => {
-    const prevTitle = document.title;
-    const totalUnread = conversations.reduce(
-      (sum, c) => sum + (c.unreadCount > 0 ? c.unreadCount : 0),
-      0,
-    );
-    document.title = totalUnread > 0 ? `(${totalUnread}) Inbox — PintaSend` : "Inbox — PintaSend";
-    return () => {
-      document.title = prevTitle;
+    if (typeof window === "undefined") return;
+    const applyDeepLink = (convId: string | null, fromEvent = false) => {
+      const target = convId?.trim();
+      if (!target) return;
+      if (conversationsRef.current.some((c) => c.id === target)) {
+        pendingSelectIdRef.current = null;
+        setSelectedId(target);
+        setMobileShowThread(true);
+        return;
+      }
+      pendingSelectIdRef.current = target;
+      const fs = filterStateRef.current;
+      const isFiltered =
+        fs.activeTab !== "all" ||
+        fs.channelFilter !== "" ||
+        fs.searchQuery !== "" ||
+        fs.debouncedQuery !== "";
+      if (isFiltered) {
+        setActiveTab("all");
+        setChannelFilter("");
+        setSearchQuery("");
+        setDebouncedQuery("");
+      } else if (fromEvent) {
+        void fetchConversationsRef.current(true);
+      }
     };
-  }, [conversations]);
+
+    const readFromUrl = (fromEvent = false) => {
+      const params = new URLSearchParams(window.location.search);
+      applyDeepLink(params.get("conv"), fromEvent);
+    };
+
+    readFromUrl(false);
+
+    const onPopState = () => readFromUrl(true);
+    const onSelectEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ conversationId?: string }>).detail;
+      applyDeepLink(detail?.conversationId ?? null, true);
+    };
+
+    window.addEventListener("popstate", onPopState);
+    window.addEventListener("pintasend:select-conversation", onSelectEvent);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("pintasend:select-conversation", onSelectEvent);
+    };
+  }, []);
+
+  // Segarkan daftar percakapan secara senyap saat antrian menunggu berubah.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onWaitingUpdated = () => {
+      void fetchConversations(true);
+    };
+    window.addEventListener("pintasend:waiting-updated", onWaitingUpdated);
+    return () => window.removeEventListener("pintasend:waiting-updated", onWaitingUpdated);
+  }, [fetchConversations]);
+
+  // Judul tab dasar untuk halaman Inbox; prefix (N) dikelola oleh OperatorNotificationProvider.
+  useEffect(() => {
+    document.title = formatTitleWithWaitingCount("Inbox — PintaSend", waitingCount);
+  }, [waitingCount]);
 
   useEffect(() => {
     const t = setTimeout(() => void fetchConversations(), 0);
@@ -397,6 +500,7 @@ export function InboxWorkspace({
             slaPolicy={slaPolicy}
             selectedId={selectedId}
             onSelect={(conv) => {
+              pendingSelectIdRef.current = null;
               setSelectedId(conv.id);
               setMobileShowThread(true);
             }}
@@ -438,6 +542,7 @@ export function InboxWorkspace({
             showContactPanel={showContactPanel}
             onToggleContactPanel={() => setShowContactPanel((v) => !v)}
             aiBotEnabled={aiBotEnabled}
+            isImpersonating={isImpersonating}
             onWsStatusChange={setWsConnected}
           />
         </div>

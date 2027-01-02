@@ -19,6 +19,7 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { FormDialog } from "@/components/form/FormDialog";
@@ -30,7 +31,7 @@ import {
 } from "@/components/form/FormFields";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { Dialog } from "@/components/ui/Dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { Select } from "@/components/ui/controls";
@@ -298,7 +299,6 @@ export function StorageProvidersTab({
   const [slugTouched, setSlugTouched] = useState(false);
   const [editing, setEditing] = useState<StorageProviderItem | null>(null);
   const [detailTarget, setDetailTarget] = useState<StorageProviderItem | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<StorageProviderItem | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const createForm = useForm<CreateProviderValues>({
@@ -550,19 +550,20 @@ export function StorageProvidersTab({
     [onRefresh],
   );
 
-  const handleConfirmDelete = useCallback(async () => {
-    if (!deleteTarget) return;
-    const res = await fetch(`/api/platform/storage/providers/${deleteTarget.id}`, {
-      method: "DELETE",
-    });
-    const data = (await res.json().catch(() => null)) as { error?: string } | null;
-    if (!res.ok) {
-      throw new Error(data?.error ?? "Gagal menghapus provider storage.");
-    }
-    notify.success(`Provider "${deleteTarget.name}" berhasil dihapus.`);
-    setDeleteTarget(null);
-    await onRefresh();
-  }, [deleteTarget, onRefresh]);
+  const handleDelete = useCallback(
+    async (target: StorageProviderItem) => {
+      const res = await fetch(`/api/platform/storage/providers/${target.id}`, {
+        method: "DELETE",
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) {
+        throw new Error(data?.error ?? "Gagal menghapus provider storage.");
+      }
+      notify.success(`Provider "${target.name}" berhasil dihapus.`);
+      await onRefresh();
+    },
+    [onRefresh],
+  );
 
   const handleCopy = useCallback(async (label: string, value: string) => {
     try {
@@ -710,78 +711,64 @@ export function StorageProvidersTab({
           const p = row.original;
           const isBusy = busyId !== null && busyId.endsWith(`:${p.id}`);
           return (
-            <div className="flex flex-wrap items-center justify-end gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setDetailTarget(p)}
-                title={`Detail ${p.name}`}
-              >
-                <Eye size={14} />
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                loading={busyId === `test:${p.id}`}
-                disabled={isBusy}
-                onClick={() => void handleTestConnection(p)}
-                title="Test koneksi"
-              >
-                <PlugsConnected size={14} />
-                Test
-              </Button>
-              {!p.isDefault && p.isActive ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  loading={busyId === `default:${p.id}`}
-                  disabled={isBusy}
-                  onClick={() => void handleSetDefault(p)}
-                  title="Jadikan Default"
-                >
-                  <Star size={14} />
-                  Default
-                </Button>
-              ) : null}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => openEditDialog(p)}
-                title={`Edit ${p.name}`}
-              >
-                <PencilSimple size={14} />
-                Edit
-              </Button>
-              {!p.isDefault ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  loading={busyId === `toggle:${p.id}`}
-                  disabled={isBusy}
-                  onClick={() => void handleToggleActive(p)}
-                  title={p.isActive ? "Nonaktifkan provider" : "Aktifkan provider"}
-                >
-                  <Power size={14} />
-                </Button>
-              ) : null}
-              {!p.isSystem && !p.isDefault ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={isBusy}
-                  onClick={() => setDeleteTarget(p)}
-                  title={`Hapus ${p.name}`}
-                  className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                >
-                  <Trash size={14} />
-                </Button>
-              ) : null}
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Detail",
+                  ariaLabel: `Detail ${p.name}`,
+                  icon: <Eye size={15} aria-hidden="true" />,
+                  onClick: () => setDetailTarget(p),
+                },
+                {
+                  label: "Test koneksi",
+                  icon: <PlugsConnected size={15} aria-hidden="true" />,
+                  loading: busyId === `test:${p.id}`,
+                  disabled: isBusy,
+                  onClick: () => void handleTestConnection(p),
+                },
+                {
+                  label: "Edit",
+                  ariaLabel: `Edit ${p.name}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  onClick: () => openEditDialog(p),
+                },
+                {
+                  label: "Jadikan Default",
+                  icon: <Star size={15} aria-hidden="true" />,
+                  overflowOnly: true,
+                  loading: busyId === `default:${p.id}`,
+                  disabled: isBusy,
+                  hidden: p.isDefault || !p.isActive,
+                  onClick: () => void handleSetDefault(p),
+                },
+                {
+                  label: p.isActive ? "Nonaktifkan provider" : "Aktifkan provider",
+                  ariaLabel: p.isActive ? `Nonaktifkan ${p.name}` : `Aktifkan ${p.name}`,
+                  icon: <Power size={15} aria-hidden="true" />,
+                  overflowOnly: true,
+                  loading: busyId === `toggle:${p.id}`,
+                  disabled: isBusy,
+                  hidden: p.isDefault,
+                  onClick: () => void handleToggleActive(p),
+                },
+                {
+                  label: "Hapus provider",
+                  ariaLabel: `Hapus provider ${p.name}`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  disabled: isBusy,
+                  hidden: p.isSystem || p.isDefault,
+                  onClick: () => handleDelete(p),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [busyId, handleSetDefault, handleTestConnection, handleToggleActive, openEditDialog],
+    [busyId, handleDelete, handleSetDefault, handleTestConnection, handleToggleActive, openEditDialog],
   );
 
   const createServerError = createForm.formState.errors.root?.serverError?.message;
@@ -929,15 +916,16 @@ export function StorageProvidersTab({
                 Edit
               </Button>
               {!p.isSystem && !p.isDefault ? (
-                <Button
+                <HoldToDeleteButton
                   variant="ghost"
                   size="sm"
-                  onClick={() => setDeleteTarget(p)}
+                  label={`Hapus provider ${p.name}`}
+                  onDelete={() => handleDelete(p)}
                   className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
                 >
                   <Trash size={14} />
                   Hapus
-                </Button>
+                </HoldToDeleteButton>
               ) : null}
             </div>
           </div>
@@ -1275,23 +1263,6 @@ export function StorageProvidersTab({
         ) : null}
       </Dialog>
 
-      {/* DELETE CONFIRM */}
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-        title="Hapus Provider Storage?"
-        description={
-          deleteTarget
-            ? `Provider "${deleteTarget.name}" (${deleteTarget.slug}) akan dihapus permanen. Aksi ini hanya diizinkan bila provider tidak default, bukan sistem, dan tidak memiliki aset media maupun job migrasi terkait.`
-            : ""
-        }
-        confirmLabel="Hapus Provider"
-        cancelLabel="Batal"
-        tone="danger"
-        onConfirm={handleConfirmDelete}
-      />
     </div>
   );
 }

@@ -6,9 +6,36 @@
 // Hanya Neon (query via src/lib/db) — jalur admin frekuensi rendah; tidak ada
 // replika D1. query() dengan RETURNING id untuk deteksi + konsistensi.
 
+import { headers } from "next/headers";
 import { query } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import { parsePrincipal, type SessionLike } from "@/lib/abac";
+
+const MAX_IP_LENGTH = 64;
+const MAX_USER_AGENT_LENGTH = 512;
+
+function normalizeHeader(value: string | null | undefined, max: number): string | null {
+  if (!value) return null;
+  const cleaned = value.replace(/[\r\n\t]+/g, " ").trim();
+  if (!cleaned) return null;
+  return cleaned.length > max ? cleaned.slice(0, max) : cleaned;
+}
+
+// Konteks request (IP + User-Agent) dibaca otomatis dari header Next.js agar
+// semua route yang memanggil recordAuditFromSession ikut tercatat tanpa perlu
+// mengoper req satu per satu. Aman di luar request scope (unit test) → null.
+async function readRequestContext(): Promise<{ ip: string | null; userAgent: string | null }> {
+  try {
+    const h = await headers();
+    const ip =
+      normalizeHeader(h.get("cf-connecting-ip"), MAX_IP_LENGTH) ??
+      normalizeHeader(h.get("x-forwarded-for")?.split(",")[0], MAX_IP_LENGTH);
+    const userAgent = normalizeHeader(h.get("user-agent"), MAX_USER_AGENT_LENGTH);
+    return { ip, userAgent };
+  } catch {
+    return { ip: null, userAgent: null };
+  }
+}
 
 export interface AuditActor {
   id?: string | null;
@@ -26,6 +53,7 @@ export interface AuditEntryInput {
   targetId?: string | null;
   meta?: Record<string, unknown>;
   ip?: string | null;
+  userAgent?: string | null;
 }
 
 export interface AuditLogRow {
@@ -39,6 +67,7 @@ export interface AuditLogRow {
   targetId: string | null;
   meta: string;
   ip: string | null;
+  userAgent: string | null;
   createdAt: string;
 }
 
@@ -61,8 +90,8 @@ export async function recordAudit(input: AuditEntryInput): Promise<void> {
     await query(
       `INSERT INTO "AuditLog"
          (id, "tenantId", "actorUserId", "actorEmail", "actorRole", action,
-          "targetType", "targetId", meta, ip)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          "targetType", "targetId", meta, ip, "userAgent")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
       [
         uuidv7(),
         input.tenantId ?? null,
@@ -74,6 +103,7 @@ export async function recordAudit(input: AuditEntryInput): Promise<void> {
         input.targetId ?? null,
         meta,
         input.ip ?? null,
+        input.userAgent ?? null,
       ],
     );
   } catch (e) {
@@ -90,8 +120,11 @@ export async function recordAuditFromSession(
 ): Promise<void> {
   const principal = parsePrincipal(session);
   if (!principal) return;
+  const ctx = await readRequestContext();
   await recordAudit({
     ...fields,
+    ip: fields.ip ?? ctx.ip,
+    userAgent: fields.userAgent ?? ctx.userAgent,
     actor: {
       id: principal.id,
       email: principal.email ?? principal.id,
@@ -145,7 +178,7 @@ export async function listAuditLogs(
     query<{ count: number }>(`SELECT COUNT(*)::int AS count FROM "AuditLog" ${where}`, args),
     query<AuditLogRow>(
       `SELECT id, "tenantId", "actorUserId", "actorEmail", "actorRole", action,
-              "targetType", "targetId", meta, ip, "createdAt"
+              "targetType", "targetId", meta, ip, "userAgent", "createdAt"
        FROM "AuditLog" ${where} ORDER BY "createdAt" DESC LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
       [...args, limit, offset],
     ),
@@ -162,7 +195,7 @@ export function csvEscape(value: string | null | undefined): string {
 }
 
 export const AUDIT_CSV_HEADER =
-  "waktu,actorEmail,actorRole,action,targetType,targetId,tenantId,meta,ip";
+  "waktu,actorEmail,actorRole,action,targetType,targetId,tenantId,meta,ip,userAgent";
 
 /** Serialisasi banyak baris audit → CSV lengkap (header + baris). */
 export function toAuditCsv(rows: AuditLogRow[]): string {
@@ -181,5 +214,6 @@ export function auditRowToCsv(row: AuditLogRow): string {
     csvEscape(row.tenantId),
     csvEscape(row.meta),
     csvEscape(row.ip),
+    csvEscape(row.userAgent),
   ].join(",");
 }

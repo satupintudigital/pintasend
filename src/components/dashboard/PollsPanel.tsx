@@ -17,6 +17,7 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import {
@@ -30,7 +31,7 @@ import {
 } from "@/components/form";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { Dialog } from "@/components/ui/Dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { formatDateTime, formatNumber, formatPhoneId } from "@/lib/format";
@@ -192,11 +193,6 @@ export function PollsPanel() {
   // Schedule dialog
   const [scheduleTarget, setScheduleTarget] = useState<PollTemplateItem | null>(null);
   const [lastDispatchSummary, setLastDispatchSummary] = useState<PollDispatchSummary | null>(null);
-
-  // Delete confirm dialogs
-  const [deleteTarget, setDeleteTarget] = useState<PollTemplateItem | null>(null);
-  const [bulkDeleteTargets, setBulkDeleteTargets] = useState<PollTemplateItem[] | null>(null);
-  const [bulkClearFn, setBulkClearFn] = useState<(() => void) | null>(null);
 
   // Results dialog
   const [resultsOpen, setResultsOpen] = useState(false);
@@ -561,35 +557,24 @@ export function PollsPanel() {
     }
   }, []);
 
-  const handleConfirmDelete = useCallback(async () => {
-    if (!deleteTarget) return;
-    const target = deleteTarget;
-    try {
-      const res = await fetch(`/api/polls/${encodeURIComponent(target.id)}`, {
-        method: "DELETE",
-      });
-      const json = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        error?: string;
-      } | null;
-      if (!res.ok || !json?.ok) {
-        notify.error(json?.error ?? `Gagal menghapus polling "${target.title}".`);
-        return;
-      }
-      notify.success(`Polling "${target.title}" dihapus.`);
-      setDeleteTarget(null);
-      setPolls((prev) => prev.filter((item) => item.id !== target.id));
-    } catch (err) {
-      notify.error(
-        err instanceof Error ? err.message : `Gagal menghapus polling "${target.title}".`,
-      );
+  const deletePoll = useCallback(async (target: PollTemplateItem) => {
+    const res = await fetch(`/api/polls/${encodeURIComponent(target.id)}`, {
+      method: "DELETE",
+    });
+    const json = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      error?: string;
+    } | null;
+    if (!res.ok || !json?.ok) {
+      throw new Error(json?.error ?? `Gagal menghapus polling "${target.title}".`);
     }
-  }, [deleteTarget]);
+    notify.success(`Polling "${target.title}" dihapus.`);
+    setPolls((prev) => prev.filter((item) => item.id !== target.id));
+  }, []);
 
-  const handleConfirmBulkDelete = useCallback(async () => {
-    if (!bulkDeleteTargets || bulkDeleteTargets.length === 0) return;
-    const targets = bulkDeleteTargets;
-    try {
+  const deletePolls = useCallback(async (targets: PollTemplateItem[], clearSelection?: () => void) => {
+    if (targets.length === 0) return;
+    {
       const results = await Promise.allSettled(
         targets.map(async (poll) => {
           const res = await fetch(`/api/polls/${encodeURIComponent(poll.id)}`, {
@@ -620,15 +605,11 @@ export function PollsPanel() {
         notify.success(`${formatNumber(succeededIds.size)} polling berhasil dihapus.`);
       }
       if (failedCount > 0) {
-        notify.error(`${formatNumber(failedCount)} polling gagal dihapus.`);
+        throw new Error(`${formatNumber(failedCount)} polling gagal dihapus.`);
       }
-      bulkClearFn?.();
-      setBulkDeleteTargets(null);
-      setBulkClearFn(null);
-    } catch (err) {
-      notify.error(err instanceof Error ? err.message : "Gagal menghapus polling terpilih.");
+      if (clearSelection) clearSelection();
     }
-  }, [bulkDeleteTargets, bulkClearFn]);
+  }, []);
 
   const pollColumns = useMemo<DataTableColumnDef<PollTemplateItem>[]>(
     () => [
@@ -801,50 +782,43 @@ export function PollsPanel() {
         cell: ({ row }) => {
           const item = row.original;
           return (
-            <div className="flex items-center justify-end gap-1">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void openResults(item.id)}
-                title="Lihat rekapan suara"
-              >
-                <ChartBar size={13} aria-hidden="true" />
-                Rekapan
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => openScheduleDialog(item)}
-                title="Jadwalkan atau kirim ke tag kontak"
-              >
-                <CalendarCheck size={13} aria-hidden="true" />
-                Kirim
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => openEditDialog(item)}
-                aria-label={`Edit polling ${item.title}`}
-                title="Edit polling"
-              >
-                <PencilSimple size={15} aria-hidden="true" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setDeleteTarget(item)}
-                aria-label={`Hapus polling ${item.title}`}
-                title="Hapus polling"
-                className="text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-              >
-                <Trash size={15} aria-hidden="true" />
-              </Button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Rekapan",
+                  ariaLabel: `Lihat rekapan suara ${item.title}`,
+                  icon: <ChartBar size={15} aria-hidden="true" />,
+                  onClick: () => void openResults(item.id),
+                },
+                {
+                  label: "Kirim",
+                  ariaLabel: `Jadwalkan atau kirim polling ${item.title}`,
+                  icon: <CalendarCheck size={15} aria-hidden="true" />,
+                  tone: "accent",
+                  onClick: () => openScheduleDialog(item),
+                },
+                {
+                  label: "Edit",
+                  ariaLabel: `Edit polling ${item.title}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  onClick: () => openEditDialog(item),
+                },
+                {
+                  label: "Hapus",
+                  ariaLabel: `Hapus polling ${item.title}`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  onClick: () => deletePoll(item),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [openEditDialog, openResults, openScheduleDialog, toggleAutoResolve, togglingId],
+    [deletePoll, openEditDialog, openResults, openScheduleDialog, toggleAutoResolve, togglingId],
   );
 
   const voterColumns = useMemo<DataTableColumnDef<PollVoterRow>[]>(
@@ -1011,17 +985,15 @@ export function PollsPanel() {
           </div>
         }
         bulkActions={({ selectedRows, clearSelection }) => (
-          <Button
+          <HoldToDeleteButton
             variant="danger"
             size="sm"
-            onClick={() => {
-              setBulkDeleteTargets(selectedRows);
-              setBulkClearFn(() => clearSelection);
-            }}
+            label={`Hapus ${selectedRows.length} polling terpilih`}
+            onDelete={() => deletePolls(selectedRows, clearSelection)}
           >
             <Trash size={13} aria-hidden="true" />
             Hapus Terpilih ({selectedRows.length})
-          </Button>
+          </HoldToDeleteButton>
         )}
         renderMobileCard={(item, meta) => (
           <div className="space-y-3">
@@ -1113,15 +1085,13 @@ export function PollsPanel() {
                 >
                   <PencilSimple size={15} aria-hidden="true" />
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setDeleteTarget(item)}
-                  aria-label={`Hapus polling ${item.title}`}
+                <HoldToDeleteButton
+                  label={`Hapus polling ${item.title}`}
+                  onDelete={() => deletePoll(item)}
                   className="text-rose-600 hover:bg-rose-50 hover:text-rose-700"
                 >
                   <Trash size={15} aria-hidden="true" />
-                </Button>
+                </HoldToDeleteButton>
               </div>
             </div>
           </div>
@@ -1327,39 +1297,6 @@ export function PollsPanel() {
             : "Polling akan dikirim otomatis sesuai jadwal."}
         </div>
       </FormDialog>
-
-      {/* Single Delete ConfirmDialog */}
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-        title="Hapus Polling?"
-        description={
-          deleteTarget
-            ? `Hapus polling "${deleteTarget.title}" beserta seluruh rekapannya? Tindakan ini tidak dapat dibatalkan.`
-            : ""
-        }
-        confirmLabel="Hapus Polling"
-        tone="danger"
-        onConfirm={handleConfirmDelete}
-      />
-
-      {/* Bulk Delete ConfirmDialog */}
-      <ConfirmDialog
-        open={Boolean(bulkDeleteTargets && bulkDeleteTargets.length > 0)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setBulkDeleteTargets(null);
-            setBulkClearFn(null);
-          }
-        }}
-        title={`Hapus ${bulkDeleteTargets?.length ?? 0} Polling Terpilih?`}
-        description="Seluruh template polling yang dipilih beserta rekapannya akan dihapus secara permanen."
-        confirmLabel="Hapus Semua"
-        tone="danger"
-        onConfirm={handleConfirmBulkDelete}
-      />
 
       {/* Results & Voters Dialog */}
       <Dialog

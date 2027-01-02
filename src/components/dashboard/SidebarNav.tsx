@@ -20,6 +20,7 @@ import {
   Tray,
   ShieldCheck,
   ChartBar,
+  ChartLineUp,
   SlidersHorizontal,
   HardDrive,
   ListChecks,
@@ -28,6 +29,8 @@ import {
   Cpu,
   Scan,
 } from "@phosphor-icons/react";
+import { formatBadgeCount } from "@/components/notifications/notificationHelpers";
+import { useOperatorNotifications } from "@/components/notifications/OperatorNotificationProvider";
 
 type MenuItem = {
   href: string;
@@ -56,6 +59,7 @@ const areaItems: (MenuItem & { area: string })[] = [
   { href: "/labels", label: "Labels", icon: Tag, area: "labels", group: "operasional" },
   { href: "/bot", label: "Auto-Reply Bot", icon: Robot, area: "bot", group: "operasional" },
   { href: "/ai-usage", label: "Penggunaan AI", icon: Cpu, area: "bot", group: "operasional" },
+  { href: "/insights", label: "AI Insights", icon: ChartLineUp, area: "bot", group: "operasional" },
   { href: "/ocr", label: "OCR Gambar", icon: Scan, area: "bot", group: "operasional" },
   { href: "/polls", label: "Polling", icon: ListChecks, area: "core", group: "operasional" },
   { href: "/analytics", label: "Analitik Inbox", icon: ChartBar, area: "inbox_admin", group: "pengaturan" },
@@ -121,6 +125,8 @@ export function SidebarNav({
   canManageInbox?: boolean;
 }) {
   const pathname = usePathname();
+  const { count: waitingCount } = useOperatorNotifications();
+  const waitingBadge = formatBadgeCount(waitingCount);
   // Saat pending hanya Beranda, Profil, dan Langganan yang tampil — sisanya
   // aktif setelah pembayaran pertama lunas.
   const canSeeArea = (area: string) => {
@@ -167,6 +173,7 @@ export function SidebarNav({
   const renderLink = (it: MenuItem) => {
     const active = isActive(it.href);
     const isRail = collapsed && !horizontal;
+    const showWaitingBadge = it.href === "/inbox" && Boolean(waitingBadge);
     return (
       <Link
         key={it.href}
@@ -182,10 +189,20 @@ export function SidebarNav({
           className={active ? "text-accent-bright shrink-0" : "shrink-0"}
         />
         {!isRail && <span className="truncate">{it.label}</span>}
-        {active && !horizontal && !isRail && (
+        {showWaitingBadge && !isRail && (
+          <span className="bk-tabular ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-rose-600 px-1.5 font-mono text-[10px] font-bold leading-none text-white">
+            {waitingBadge}
+          </span>
+        )}
+        {showWaitingBadge && isRail && (
+          <span className="bk-tabular pointer-events-none absolute -right-0.5 -top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold leading-none text-white">
+            {waitingBadge}
+          </span>
+        )}
+        {active && !horizontal && !isRail && !showWaitingBadge && (
           <span className="bk-pop ml-auto h-1.5 w-1.5 rounded-full bg-accent" />
         )}
-        {active && isRail && (
+        {active && isRail && !showWaitingBadge && (
           <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent" />
         )}
       </Link>

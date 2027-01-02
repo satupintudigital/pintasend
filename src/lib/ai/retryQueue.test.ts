@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   run: vi.fn().mockResolvedValue({}),
   prepare: vi.fn(),
   queryChatD1: vi.fn(),
+  changesChatD1: vi.fn(),
   getAiBotConfig: vi.fn(),
 }));
 
@@ -14,6 +15,7 @@ mocks.prepare.mockReturnValue({
 vi.mock("@/lib/d1Chat", () => ({
   getChatD1: vi.fn().mockResolvedValue({ prepare: mocks.prepare }),
   queryChatD1: mocks.queryChatD1,
+  changesChatD1: mocks.changesChatD1,
 }));
 
 vi.mock("./knowledgeStore", () => ({
@@ -56,6 +58,7 @@ describe("retryQueue", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getAiBotConfig.mockResolvedValue({ isActive: true });
+    mocks.changesChatD1.mockResolvedValue(1);
     mocks.prepare.mockReturnValue({
       bind: vi.fn().mockReturnValue({ run: mocks.run }),
     });
@@ -128,5 +131,25 @@ describe("retryQueue", () => {
     const summary = await processDueAiRetryJobs(10, runner);
     expect(summary.sent).toBe(1);
     expect(runner).toHaveBeenCalledTimes(1);
+    expect(mocks.changesChatD1).toHaveBeenCalledWith(
+      expect.stringContaining("SET \"status\" = 'processing'"),
+      expect.any(Array),
+    );
+    expect(mocks.queryChatD1).toHaveBeenCalledWith(
+      expect.stringContaining('"MessageLog"'),
+      expect.any(Array),
+    );
+  });
+
+  it("skips job already claimed by another concurrent tick", async () => {
+    mocks.queryChatD1.mockResolvedValueOnce([makeJob()]);
+    mocks.changesChatD1.mockResolvedValueOnce(0);
+    const runner = vi.fn();
+
+    const summary = await processDueAiRetryJobs(10, runner);
+    expect(summary.skippedClaimed).toBe(1);
+    expect(summary.sent).toBe(0);
+    expect(runner).not.toHaveBeenCalled();
+    expect(mocks.getAiBotConfig).not.toHaveBeenCalled();
   });
 });

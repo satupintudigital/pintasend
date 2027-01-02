@@ -1,4 +1,10 @@
 import Link from "next/link";
+import { TOS_LAST_UPDATED_LABEL, TOS_VERSION, TOS_PATH } from "@/lib/tos";
+
+export const metadata = {
+  title: "Syarat & Ketentuan — PintaSend",
+  description: `Syarat & Ketentuan PintaSend, terakhir diperbarui ${TOS_LAST_UPDATED_LABEL}.`,
+};
 
 export default function TermsPage() {
   return (
@@ -12,7 +18,13 @@ export default function TermsPage() {
       <h1 className="mt-6 text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
         Syarat &amp; Ketentuan
       </h1>
-      <p className="mt-2 text-sm text-fg-faint">Terakhir diperbarui: 23 Desember 2026</p>
+      <p className="mt-2 text-sm text-fg-faint">
+        Terakhir diperbarui: {TOS_LAST_UPDATED_LABEL} (versi {TOS_VERSION})
+        {" "}
+        <Link href={TOS_PATH} className="text-accent-bright hover:underline">
+          {TOS_PATH}
+        </Link>
+      </p>
 
       <div className="mt-10 space-y-8 text-sm leading-relaxed text-fg-muted">
         {/* 1. Penerimaan */}
@@ -235,10 +247,42 @@ export default function TermsPage() {
           </p>
         </section>
 
-        {/* 10. Ketersediaan Layanan */}
+        {/* 10. Akun Demo, Data Pelatihan AI & Masking PII */}
         <section>
           <h2 className="font-display text-lg font-semibold text-fg">
-            10. Ketersediaan Layanan
+            10. Akun Demo, Data Pelatihan Model AI, dan Masking PII
+          </h2>
+          <p className="mt-3">
+            <strong>Akun demo</strong> adalah paket uji coba gratis 14 hari dengan kuota
+            terbatas. Akun demo hanya dibuat setelah kamu menyetujui Syarat &amp; Ketentuan
+            ini. PintaSend dapat menonaktifkan atau membatasi akun demo kapan saja.
+          </p>
+          <p className="mt-3">
+            <strong>Penggunaan data untuk pelatihan model AI.</strong> Data pada akun demo —
+            termasuk pesan, percakapan, interaksi dengan fitur AI, dan umpan balik — dapat
+            kami gunakan untuk melatih dan meningkatkan model AI PintaSend. Data akun
+            berbayar tidak digunakan untuk pelatihan model AI.
+          </p>
+          <p className="mt-3">
+            <strong>Masking PII.</strong> Sebelum data demo dipakai untuk pelatihan, kami
+            melakukan masking (pemastian penghapusan atau penyamaran) terhadap Data Pribadi
+            (PII), termasuk nama, nomor telepon atau WhatsApp, email, alamat, nomor
+            identitas, dan pengenal akun. Data mentah tanpa masking tidak dipakai untuk
+            pelatihan model.
+          </p>
+          <p className="mt-3">
+            <strong>Hak dan penarikan.</strong> Data pesan dan log tetap mengikuti retensi
+            pada Kebijakan Privasi (maksimal 30 hari, kecuali diminta lebih lama). Kamu dapat
+            menarik persetujuan penggunaan data demo untuk pelatihan model AI kapan saja
+            melalui kanal privasi di bawah; penarikan tidak memengaruhi akun demo yang sudah
+            dibuat, kecuali ditentukan lain oleh hukum.
+          </p>
+        </section>
+
+        {/* 11. Ketersediaan Layanan */}
+        <section>
+          <h2 className="font-display text-lg font-semibold text-fg">
+            11. Ketersediaan Layanan
           </h2>
           <p className="mt-3">
             Kami berupaya menjaga ketersediaan layanan tetapi tidak menjamin bebas gangguan.
@@ -252,10 +296,10 @@ export default function TermsPage() {
           </p>
         </section>
 
-        {/* 11. Perubahan Ketentuan */}
+        {/* 12. Perubahan Ketentuan */}
         <section>
           <h2 className="font-display text-lg font-semibold text-fg">
-            11. Perubahan Ketentuan
+            12. Perubahan Ketentuan
           </h2>
           <p className="mt-3">
             PintaSend berhak mengubah ketentuan ini sewaktu-waktu. Perubahan material akan
@@ -265,10 +309,10 @@ export default function TermsPage() {
           </p>
         </section>
 
-        {/* 12. Hukum yang Berlaku */}
+        {/* 13. Hukum yang Berlaku */}
         <section>
           <h2 className="font-display text-lg font-semibold text-fg">
-            12. Hukum yang Berlaku &amp; Penyelesaian Sengketa
+            13. Hukum yang Berlaku &amp; Penyelesaian Sengketa
           </h2>
           <p className="mt-3">
             Ketentuan ini tunduk pada hukum Republik Indonesia (UU No. 11/2008 tentang ITE
@@ -278,9 +322,9 @@ export default function TermsPage() {
           </p>
         </section>
 
-        {/* 13. Kontak */}
+        {/* 14. Kontak */}
         <section>
-          <h2 className="font-display text-lg font-semibold text-fg">13. Kontak</h2>
+          <h2 className="font-display text-lg font-semibold text-fg">14. Kontak</h2>
           <p className="mt-3">
             Pertanyaan, laporan pelanggaran, atau permintaan terkait ketentuan ini:
           </p>

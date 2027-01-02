@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { query, queryOne } from "@/lib/db";
 import {
+  computeAiWalletTopupCreditIdr,
   computeDiscountedAiChargeIdr,
   creditAiWallet,
   debitAiWallet,
@@ -12,6 +13,15 @@ vi.mock("@/lib/uuidv7", () => ({ uuidv7: () => "wl-uuid-1" }));
 
 describe("AI Wallet 1:1 (-35% prepaid discount)", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it("computeAiWalletTopupCreditIdr: bonus nominal, nominal lain 1:1", () => {
+    expect(computeAiWalletTopupCreditIdr(99_000)).toBe(100_000);
+    expect(computeAiWalletTopupCreditIdr(250_000)).toBe(260_000);
+    expect(computeAiWalletTopupCreditIdr(500_000)).toBe(540_000);
+    expect(computeAiWalletTopupCreditIdr(1_000_000)).toBe(1_100_000);
+    expect(computeAiWalletTopupCreditIdr(50_000)).toBe(50_000);
+    expect(computeAiWalletTopupCreditIdr(0)).toBe(0);
+  });
 
   it("menghitung tarif diskon prepaid -35% dengan benar", () => {
     expect(computeDiscountedAiChargeIdr(0)).toBe(0);

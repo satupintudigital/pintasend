@@ -119,6 +119,22 @@ describe("parsePrincipal", () => {
     const p = parsePrincipal({ user: { id: "u1", role: "hacker", tenantId: "t1" } });
     expect(p?.role).toBe("member");
   });
+  it("originalAdminRole valid diteruskan, tidak dikenal dinormalisasi ke member, dan tidak ada → null", () => {
+    const valid = parsePrincipal({
+      user: { id: "u1", role: "owner", tenantId: "t1", originalAdminRole: "platform_admin" },
+    });
+    expect(valid?.originalAdminRole).toBe("platform_admin");
+
+    const unknown = parsePrincipal({
+      user: { id: "u1", role: "owner", tenantId: "t1", originalAdminRole: "bogus_role" },
+    });
+    expect(unknown?.originalAdminRole).toBe("member");
+
+    const missing = parsePrincipal({
+      user: { id: "u1", role: "owner", tenantId: "t1" },
+    });
+    expect(missing?.originalAdminRole).toBeNull();
+  });
 });
 
 describe("helper response", () => {

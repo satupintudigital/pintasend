@@ -21,7 +21,7 @@ import {
 } from "@/components/form";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { Dialog } from "@/components/ui/Dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { Checkbox } from "@/components/ui/controls";
@@ -144,7 +144,6 @@ export function QuickReplyModal({
   // Edit & Delete dialog states
   const [editingTemplate, setEditingTemplate] = useState<CannedResponseItem | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
-  const [deletingTemplate, setDeletingTemplate] = useState<CannedResponseItem | null>(null);
 
   const editForm = useForm<EditTemplateValues>({
     resolver: zodResolver(editTemplateSchema),
@@ -357,25 +356,21 @@ export function QuickReplyModal({
     }
   }
 
-  async function handleConfirmDelete() {
-    if (!deletingTemplate) return;
-    const targetId = deletingTemplate.id;
-    const targetTitle = deletingTemplate.title;
-    const res = await fetch(`/api/inbox/canned-responses?id=${encodeURIComponent(targetId)}`, {
+  async function deleteTemplate(target: CannedResponseItem) {
+    const res = await fetch(`/api/inbox/canned-responses?id=${encodeURIComponent(target.id)}`, {
       method: "DELETE",
     });
     const json = await readJson<{ ok?: boolean; error?: string }>(res);
     if (!res.ok || !json.ok) {
       throw new Error(json.error ?? "Gagal menghapus template");
     }
-    const next = templates.filter((t) => t.id !== targetId);
+    const next = templates.filter((t) => t.id !== target.id);
     onTemplatesChanged(next);
-    if (selected?.id === targetId) {
+    if (selected?.id === target.id) {
       setSelected(next[0] ?? null);
       setCustomPreviewText(null);
     }
-    notify.success(`Template "${targetTitle}" berhasil dihapus`);
-    setDeletingTemplate(null);
+    notify.success(`Template "${target.title}" berhasil dihapus`);
   }
 
   const extraEditChannels = useMemo(() => {
@@ -400,9 +395,7 @@ export function QuickReplyModal({
         }
         description="Pilih format, isi variabel, lalu tinjau & sesuaikan sebelum dikirim."
         size="xl"
-        preventClose={
-          sending || savingTemplate || Boolean(editingTemplate) || Boolean(deletingTemplate)
-        }
+        preventClose={sending || savingTemplate || Boolean(editingTemplate)}
       >
         <div className="grid min-h-[420px] grid-cols-1 overflow-hidden rounded-xl border border-line bg-surface md:max-h-[65dvh] md:grid-cols-[290px_1fr]">
           {/* Left: Template List */}
@@ -482,15 +475,13 @@ export function QuickReplyModal({
                           >
                             <PencilSimple size={13} aria-hidden="true" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeletingTemplate(item)}
-                            title="Hapus template"
-                            aria-label={`Hapus ${item.title}`}
+                          <HoldToDeleteButton
+                            label={`Hapus ${item.title}`}
+                            onDelete={() => deleteTemplate(item)}
                             className="rounded-md p-1 text-fg-faint hover:bg-rose-50 hover:text-rose-600"
                           >
                             <Trash size={13} aria-hidden="true" />
-                          </button>
+                          </HoldToDeleteButton>
                         </div>
                       )}
                     </div>
@@ -689,15 +680,16 @@ export function QuickReplyModal({
                           <PencilSimple size={13} weight="bold" aria-hidden="true" />
                           Edit
                         </Button>
-                        <Button
+                        <HoldToDeleteButton
                           variant="outline"
                           size="sm"
-                          onClick={() => setDeletingTemplate(selected)}
+                          label={`Hapus ${selected.title}`}
+                          onDelete={() => deleteTemplate(selected)}
                           className="border-rose-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-800"
                         >
                           <Trash size={13} weight="bold" aria-hidden="true" />
                           Hapus
-                        </Button>
+                        </HoldToDeleteButton>
                       </>
                     )}
                     {customPreviewText !== null && (
@@ -924,22 +916,6 @@ export function QuickReplyModal({
         </div>
       </FormDialog>
 
-      <ConfirmDialog
-        open={Boolean(deletingTemplate)}
-        onOpenChange={(next) => {
-          if (!next) setDeletingTemplate(null);
-        }}
-        title="Hapus template pesan cepat?"
-        description={
-          deletingTemplate
-            ? `Template "/${deletingTemplate.shortcut} — ${deletingTemplate.title}" akan dihapus permanen.`
-            : ""
-        }
-        confirmLabel="Hapus Template"
-        cancelLabel="Batal"
-        tone="danger"
-        onConfirm={handleConfirmDelete}
-      />
     </>
   );
 }

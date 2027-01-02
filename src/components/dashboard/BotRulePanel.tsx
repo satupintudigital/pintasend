@@ -12,6 +12,7 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import {
@@ -25,7 +26,7 @@ import {
 } from "@/components/form";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { notify } from "@/lib/notify";
 import type { BadgeTone } from "@/lib/statusMeta";
 
@@ -112,7 +113,6 @@ export function BotRulePanel({ initialRules = [] }: { initialRules?: BotRule[] }
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<BotRule | null>(null);
-  const [deletingRule, setDeletingRule] = useState<BotRule | null>(null);
 
   const form = useForm<BotRuleFormValues>({
     resolver: zodResolver(botRuleSchema),
@@ -231,15 +231,13 @@ export function BotRulePanel({ initialRules = [] }: { initialRules?: BotRule[] }
     }
   }, []);
 
-  async function confirmDelete() {
-    if (!deletingRule) return;
-    const res = await fetch(`/api/bot/rules/${deletingRule.id}`, { method: "DELETE" });
+  async function deleteRule(target: BotRule) {
+    const res = await fetch(`/api/bot/rules/${target.id}`, { method: "DELETE" });
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) {
       throw new Error(data.error ?? "Gagal menghapus bot rule");
     }
-    setRules((prev) => prev.filter((r) => r.id !== deletingRule.id));
-    setDeletingRule(null);
+    setRules((prev) => prev.filter((r) => r.id !== target.id));
     notify.success("Bot rule berhasil dihapus.");
   }
 
@@ -376,26 +374,25 @@ export function BotRulePanel({ initialRules = [] }: { initialRules?: BotRule[] }
         cell: ({ row }) => {
           const rule = row.original;
           return (
-            <div className="inline-flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => openEdit(rule)}
-                className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
-                title="Edit rule"
-                aria-label={`Edit rule ${rule.name}`}
-              >
-                <PencilSimple size={16} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setDeletingRule(rule)}
-                className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-rose-50 hover:text-rose-600"
-                title="Hapus rule"
-                aria-label={`Hapus rule ${rule.name}`}
-              >
-                <Trash size={16} aria-hidden="true" />
-              </button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Edit rule",
+                  ariaLabel: `Edit rule ${rule.name}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  onClick: () => openEdit(rule),
+                },
+                {
+                  label: "Hapus",
+                  ariaLabel: `Hapus rule ${rule.name}`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  onClick: () => deleteRule(rule),
+                },
+              ]}
+            />
           );
         },
       },
@@ -487,10 +484,15 @@ export function BotRulePanel({ initialRules = [] }: { initialRules?: BotRule[] }
                   <PencilSimple size={13} aria-hidden="true" />
                   Edit
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => setDeletingRule(rule)}>
+                <HoldToDeleteButton
+                  variant="ghost"
+                  size="sm"
+                  label={`Hapus rule ${rule.name}`}
+                  onDelete={() => deleteRule(rule)}
+                >
                   <Trash size={13} className="text-rose-600" aria-hidden="true" />
                   <span className="text-rose-600">Hapus</span>
-                </Button>
+                </HoldToDeleteButton>
               </div>
             </div>
           );
@@ -604,21 +606,6 @@ export function BotRulePanel({ initialRules = [] }: { initialRules?: BotRule[] }
         </div>
       </FormDialog>
 
-      <ConfirmDialog
-        open={Boolean(deletingRule)}
-        onOpenChange={(open) => {
-          if (!open) setDeletingRule(null);
-        }}
-        title="Hapus aturan bot?"
-        description={
-          deletingRule
-            ? `Aturan "${deletingRule.name}" dengan keyword "${deletingRule.keyword}" akan dihapus permanen.`
-            : ""
-        }
-        confirmLabel="Hapus Rule"
-        tone="danger"
-        onConfirm={confirmDelete}
-      />
     </div>
   );
 }

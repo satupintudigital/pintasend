@@ -24,6 +24,7 @@ import {
 import type { NotificationTemplateRecord } from "@/lib/notifications/store";
 import { Badge } from "@/components/ui/Badge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { RefreshButton } from "@/components/ui/RefreshButton";
 import { formatDateTime, formatNumber } from "@/lib/format";
@@ -127,24 +128,14 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
   }
 
   async function confirmDelete(tpl: NotificationTemplateRecord) {
-    setBusyId(tpl.id);
     setError("");
-    try {
-      const res = await fetch(`/api/integrations/notifications/${tpl.id}`, {
-        method: "DELETE",
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? "Gagal menghapus template");
-      setTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
-      notify.success(`Template "${tpl.name}" berhasil dihapus.`);
-      setConfirmAction(null);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "Gagal menghapus template";
-      setError(msg);
-      throw new Error(msg);
-    } finally {
-      setBusyId(null);
-    }
+    const res = await fetch(`/api/integrations/notifications/${tpl.id}`, {
+      method: "DELETE",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? "Gagal menghapus template");
+    setTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
+    notify.success(`Template "${tpl.name}" berhasil dihapus.`);
   }
 
   async function copyWebhookUrl(url: string) {
@@ -367,15 +358,17 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
                     Rotasi Token
                   </button>
 
-                  <button
-                    type="button"
+                  <HoldToDeleteButton
+                    variant="outline"
+                    size="sm"
                     disabled={isBusy}
-                    onClick={() => setConfirmAction({ type: "delete", template: tpl })}
-                    className="ml-auto inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50"
+                    label={`Hapus template ${tpl.name}`}
+                    onDelete={() => confirmDelete(tpl)}
+                    className="ml-auto border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
                   >
                     <Trash size={14} />
                     Hapus
-                  </button>
+                  </HoldToDeleteButton>
                 </div>
               </div>
             );
@@ -431,28 +424,18 @@ export function IntegrationsList({ initialTemplates, webhookOrigin }: Integratio
         onOpenChange={(open) => {
           if (!open) setConfirmAction(null);
         }}
-        title={
-          confirmAction?.type === "delete"
-            ? "Hapus template notifikasi?"
-            : "Rotasi webhook token?"
-        }
+        title="Rotasi webhook token?"
         description={
-          confirmAction?.type === "delete"
-            ? `Hapus template "${confirmAction.template.name}" (${confirmAction.template.slug})? Semua integrasi webhook dan API dengan template ini akan berhenti.`
-            : confirmAction
-              ? `Rotasi webhook token untuk "${confirmAction.template.name}"? URL webhook lama akan langsung berhenti bekerja.`
-              : ""
+          confirmAction
+            ? `Rotasi webhook token untuk "${confirmAction.template.name}"? URL webhook lama akan langsung berhenti bekerja.`
+            : ""
         }
-        confirmLabel={confirmAction?.type === "delete" ? "Hapus Template" : "Rotasi Token"}
-        tone={confirmAction?.type === "delete" ? "danger" : "warning"}
+        confirmLabel="Rotasi Token"
+        tone="warning"
         loading={Boolean(confirmAction && busyId === confirmAction.template.id)}
         onConfirm={async () => {
           if (!confirmAction) return;
-          if (confirmAction.type === "delete") {
-            await confirmDelete(confirmAction.template);
-          } else {
-            await confirmRotateToken(confirmAction.template);
-          }
+          await confirmRotateToken(confirmAction.template);
         }}
       />
     </div>

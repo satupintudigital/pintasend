@@ -14,6 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import {
   DataTable,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { FormDialog } from "@/components/form/FormDialog";
@@ -25,6 +26,7 @@ import {
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { Input, Select } from "@/components/ui/controls";
 import { formatDate, formatRupiah } from "@/lib/format";
@@ -177,7 +179,6 @@ export function InvoicesTable({ tenants = [], plans = [] }: InvoicesTableProps) 
   const [createOpen, setCreateOpen] = useState(false);
   const [generateOpen, setGenerateOpen] = useState(false);
   const [markPaidTarget, setMarkPaidTarget] = useState<InvoiceRow | null>(null);
-  const [voidTarget, setVoidTarget] = useState<InvoiceRow | null>(null);
 
   const defaultDates = useMemo(() => getDefaultPeriodDates(), []);
   const now = useMemo(() => new Date(), []);
@@ -435,22 +436,22 @@ export function InvoicesTable({ tenants = [], plans = [] }: InvoicesTableProps) 
     await fetchInvoices();
   }
 
-  async function handleConfirmVoid() {
-    if (!voidTarget) return;
-    const inv = voidTarget;
-    const res = await fetch(`/api/platform/invoices/${inv.id}`, {
-      method: "DELETE",
-    });
-    const d = (await res.json().catch(() => ({}))) as { error?: string };
-    if (!res.ok) {
-      throw new Error(d.error ?? "Gagal membatalkan (void) invoice");
-    }
-    notify.success(
-      `Invoice ${inv.tenantName || inv.tenantId} (${fmtPeriodMonth(inv.periodStart)}) dibatalkan.`,
-    );
-    setVoidTarget(null);
-    await fetchInvoices();
-  }
+  const handleVoidInvoice = useCallback(
+    async (inv: InvoiceRow) => {
+      const res = await fetch(`/api/platform/invoices/${inv.id}`, {
+        method: "DELETE",
+      });
+      const d = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(d.error ?? "Gagal membatalkan (void) invoice");
+      }
+      notify.success(
+        `Invoice ${inv.tenantName || inv.tenantId} (${fmtPeriodMonth(inv.periodStart)}) dibatalkan.`,
+      );
+      await fetchInvoices();
+    },
+    [fetchInvoices],
+  );
 
   const exportUrl = useMemo(() => {
     const qs = new URLSearchParams();
@@ -567,33 +568,31 @@ export function InvoicesTable({ tenants = [], plans = [] }: InvoicesTableProps) 
             return <span className="text-xs text-fg-muted">—</span>;
           }
           return (
-            <div className="inline-flex items-center justify-end gap-1.5">
-              {canMarkPaid ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setMarkPaidTarget(inv)}
-                >
-                  <CheckCircle size={13} weight="bold" aria-hidden="true" />
-                  Tandai Lunas
-                </Button>
-              ) : null}
-              {canVoid ? (
-                <Button
-                  variant="danger"
-                  size="sm"
-                  onClick={() => setVoidTarget(inv)}
-                >
-                  <Prohibit size={13} weight="bold" aria-hidden="true" />
-                  Void
-                </Button>
-              ) : null}
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Tandai Lunas",
+                  icon: <CheckCircle size={15} weight="bold" aria-hidden="true" />,
+                  tone: "accent",
+                  hidden: !canMarkPaid,
+                  onClick: () => setMarkPaidTarget(inv),
+                },
+                {
+                  label: "Void",
+                  ariaLabel: `Void invoice ${inv.tenantName || inv.tenantId}`,
+                  icon: <Prohibit size={15} weight="bold" aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  hidden: !canVoid,
+                  onClick: () => handleVoidInvoice(inv),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [],
+    [handleVoidInvoice],
   );
 
   const hasActiveFilters =
@@ -749,14 +748,15 @@ export function InvoicesTable({ tenants = [], plans = [] }: InvoicesTableProps) 
                     </Button>
                   ) : null}
                   {canVoid ? (
-                    <Button
+                    <HoldToDeleteButton
                       variant="danger"
                       size="sm"
-                      onClick={() => setVoidTarget(inv)}
+                      label={`Void invoice ${inv.tenantName || inv.tenantId}`}
+                      onDelete={() => handleVoidInvoice(inv)}
                     >
                       <Prohibit size={13} weight="bold" aria-hidden="true" />
                       Void
-                    </Button>
+                    </HoldToDeleteButton>
                   ) : null}
                 </div>
               ) : null}
@@ -910,25 +910,6 @@ export function InvoicesTable({ tenants = [], plans = [] }: InvoicesTableProps) 
         onConfirm={handleConfirmMarkPaid}
       />
 
-      <ConfirmDialog
-        open={Boolean(voidTarget)}
-        onOpenChange={(open) => {
-          if (!open) setVoidTarget(null);
-        }}
-        title="Batalkan (Void) Invoice?"
-        description={
-          voidTarget ? (
-            <>
-              Invoice <b>{voidTarget.tenantName || voidTarget.tenantId}</b> periode{" "}
-              <b>{fmtPeriodMonth(voidTarget.periodStart)}</b> akan diubah statusnya
-              menjadi <b>void</b>. Invoice yang sudah lunas tidak dapat di-void.
-            </>
-          ) : null
-        }
-        confirmLabel="Ya, Void Invoice"
-        tone="danger"
-        onConfirm={handleConfirmVoid}
-      />
     </>
   );
 }

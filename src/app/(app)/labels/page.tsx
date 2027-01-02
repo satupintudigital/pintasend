@@ -14,6 +14,7 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import {
@@ -24,7 +25,7 @@ import {
 } from "@/components/form";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { formatNumber } from "@/lib/format";
 import { notify } from "@/lib/notify";
@@ -91,8 +92,6 @@ export default function LabelsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingLabel, setEditingLabel] = useState<LabelItem | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-
-  const [deletingLabel, setDeletingLabel] = useState<LabelItem | null>(null);
 
   const form = useForm<LabelFormValues>({
     resolver: zodResolver(labelFormSchema),
@@ -204,18 +203,18 @@ export default function LabelsPage() {
     }
   }
 
-  async function confirmDelete() {
-    if (!deletingLabel) return;
-    const target = deletingLabel;
-    const res = await fetch(`/api/labels/${target.id}`, { method: "DELETE" });
-    const data = await readJson<Record<string, unknown>>(res);
-    if (!res.ok) {
-      throw new Error(data.error ?? "Gagal menghapus label");
-    }
-    setDeletingLabel(null);
-    notify.success(`Label "${target.name}" berhasil dihapus.`);
-    await loadLabels();
-  }
+  const deleteLabel = useCallback(
+    async (target: LabelItem) => {
+      const res = await fetch(`/api/labels/${target.id}`, { method: "DELETE" });
+      const data = await readJson<Record<string, unknown>>(res);
+      if (!res.ok) {
+        throw new Error(data.error ?? "Gagal menghapus label");
+      }
+      notify.success(`Label "${target.name}" berhasil dihapus.`);
+      await loadLabels();
+    },
+    [loadLabels],
+  );
 
   const columns = useMemo<DataTableColumnDef<LabelItem>[]>(
     () => [
@@ -315,39 +314,37 @@ export default function LabelsPage() {
         cell: ({ row }) => {
           const label = row.original;
           return (
-            <div className="flex items-center justify-end gap-1">
-              <Link
-                href={`/labels/${label.id}`}
-                className="inline-flex min-h-8 items-center gap-1 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition hover:border-fg-faint/40 hover:bg-surface-2"
-              >
-                Kelola
-                <ArrowRight size={12} />
-              </Link>
-              <Button
-                variant="ghost"
-                size="icon"
-                title={`Edit ${label.name}`}
-                aria-label={`Edit ${label.name}`}
-                onClick={() => openEdit(label)}
-              >
-                <PencilSimple size={15} />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                title={`Hapus ${label.name}`}
-                aria-label={`Hapus ${label.name}`}
-                onClick={() => setDeletingLabel(label)}
-                className="text-fg-faint hover:bg-rose-50 hover:text-rose-700"
-              >
-                <Trash size={15} />
-              </Button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Kelola",
+                  ariaLabel: `Kelola label ${label.name}`,
+                  icon: <ArrowRight size={15} aria-hidden="true" />,
+                  tone: "accent",
+                  href: `/labels/${label.id}`,
+                },
+                {
+                  label: "Edit",
+                  ariaLabel: `Edit ${label.name}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  onClick: () => openEdit(label),
+                },
+                {
+                  label: "Hapus",
+                  ariaLabel: `Hapus ${label.name}`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  onClick: () => deleteLabel(label),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [openEdit],
+    [deleteLabel, openEdit],
   );
 
   return (
@@ -439,15 +436,13 @@ export default function LabelsPage() {
                 >
                   <PencilSimple size={15} />
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Hapus ${label.name}`}
-                  onClick={() => setDeletingLabel(label)}
+                <HoldToDeleteButton
+                  label={`Hapus ${label.name}`}
+                  onDelete={() => deleteLabel(label)}
                   className="text-fg-faint hover:bg-rose-50 hover:text-rose-700"
                 >
                   <Trash size={15} />
-                </Button>
+                </HoldToDeleteButton>
               </div>
             </div>
           </div>
@@ -528,18 +523,6 @@ export default function LabelsPage() {
         </FormField>
       </FormDialog>
 
-      {/* Delete Confirmation */}
-      <ConfirmDialog
-        open={deletingLabel !== null}
-        onOpenChange={(next) => {
-          if (!next) setDeletingLabel(null);
-        }}
-        title={`Hapus label "${deletingLabel?.name ?? ""}"?`}
-        description="Label akan dinonaktifkan dari daftar. Kontak terkait tidak akan terhapus."
-        confirmLabel="Hapus Label"
-        tone="danger"
-        onConfirm={confirmDelete}
-      />
     </div>
   );
 }

@@ -28,15 +28,30 @@ describe("detectLocalSpamOrGibberish", () => {
     expect(res).toEqual({ isSpam: false });
   });
 
-  it("detects burst spam (>= 5 incoming messages within 30s)", () => {
+  it("does not penalize polite thank-you and prayer closing bursts (ITSI regression)", () => {
     const now = Date.now();
     const recent = [
-      { body: "p", createdAt: new Date(now - 5_000).toISOString() },
-      { body: "halo", createdAt: new Date(now - 10_000).toISOString() },
-      { body: "tes", createdAt: new Date(now - 15_000).toISOString() },
-      { body: "woi", createdAt: new Date(now - 20_000).toISOString() },
+      { body: "baik kakak, kira kira pertnyaan saya cukup disini saja dlu", createdAt: new Date(now - 24_000).toISOString() },
+      { body: "terimakasih banyak kak", createdAt: new Date(now - 21_000).toISOString() },
+      { body: "semoga bisa bergabung menjadi bagian dari ITSI", createdAt: new Date(now - 6_000).toISOString() },
+      { body: "aamiin", createdAt: new Date(now - 4_800).toISOString() },
     ];
-    const res = detectLocalSpamOrGibberish("jawab", recent, now);
+    const res = detectLocalSpamOrGibberish("berharap banget kakk", recent, now);
+    expect(res).toEqual({ isSpam: false });
+  });
+
+  it("detects burst spam (>= 8 non-benign incoming messages within 30s)", () => {
+    const now = Date.now();
+    const recent = [
+      { body: "spam1", createdAt: new Date(now - 2_000).toISOString() },
+      { body: "spam2", createdAt: new Date(now - 5_000).toISOString() },
+      { body: "spam3", createdAt: new Date(now - 8_000).toISOString() },
+      { body: "spam4", createdAt: new Date(now - 11_000).toISOString() },
+      { body: "spam5", createdAt: new Date(now - 14_000).toISOString() },
+      { body: "spam6", createdAt: new Date(now - 18_000).toISOString() },
+      { body: "spam7", createdAt: new Date(now - 22_000).toISOString() },
+    ];
+    const res = detectLocalSpamOrGibberish("spam8", recent, now);
     expect(res.isSpam).toBe(true);
     expect(res.reason).toBe("burst_spam");
   });

@@ -17,6 +17,7 @@ declare module "next-auth" {
       id: string;
       role: string;
       tenantId: string;
+      trialExpired?: boolean;
       impersonatedTenantId?: string | null;
       originalAdminRole?: string | null;
     } & DefaultSession["user"];
@@ -79,30 +80,37 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (token.tenantId) {
         try {
           let suspendedAt: string | null | undefined;
+          let trialEndsAt: string | null | undefined;
           let found = false;
           try {
-            const d1Tenant = await queryD1One<{ suspendedAt: string | null }>(
-              "SELECT suspendedAt FROM Tenant WHERE id = ?",
+            const d1Tenant = await queryD1One<{ suspendedAt: string | null; trialEndsAt?: string | null }>(
+              "SELECT suspendedAt, trialEndsAt FROM Tenant WHERE id = ?",
               [token.tenantId],
             );
             if (d1Tenant) {
               suspendedAt = d1Tenant.suspendedAt;
+              trialEndsAt = d1Tenant.trialEndsAt ?? null;
               found = true;
             }
           } catch {
             found = false;
           }
           if (!found) {
-            const tenant = await queryOne<{ suspendedAt: string | null }>(
-              'SELECT "suspendedAt" FROM "Tenant" WHERE id = $1',
+            const tenant = await queryOne<{ suspendedAt: string | null; trialEndsAt?: string | null }>(
+              'SELECT "suspendedAt", "trialEndsAt" FROM "Tenant" WHERE id = $1',
               [token.tenantId],
             );
             suspendedAt = tenant?.suspendedAt;
+            trialEndsAt = tenant?.trialEndsAt ?? null;
           }
+          token.trialExpired = Boolean(
+            trialEndsAt && new Date(trialEndsAt).getTime() <= Date.now(),
+          );
           if (suspendedAt) {
             token.suspended = true;
             token.tenantId = null;
             token.role = null;
+            token.trialExpired = false;
           }
         } catch {
           // Jika DB tidak bisa di-query pada refresh, jangan tutup akses sepenuhnya;
@@ -117,17 +125,24 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         if (origRole === "platform_admin" || token.role === "platform_admin") {
           if (impCookie) {
+            if (!token.originalTenantId) {
+              token.originalTenantId = token.tenantId;
+            }
             token.impersonatedTenantId = impCookie;
             token.originalAdminRole = "platform_admin";
             token.tenantId = impCookie;
             token.role = "owner"; // impersonated tenant owner view
           } else {
-            // Restore original platform_admin role when cookie is deleted or empty
+            // Restore original platform_admin role and tenantId when cookie is deleted or expired
             token.impersonatedTenantId = null;
             if (token.originalAdminRole === "platform_admin") {
               token.role = "platform_admin";
             }
+            if (token.originalTenantId) {
+              token.tenantId = token.originalTenantId;
+            }
             token.originalAdminRole = null;
+            token.originalTenantId = null;
           }
         }
       } catch {
@@ -140,6 +155,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         session.user.id = token.id as string;
         session.user.role = (token.impersonatedTenantId ? "owner" : token.role) as string;
         session.user.tenantId = (token.impersonatedTenantId || token.tenantId) as string;
+        session.user.trialExpired = Boolean(token.trialExpired);
         session.user.impersonatedTenantId = token.impersonatedTenantId as string | null;
         session.user.originalAdminRole = token.originalAdminRole as string | null;
       }

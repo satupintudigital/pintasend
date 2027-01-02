@@ -14,7 +14,7 @@ import { uuidv7 } from "@/lib/uuidv7";
 import { getBillingCatalog, type PublicCatalog } from "@/lib/catalog";
 import { getPaymentProvider } from "@/lib/payments";
 import { addCredit } from "@/lib/credit";
-import { creditAiWallet } from "@/lib/ai/wallet";
+import { computeAiWalletTopupCreditIdr, creditAiWallet } from "@/lib/ai/wallet";
 import { AI_WALLET_MIN_TOPUP_IDR, isStackableAddonKey } from "@/lib/addonKeys";
 import {
   computeTermPeriodEnd,
@@ -318,7 +318,7 @@ export async function createOrder(input: {
     creditMessages = null;
     items.push({
       type: "ai_wallet",
-      name: `Top-Up Saldo AI Wallet (1:1 · Rp ${rawAmt.toLocaleString("id-ID")})`,
+      name: `Top-Up Saldo AI Wallet (Rp ${rawAmt.toLocaleString("id-ID")} → saldo Rp ${computeAiWalletTopupCreditIdr(rawAmt).toLocaleString("id-ID")})`,
       quantity: 1,
       unitPrice: rawAmt,
     });
@@ -638,7 +638,7 @@ export async function finalizePaidOrder(
       if (topupAmt > 0) {
         await creditAiWallet({
           tenantId: order.tenantId,
-          amountIdr: topupAmt,
+          amountIdr: computeAiWalletTopupCreditIdr(topupAmt),
           reason: "topup",
           orderId: order.id,
           refId: `order:${order.id}`,

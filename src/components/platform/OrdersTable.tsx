@@ -12,6 +12,7 @@ import type { SortingState } from "@tanstack/react-table";
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { StatusBadge } from "@/components/ui/Badge";
@@ -454,24 +455,22 @@ export function OrdersTable({ initial, initialTotal }: OrdersTableProps) {
             return <span className="text-xs text-fg-muted">—</span>;
           }
           return (
-            <div className="inline-flex items-center justify-end gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setMarkPaidTarget(o)}
-              >
-                <CheckCircle size={13} weight="bold" aria-hidden="true" />
-                Tandai Lunas
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => setCancelTarget(o)}
-              >
-                <XCircle size={13} weight="bold" aria-hidden="true" />
-                Batalkan
-              </Button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Tandai Lunas",
+                  icon: <CheckCircle size={15} weight="bold" aria-hidden="true" />,
+                  tone: "accent",
+                  onClick: () => setMarkPaidTarget(o),
+                },
+                {
+                  label: "Batalkan",
+                  icon: <XCircle size={15} weight="bold" aria-hidden="true" />,
+                  tone: "danger",
+                  onClick: () => setCancelTarget(o),
+                },
+              ]}
+            />
           );
         },
       },

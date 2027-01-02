@@ -1,11 +1,12 @@
-// ─── AI Wallet 1:1 (Rupiah) + Ledger Idempoten ──────────────────────────────
+// ─── AI Wallet (Rupiah) + Ledger Idempoten ──────────────────────────────────
 // Semua saldo disimpan dalam Rupiah bulat (>= 0).
+// Top-up 1:1, kecuali nominal yang punya bonus tetap (lihat AI_WALLET_TOPUP_BONUS_IDR).
 // Diskon prepaid −35% diterapkan pada pemakaian AI di luar kuota paket:
 //   chargedIdr = Math.max(1, Math.round(rawCostIdr * (1 - AI_WALLET_PREPAID_DISCOUNT)))
 // Operasi debit memakai guard atomik `WHERE "balanceIdr" >= $2` (driver Neon
 // HTTP stateless — tanpa BEGIN/COMMIT).
 
-import { AI_WALLET_PREPAID_DISCOUNT } from "@/lib/addonKeys";
+import { AI_WALLET_PREPAID_DISCOUNT, AI_WALLET_TOPUP_BONUS_IDR } from "@/lib/addonKeys";
 import { query, queryOne } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 
@@ -28,6 +29,13 @@ export interface AiWalletLedgerRow {
   feature: string | null;
   refId: string | null;
   createdAt: string;
+}
+
+/** Hitung saldo yang dikreditkan dari nominal top-up, termasuk bonus nominal tetap (pure). */
+export function computeAiWalletTopupCreditIdr(amountIdr: number): number {
+  const amount = Math.trunc(amountIdr);
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+  return amount + (AI_WALLET_TOPUP_BONUS_IDR[amount] ?? 0);
 }
 
 /** Hitung tarif AI Wallet dengan diskon prepaid −35% (pure). */

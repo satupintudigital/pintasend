@@ -15,6 +15,7 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import {
@@ -25,7 +26,7 @@ import {
 } from "@/components/form";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { Dialog } from "@/components/ui/Dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { formatDate, formatDateTime } from "@/lib/format";
@@ -72,9 +73,6 @@ export function ApiKeysPanel() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [renameTarget, setRenameTarget] = useState<PublicApiKey | null>(null);
-  const [revokeTarget, setRevokeTarget] = useState<PublicApiKey | null>(null);
-  const [bulkRevokeTargets, setBulkRevokeTargets] = useState<PublicApiKey[] | null>(null);
-  const [bulkClearFn, setBulkClearFn] = useState<(() => void) | null>(null);
 
   const createForm = useForm<CreateApiKeyValues>({
     resolver: zodResolver(createApiKeySchema),
@@ -186,54 +184,56 @@ export function ApiKeysPanel() {
     [load, renameForm, renameTarget],
   );
 
-  const handleConfirmRevoke = useCallback(async () => {
-    if (!revokeTarget) return;
-    const res = await fetch(`/api/admin/api-keys/${encodeURIComponent(revokeTarget.id)}`, {
-      method: "DELETE",
-    });
-    const data = (await res.json().catch(() => null)) as { error?: string } | null;
-    if (!res.ok) {
-      throw new Error(data?.error ?? "Gagal mencabut API key");
-    }
-    notify.success(`API key "${revokeTarget.label}" berhasil dicabut`);
-    setRevokeTarget(null);
-    await load();
-  }, [load, revokeTarget]);
-
-  const handleConfirmBulkRevoke = useCallback(async () => {
-    if (!bulkRevokeTargets || bulkRevokeTargets.length === 0) return;
-    const results = await Promise.allSettled(
-      bulkRevokeTargets.map(async (item) => {
-        const res = await fetch(`/api/admin/api-keys/${encodeURIComponent(item.id)}`, {
-          method: "DELETE",
-        });
-        const data = (await res.json().catch(() => null)) as { error?: string } | null;
-        if (!res.ok) {
-          throw new Error(data?.error ?? `Gagal mencabut "${item.label}"`);
-        }
-      }),
-    );
-
-    const failed = results.filter((r) => r.status === "rejected");
-    const succeeded = results.length - failed.length;
-
-    if (succeeded > 0) {
-      notify.success(`${succeeded} API key berhasil dicabut`);
-    }
-    if (failed.length > 0) {
-      const firstErr = failed[0].reason;
-      const detail = firstErr instanceof Error ? firstErr.message : undefined;
-      notify.error(`${failed.length} API key gagal dicabut`, detail);
-      if (succeeded === 0) {
-        throw new Error(detail ?? "Gagal mencabut API key terpilih");
+  const handleRevoke = useCallback(
+    async (target: PublicApiKey) => {
+      const res = await fetch(`/api/admin/api-keys/${encodeURIComponent(target.id)}`, {
+        method: "DELETE",
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) {
+        throw new Error(data?.error ?? "Gagal mencabut API key");
       }
-    }
+      notify.success(`API key "${target.label}" berhasil dicabut`);
+      await load();
+    },
+    [load],
+  );
 
-    setBulkRevokeTargets(null);
-    bulkClearFn?.();
-    setBulkClearFn(null);
-    await load();
-  }, [bulkClearFn, bulkRevokeTargets, load]);
+  const handleBulkRevoke = useCallback(
+    async (targets: PublicApiKey[], clearSelection?: () => void) => {
+      if (targets.length === 0) return;
+      const results = await Promise.allSettled(
+        targets.map(async (item) => {
+          const res = await fetch(`/api/admin/api-keys/${encodeURIComponent(item.id)}`, {
+            method: "DELETE",
+          });
+          const data = (await res.json().catch(() => null)) as { error?: string } | null;
+          if (!res.ok) {
+            throw new Error(data?.error ?? `Gagal mencabut "${item.label}"`);
+          }
+        }),
+      );
+
+      const failed = results.filter((r) => r.status === "rejected");
+      const succeeded = results.length - failed.length;
+
+      if (succeeded > 0) {
+        notify.success(`${succeeded} API key berhasil dicabut`);
+      }
+      if (failed.length > 0) {
+        const firstErr = failed[0].reason;
+        const detail = firstErr instanceof Error ? firstErr.message : undefined;
+        notify.error(`${failed.length} API key gagal dicabut`, detail);
+        if (succeeded === 0) {
+          throw new Error(detail ?? "Gagal mencabut API key terpilih");
+        }
+      }
+
+      clearSelection?.();
+      await load();
+    },
+    [load],
+  );
 
   const copyText = useCallback(async (text: string, id: string, successLabel: string) => {
     if (typeof navigator === "undefined" || !navigator.clipboard) {
@@ -336,47 +336,42 @@ export function ApiKeysPanel() {
         cell: ({ row }) => {
           const item = row.original;
           return (
-            <div className="flex items-center justify-end gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Salin ID ${item.label}`}
-                title="Salin ID API Key"
-                onClick={() => void copyText(item.id, item.id, "ID API key disalin")}
-              >
-                {copiedId === item.id ? (
-                  <CheckCircle size={15} weight="fill" className="text-emerald-500" />
-                ) : (
-                  <Copy size={15} />
-                )}
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Ubah label ${item.label}`}
-                title="Ubah label"
-                onClick={() => openRenameDialog(item)}
-              >
-                <PencilSimple size={15} />
-              </Button>
-              {!item.revokedAt ? (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Cabut ${item.label}`}
-                  title="Cabut API key"
-                  className="text-fg-muted hover:bg-red-500/10 hover:text-red-500"
-                  onClick={() => setRevokeTarget(item)}
-                >
-                  <Trash size={15} />
-                </Button>
-              ) : null}
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: copiedId === item.id ? "ID disalin" : "Salin ID API Key",
+                  ariaLabel: `Salin ID ${item.label}`,
+                  icon:
+                    copiedId === item.id ? (
+                      <CheckCircle size={15} weight="fill" className="text-emerald-500" />
+                    ) : (
+                      <Copy size={15} aria-hidden="true" />
+                    ),
+                  onClick: () => void copyText(item.id, item.id, "ID API key disalin"),
+                },
+                {
+                  label: "Ubah label",
+                  ariaLabel: `Ubah label ${item.label}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  onClick: () => openRenameDialog(item),
+                },
+                {
+                  label: "Cabut",
+                  ariaLabel: `Cabut ${item.label}`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  hidden: Boolean(item.revokedAt),
+                  onClick: () => handleRevoke(item),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [copiedId, copyText, openRenameDialog],
+    [copiedId, copyText, handleRevoke, openRenameDialog],
   );
 
   const createServerError = createForm.formState.errors.root?.serverError?.message;
@@ -437,17 +432,15 @@ export function ApiKeysPanel() {
           const activeSelected = selectedRows.filter((k) => !k.revokedAt);
           if (activeSelected.length === 0) return null;
           return (
-            <Button
+            <HoldToDeleteButton
               variant="danger"
               size="sm"
-              onClick={() => {
-                setBulkRevokeTargets(activeSelected);
-                setBulkClearFn(() => clearSelection);
-              }}
+              label={`Cabut ${activeSelected.length} API key terpilih`}
+              onDelete={() => handleBulkRevoke(activeSelected, clearSelection)}
             >
               <Trash size={14} weight="bold" />
               Cabut ({activeSelected.length})
-            </Button>
+            </HoldToDeleteButton>
           );
         }}
         renderMobileCard={(item, { selected, toggle }) => (
@@ -504,15 +497,16 @@ export function ApiKeysPanel() {
                 Ubah Label
               </Button>
               {!item.revokedAt ? (
-                <Button
+                <HoldToDeleteButton
                   variant="ghost"
                   size="sm"
+                  label={`Cabut ${item.label}`}
+                  onDelete={() => handleRevoke(item)}
                   className="text-red-500 hover:bg-red-500/10 hover:text-red-600"
-                  onClick={() => setRevokeTarget(item)}
                 >
                   <Trash size={14} />
                   Cabut
-                </Button>
+                </HoldToDeleteButton>
               ) : null}
             </div>
           </div>
@@ -596,38 +590,6 @@ export function ApiKeysPanel() {
         </FormField>
       </FormDialog>
 
-      {/* Dialog: Konfirmasi Cabut 1 API Key */}
-      <ConfirmDialog
-        open={Boolean(revokeTarget)}
-        onOpenChange={(next) => {
-          if (!next) setRevokeTarget(null);
-        }}
-        tone="danger"
-        title="Cabut API key ini?"
-        description={
-          revokeTarget
-            ? `API key "${revokeTarget.label}" (${revokeTarget.prefix}…) akan langsung dinonaktifkan. Integrasi yang masih memakai key ini akan segera gagal.`
-            : ""
-        }
-        confirmLabel="Cabut API Key"
-        onConfirm={handleConfirmRevoke}
-      />
-
-      {/* Dialog: Konfirmasi Cabut Massal */}
-      <ConfirmDialog
-        open={Boolean(bulkRevokeTargets && bulkRevokeTargets.length > 0)}
-        onOpenChange={(next) => {
-          if (!next) {
-            setBulkRevokeTargets(null);
-            setBulkClearFn(null);
-          }
-        }}
-        tone="danger"
-        title={`Cabut ${bulkRevokeTargets?.length ?? 0} API key terpilih?`}
-        description="Semua API key aktif yang dipilih akan langsung dinonaktifkan. Integrasi yang masih memakai key tersebut akan segera gagal."
-        confirmLabel="Cabut Semua"
-        onConfirm={handleConfirmBulkRevoke}
-      />
 
       {/* Dialog: Key baru (sekali saja) */}
       <Dialog

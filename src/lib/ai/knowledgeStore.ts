@@ -777,7 +777,7 @@ export async function getAiUsageSummary(
 
   if (d1) {
     const d1Params: unknown[] = [tenantId];
-    const d1Conds: string[] = ['l."tenantId" = ?1'];
+    const d1Conds: string[] = ['l."tenantId" = ?1', "l.feature != 'ai_insights_sandbox'"];
     if (range) {
       d1Params.push(range.startIso);
       d1Conds.push(`l."createdAt" >= ?${d1Params.length}`);
@@ -1057,7 +1057,7 @@ export async function getAiUsageSummary(
   }
 
   const pgParams: unknown[] = [tenantId];
-  const pgConds: string[] = ['l."tenantId" = $1'];
+  const pgConds: string[] = ['l."tenantId" = $1', "l.feature != 'ai_insights_sandbox'"];
   if (range) {
     pgParams.push(range.startIso);
     pgConds.push(`l."createdAt" >= $${pgParams.length}`);

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { SidebarSimple } from "@phosphor-icons/react";
 import { Logo } from "@/components/Logo";
+import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { SidebarNav } from "./SidebarNav";
 import { SignOutButton } from "./SignOutButton";
 
@@ -82,16 +83,23 @@ export function DashboardSidebarShell({
         ) : (
           <Logo className="h-9 md:h-10" />
         )}
-        <button
-          type="button"
-          onClick={toggle}
-          aria-label={collapsed ? "Perluas sidebar" : "Ciutkan sidebar"}
-          aria-expanded={!collapsed}
-          title={collapsed ? "Perluas sidebar" : "Ciutkan sidebar"}
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line/70 text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        <div
+          className={`flex shrink-0 items-center ${
+            collapsed ? "flex-col gap-2" : "gap-1.5"
+          }`}
         >
-          <SidebarSimple size={16} weight={collapsed ? "duotone" : "regular"} />
-        </button>
+          <NotificationBell collapsed={collapsed} align="left" />
+          <button
+            type="button"
+            onClick={toggle}
+            aria-label={collapsed ? "Perluas sidebar" : "Ciutkan sidebar"}
+            aria-expanded={!collapsed}
+            title={collapsed ? "Perluas sidebar" : "Ciutkan sidebar"}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line/70 text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <SidebarSimple size={16} weight={collapsed ? "duotone" : "regular"} />
+          </button>
+        </div>
       </div>
 
       <SidebarNav

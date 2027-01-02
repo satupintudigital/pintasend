@@ -75,6 +75,7 @@ interface ChatThreadProps {
   showContactPanel?: boolean;
   onToggleContactPanel?: () => void;
   aiBotEnabled?: boolean;
+  isImpersonating?: boolean;
   onWsStatusChange?: (connected: boolean) => void;
 }
 
@@ -293,6 +294,7 @@ export function ChatThread({
   showContactPanel = true,
   onToggleContactPanel,
   aiBotEnabled = false,
+  isImpersonating = false,
   slaPolicy = null,
   onWsStatusChange,
 }: ChatThreadProps) {
@@ -346,9 +348,14 @@ export function ChatThread({
   const endOfMessagesRef = useRef<HTMLDivElement>(null);
   const activeConvIdRef = useRef<string | null>(null);
   const activeUnreadCountRef = useRef<number>(0);
+  const isImpersonatingRef = useRef<boolean>(isImpersonating);
   const loadSeqRef = useRef(0);
   const onConversationUpdatedRef = useRef(onConversationUpdated);
   const onRefreshListRef = useRef(onRefreshList);
+
+  useEffect(() => {
+    isImpersonatingRef.current = isImpersonating;
+  }, [isImpersonating]);
 
   useEffect(() => {
     activeConvIdRef.current = conversation?.id ?? null;
@@ -399,7 +406,7 @@ export function ChatThread({
           );
         });
       }
-      if (!silent || activeUnreadCountRef.current > 0) {
+      if (!isImpersonatingRef.current && (!silent || activeUnreadCountRef.current > 0)) {
         onConversationUpdatedRef.current({ id: convId, unreadCount: 0 });
       }
     } catch (e) {
@@ -609,6 +616,7 @@ export function ChatThread({
                 });
                 // Pesan masuk saat agen sedang melihat percakapan ini dan tab aktif → tandai dibaca.
                 if (
+                  !isImpersonatingRef.current &&
                   p.senderType === "contact" &&
                   typeof document !== "undefined" &&
                   document.visibilityState === "visible"
@@ -706,7 +714,7 @@ export function ChatThread({
   useEffect(() => {
     const convId = conversation?.id;
     const unread = conversation?.unreadCount ?? 0;
-    if (!convId || unread <= 0) return;
+    if (!convId || unread <= 0 || isImpersonating) return;
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
       void fetch(`/api/inbox/conversations/${convId}/read`, { method: "POST" }).catch(() => {});
@@ -714,7 +722,7 @@ export function ChatThread({
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [conversation?.id, conversation?.unreadCount]);
+  }, [conversation?.id, conversation?.unreadCount, isImpersonating]);
 
   const activeConvId = conversation?.id ?? null;
   const activePeers = useMemo(() => {

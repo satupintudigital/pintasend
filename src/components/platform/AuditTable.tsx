@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  CaretDown,
   Check,
   Copy,
   DownloadSimple,
@@ -15,9 +16,9 @@ import {
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { Input, Select } from "@/components/ui/controls";
 import { formatDateTime } from "@/lib/format";
 import { notify } from "@/lib/notify";
+import { parseUserAgent } from "@/lib/userAgent";
 
 export interface AuditRow {
   id: string;
@@ -30,6 +31,7 @@ export interface AuditRow {
   targetId: string | null;
   meta: string;
   ip: string | null;
+  userAgent: string | null;
   createdAt: string;
 }
 
@@ -43,6 +45,10 @@ interface AuditTableProps {
 }
 
 const DEFAULT_PAGE_SIZE = 25;
+
+const toolbarControlCls =
+  "h-10 w-full rounded-full border border-line bg-surface px-3.5 text-xs text-fg transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 sm:h-9 sm:w-auto";
+const toolbarSelectCls = `${toolbarControlCls} cursor-pointer appearance-none pr-8`;
 
 const ACTION_PRESETS = [
   "tenant.create",
@@ -115,6 +121,11 @@ export function AuditTable({ tenants = [] }: AuditTableProps) {
 
   const [detailRow, setDetailRow] = useState<AuditRow | null>(null);
   const [copiedMeta, setCopiedMeta] = useState(false);
+
+  const detailUa = useMemo(
+    () => parseUserAgent(detailRow?.userAgent),
+    [detailRow],
+  );
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -464,64 +475,103 @@ export function AuditTable({ tenants = [] }: AuditTableProps) {
         emptyTitle="Belum ada entri audit"
         emptyDescription="Tidak ada aktivitas yang cocok dengan filter saat ini."
         filterControls={
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              aria-label="Filter action audit"
-              value={action}
-              onChange={(e) => handleActionChange(e.target.value)}
-              className="w-auto min-w-[160px] py-2 text-xs sm:text-xs"
-            >
-              <option value="">Semua action</option>
-              {action &&
-              !(ACTION_PRESETS as readonly string[]).includes(action) ? (
-                <option value={action}>{action}</option>
-              ) : null}
-              {ACTION_PRESETS.map((preset) => (
-                <option key={preset} value={preset}>
-                  {preset}
-                </option>
-              ))}
-            </Select>
-            {tenants.length > 0 ? (
-              <Select
-                aria-label="Filter tenant audit"
-                value={tenantId}
-                onChange={(e) => handleTenantChange(e.target.value)}
-                className="w-auto min-w-[155px] max-w-[220px] py-2 text-xs sm:text-xs"
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="relative w-full sm:w-auto">
+              <select
+                aria-label="Filter action audit"
+                value={action}
+                onChange={(e) => handleActionChange(e.target.value)}
+                className={`${toolbarSelectCls} sm:min-w-[156px]`}
               >
-                <option value="">Semua tenant</option>
-                {tenants.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
+                <option value="">Semua action</option>
+                {action &&
+                !(ACTION_PRESETS as readonly string[]).includes(action) ? (
+                  <option value={action}>{action}</option>
+                ) : null}
+                {ACTION_PRESETS.map((preset) => (
+                  <option key={preset} value={preset}>
+                    {preset}
                   </option>
                 ))}
-              </Select>
+              </select>
+              <CaretDown
+                size={12}
+                weight="bold"
+                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-fg-muted"
+                aria-hidden="true"
+              />
+            </div>
+            {tenants.length > 0 ? (
+              <div className="relative w-full sm:w-auto">
+                <select
+                  aria-label="Filter tenant audit"
+                  value={tenantId}
+                  onChange={(e) => handleTenantChange(e.target.value)}
+                  className={`${toolbarSelectCls} sm:min-w-[150px] sm:max-w-[190px]`}
+                >
+                  <option value="">Semua tenant</option>
+                  {tenants.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+                <CaretDown
+                  size={12}
+                  weight="bold"
+                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-fg-muted"
+                  aria-hidden="true"
+                />
+              </div>
             ) : (
-              <Input
+              <input
                 aria-label="Filter tenant ID audit"
                 value={tenantId}
                 onChange={(e) => handleTenantChange(e.target.value.trim())}
                 placeholder="Tenant ID"
-                className="w-36 py-2 text-xs sm:text-xs"
+                className={`${toolbarControlCls} sm:w-[150px]`}
               />
             )}
-            <Input
-              aria-label="Dari tanggal"
-              type="date"
-              value={from}
-              onChange={(e) => handleFromChange(e.target.value)}
-              className="w-auto py-2 text-xs sm:text-xs"
-            />
-            <Input
-              aria-label="Sampai tanggal"
-              type="date"
-              value={to}
-              onChange={(e) => handleToChange(e.target.value)}
-              className="w-auto py-2 text-xs sm:text-xs"
-            />
+            <div
+              role="group"
+              aria-label="Rentang tanggal"
+              className="flex h-10 w-full items-center rounded-full border border-line bg-surface transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20 sm:h-9 sm:w-auto"
+            >
+              <label className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-3.5 pr-2 sm:flex-initial">
+                <span
+                  className="shrink-0 text-[11px] font-medium text-fg-muted"
+                  aria-hidden="true"
+                >
+                  Dari
+                </span>
+                <input
+                  aria-label="Dari tanggal"
+                  type="date"
+                  value={from}
+                  onChange={(e) => handleFromChange(e.target.value)}
+                  className="h-full min-w-0 flex-1 bg-transparent text-xs text-fg outline-none bk-tabular"
+                />
+              </label>
+              <span className="h-5 w-px shrink-0 bg-line" aria-hidden="true" />
+              <label className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 pr-3.5 sm:flex-initial">
+                <span
+                  className="shrink-0 text-[11px] font-medium text-fg-muted"
+                  aria-hidden="true"
+                >
+                  Sampai
+                </span>
+                <input
+                  aria-label="Sampai tanggal"
+                  type="date"
+                  value={to}
+                  onChange={(e) => handleToChange(e.target.value)}
+                  className="h-full min-w-0 flex-1 bg-transparent text-xs text-fg outline-none bk-tabular"
+                />
+              </label>
+            </div>
             <a
               href={exportUrl}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-semibold text-fg transition hover:border-fg-faint/40 hover:bg-surface-2"
+              className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-semibold text-fg transition hover:border-fg-faint/40 hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35 focus-visible:ring-offset-2 active:scale-[0.97] sm:h-9 sm:w-auto"
             >
               <DownloadSimple size={14} weight="bold" aria-hidden="true" />
               Export CSV (Server)
@@ -617,7 +667,9 @@ export function AuditTable({ tenants = [] }: AuditTableProps) {
             <div className="grid gap-3 rounded-xl border border-line bg-ink-2/60 p-4 text-xs sm:grid-cols-2">
               <div>
                 <p className="text-fg-muted">ID Log</p>
-                <p className="mt-0.5 font-mono text-fg">{detailRow.id}</p>
+                <p className="mt-0.5 break-all font-mono text-fg">
+                  {detailRow.id}
+                </p>
               </div>
               <div>
                 <p className="text-fg-muted">Waktu</p>
@@ -628,14 +680,35 @@ export function AuditTable({ tenants = [] }: AuditTableProps) {
               <div>
                 <p className="text-fg-muted">Aktor</p>
                 <p className="mt-0.5 text-fg">{detailRow.actorEmail}</p>
-                <div className="mt-1 flex items-center gap-1.5">
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <StatusBadge domain="agentRole" value={detailRow.actorRole} />
-                  {detailRow.ip ? (
-                    <span className="font-mono text-fg-muted">
-                      {detailRow.ip}
+                  {detailRow.actorUserId ? (
+                    <span className="break-all font-mono text-[11px] text-fg-muted">
+                      {detailRow.actorUserId}
                     </span>
                   ) : null}
                 </div>
+              </div>
+              <div>
+                <p className="text-fg-muted">IP</p>
+                <p className="mt-0.5 break-all font-mono text-fg">
+                  {detailRow.ip ?? "—"}
+                </p>
+              </div>
+              <div className="sm:col-span-2">
+                <p className="text-fg-muted">Browser &amp; Perangkat</p>
+                {detailRow.userAgent ? (
+                  <>
+                    <p className="mt-0.5 text-fg">
+                      {detailUa.summary ?? "Tidak dikenali"}
+                    </p>
+                    <p className="mt-1 break-all font-mono text-[11px] text-fg-muted">
+                      {detailRow.userAgent}
+                    </p>
+                  </>
+                ) : (
+                  <p className="mt-0.5 text-fg-muted">—</p>
+                )}
               </div>
               <div>
                 <p className="text-fg-muted">Tenant</p>
@@ -650,9 +723,9 @@ export function AuditTable({ tenants = [] }: AuditTableProps) {
                   </p>
                 ) : null}
               </div>
-              <div className="sm:col-span-2">
+              <div>
                 <p className="text-fg-muted">Target</p>
-                <p className="mt-0.5 text-fg">
+                <p className="mt-0.5 break-all text-fg">
                   {detailRow.targetType ? (
                     <>
                       {detailRow.targetType}{" "}

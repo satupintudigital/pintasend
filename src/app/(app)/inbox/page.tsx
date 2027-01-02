@@ -59,6 +59,9 @@ export default async function InboxPage() {
       agents={agents}
       livechatWidgetKey={livechatWidgetKey}
       aiBotEnabled={aiBotEnabled}
+      isImpersonating={Boolean(
+        session.user.impersonatedTenantId || session.user.role === "platform_admin",
+      )}
     />
   );
 }

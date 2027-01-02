@@ -123,6 +123,7 @@ const DEVICE_STATUS_BAR: Record<string, string> = {
 const AI_FEATURE_LABEL: Record<string, string> = {
   auto_reply: "Balasan otomatis",
   chat_audit: "Audit chat",
+  ai_insights: "AI Insights",
   summary: "Ringkasan",
   translate: "Terjemahan",
 };

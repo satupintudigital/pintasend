@@ -22,6 +22,8 @@ import {
 import { computeSlaMetrics, formatSlaRemaining, type SlaPolicyLike } from "@/lib/inbox/slaMath";
 import { parseAttributionJson, attributionBadgeText } from "@/lib/inbox/attribution";
 import { RefreshButton } from "@/components/ui/RefreshButton";
+import { formatBadgeCount } from "@/components/notifications/notificationHelpers";
+import { useOperatorNotifications } from "@/components/notifications/OperatorNotificationProvider";
 import type { ChannelFilter, ConversationItem, InboxFilterTab } from "./types";
 
 interface ConversationListProps {
@@ -86,6 +88,8 @@ export function ConversationList({
   notice = "",
 }: ConversationListProps) {
   const [copiedLink, setCopiedLink] = useState(false);
+  const { count: waitingCount } = useOperatorNotifications();
+  const waitingBadge = formatBadgeCount(waitingCount);
   const selectedCount = selectedIds?.size ?? 0;
   const allVisibleSelected =
     conversations.length > 0 && conversations.every((c) => selectedIds?.has(c.id));
@@ -195,7 +199,14 @@ export function ConversationList({
                       className="absolute inset-0 rounded-lg bg-surface shadow-xs"
                     />
                   )}
-                  <span className="relative z-10">{tab.label}</span>
+                  <span className="relative z-10 inline-flex items-center gap-1">
+                    {tab.label}
+                    {tab.id === "waiting" && waitingBadge && (
+                      <span className="bk-tabular inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-mono text-[9px] font-bold leading-none text-white">
+                        {waitingBadge}
+                      </span>
+                    )}
+                  </span>
                 </button>
               );
             })}

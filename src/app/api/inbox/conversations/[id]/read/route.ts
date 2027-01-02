@@ -1,4 +1,4 @@
-import { canViewConversation, forbidden } from "@/lib/abac";
+import { canViewConversation, forbidden, shouldPreserveInboxUnread } from "@/lib/abac";
 import { getChatD1, queryChatD1, queryChatD1One } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
 import { loadMemberInboxAccess, requireInboxPrincipal } from "../../../_access";
@@ -47,6 +47,13 @@ export async function POST(
       )
     ) {
       return forbidden();
+    }
+
+    if (shouldPreserveInboxUnread(principal)) {
+      return Response.json({
+        ok: true,
+        data: { id: conv.id, unreadCount: conv.unreadCount ?? 0, skipped: true },
+      });
     }
 
     if ((conv.unreadCount ?? 1) > 0) {

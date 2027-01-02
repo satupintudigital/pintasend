@@ -20,11 +20,17 @@ import {
   Tag as TagIcon,
   Trash,
   UploadSimple,
+  UserCheck,
+  UserMinus,
   UsersThree,
   WhatsappLogo,
   X,
 } from "@phosphor-icons/react";
-import { DataTable, type DataTableColumnDef } from "@/components/data-table";
+import {
+  DataTable,
+  DataTableRowActions,
+  type DataTableColumnDef,
+} from "@/components/data-table";
 import {
   FormDialog,
   FormField,
@@ -35,7 +41,7 @@ import {
 } from "@/components/form";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { Checkbox, Select } from "@/components/ui/controls";
 import { Dialog, Drawer } from "@/components/ui/Dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
@@ -152,15 +158,6 @@ const bulkTagSchema = z.object({
 type CreateContactValues = z.infer<typeof createContactSchema>;
 type EditContactValues = z.infer<typeof editContactSchema>;
 type BulkTagValues = z.infer<typeof bulkTagSchema>;
-
-interface DeleteTarget {
-  mode: "single" | "bulk";
-  contactId?: string;
-  chatIds?: string[];
-  skippedCount?: number;
-  label: string;
-  clearSelection?: () => void;
-}
 
 interface BulkTagTarget {
   rows: ContactView[];
@@ -483,7 +480,6 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<ContactView | null>(null);
   const [detailContact, setDetailContact] = useState<ContactView | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [bulkTagTarget, setBulkTagTarget] = useState<BulkTagTarget | null>(null);
 
   // CSV Import Modal
@@ -1016,70 +1012,47 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
     [bulkTagTarget, bulkTagForm, triggerRefresh],
   );
 
-  const requestBulkDelete = useCallback((rows: ContactView[], clearSelection: () => void) => {
-    const chatIds = rows
-      .map((r) => r.chatId?.trim() ?? "")
-      .filter((id) => id.length > 0);
-    const skipped = rows.length - chatIds.length;
-    if (chatIds.length === 0) {
-      notify.warning("Kontak terpilih tidak memiliki nomor WhatsApp yang valid.");
-      return;
-    }
-    setDeleteTarget({
-      mode: "bulk",
-      chatIds,
-      skippedCount: skipped,
-      label:
-        skipped > 0
-          ? `${formatNumber(chatIds.length)} kontak terpilih (${skipped} tanpa nomor dilewati)`
-          : `${formatNumber(chatIds.length)} kontak terpilih`,
-      clearSelection,
-    });
-  }, []);
-
-  const requestSingleDelete = useCallback((contact: ContactView) => {
-    setDeleteTarget({
-      mode: "single",
-      contactId: contact.id,
-      label: contactLabelOf(contact),
-    });
-  }, []);
-
-  const handleConfirmDelete = useCallback(async () => {
-    if (!deleteTarget) return;
-
-    if (deleteTarget.mode === "single" && deleteTarget.contactId) {
-      const res = await fetch(`/api/campaigns/contacts/${deleteTarget.contactId}`, {
+  const deleteContact = useCallback(
+    async (contact: ContactView) => {
+      const res = await fetch(`/api/campaigns/contacts/${contact.id}`, {
         method: "DELETE",
       });
       const data = await safeReadJson<{ error?: string }>(res);
       if (!res.ok) {
         throw new Error(data.error ?? "Gagal menghapus kontak.");
       }
-      if (detailContact?.id === deleteTarget.contactId) {
+      if (detailContact?.id === contact.id) {
         setDetailContact(null);
       }
-      setDeleteTarget(null);
       notify.success("Kontak berhasil dihapus.");
       triggerRefresh(false);
-      return;
-    }
+    },
+    [detailContact, triggerRefresh],
+  );
 
-    const chatIds = deleteTarget.chatIds ?? [];
-    const affected = await runBulkContactsRequest(chatIds, "delete");
-    const skipNote =
-      deleteTarget.skippedCount && deleteTarget.skippedCount > 0
-        ? `${deleteTarget.skippedCount} kontak tanpa nomor WhatsApp dilewati.`
-        : undefined;
-    const clear = deleteTarget.clearSelection;
-    setDeleteTarget(null);
-    if (detailContact?.chatId && chatIds.includes(detailContact.chatId)) {
-      setDetailContact(null);
-    }
-    if (clear) clear();
-    notify.success(`${formatNumber(affected)} kontak berhasil dihapus.`, skipNote);
-    triggerRefresh(false);
-  }, [deleteTarget, detailContact, triggerRefresh]);
+  const deleteContacts = useCallback(
+    async (rows: ContactView[], clearSelection?: () => void) => {
+      const chatIds = rows
+        .map((r) => r.chatId?.trim() ?? "")
+        .filter((id) => id.length > 0);
+      if (chatIds.length === 0) {
+        throw new Error("Kontak terpilih tidak memiliki nomor WhatsApp yang valid.");
+      }
+      const skipped = rows.length - chatIds.length;
+      const affected = await runBulkContactsRequest(chatIds, "delete");
+      const skipNote =
+        skipped > 0
+          ? `${skipped} kontak tanpa nomor WhatsApp dilewati.`
+          : undefined;
+      if (detailContact?.chatId && chatIds.includes(detailContact.chatId)) {
+        setDetailContact(null);
+      }
+      if (clearSelection) clearSelection();
+      notify.success(`${formatNumber(affected)} kontak berhasil dihapus.`, skipNote);
+      triggerRefresh(false);
+    },
+    [detailContact, triggerRefresh],
+  );
 
   const handleImportCsv = useCallback(
     async (file: File) => {
@@ -1368,74 +1341,64 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
           const labelName = contactLabelOf(c);
           const busy = togglingId === c.id;
           return (
-            <div className="inline-flex items-center justify-end gap-0.5">
-              <button
-                type="button"
-                onClick={() => setDetailContact(c)}
-                aria-label={`Lihat detail ${labelName}`}
-                title="Lihat detail"
-                className={iconBtnCls}
-              >
-                <Eye size={15} aria-hidden="true" />
-              </button>
-              {cleanPhone ? (
-                <a
-                  href={`https://wa.me/${cleanPhone}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={`Chat ${labelName} di WhatsApp`}
-                  title="Chat di WhatsApp"
-                  className={`${iconBtnCls} hover:text-emerald-600`}
-                >
-                  <WhatsappLogo size={15} weight="bold" aria-hidden="true" />
-                </a>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => openEditDialog(c)}
-                aria-label={`Edit ${labelName}`}
-                title="Edit kontak"
-                className={iconBtnCls}
-              >
-                <PencilSimple size={15} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleToggleOptOut(c)}
-                aria-label={c.optedOut ? `Aktifkan ${labelName}` : `Opt-out ${labelName}`}
-                title={c.optedOut ? "Aktifkan kontak" : "Tandai Opt-Out"}
-                className="rounded-lg px-2 py-1 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-50"
-              >
-                {c.optedOut ? "Aktifkan" : "Opt-out"}
-              </button>
-              {outreachStatusOf(c) !== "active" ? (
-                <button
-                  type="button"
-                  disabled={resettingOutreachId === c.id}
-                  onClick={() => void handleResetOutreach(c)}
-                  aria-label={`Reset Status Broadcast ${labelName}`}
-                  title="Reset Status Broadcast"
-                  className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-50 hover:text-amber-900 disabled:opacity-50"
-                >
-                  {resettingOutreachId === c.id ? (
-                    <SpinnerGap size={13} className="animate-spin" aria-hidden="true" />
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Lihat detail",
+                  ariaLabel: `Lihat detail ${labelName}`,
+                  icon: <Eye size={15} aria-hidden="true" />,
+                  onClick: () => setDetailContact(c),
+                },
+                {
+                  label: "Chat di WhatsApp",
+                  ariaLabel: `Chat ${labelName} di WhatsApp`,
+                  icon: <WhatsappLogo size={15} weight="bold" aria-hidden="true" />,
+                  tone: "accent",
+                  hidden: !cleanPhone,
+                  href: cleanPhone ? `https://wa.me/${cleanPhone}` : undefined,
+                  hrefTarget: "_blank",
+                },
+                {
+                  label: "Edit kontak",
+                  ariaLabel: `Edit ${labelName}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  onClick: () => openEditDialog(c),
+                },
+                {
+                  label: c.optedOut ? "Aktifkan kontak" : "Tandai Opt-Out",
+                  ariaLabel: c.optedOut ? `Aktifkan ${labelName}` : `Opt-out ${labelName}`,
+                  icon: c.optedOut ? (
+                    <UserCheck size={15} aria-hidden="true" />
                   ) : (
-                    <ArrowCounterClockwise size={13} weight="bold" aria-hidden="true" />
-                  )}
-                  <span className="sr-only">Reset Status Broadcast</span>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => requestSingleDelete(c)}
-                aria-label={`Hapus ${labelName}`}
-                title="Hapus kontak"
-                className={`${iconBtnCls} hover:bg-rose-50 hover:text-rose-600`}
-              >
-                <Trash size={15} aria-hidden="true" />
-              </button>
-            </div>
+                    <UserMinus size={15} aria-hidden="true" />
+                  ),
+                  tone: c.optedOut ? "default" : "warning",
+                  overflowOnly: true,
+                  disabled: busy,
+                  onClick: () => void handleToggleOptOut(c),
+                },
+                {
+                  label: "Reset Status Broadcast",
+                  ariaLabel: `Reset Status Broadcast ${labelName}`,
+                  icon: <ArrowCounterClockwise size={15} weight="bold" aria-hidden="true" />,
+                  tone: "warning",
+                  overflowOnly: true,
+                  loading: resettingOutreachId === c.id,
+                  disabled: resettingOutreachId === c.id,
+                  hidden: outreachStatusOf(c) === "active",
+                  onClick: () => void handleResetOutreach(c),
+                },
+                {
+                  label: "Hapus",
+                  ariaLabel: `Hapus ${labelName}`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  onClick: () => deleteContact(c),
+                },
+              ]}
+            />
           );
         },
       },
@@ -1450,7 +1413,7 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
       openEditDialog,
       handleToggleOptOut,
       handleResetOutreach,
-      requestSingleDelete,
+      deleteContact,
     ],
   );
 
@@ -1749,16 +1712,17 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
               <TagIcon size={14} weight="bold" className="text-sky-600" aria-hidden="true" />
               Tambah Tag
             </Button>
-            <Button
+            <HoldToDeleteButton
               variant="outline"
               size="sm"
               disabled={bulkBusy}
-              onClick={() => requestBulkDelete(selectedRows, clearSelection)}
+              label={`Hapus ${formatNumber(selectedRows.length)} kontak terpilih`}
+              onDelete={() => deleteContacts(selectedRows, clearSelection)}
               className="border-rose-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-800"
             >
               <Trash size={14} weight="bold" aria-hidden="true" />
               Hapus
-            </Button>
+            </HoldToDeleteButton>
           </>
         )}
         renderMobileCard={(c, { selected, toggle }) => {
@@ -1917,14 +1881,13 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
                       Reset
                     </button>
                   ) : null}
-                  <button
-                    type="button"
-                    onClick={() => requestSingleDelete(c)}
-                    aria-label={`Hapus ${labelName}`}
+                  <HoldToDeleteButton
+                    label={`Hapus ${labelName}`}
+                    onDelete={() => deleteContact(c)}
                     className={`${iconBtnCls} border border-line text-rose-600 hover:bg-rose-50`}
                   >
                     <Trash size={14} aria-hidden="true" />
-                  </button>
+                  </HoldToDeleteButton>
                 </div>
               </div>
             </div>
@@ -1950,15 +1913,16 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
         footer={
           detailContact ? (
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
-              <Button
+              <HoldToDeleteButton
                 variant="outline"
                 size="sm"
-                onClick={() => requestSingleDelete(detailContact)}
+                label={`Hapus ${contactLabelOf(detailContact)}`}
+                onDelete={() => deleteContact(detailContact)}
                 className="border-rose-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50"
               >
                 <Trash size={14} weight="bold" aria-hidden="true" />
                 Hapus
-              </Button>
+              </HoldToDeleteButton>
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   variant="outline"
@@ -2392,29 +2356,6 @@ export function ContactsPanel({ hasAddon }: { hasAddon: boolean }) {
         </div>
       </Dialog>
 
-      {/* Delete ConfirmDialog (Single & Bulk) */}
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-        title={deleteTarget?.mode === "bulk" ? "Hapus kontak terpilih?" : "Hapus kontak?"}
-        description={
-          deleteTarget ? (
-            <>
-              Tindakan ini akan menghapus{" "}
-              <strong className="text-fg">{deleteTarget.label}</strong> secara permanen dari buku
-              kontak.
-            </>
-          ) : (
-            "Kontak akan dihapus secara permanen."
-          )
-        }
-        confirmLabel="Ya, Hapus"
-        cancelLabel="Batal"
-        tone="danger"
-        onConfirm={handleConfirmDelete}
-      />
     </div>
   );
 }

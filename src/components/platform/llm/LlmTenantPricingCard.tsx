@@ -1,14 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ArrowsClockwise, Check, Trash, UsersThree } from "@phosphor-icons/react";
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
-import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import {
   Field,
   btnPrimary,
@@ -28,6 +28,8 @@ type TenantDraft = {
   ovIn: string;
   ovOut: string;
   spendCap: string;
+  chatSummaryCreditCost: string;
+  aiInsightsCreditCost: string;
   defaultModelId: string;
   fallbackModelId: string;
   notes: string;
@@ -41,6 +43,8 @@ function draftFromRule(rule: AiPricingRule | undefined): TenantDraft {
       ovIn: "",
       ovOut: "",
       spendCap: "",
+      chatSummaryCreditCost: "",
+      aiInsightsCreditCost: "",
       defaultModelId: "",
       fallbackModelId: "",
       notes: "",
@@ -52,6 +56,10 @@ function draftFromRule(rule: AiPricingRule | undefined): TenantDraft {
     ovIn: rule.overrideInputPer1MUsd != null ? String(rule.overrideInputPer1MUsd) : "",
     ovOut: rule.overrideOutputPer1MUsd != null ? String(rule.overrideOutputPer1MUsd) : "",
     spendCap: rule.monthlySpendCapIdr != null ? String(rule.monthlySpendCapIdr) : "",
+    chatSummaryCreditCost:
+      rule.chatSummaryCreditCost != null ? String(rule.chatSummaryCreditCost) : "",
+    aiInsightsCreditCost:
+      rule.aiInsightsCreditCost != null ? String(rule.aiInsightsCreditCost) : "",
     defaultModelId: rule.defaultModelId ?? "",
     fallbackModelId: rule.fallbackModelId ?? "",
     notes: rule.notes ?? "",
@@ -64,6 +72,18 @@ function spendCapLabel(cap: number | null | undefined): string {
   return "Ikut global";
 }
 
+function chatSummaryCostLabel(cost: number | null | undefined): string {
+  if (cost === 0) return "Gratis";
+  if (cost != null) return `${cost} kredit`;
+  return "Ikut global";
+}
+
+function aiInsightsCostLabel(cost: number | null | undefined): string {
+  if (cost === 0) return "Gratis";
+  if (cost != null) return `${cost} kredit`;
+  return "Ikut global";
+}
+
 export function LlmTenantPricingCard({
   tenants,
   models,
@@ -71,6 +91,8 @@ export function LlmTenantPricingCard({
   onRulesChange,
   defaultUsdRate,
   defaultMarkup,
+  defaultChatSummaryCreditCost = 2,
+  defaultAiInsightsCreditCost = 5,
   notify,
 }: {
   tenants: Array<{ id: string; name: string }>;
@@ -79,6 +101,8 @@ export function LlmTenantPricingCard({
   onRulesChange: (rules: AiPricingRule[]) => void;
   defaultUsdRate: number;
   defaultMarkup: number;
+  defaultChatSummaryCreditCost?: number;
+  defaultAiInsightsCreditCost?: number;
   notify: NotifyFn;
 }) {
   const firstTenantId = tenants[0]?.id ?? "";
@@ -87,7 +111,6 @@ export function LlmTenantPricingCard({
     draftFromRule(rules.find((r) => r.tenantId === firstTenantId)),
   );
   const [saving, setSaving] = useState(false);
-  const [resetTarget, setResetTarget] = useState<AiPricingRule | null>(null);
 
   const activeModels = models.filter((m) => m.isActive);
   const currentRule = rules.find((r) => r.tenantId === selectedTenantId);
@@ -118,6 +141,10 @@ export function LlmTenantPricingCard({
           overrideInputPer1MUsd: draft.ovIn.trim() ? Number(draft.ovIn) : null,
           overrideOutputPer1MUsd: draft.ovOut.trim() ? Number(draft.ovOut) : null,
           monthlySpendCapIdr: draft.spendCap.trim() ? Number(draft.spendCap) : null,
+          chatSummaryCreditCost:
+            draft.chatSummaryCreditCost.trim() === "" ? null : Number(draft.chatSummaryCreditCost),
+          aiInsightsCreditCost:
+            draft.aiInsightsCreditCost.trim() === "" ? null : Number(draft.aiInsightsCreditCost),
           defaultModelId: draft.defaultModelId || null,
           fallbackModelId: draft.fallbackModelId || null,
           notes: draft.notes,
@@ -144,25 +171,27 @@ export function LlmTenantPricingCard({
     }
   }
 
-  async function handleResetTenantPricing(tenantId: string) {
-    const res = await fetch(`/api/platform/llm-pricing?tenantId=${encodeURIComponent(tenantId)}`, {
-      method: "DELETE",
-    });
-    const data = (await res.json()) as {
-      ok?: boolean;
-      tenantRules?: AiPricingRule[];
-      error?: string;
-    };
-    if (!res.ok) {
-      throw new Error(data.error ?? "Gagal mereset harga tenant");
-    }
-    if (data.tenantRules) onRulesChange(data.tenantRules);
-    if (tenantId === selectedTenantId) {
-      setDraft(draftFromRule(undefined));
-    }
-    setResetTarget(null);
-    notify("ok", "Harga tenant dikembalikan ke Global Default.");
-  }
+  const handleResetTenantPricing = useCallback(
+    async (tenantId: string) => {
+      const res = await fetch(`/api/platform/llm-pricing?tenantId=${encodeURIComponent(tenantId)}`, {
+        method: "DELETE",
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        tenantRules?: AiPricingRule[];
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error ?? "Gagal mereset harga tenant");
+      }
+      if (data.tenantRules) onRulesChange(data.tenantRules);
+      if (tenantId === selectedTenantId) {
+        setDraft(draftFromRule(undefined));
+      }
+      notify("ok", "Harga tenant dikembalikan ke Global Default.");
+    },
+    [notify, onRulesChange, selectedTenantId],
+  );
 
   const columns = useMemo<DataTableColumnDef<AiPricingRule>[]>(() => {
     const modelName = (id: string | null | undefined) => {
@@ -243,6 +272,32 @@ export function LlmTenantPricingCard({
         },
       },
       {
+        accessorKey: "chatSummaryCreditCost",
+        header: "Biaya Summarize",
+        cell: ({ row }) => (
+          <span className="bk-tabular whitespace-nowrap font-mono text-fg-muted">
+            {chatSummaryCostLabel(row.original.chatSummaryCreditCost)}
+          </span>
+        ),
+        meta: {
+          exportHeader: "Biaya Summarize (Kredit)",
+          exportValue: (r) => chatSummaryCostLabel(r.chatSummaryCreditCost),
+        },
+      },
+      {
+        accessorKey: "aiInsightsCreditCost",
+        header: "Biaya AI Insights",
+        cell: ({ row }) => (
+          <span className="bk-tabular whitespace-nowrap font-mono text-fg-muted">
+            {aiInsightsCostLabel(row.original.aiInsightsCreditCost)}
+          </span>
+        ),
+        meta: {
+          exportHeader: "Biaya AI Insights (Kredit)",
+          exportValue: (r) => aiInsightsCostLabel(r.aiInsightsCreditCost),
+        },
+      },
+      {
         id: "defaultModel",
         accessorFn: (r) => modelName(r.defaultModelId),
         header: "Model Default",
@@ -288,21 +343,26 @@ export function LlmTenantPricingCard({
         cell: ({ row }) => {
           const tr = row.original;
           return (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!tr.tenantId}
-              onClick={() => tr.tenantId && setResetTarget(tr)}
-              className="text-rose-700 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-800"
-            >
-              <Trash size={13} />
-              Reset ke Global
-            </Button>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Reset ke Global",
+                  ariaLabel: `Reset harga ${tr.tenantName || tr.tenantId} ke Global`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  disabled: !tr.tenantId,
+                  onClick: async () => {
+                    if (tr.tenantId) await handleResetTenantPricing(tr.tenantId);
+                  },
+                },
+              ]}
+            />
           );
         },
       },
     ];
-  }, [models]);
+  }, [handleResetTenantPricing, models]);
 
   return (
     <section
@@ -406,6 +466,40 @@ export function LlmTenantPricingCard({
               value={draft.spendCap}
               onChange={(e) => patchDraft({ spendCap: e.target.value })}
               placeholder="Ikut global"
+              className={inputMonoCls}
+            />
+          </Field>
+          <Field label="Biaya Kredit Summarize" hint="Kosong = ikut global · 0 = gratis.">
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              max="50"
+              step="0.5"
+              value={draft.chatSummaryCreditCost}
+              onChange={(e) => patchDraft({ chatSummaryCreditCost: e.target.value })}
+              placeholder={
+                defaultChatSummaryCreditCost === 0
+                  ? "Ikut global (Gratis)"
+                  : `Ikut global (${defaultChatSummaryCreditCost} kredit)`
+              }
+              className={inputMonoCls}
+            />
+          </Field>
+          <Field label="Biaya Kredit AI Insights" hint="Kosong = ikut global · 0 = gratis.">
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              max="50"
+              step="0.01"
+              value={draft.aiInsightsCreditCost}
+              onChange={(e) => patchDraft({ aiInsightsCreditCost: e.target.value })}
+              placeholder={
+                defaultAiInsightsCreditCost === 0
+                  ? "Ikut global (Gratis)"
+                  : `Ikut global (${defaultAiInsightsCreditCost} kredit)`
+              }
               className={inputMonoCls}
             />
           </Field>
@@ -541,6 +635,22 @@ export function LlmTenantPricingCard({
                   </div>
                   <div>
                     <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+                      Biaya Summarize
+                    </dt>
+                    <dd className="bk-tabular mt-0.5 font-mono text-fg-muted">
+                      {chatSummaryCostLabel(tr.chatSummaryCreditCost)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+                      Biaya AI Insights
+                    </dt>
+                    <dd className="bk-tabular mt-0.5 font-mono text-fg-muted">
+                      {aiInsightsCostLabel(tr.aiInsightsCreditCost)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
                       Model Default
                     </dt>
                     <dd className="mt-0.5 text-fg-muted">
@@ -557,16 +667,19 @@ export function LlmTenantPricingCard({
                   </div>
                 </dl>
                 <div className="flex justify-end border-t border-line-soft pt-3">
-                  <Button
+                  <HoldToDeleteButton
                     variant="outline"
                     size="sm"
                     disabled={!tr.tenantId}
-                    onClick={() => tr.tenantId && setResetTarget(tr)}
+                    label={`Reset harga ${tr.tenantName || tr.tenantId} ke Global`}
+                    onDelete={async () => {
+                      if (tr.tenantId) await handleResetTenantPricing(tr.tenantId);
+                    }}
                     className="text-rose-700 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-800"
                   >
                     <Trash size={13} />
                     Reset ke Global
-                  </Button>
+                  </HoldToDeleteButton>
                 </div>
               </div>
             );
@@ -574,25 +687,6 @@ export function LlmTenantPricingCard({
         />
       </div>
 
-      <ConfirmDialog
-        open={Boolean(resetTarget)}
-        onOpenChange={(open) => {
-          if (!open) setResetTarget(null);
-        }}
-        title="Reset harga tenant ke Global?"
-        description={
-          resetTarget
-            ? `Aturan harga khusus untuk "${resetTarget.tenantName || resetTarget.tenantId}" akan dihapus dan dikembalikan ke pengaturan harga Global Default.`
-            : ""
-        }
-        confirmLabel="Ya, reset"
-        tone="danger"
-        onConfirm={async () => {
-          if (resetTarget?.tenantId) {
-            await handleResetTenantPricing(resetTarget.tenantId);
-          }
-        }}
-      />
     </section>
   );
 }

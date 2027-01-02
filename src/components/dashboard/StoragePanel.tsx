@@ -12,12 +12,13 @@ import {
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { MediaLightbox, type LightboxImageItem } from "@/components/inbox/MediaLightbox";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { Checkbox } from "@/components/ui/controls";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import { downloadMediaToUserStorage } from "@/lib/inbox/mediaDownload";
@@ -46,11 +47,6 @@ interface MediaAssetItem {
 }
 
 type SortMode = "largest" | "newest" | "oldest";
-
-interface BulkDeleteTarget {
-  rows: MediaAssetItem[];
-  clearSelection: () => void;
-}
 
 function fmtMb(mb: number): string {
   return `${new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 }).format(mb)} MB`;
@@ -103,18 +99,11 @@ export function StoragePanel() {
   const [sort, setSort] = useState<SortMode>("newest");
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [cleaning, setCleaning] = useState(false);
   const [savingSetting, setSavingSetting] = useState(false);
   const [error, setError] = useState("");
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [dirHandle, setDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
-
-  const [deleteTarget, setDeleteTarget] = useState<MediaAssetItem | null>(null);
-  const [bulkDeleteTarget, setBulkDeleteTarget] = useState<BulkDeleteTarget | null>(null);
-  const [bulkDeleting, setBulkDeleting] = useState(false);
-  const [cleanupConfirmOpen, setCleanupConfirmOpen] = useState(false);
 
   const load = useCallback(async (sortMode: SortMode, silent = false) => {
     if (!silent) setLoading(true);
@@ -185,91 +174,73 @@ export function StoragePanel() {
     [dirHandle],
   );
 
-  async function handleConfirmDeleteAsset() {
-    if (!deleteTarget) return;
-    const asset = deleteTarget;
-    setBusyId(asset.id);
-    try {
+  const deleteAsset = useCallback(
+    async (asset: MediaAssetItem) => {
       const res = await fetch(`/api/storage/${encodeURIComponent(asset.id)}`, {
         method: "DELETE",
       });
       const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(json.error ?? "Gagal menghapus file");
       notify.success("File dihapus", `"${asset.filename}" telah dihapus dari storage.`);
-      setDeleteTarget(null);
       await load(sort, true);
-    } finally {
-      setBusyId(null);
-    }
-  }
+    },
+    [load, sort],
+  );
 
-  async function handleConfirmBulkDelete() {
-    if (!bulkDeleteTarget || bulkDeleteTarget.rows.length === 0) return;
-    const { rows, clearSelection } = bulkDeleteTarget;
-    setBulkDeleting(true);
-    try {
-      const results = await Promise.allSettled(
-        rows.map(async (asset) => {
-          const res = await fetch(`/api/storage/${encodeURIComponent(asset.id)}`, {
-            method: "DELETE",
-          });
-          const json = (await res.json().catch(() => ({}))) as { error?: string };
-          if (!res.ok) throw new Error(json.error ?? `Gagal menghapus ${asset.filename}`);
-          return asset.id;
-        }),
+  async function deleteAssets(rows: MediaAssetItem[], clearSelection?: () => void) {
+    if (rows.length === 0) return;
+    const results = await Promise.allSettled(
+      rows.map(async (asset) => {
+        const res = await fetch(`/api/storage/${encodeURIComponent(asset.id)}`, {
+          method: "DELETE",
+        });
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) throw new Error(json.error ?? `Gagal menghapus ${asset.filename}`);
+        return asset.id;
+      }),
+    );
+    const succeeded = results.filter((r) => r.status === "fulfilled").length;
+    const failed = results.length - succeeded;
+
+    if (succeeded > 0 && failed === 0) {
+      notify.success(
+        `${succeeded} file dihapus`,
+        "Semua file terpilih berhasil dihapus dari storage.",
       );
-      const succeeded = results.filter((r) => r.status === "fulfilled").length;
-      const failed = results.length - succeeded;
-
-      if (succeeded > 0 && failed === 0) {
-        notify.success(
-          `${succeeded} file dihapus`,
-          "Semua file terpilih berhasil dihapus dari storage.",
-        );
-      } else if (succeeded > 0 && failed > 0) {
-        notify.warning(
-          `${succeeded} dihapus, ${failed} gagal`,
-          "Sebagian file gagal dihapus. Silakan muat ulang dan coba lagi.",
-        );
-      } else {
-        throw new Error(`Gagal menghapus ${failed} file terpilih.`);
-      }
-
-      clearSelection();
-      setBulkDeleteTarget(null);
-      await load(sort, true);
-    } finally {
-      setBulkDeleting(false);
+    } else if (succeeded > 0 && failed > 0) {
+      notify.warning(
+        `${succeeded} dihapus, ${failed} gagal`,
+        "Sebagian file gagal dihapus. Silakan muat ulang dan coba lagi.",
+      );
+    } else {
+      throw new Error(`Gagal menghapus ${failed} file terpilih.`);
     }
+
+    clearSelection?.();
+    await load(sort, true);
   }
 
   async function handleConfirmCleanup() {
-    setCleaning(true);
-    try {
-      const res = await fetch("/api/storage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "cleanup", olderThanDays: 90 }),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        data?: { deletedCount: number; freedBytes: number };
-      };
-      if (!res.ok) throw new Error(json.error ?? "Gagal membersihkan media");
-      const d = json.data ?? { deletedCount: 0, freedBytes: 0 };
-      if (d.deletedCount > 0) {
-        notify.success(
-          "Pembersihan selesai",
-          `${d.deletedCount} file dihapus (${formatBytes(d.freedBytes)} dibebaskan).`,
-        );
-      } else {
-        notify.info("Tidak ada file lama", "Tidak ada media lebih dari 90 hari.");
-      }
-      setCleanupConfirmOpen(false);
-      await load(sort, true);
-    } finally {
-      setCleaning(false);
+    const res = await fetch("/api/storage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "cleanup", olderThanDays: 90 }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      data?: { deletedCount: number; freedBytes: number };
+    };
+    if (!res.ok) throw new Error(json.error ?? "Gagal membersihkan media");
+    const d = json.data ?? { deletedCount: 0, freedBytes: 0 };
+    if (d.deletedCount > 0) {
+      notify.success(
+        "Pembersihan selesai",
+        `${d.deletedCount} file dihapus (${formatBytes(d.freedBytes)} dibebaskan).`,
+      );
+    } else {
+      notify.info("Tidak ada file lama", "Tidak ada media lebih dari 90 hari.");
     }
+    await load(sort, true);
   }
 
   async function toggleAutoCleanup(next: boolean) {
@@ -381,51 +352,39 @@ export function StoragePanel() {
         cell: ({ row }) => {
           const asset = row.original;
           return (
-            <div className="inline-flex items-center justify-end gap-1.5">
-              {asset.mimeType.startsWith("image/") ? (
-                <button
-                  type="button"
-                  onClick={() => handleOpenPreview(asset)}
-                  title="Pratinjau gambar"
-                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink-2 px-2 py-1 text-[11px] font-medium text-fg transition-colors hover:border-accent hover:text-accent-bright"
-                >
-                  <MagnifyingGlassPlus size={12} />
-                  Lihat
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => void handleDownloadAsset(asset)}
-                disabled={downloadingId === asset.id}
-                title="Unduh file"
-                className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink-2 px-2 py-1 text-[11px] font-medium text-fg transition-colors hover:border-accent hover:text-accent-bright disabled:opacity-50"
-              >
-                {downloadingId === asset.id ? (
-                  <SpinnerGap size={11} className="animate-spin" />
-                ) : (
-                  <DownloadSimple size={11} />
-                )}
-                Unduh
-              </button>
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(asset)}
-                disabled={busyId === asset.id}
-                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-50"
-              >
-                {busyId === asset.id ? (
-                  <SpinnerGap size={11} className="animate-spin" />
-                ) : (
-                  <Trash size={11} />
-                )}
-                Hapus
-              </button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Lihat",
+                  ariaLabel: `Pratinjau ${asset.filename}`,
+                  icon: <MagnifyingGlassPlus size={15} aria-hidden="true" />,
+                  hidden: !asset.mimeType.startsWith("image/"),
+                  onClick: () => handleOpenPreview(asset),
+                },
+                {
+                  label: "Unduh",
+                  ariaLabel: `Unduh ${asset.filename}`,
+                  icon: <DownloadSimple size={15} aria-hidden="true" />,
+                  loading: downloadingId === asset.id,
+                  disabled: downloadingId === asset.id,
+                  onClick: () => void handleDownloadAsset(asset),
+                },
+                {
+                  label: "Hapus",
+                  ariaLabel: `Hapus ${asset.filename}`,
+                  icon: <Trash size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  onClick: () => deleteAsset(asset),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [busyId, downloadingId, handleDownloadAsset, handleOpenPreview],
+    [deleteAsset, downloadingId, handleDownloadAsset, handleOpenPreview],
   );
 
   const lightboxItems = useMemo<LightboxImageItem[]>(
@@ -447,10 +406,6 @@ export function StoragePanel() {
 
   const pct = quota?.percent ?? 0;
   const barColor = pct >= 90 ? "bg-rose-500" : pct >= 75 ? "bg-amber-500" : "bg-accent";
-
-  const bulkDeleteSize = bulkDeleteTarget
-    ? bulkDeleteTarget.rows.reduce((sum, item) => sum + item.sizeBytes, 0)
-    : 0;
 
   return (
     <div className="space-y-6">
@@ -481,15 +436,15 @@ export function StoragePanel() {
               {!loading ? <ArrowClockwise size={13} /> : null}
               Muat ulang
             </Button>
-            <Button
+            <HoldToDeleteButton
               variant="outline"
               size="sm"
-              loading={cleaning}
-              onClick={() => setCleanupConfirmOpen(true)}
+              label="Bersihkan media lebih dari 90 hari"
+              onDelete={handleConfirmCleanup}
             >
-              {!cleaning ? <Trash size={13} /> : null}
+              <Trash size={13} />
               Bersihkan media &gt; 90 hari
-            </Button>
+            </HoldToDeleteButton>
           </div>
         </div>
 
@@ -559,15 +514,15 @@ export function StoragePanel() {
         hasActiveFilters={sort !== "newest"}
         onResetFilters={() => setSort("newest")}
         bulkActions={({ selectedRows, clearSelection }) => (
-          <Button
+          <HoldToDeleteButton
             variant="danger"
             size="sm"
-            loading={bulkDeleting}
-            onClick={() => setBulkDeleteTarget({ rows: selectedRows, clearSelection })}
+            label={`Hapus ${selectedRows.length} file terpilih`}
+            onDelete={() => deleteAssets(selectedRows, clearSelection)}
           >
             <Trash size={13} />
             Hapus {selectedRows.length} file
-          </Button>
+          </HoldToDeleteButton>
         )}
         emptyTitle="Belum ada file media"
         emptyDescription="Belum ada file media yang tercatat untuk tenant ini."
@@ -629,68 +584,20 @@ export function StoragePanel() {
                   )}
                   Unduh
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setDeleteTarget(asset)}
-                  disabled={busyId === asset.id}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-50"
+                <HoldToDeleteButton
+                  variant="outline"
+                  size="sm"
+                  label={`Hapus ${asset.filename}`}
+                  onDelete={() => deleteAsset(asset)}
+                  className="gap-1 rounded-lg border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] text-rose-700 hover:bg-rose-100"
                 >
-                  {busyId === asset.id ? (
-                    <SpinnerGap size={11} className="animate-spin" />
-                  ) : (
-                    <Trash size={11} />
-                  )}
+                  <Trash size={11} />
                   Hapus
-                </button>
+                </HoldToDeleteButton>
               </div>
             </div>
           );
         }}
-      />
-
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-        tone="danger"
-        title="Hapus file media?"
-        description={
-          deleteTarget
-            ? `File "${deleteTarget.filename}" (${formatBytes(deleteTarget.sizeBytes)}) akan dihapus permanen dari storage R2.`
-            : ""
-        }
-        confirmLabel="Hapus file"
-        loading={Boolean(deleteTarget && busyId === deleteTarget.id)}
-        onConfirm={handleConfirmDeleteAsset}
-      />
-
-      <ConfirmDialog
-        open={Boolean(bulkDeleteTarget)}
-        onOpenChange={(open) => {
-          if (!open) setBulkDeleteTarget(null);
-        }}
-        tone="danger"
-        title="Hapus file terpilih?"
-        description={
-          bulkDeleteTarget
-            ? `${bulkDeleteTarget.rows.length} file (${formatBytes(bulkDeleteSize)}) akan dihapus permanen dari storage R2.`
-            : ""
-        }
-        confirmLabel="Hapus semua"
-        loading={bulkDeleting}
-        onConfirm={handleConfirmBulkDelete}
-      />
-
-      <ConfirmDialog
-        open={cleanupConfirmOpen}
-        onOpenChange={setCleanupConfirmOpen}
-        tone="danger"
-        title="Bersihkan media > 90 hari?"
-        description="Hapus semua media yang lebih lama dari 90 hari? File di R2 dan pencatatannya akan dihapus permanen."
-        confirmLabel="Bersihkan sekarang"
-        loading={cleaning}
-        onConfirm={handleConfirmCleanup}
       />
 
       <MediaLightbox
