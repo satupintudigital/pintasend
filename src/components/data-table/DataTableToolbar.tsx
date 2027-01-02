@@ -115,7 +115,9 @@ export function DataTableToolbar<TData extends RowData>({
 
   const hideableColumns = table
     .getAllLeafColumns()
-    .filter((col) => col.id !== "__select" && col.getCanHide());
+    .filter(
+      (col) => col.id !== "__select" && !col.columnDef.meta?.exportOnly && col.getCanHide(),
+    );
 
   return (
     <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">

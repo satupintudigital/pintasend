@@ -202,6 +202,23 @@ button, a {
   animation: bkFadeUp 0.35s var(--ease-out) both;
 }
 
+@keyframes bkLlmPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.bk-llm-panel-in {
+  animation: bkLlmPanelIn 0.28s var(--ease-out) both;
+}
+
 /* ── Entrance blur (headline & elemen hero): fade + blur → tajam ── */
 @keyframes bkBlurUp {
   from {
@@ -456,10 +473,12 @@ button, a {
   }
 
   .bk-enter,
-  .bk-panel-in {
+  .bk-panel-in,
+  .bk-llm-panel-in {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
+    filter: none !important;
   }
 
   .bk-live-dot,

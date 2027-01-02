@@ -26,6 +26,8 @@ declare module "@tanstack/table-core" {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   interface ColumnMeta<TFeatures extends TableFeatures, TData extends RowData, TValue extends CellData = CellData> {
     exportable?: boolean;
+    /** Hide column from screen UI and column menu while keeping it in CSV/XLSX export. */
+    exportOnly?: boolean;
     exportHeader?: string;
     exportValue?: (row: TData) => unknown;
     numeric?: boolean;
@@ -111,6 +113,10 @@ export interface DataTableProps<TData extends RowData> {
 
   bulkActions?: (ctx: DataTableBulkContext<TData>) => ReactNode;
   renderMobileCard?: (row: TData, meta: DataTableMobileCardMeta) => ReactNode;
+  /** Optional dynamic row background/highlight classes based on row data. */
+  rowClassName?: (row: TData) => string | undefined;
+  /** Visual cell padding density. Defaults to "default". */
+  density?: "default" | "compact";
 
   emptyTitle?: string;
   emptyDescription?: string;

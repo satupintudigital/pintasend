@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowsClockwise,
   CaretRight,
@@ -178,7 +179,9 @@ function FeatureSummaryBadges({
     () => new Map(AI_FEATURE_META.map((f) => [f.key, f])),
     [],
   );
+  const selectedSet = useMemo(() => new Set(features), [features]);
   const labels = features.map((k) => metaByKey.get(k)?.shortLabel ?? k);
+  const missing = AI_FEATURE_META.filter((f) => !selectedSet.has(f.key));
   const tooltip = labels.join(", ");
 
   return (
@@ -186,18 +189,30 @@ function FeatureSummaryBadges({
       type="button"
       onClick={onClick}
       title={`Ubah fitur AI: ${tooltip}`}
-      className="flex flex-wrap items-center gap-1 text-left transition-opacity hover:opacity-80"
+      className="group flex max-w-[260px] flex-wrap items-center gap-1 rounded-lg text-left transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
     >
-      {features.length <= 3 ? (
-        features.map((k) => (
-          <Badge key={k} tone="accent">
-            {metaByKey.get(k)?.shortLabel ?? k}
+      {features.length === AI_FEATURE_META.length ? (
+        <Badge tone="success">Semua ({AI_FEATURE_META.length})</Badge>
+      ) : missing.length > 0 && missing.length <= 2 ? (
+        <>
+          <Badge tone="neutral">
+            {features.length}/{AI_FEATURE_META.length} fitur
           </Badge>
-        ))
+          <span className="text-[10px] text-fg-faint transition-colors group-hover:text-fg-muted">
+            kec. {missing.map((m) => m.shortLabel).join(", ")}
+          </span>
+        </>
       ) : (
-        <Badge tone="neutral">
-          {features.length}/{AI_FEATURE_META.length} fitur
-        </Badge>
+        <>
+          {features.slice(0, 3).map((k) => (
+            <Badge key={k} tone="accent">
+              {metaByKey.get(k)?.shortLabel ?? k}
+            </Badge>
+          ))}
+          {features.length > 3 && (
+            <Badge tone="neutral">+{features.length - 3}</Badge>
+          )}
+        </>
       )}
     </button>
   );
@@ -543,6 +558,10 @@ export function LlmModelMappingPanel({
   );
 
   const overrideActive = previewConfig.overrideIn !== null || previewConfig.overrideOut !== null;
+  const dirtyCount = useMemo(
+    () => models.filter((m) => baseline[m.id] !== snapshot(m)).length,
+    [baseline, models],
+  );
 
   const columns = useMemo<DataTableColumnDef<EnrichedLlmModel>[]>(
     () => [
@@ -555,9 +574,10 @@ export function LlmModelMappingPanel({
           const busy = busyId === m.id;
           const dirty = baseline[m.id] !== snapshot(m);
           return (
-            <div className="min-w-[240px] max-w-[340px] space-y-2">
+            <div className="min-w-[260px] max-w-[380px] space-y-2">
               <div className="flex items-center gap-1.5">
-                <button
+                <motion.button
+                  whileTap={{ scale: 0.88 }}
                   type="button"
                   disabled={busy}
                   onClick={() => void handleSetDefault(m)}
@@ -570,12 +590,12 @@ export function LlmModelMappingPanel({
                   aria-pressed={m.isDefault}
                   className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 disabled:opacity-50 ${
                     m.isDefault
-                      ? "border-amber-200 bg-amber-50 text-amber-700"
+                      ? "border-amber-200 bg-amber-50 text-amber-700 shadow-xs"
                       : "border-line bg-surface text-fg-faint hover:border-amber-200 hover:bg-amber-50 hover:text-amber-700"
                   }`}
                 >
                   <Star size={15} weight={m.isDefault ? "fill" : "regular"} />
-                </button>
+                </motion.button>
                 <input
                   aria-label="Alias tenant"
                   type="text"
@@ -617,7 +637,16 @@ export function LlmModelMappingPanel({
                   <Key size={11} />
                   URL / Env Key
                 </button>
-                {dirty && <Badge tone="warning">Belum disimpan</Badge>}
+                {dirty && (
+                  <motion.span
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                    className="inline-flex"
+                  >
+                    <Badge tone="warning">Belum disimpan</Badge>
+                  </motion.span>
+                )}
               </div>
             </div>
           );
@@ -637,6 +666,7 @@ export function LlmModelMappingPanel({
           </span>
         ),
         meta: {
+          exportOnly: true,
           exportHeader: "Provider",
           exportValue: (m) => m.provider,
         },
@@ -649,6 +679,7 @@ export function LlmModelMappingPanel({
           <span className="font-mono text-[11px] text-fg-muted">{row.original.realModel}</span>
         ),
         meta: {
+          exportOnly: true,
           exportHeader: "Model Asli",
           exportValue: (m) => m.realModel,
         },
@@ -727,27 +758,32 @@ export function LlmModelMappingPanel({
         cell: ({ row }) => {
           const preview = renderPreview(row.original);
           return (
-            <div className="bk-tabular inline-flex flex-col items-end gap-2 whitespace-nowrap font-mono text-[11px]">
-              <div className="text-fg">
-                <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-                  Jual Net
+            <div className="bk-tabular inline-flex flex-col items-end gap-1.5 whitespace-nowrap font-mono text-[11px]">
+              <div className="grid grid-cols-2 gap-x-4 text-right">
+                <div className="text-fg">
+                  <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+                    Jual Net
+                  </div>
+                  <div>
+                    <span className="text-fg-faint">In</span>{" "}
+                    <span className="font-medium">{fmtRp(preview.sellInputIdr)}</span>
+                  </div>
+                  <div>
+                    <span className="text-fg-faint">Out</span>{" "}
+                    <span className="font-medium">{fmtRp(preview.sellOutputIdr)}</span>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-fg-faint">In</span>{" "}
-                  <span className="font-medium">{fmtRp(preview.sellInputIdr)}</span>
-                </div>
-                <div>
-                  <span className="text-fg-faint">Out</span>{" "}
-                  <span className="font-medium">{fmtRp(preview.sellOutputIdr)}</span>
+                <div className="text-emerald-700">
+                  <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
+                    Profit
+                  </div>
+                  <div className="font-semibold">In {fmtRp(preview.profitInputIdr)}</div>
+                  <div className="font-semibold">Out {fmtRp(preview.profitOutputIdr)}</div>
                 </div>
               </div>
-              <div className="text-emerald-700">
-                <div className="font-sans text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
-                  Profit
-                </div>
-                <div className="font-semibold">In {fmtRp(preview.profitInputIdr)}</div>
-                <div>Out {fmtRp(preview.profitOutputIdr)}</div>
-              </div>
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-sans text-[10px] font-medium text-emerald-800">
+                Margin In {preview.inputMarginPercent}% · Out {preview.outputMarginPercent}%
+              </span>
             </div>
           );
         },
@@ -840,9 +876,24 @@ export function LlmModelMappingPanel({
             <Robot size={20} weight="duotone" />
           </span>
           <div>
-            <h2 id="llm-mapping-title" className={sectionTitleCls}>
-              Mapping Provider &amp; Model
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="llm-mapping-title" className={sectionTitleCls}>
+                Mapping Provider &amp; Model
+              </h2>
+              <AnimatePresence>
+                {dirtyCount > 0 && (
+                  <motion.span
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.9 }}
+                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                    className="inline-flex"
+                  >
+                    <Badge tone="warning">{dirtyCount} belum disimpan</Badge>
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </div>
             <p className={sectionDescCls}>
               Nama model asli disembunyikan dari tenant dan diganti alias. Tarif dalam USD per 1
               juta token.
@@ -861,165 +912,185 @@ export function LlmModelMappingPanel({
         </button>
       </div>
 
-      {addOpen && (
-        <form
-          id="llm-add-model-form"
-          onSubmit={handleAdd}
-          className="border-t border-line-soft bg-ink-2/50 p-5 sm:p-6"
-        >
-          <h3 className="font-display text-sm font-semibold text-fg">Model baru</h3>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Field label="Provider">
-              <select value={provider} onChange={(e) => setProvider(e.target.value)} className={selectCls}>
-                {PROVIDER_OPTIONS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Model Asli (internal)" hint="Tidak pernah ditampilkan ke tenant.">
-              <input
-                type="text"
-                required
-                value={realModel}
-                onChange={(e) => setRealModel(e.target.value)}
-                placeholder="cth: gemini-3.1-flash-lite"
-                className={inputMonoCls}
-              />
-            </Field>
-            <Field label="Alias Tenant">
-              <input
-                type="text"
-                required
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="cth: Basic LLM"
-                className={inputCls}
-              />
-            </Field>
-            <label className="flex min-h-[42px] cursor-pointer items-center gap-2.5 self-end rounded-xl border border-line bg-surface px-3 text-xs font-medium text-fg transition-colors hover:border-fg-faint/40">
-              <Checkbox
-                checked={isDefaultNew}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setIsDefaultNew(checked);
-                  if (checked) {
-                    setAllowedFeaturesNew((prev) =>
-                      prev.includes("auto_reply") ? prev : ["auto_reply", ...prev],
-                    );
-                  }
-                }}
-              />
-              Jadikan model default
-            </label>
-
-            <Field label="Modal Input ($/1M)">
-              <input
-                type="number"
-                inputMode="decimal"
-                step="0.001"
-                min="0"
-                value={realInputCost}
-                onChange={(e) => setRealInputCost(e.target.value)}
-                className={inputMonoCls}
-              />
-            </Field>
-            <Field label="Modal Output ($/1M)">
-              <input
-                type="number"
-                inputMode="decimal"
-                step="0.001"
-                min="0"
-                value={realOutputCost}
-                onChange={(e) => setRealOutputCost(e.target.value)}
-                className={inputMonoCls}
-              />
-            </Field>
-            <Field label="Jual Input ($/1M)">
-              <input
-                type="number"
-                inputMode="decimal"
-                step="0.001"
-                min="0"
-                value={inputCost}
-                onChange={(e) => setInputCost(e.target.value)}
-                className={inputMonoCls}
-              />
-            </Field>
-            <Field label="Jual Output ($/1M)">
-              <input
-                type="number"
-                inputMode="decimal"
-                step="0.001"
-                min="0"
-                value={outputCost}
-                onChange={(e) => setOutputCost(e.target.value)}
-                className={inputMonoCls}
-              />
-            </Field>
-          </div>
-
-          <div className="mt-4 border-t border-line-soft pt-4">
-            <FeatureScopeChecklist
-              selected={allowedFeaturesNew}
-              onChange={setAllowedFeaturesNew}
-              lockAutoReply={isDefaultNew}
-            />
-          </div>
-
-          <div className="mt-4 border-t border-line-soft pt-3">
-            <button
-              type="button"
-              onClick={() => setShowAddAdvanced((v) => !v)}
-              aria-expanded={showAddAdvanced}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-fg-muted transition-colors hover:text-fg"
-            >
-              <CaretRight
-                size={12}
-                className={`transition-transform ${showAddAdvanced ? "rotate-90" : ""}`}
-              />
-              Pengaturan lanjutan (Custom URL / Env Key)
-            </button>
-            {showAddAdvanced && (
-              <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                <Field label="Custom Base URL (opsional)">
+      <AnimatePresence initial={false}>
+        {addOpen && (
+          <motion.form
+            key="llm-add-model-form"
+            id="llm-add-model-form"
+            onSubmit={handleAdd}
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            className="overflow-hidden border-t border-line-soft bg-ink-2/50"
+          >
+            <div className="p-5 sm:p-6">
+              <h3 className="font-display text-sm font-semibold text-fg">Model baru</h3>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <Field label="Provider">
+                  <select value={provider} onChange={(e) => setProvider(e.target.value)} className={selectCls}>
+                    {PROVIDER_OPTIONS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Model Asli (internal)" hint="Tidak pernah ditampilkan ke tenant.">
                   <input
-                    type="url"
-                    value={baseUrlNew}
-                    onChange={(e) => setBaseUrlNew(e.target.value)}
-                    placeholder="cth: https://api.openai.com/v1"
+                    type="text"
+                    required
+                    value={realModel}
+                    onChange={(e) => setRealModel(e.target.value)}
+                    placeholder="cth: gemini-3.1-flash-lite"
                     className={inputMonoCls}
                   />
                 </Field>
-                <Field label="Custom API Key Env Name (opsional)">
+                <Field label="Alias Tenant">
                   <input
                     type="text"
-                    value={apiKeyEnvNew}
-                    onChange={(e) => setApiKeyEnvNew(e.target.value)}
-                    placeholder="cth: OPENAI_API_KEY"
+                    required
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="cth: Basic LLM"
+                    className={inputCls}
+                  />
+                </Field>
+                <label className="flex min-h-[42px] cursor-pointer items-center gap-2.5 self-end rounded-xl border border-line bg-surface px-3 text-xs font-medium text-fg transition-colors hover:border-fg-faint/40">
+                  <Checkbox
+                    checked={isDefaultNew}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setIsDefaultNew(checked);
+                      if (checked) {
+                        setAllowedFeaturesNew((prev) =>
+                          prev.includes("auto_reply") ? prev : ["auto_reply", ...prev],
+                        );
+                      }
+                    }}
+                  />
+                  Jadikan model default
+                </label>
+
+                <Field label="Modal Input ($/1M)">
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="0.001"
+                    min="0"
+                    value={realInputCost}
+                    onChange={(e) => setRealInputCost(e.target.value)}
+                    className={inputMonoCls}
+                  />
+                </Field>
+                <Field label="Modal Output ($/1M)">
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="0.001"
+                    min="0"
+                    value={realOutputCost}
+                    onChange={(e) => setRealOutputCost(e.target.value)}
+                    className={inputMonoCls}
+                  />
+                </Field>
+                <Field label="Jual Input ($/1M)">
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="0.001"
+                    min="0"
+                    value={inputCost}
+                    onChange={(e) => setInputCost(e.target.value)}
+                    className={inputMonoCls}
+                  />
+                </Field>
+                <Field label="Jual Output ($/1M)">
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="0.001"
+                    min="0"
+                    value={outputCost}
+                    onChange={(e) => setOutputCost(e.target.value)}
                     className={inputMonoCls}
                   />
                 </Field>
               </div>
-            )}
-          </div>
 
-          <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <button type="button" onClick={() => setAddOpen(false)} className={btnSecondary}>
-              Batal
-            </button>
-            <button type="submit" disabled={adding} className={btnPrimary}>
-              {adding ? (
-                <ArrowsClockwise size={14} className="animate-spin" />
-              ) : (
-                <Plus size={14} weight="bold" />
-              )}
-              {adding ? "Menambah..." : "Tambah Mapping"}
-            </button>
-          </div>
-        </form>
-      )}
+              <div className="mt-4 border-t border-line-soft pt-4">
+                <FeatureScopeChecklist
+                  selected={allowedFeaturesNew}
+                  onChange={setAllowedFeaturesNew}
+                  lockAutoReply={isDefaultNew}
+                />
+              </div>
+
+              <div className="mt-4 border-t border-line-soft pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowAddAdvanced((v) => !v)}
+                  aria-expanded={showAddAdvanced}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-fg-muted transition-colors hover:text-fg"
+                >
+                  <CaretRight
+                    size={12}
+                    className={`transition-transform duration-200 ${showAddAdvanced ? "rotate-90" : ""}`}
+                  />
+                  Pengaturan lanjutan (Custom URL / Env Key)
+                </button>
+                <AnimatePresence initial={false}>
+                  {showAddAdvanced && (
+                    <motion.div
+                      key="add-advanced-fields"
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: "auto" }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                      className="overflow-hidden"
+                    >
+                      <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                        <Field label="Custom Base URL (opsional)">
+                          <input
+                            type="url"
+                            value={baseUrlNew}
+                            onChange={(e) => setBaseUrlNew(e.target.value)}
+                            placeholder="cth: https://api.openai.com/v1"
+                            className={inputMonoCls}
+                          />
+                        </Field>
+                        <Field label="Custom API Key Env Name (opsional)">
+                          <input
+                            type="text"
+                            value={apiKeyEnvNew}
+                            onChange={(e) => setApiKeyEnvNew(e.target.value)}
+                            placeholder="cth: OPENAI_API_KEY"
+                            className={inputMonoCls}
+                          />
+                        </Field>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button type="button" onClick={() => setAddOpen(false)} className={btnSecondary}>
+                  Batal
+                </button>
+                <button type="submit" disabled={adding} className={btnPrimary}>
+                  {adding ? (
+                    <ArrowsClockwise size={14} className="animate-spin" />
+                  ) : (
+                    <Plus size={14} weight="bold" />
+                  )}
+                  {adding ? "Menambah..." : "Tambah Mapping"}
+                </button>
+              </div>
+            </div>
+          </motion.form>
+        )}
+      </AnimatePresence>
 
       <div className="border-t border-line-soft p-5 sm:p-6">
         <DataTable
@@ -1031,6 +1102,11 @@ export function LlmModelMappingPanel({
           exportFilename="platform-llm-mappings"
           exportSheetName="Mapping Model"
           searchPlaceholder="Cari alias, model, atau provider..."
+          rowClassName={(m) =>
+            baseline[m.id] !== snapshot(m)
+              ? "bg-amber-50/45 hover:bg-amber-50/75"
+              : undefined
+          }
           emptyTitle="Belum ada model terdaftar"
           emptyDescription="Tambahkan mapping provider dan model pertama agar fitur AI bisa memakai alias yang aman untuk tenant."
           emptyAction={

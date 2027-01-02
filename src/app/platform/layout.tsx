@@ -45,8 +45,8 @@ export default async function PlatformLayout({
           </div>
         </div>
 
-        <main className="min-w-0 flex-1 bg-ink-2 p-6 md:p-10">
-          <div className="mx-auto max-w-6xl">{children}</div>
+        <main className="min-w-0 flex-1 bg-ink-2 p-4 sm:p-6 lg:px-8 lg:py-7">
+          <div className="mx-auto w-full max-w-[1680px]">{children}</div>
         </main>
       </div>
     </div>

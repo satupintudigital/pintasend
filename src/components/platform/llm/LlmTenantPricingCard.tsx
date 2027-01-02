@@ -260,7 +260,7 @@ export function LlmTenantPricingCard({
       },
       {
         accessorKey: "monthlySpendCapIdr",
-        header: "Spend Cap / Bln",
+        header: "Spend Cap",
         cell: ({ row }) => (
           <span className="bk-tabular whitespace-nowrap font-mono text-fg-muted">
             {spendCapLabel(row.original.monthlySpendCapIdr)}
@@ -273,7 +273,7 @@ export function LlmTenantPricingCard({
       },
       {
         accessorKey: "chatSummaryCreditCost",
-        header: "Biaya Summarize",
+        header: "Summarize",
         cell: ({ row }) => (
           <span className="bk-tabular whitespace-nowrap font-mono text-fg-muted">
             {chatSummaryCostLabel(row.original.chatSummaryCreditCost)}
@@ -286,7 +286,7 @@ export function LlmTenantPricingCard({
       },
       {
         accessorKey: "aiInsightsCreditCost",
-        header: "Biaya AI Insights",
+        header: "AI Insights",
         cell: ({ row }) => (
           <span className="bk-tabular whitespace-nowrap font-mono text-fg-muted">
             {aiInsightsCostLabel(row.original.aiInsightsCreditCost)}
@@ -300,7 +300,7 @@ export function LlmTenantPricingCard({
       {
         id: "defaultModel",
         accessorFn: (r) => modelName(r.defaultModelId),
-        header: "Model Default",
+        header: "Default",
         cell: ({ row }) => (
           <span className="text-fg-muted">{modelName(row.original.defaultModelId)}</span>
         ),
@@ -312,7 +312,7 @@ export function LlmTenantPricingCard({
       {
         id: "fallbackModel",
         accessorFn: (r) => modelName(r.fallbackModelId),
-        header: "Model Fallback",
+        header: "Fallback",
         cell: ({ row }) => (
           <span className="text-fg-muted">{modelName(row.original.fallbackModelId)}</span>
         ),
@@ -579,6 +579,7 @@ export function LlmTenantPricingCard({
         <DataTable
           tableId="platform-llm-tenant-pricing"
           mode="client"
+          density="compact"
           data={rules}
           columns={columns}
           getRowId={(r) => r.id}

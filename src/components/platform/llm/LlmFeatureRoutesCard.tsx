@@ -7,7 +7,9 @@ import {
   DataTableColumnHeader,
   type DataTableColumnDef,
 } from "@/components/data-table";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { StatusPulseDot } from "@/components/ui/StatusPulseDot";
 import {
   Field,
   sectionDescCls,
@@ -53,6 +55,10 @@ export function LlmFeatureRoutesCard({
   });
 
   const [saving, setSaving] = useState(false);
+  const customRoutesCount = useMemo(
+    () => FEATURE_LABELS.filter((f) => Boolean(draft[f.key]?.modelId)).length,
+    [draft],
+  );
 
   async function handleSave() {
     setSaving(true);
@@ -108,20 +114,24 @@ export function LlmFeatureRoutesCard({
       {
         accessorKey: "label",
         header: ({ column }) => <DataTableColumnHeader column={column} title="Fitur AI" />,
-        cell: ({ row }) => (
-          <div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="font-semibold text-fg">{row.original.label}</span>
-              <span className="rounded bg-ink-2 px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
-                {row.original.group}
-              </span>
+        cell: ({ row }) => {
+          const isCustom = Boolean(draft[row.original.key]?.modelId);
+          return (
+            <div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-fg">{row.original.label}</span>
+                <span className="rounded bg-ink-2 px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
+                  {row.original.group}
+                </span>
+                {isCustom && <Badge tone="success">Kustom</Badge>}
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-fg-faint">{row.original.key}</div>
+              {row.original.hint && (
+                <div className="mt-0.5 text-[10px] text-fg-muted">{row.original.hint}</div>
+              )}
             </div>
-            <div className="mt-0.5 font-mono text-[10px] text-fg-faint">{row.original.key}</div>
-            {row.original.hint && (
-              <div className="mt-0.5 text-[10px] text-fg-muted">{row.original.hint}</div>
-            )}
-          </div>
-        ),
+          );
+        },
         meta: {
           exportHeader: "Fitur AI",
           exportValue: (r) => r.label,
@@ -154,7 +164,7 @@ export function LlmFeatureRoutesCard({
                     },
                   }));
                 }}
-                className={`${selectCls} min-w-[220px] py-2 text-xs`}
+                className={`${selectCls} min-w-[240px] max-w-[420px] py-2 text-xs`}
               >
                 <option value="">
                   {eligible.length === 0 ? "Memakai env default" : "Ikuti Model Default"}
@@ -199,7 +209,7 @@ export function LlmFeatureRoutesCard({
                   [f.key]: { ...prev[f.key], fallbackModelId: e.target.value },
                 }))
               }
-              className={`${selectCls} min-w-[220px] py-2 text-xs`}
+              className={`${selectCls} min-w-[240px] max-w-[420px] py-2 text-xs`}
             >
               <option value="">Tanpa Fallback</option>
               {fallbackOptions.map((m) => (
@@ -231,9 +241,19 @@ export function LlmFeatureRoutesCard({
             <GitBranch size={20} weight="duotone" />
           </span>
           <div>
-            <h2 id="llm-routing-title" className={sectionTitleCls}>
-              Routing Model per Fitur AI
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="llm-routing-title" className={sectionTitleCls}>
+                Routing Model per Fitur AI
+              </h2>
+              <Badge tone={customRoutesCount > 0 ? "success" : "neutral"} className="gap-1.5">
+                <StatusPulseDot
+                  tone={customRoutesCount > 0 ? "success" : "neutral"}
+                  size="sm"
+                  active={customRoutesCount > 0}
+                />
+                {customRoutesCount}/{FEATURE_LABELS.length} kustom
+              </Badge>
+            </div>
             <p className={sectionDescCls}>
               Pilih model utama dan opsional model fallback untuk tiap fitur. Jika belum diatur,
               sistem memakai model default.
@@ -272,6 +292,9 @@ export function LlmFeatureRoutesCard({
           exportFilename="platform-llm-feature-routes"
           exportSheetName="Routing Fitur"
           searchPlaceholder="Cari fitur AI..."
+          rowClassName={(f) =>
+            draft[f.key]?.modelId ? "bg-emerald-50/30 hover:bg-emerald-50/55" : undefined
+          }
           pageSize={20}
           pageSizeOptions={[10, 20]}
           renderMobileCard={(f) => {

@@ -1,6 +1,8 @@
 "use client";
 
 import { ArrowsClockwise, Check, CurrencyDollar } from "@phosphor-icons/react";
+import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
+import { StatusPulseDot } from "@/components/ui/StatusPulseDot";
 import {
   Field,
   btnPrimary,
@@ -11,6 +13,7 @@ import {
   selectCls,
 } from "@/components/ui/controls";
 import { formatRupiah } from "@/lib/format";
+import { handleSpotlightMove } from "./useSpotlight";
 import type { GlobalPricingDraft } from "./types";
 
 const BANK_OPTIONS = [
@@ -87,12 +90,22 @@ export function LlmGlobalPricingCard({
 
       <div className="space-y-7 p-5 sm:p-6">
         {/* Readout kurs */}
-        <dl className="grid gap-5 border-b border-line-soft pb-6 sm:grid-cols-2 sm:gap-8">
-          <div>
-            <dt className="text-xs font-medium text-fg-muted">Kurs modal asli</dt>
-            <dd className="mt-1 flex items-baseline gap-2">
-              <span className="bk-tabular font-mono text-2xl font-semibold tracking-tight text-fg">
-                {fmtRp(effectiveBaseFx)}
+        <dl className="grid gap-4 border-b border-line-soft pb-6 sm:grid-cols-2">
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight rounded-2xl border border-line-soft bg-ink-2/40 p-4 transition-colors hover:border-line sm:p-5"
+          >
+            <dt className="flex items-center gap-2 text-xs font-medium text-fg-muted">
+              <StatusPulseDot
+                tone={autoBank ? "success" : "warning"}
+                size="sm"
+                active={autoBank}
+              />
+              Kurs modal asli
+            </dt>
+            <dd className="mt-1.5 flex items-baseline gap-2">
+              <span className="font-mono text-2xl font-semibold tracking-tight text-fg sm:text-3xl">
+                <AnimatedCounter value={effectiveBaseFx} formatKind="rupiah" duration={500} />
               </span>
               <span className="text-[11px] text-fg-muted">per USD</span>
             </dd>
@@ -104,15 +117,18 @@ export function LlmGlobalPricingCard({
               {fxFetchedDate ? `Diperbarui ${fxFetchedDate} WIB` : "Belum ditarik"}
             </dd>
           </div>
-          <div className="sm:border-l sm:border-line-soft sm:pl-8">
-            <dt className="text-xs font-medium text-fg-muted">Kurs jual efektif</dt>
-            <dd className="mt-1 flex items-baseline gap-2">
-              <span className="bk-tabular font-mono text-2xl font-semibold tracking-tight text-emerald-700">
-                {fmtRp(effectiveSellFx)}
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight rounded-2xl border border-emerald-200/70 bg-emerald-50/40 p-4 transition-colors hover:border-emerald-300/80 sm:p-5"
+          >
+            <dt className="text-xs font-medium text-emerald-800">Kurs jual efektif</dt>
+            <dd className="mt-1.5 flex items-baseline gap-2">
+              <span className="font-mono text-2xl font-semibold tracking-tight text-emerald-700 sm:text-3xl">
+                <AnimatedCounter value={effectiveSellFx} formatKind="rupiah" duration={500} />
               </span>
-              <span className="text-[11px] text-fg-muted">per USD</span>
+              <span className="text-[11px] text-emerald-800/80">per USD</span>
             </dd>
-            <dd className="mt-1.5 text-[11px] leading-relaxed text-fg-muted">
+            <dd className="mt-1.5 text-[11px] leading-relaxed text-emerald-900/80">
               {fxSpreadText} · dipakai untuk menagih tenant
             </dd>
           </div>

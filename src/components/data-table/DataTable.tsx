@@ -107,6 +107,8 @@ export function DataTable<TData extends RowData>({
   pageSizeOptions = DEFAULT_PAGE_SIZE_OPTIONS,
   bulkActions,
   renderMobileCard,
+  rowClassName,
+  density = "default",
   emptyTitle = "Belum ada data",
   emptyDescription = "Data akan muncul di sini setelah ditambahkan.",
   emptyAction,
@@ -262,7 +264,7 @@ export function DataTable<TData extends RowData>({
         table.getAllLeafColumns().map((col) => ({
           id: col.id,
           header: getHeaderLabel(col),
-          isVisible: col.getIsVisible(),
+          isVisible: col.columnDef.meta?.exportOnly ? true : col.getIsVisible(),
           exportable: col.id !== "__select" && col.columnDef.meta?.exportable !== false,
           getValue: (row: TData) => extractValueForRow(col, row, 0),
         })),
@@ -409,14 +411,16 @@ export function DataTable<TData extends RowData>({
                   <tr key={headerGroup.id} className="border-b border-line">
                     {headerGroup.headers.map((header, idx) => {
                       const meta = header.column.columnDef.meta;
+                      if (meta?.exportOnly) return null;
                       const isStickyFirstData =
                         !renderMobileCard && (meta?.sticky || idx === 1);
+                      const cellPad = density === "compact" ? "px-3 py-2.5" : "px-4 py-3";
 
                       return (
                         <th
                           key={header.id}
                           scope="col"
-                          className={`whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-fg-muted ${alignClass(
+                          className={`whitespace-nowrap ${cellPad} text-xs font-semibold uppercase tracking-wide text-fg-muted ${alignClass(
                             meta?.align,
                             meta?.numeric,
                           )} ${
@@ -431,39 +435,46 @@ export function DataTable<TData extends RowData>({
                 ))}
               </thead>
               <tbody className="divide-y divide-line-soft">
-                {rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    data-state={row.getIsSelected() ? "selected" : undefined}
-                    className={`transition-colors hover:bg-ink-2/70 ${
-                      row.getIsSelected() ? "bg-accent/5" : "bg-surface"
-                    }`}
-                  >
-                    {row.getVisibleCells().map((cell, idx) => {
-                      const meta = cell.column.columnDef.meta;
-                      const isStickyFirstData =
-                        !renderMobileCard && (meta?.sticky || idx === 1);
+                {rows.map((row) => {
+                  const customRowCls = rowClassName?.(row.original);
+                  return (
+                    <tr
+                      key={row.id}
+                      data-state={row.getIsSelected() ? "selected" : undefined}
+                      className={`transition-colors duration-150 ${
+                        customRowCls
+                          ? customRowCls
+                          : row.getIsSelected()
+                            ? "bg-accent/5 hover:bg-accent/10"
+                            : "bg-surface hover:bg-ink-2/70"
+                      }`}
+                    >
+                      {row.getVisibleCells().map((cell, idx) => {
+                        const meta = cell.column.columnDef.meta;
+                        if (meta?.exportOnly) return null;
+                        const isStickyFirstData =
+                          !renderMobileCard && (meta?.sticky || idx === 1);
+                        const cellPad = density === "compact" ? "px-3 py-2.5" : "px-4 py-3";
 
-                      return (
-                        <td
-                          key={cell.id}
-                          className={`px-4 py-3 text-fg ${alignClass(
-                            meta?.align,
-                            meta?.numeric,
-                          )} ${meta?.numeric ? "bk-tabular" : ""} ${
-                            isStickyFirstData
-                              ? `sticky left-0 z-[5] ${
-                                  row.getIsSelected() ? "bg-surface" : "bg-surface"
-                                }`
-                              : ""
-                          } ${meta?.cellClassName ?? ""}`}
-                        >
-                          <FlexRender cell={cell} />
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
+                        return (
+                          <td
+                            key={cell.id}
+                            className={`${cellPad} text-fg ${alignClass(
+                              meta?.align,
+                              meta?.numeric,
+                            )} ${meta?.numeric ? "bk-tabular" : ""} ${
+                              isStickyFirstData
+                                ? "sticky left-0 z-[5] bg-surface"
+                                : ""
+                            } ${meta?.cellClassName ?? ""}`}
+                          >
+                            <FlexRender cell={cell} />
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

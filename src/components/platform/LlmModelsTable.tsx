@@ -1,26 +1,40 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ComponentType } from "react";
+import { MotionConfig, motion } from "motion/react";
+import {
+  ChartLineUp,
+  CurrencyDollar,
+  GitBranch,
+  Robot,
+  UsersThree,
+} from "@phosphor-icons/react";
 import { DEFAULT_AI_INSIGHTS_CREDIT_COST, type AiFeatureRouteRecord, type AiPricingRule } from "@/lib/ai/modelAliases";
-import { formatRupiah } from "@/lib/format";
+import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
+import { StatusPulseDot } from "@/components/ui/StatusPulseDot";
 import { notify as toast } from "@/lib/notify";
 import { LlmFeatureRoutesCard } from "./llm/LlmFeatureRoutesCard";
 import { LlmGlobalPricingCard } from "./llm/LlmGlobalPricingCard";
 import { LlmModelMappingPanel } from "./llm/LlmModelMappingPanel";
 import { LlmProfitReportCard } from "./llm/LlmProfitReportCard";
 import { LlmTenantPricingCard } from "./llm/LlmTenantPricingCard";
+import { handleSpotlightMove } from "./llm/useSpotlight";
 import type { EnrichedLlmModel, GlobalPricingDraft, NotifyFn } from "./llm/types";
 
 export type { EnrichedLlmModel } from "./llm/types";
 
 type TabId = "model" | "routing" | "harga-global" | "harga-tenant" | "profit";
 
-const TABS: ReadonlyArray<{ id: TabId; label: string }> = [
-  { id: "model", label: "Mapping Model" },
-  { id: "routing", label: "Routing Fitur" },
-  { id: "harga-global", label: "Harga Global" },
-  { id: "harga-tenant", label: "Harga Tenant" },
-  { id: "profit", label: "Laporan Profit" },
+const TABS: ReadonlyArray<{
+  id: TabId;
+  label: string;
+  Icon: ComponentType<{ size?: number; weight?: "regular" | "duotone" | "bold" }>;
+}> = [
+  { id: "model", label: "Mapping Model", Icon: Robot },
+  { id: "routing", label: "Routing Fitur", Icon: GitBranch },
+  { id: "harga-global", label: "Harga Global", Icon: CurrencyDollar },
+  { id: "harga-tenant", label: "Harga Tenant", Icon: UsersThree },
+  { id: "profit", label: "Laporan Profit", Icon: ChartLineUp },
 ];
 
 export function LlmModelsTable({
@@ -233,163 +247,236 @@ export function LlmModelsTable({
 
   const counts: Partial<Record<TabId, number>> = {
     model: models.length,
+    routing: initialRoutes.length,
     "harga-tenant": tenantRules.length,
   };
 
   const activeModelsCount = models.filter((m) => m.isActive).length;
   const defaultModelName = models.find((m) => m.isDefault)?.displayName ?? "Belum diatur";
   const parsedSpendCap = global.spendCap.trim() === "" ? 500000 : Number(global.spendCap);
-  const summary = [
-    { label: "Model aktif", value: `${activeModelsCount}/${models.length}` },
-    { label: "Model default", value: defaultModelName },
-    { label: "Kurs jual", value: formatRupiah(effectiveSellFx) },
-    { label: "Markup global", value: `${activeMarkup}%` },
-    {
-      label: "Spend cap / bln",
-      value:
-        !Number.isFinite(parsedSpendCap) || parsedSpendCap === 0
-          ? "Tanpa batas"
-          : formatRupiah(parsedSpendCap),
-    },
-    { label: "Aturan tenant", value: `${tenantRules.length} khusus` },
-  ];
+  const unlimitedSpendCap = !Number.isFinite(parsedSpendCap) || parsedSpendCap === 0;
 
   return (
-    <div className="space-y-5">
-      <dl className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border border-line bg-surface px-4 py-3.5 sm:px-5">
-        {summary.map((s) => (
-          <div key={s.label} className="flex items-baseline gap-2">
-            <dt className="text-[11px] text-fg-muted">{s.label}</dt>
-            <dd className="bk-tabular font-mono text-xs font-semibold text-fg">{s.value}</dd>
+    <MotionConfig reducedMotion="user">
+      <div className="space-y-5">
+        <dl className="grid grid-cols-2 divide-line-soft overflow-hidden rounded-2xl border border-line bg-surface sm:grid-cols-3 xl:grid-cols-6">
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight flex flex-col justify-between gap-1 border-b border-r border-line-soft px-4 py-3.5 transition-colors hover:bg-ink-2/40 xl:border-b-0"
+          >
+            <dt className="flex items-center gap-1.5 text-[11px] font-medium text-fg-muted">
+              <StatusPulseDot
+                tone={activeModelsCount > 0 ? "success" : "warning"}
+                size="sm"
+                active={activeModelsCount > 0}
+              />
+              Model aktif
+            </dt>
+            <dd className="bk-tabular font-mono text-sm font-semibold text-fg">
+              {activeModelsCount}
+              <span className="text-fg-faint">/{models.length}</span>
+            </dd>
           </div>
-        ))}
-      </dl>
 
-      <div
-        role="tablist"
-        aria-label="Bagian pengaturan LLM"
-        onKeyDown={handleTabKeyDown}
-        className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-line bg-surface p-1.5"
-      >
-        {TABS.map((t) => {
-          const active = tab === t.id;
-          const count = counts[t.id];
-          return (
-            <button
-              key={t.id}
-              id={`tab-${t.id}`}
-              type="button"
-              role="tab"
-              data-tab={t.id}
-              aria-selected={active}
-              aria-controls={`panel-${t.id}`}
-              tabIndex={active ? 0 : -1}
-              onClick={() => selectTab(t.id)}
-              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[13px] font-semibold transition ${
-                active
-                  ? "bg-accent text-accent-ink shadow-sm"
-                  : "text-fg-muted hover:bg-ink-2 hover:text-fg"
-              }`}
-            >
-              {t.label}
-              {count !== undefined && count > 0 && (
-                <span
-                  className={`bk-tabular rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ${
-                    active ? "bg-white/25 text-accent-ink" : "bg-ink-2 text-fg-muted"
-                  }`}
-                >
-                  {count}
-                </span>
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight flex flex-col justify-between gap-1 border-b border-line-soft px-4 py-3.5 transition-colors hover:bg-ink-2/40 sm:border-r xl:border-b-0"
+          >
+            <dt className="text-[11px] font-medium text-fg-muted">Model default</dt>
+            <dd className="truncate font-display text-sm font-semibold text-fg" title={defaultModelName}>
+              {defaultModelName}
+            </dd>
+          </div>
+
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight flex flex-col justify-between gap-1 border-b border-r border-line-soft px-4 py-3.5 transition-colors hover:bg-ink-2/40 sm:border-r-0 xl:border-b-0 xl:border-r"
+          >
+            <dt className="text-[11px] font-medium text-fg-muted">Kurs jual</dt>
+            <dd className="font-mono text-sm font-semibold text-emerald-700">
+              <AnimatedCounter value={effectiveSellFx} formatKind="rupiah" duration={450} />
+            </dd>
+          </div>
+
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight flex flex-col justify-between gap-1 border-b border-line-soft px-4 py-3.5 transition-colors hover:bg-ink-2/40 sm:border-b-0 sm:border-r"
+          >
+            <dt className="text-[11px] font-medium text-fg-muted">Markup global</dt>
+            <dd className="font-mono text-sm font-semibold text-fg">
+              <AnimatedCounter value={activeMarkup} decimals={activeMarkup % 1 === 0 ? 0 : 1} suffix="%" duration={420} />
+            </dd>
+          </div>
+
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight flex flex-col justify-between gap-1 border-r border-line-soft px-4 py-3.5 transition-colors hover:bg-ink-2/40"
+          >
+            <dt className="text-[11px] font-medium text-fg-muted">Spend cap / bln</dt>
+            <dd className="font-mono text-sm font-semibold text-fg">
+              {unlimitedSpendCap ? (
+                "Tanpa batas"
+              ) : (
+                <AnimatedCounter value={parsedSpendCap} formatKind="rupiah" duration={450} />
               )}
-            </button>
-          );
-        })}
-      </div>
+            </dd>
+          </div>
 
-      <div
-        role="tabpanel"
-        id="panel-model"
-        aria-labelledby="tab-model"
-        hidden={tab !== "model"}
-      >
-        <LlmModelMappingPanel
-          models={models}
-          onChange={setModels}
-          previewConfig={previewConfig}
-          notify={notify}
-        />
-      </div>
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight flex flex-col justify-between gap-1 px-4 py-3.5 transition-colors hover:bg-ink-2/40"
+          >
+            <dt className="text-[11px] font-medium text-fg-muted">Aturan tenant</dt>
+            <dd className="bk-tabular font-mono text-sm font-semibold text-fg">
+              <AnimatedCounter value={tenantRules.length} suffix=" khusus" duration={400} />
+            </dd>
+          </div>
+        </dl>
 
-      <div
-        role="tabpanel"
-        id="panel-routing"
-        aria-labelledby="tab-routing"
-        hidden={tab !== "routing"}
-      >
-        <LlmFeatureRoutesCard
-          models={models}
-          initialRoutes={initialRoutes}
-          onNotify={notify}
-        />
-      </div>
+        <div
+          role="tablist"
+          aria-label="Bagian pengaturan LLM"
+          onKeyDown={handleTabKeyDown}
+          className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-line bg-surface p-1.5"
+        >
+          {TABS.map((t) => {
+            const active = tab === t.id;
+            const count = counts[t.id];
+            const Icon = t.Icon;
+            return (
+              <button
+                key={t.id}
+                id={`tab-${t.id}`}
+                type="button"
+                role="tab"
+                data-tab={t.id}
+                aria-selected={active}
+                aria-controls={`panel-${t.id}`}
+                tabIndex={active ? 0 : -1}
+                onClick={() => selectTab(t.id)}
+                className={`relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[13px] font-semibold transition-colors ${
+                  active ? "text-accent-ink" : "text-fg-muted hover:text-fg"
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="llm-active-tab"
+                    transition={{ type: "spring", stiffness: 440, damping: 34 }}
+                    className="absolute inset-0 rounded-full bg-accent shadow-sm shadow-accent/25"
+                    aria-hidden="true"
+                  />
+                )}
+                <Icon
+                  size={15}
+                  weight={active ? "duotone" : "regular"}
+                  className="relative z-10 shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="relative z-10">{t.label}</span>
+                {count !== undefined && count > 0 && (
+                  <span
+                    className={`bk-tabular relative z-10 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none transition-colors ${
+                      active ? "bg-white/25 text-accent-ink" : "bg-ink-2 text-fg-muted"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
 
-      <div
-        role="tabpanel"
-        id="panel-harga-global"
-        aria-labelledby="tab-harga-global"
-        hidden={tab !== "harga-global"}
-      >
-        <LlmGlobalPricingCard
-          draft={global}
-          onChange={updateGlobal}
-          effectiveBaseFx={effectiveBaseFx}
-          effectiveSellFx={effectiveSellFx}
-          fxRateType={fxRateType}
-          fxFetchedDate={fxFetchedDate}
-          refreshingFx={refreshingFx}
-          saving={savingGlobal}
-          onRefreshFx={() => void handleRefreshFx()}
-          onSave={handleSaveGlobalPricing}
-        />
-      </div>
+        <div
+          role="tabpanel"
+          id="panel-model"
+          aria-labelledby="tab-model"
+          hidden={tab !== "model"}
+          className={tab === "model" ? "bk-llm-panel-in" : undefined}
+        >
+          <LlmModelMappingPanel
+            models={models}
+            onChange={setModels}
+            previewConfig={previewConfig}
+            notify={notify}
+          />
+        </div>
 
-      <div
-        role="tabpanel"
-        id="panel-harga-tenant"
-        aria-labelledby="tab-harga-tenant"
-        hidden={tab !== "harga-tenant"}
-      >
-        <LlmTenantPricingCard
-          tenants={tenants}
-          models={models}
-          rules={tenantRules}
-          onRulesChange={setTenantRules}
-          defaultUsdRate={effectiveSellFx}
-          defaultMarkup={activeMarkup}
-          defaultChatSummaryCreditCost={
-            global.chatSummaryCreditCost.trim() === "" ||
-            !Number.isFinite(Number(global.chatSummaryCreditCost))
-              ? 2
-              : Number(global.chatSummaryCreditCost)
-          }
-          defaultAiInsightsCreditCost={
-            global.aiInsightsCreditCost.trim() === "" ||
-            !Number.isFinite(Number(global.aiInsightsCreditCost))
-              ? DEFAULT_AI_INSIGHTS_CREDIT_COST
-              : Number(global.aiInsightsCreditCost)
-          }
-          notify={notify}
-        />
-      </div>
+        <div
+          role="tabpanel"
+          id="panel-routing"
+          aria-labelledby="tab-routing"
+          hidden={tab !== "routing"}
+          className={tab === "routing" ? "bk-llm-panel-in" : undefined}
+        >
+          <LlmFeatureRoutesCard
+            models={models}
+            initialRoutes={initialRoutes}
+            onNotify={notify}
+          />
+        </div>
 
-      <div
-        role="tabpanel"
-        id="panel-profit"
-        aria-labelledby="tab-profit"
-        hidden={tab !== "profit"}
-      >
-        <LlmProfitReportCard />
+        <div
+          role="tabpanel"
+          id="panel-harga-global"
+          aria-labelledby="tab-harga-global"
+          hidden={tab !== "harga-global"}
+          className={tab === "harga-global" ? "bk-llm-panel-in" : undefined}
+        >
+          <LlmGlobalPricingCard
+            draft={global}
+            onChange={updateGlobal}
+            effectiveBaseFx={effectiveBaseFx}
+            effectiveSellFx={effectiveSellFx}
+            fxRateType={fxRateType}
+            fxFetchedDate={fxFetchedDate}
+            refreshingFx={refreshingFx}
+            saving={savingGlobal}
+            onRefreshFx={() => void handleRefreshFx()}
+            onSave={handleSaveGlobalPricing}
+          />
+        </div>
+
+        <div
+          role="tabpanel"
+          id="panel-harga-tenant"
+          aria-labelledby="tab-harga-tenant"
+          hidden={tab !== "harga-tenant"}
+          className={tab === "harga-tenant" ? "bk-llm-panel-in" : undefined}
+        >
+          <LlmTenantPricingCard
+            tenants={tenants}
+            models={models}
+            rules={tenantRules}
+            onRulesChange={setTenantRules}
+            defaultUsdRate={effectiveSellFx}
+            defaultMarkup={activeMarkup}
+            defaultChatSummaryCreditCost={
+              global.chatSummaryCreditCost.trim() === "" ||
+              !Number.isFinite(Number(global.chatSummaryCreditCost))
+                ? 2
+                : Number(global.chatSummaryCreditCost)
+            }
+            defaultAiInsightsCreditCost={
+              global.aiInsightsCreditCost.trim() === "" ||
+              !Number.isFinite(Number(global.aiInsightsCreditCost))
+                ? DEFAULT_AI_INSIGHTS_CREDIT_COST
+                : Number(global.aiInsightsCreditCost)
+            }
+            notify={notify}
+          />
+        </div>
+
+        <div
+          role="tabpanel"
+          id="panel-profit"
+          aria-labelledby="tab-profit"
+          hidden={tab !== "profit"}
+          className={tab === "profit" ? "bk-llm-panel-in" : undefined}
+        >
+          <LlmProfitReportCard />
+        </div>
       </div>
-    </div>
+    </MotionConfig>
   );
 }

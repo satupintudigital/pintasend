@@ -1,17 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { motion } from "motion/react";
 import { ArrowsClockwise, ChartLineUp, WarningCircle } from "@phosphor-icons/react";
 import {
   DataTable,
   DataTableColumnHeader,
   type DataTableColumnDef,
 } from "@/components/data-table";
+import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
 import { Badge } from "@/components/ui/Badge";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { iconBtn, sectionDescCls, sectionTitleCls } from "@/components/ui/controls";
 import { formatNumber, formatRupiah } from "@/lib/format";
 import type { BadgeTone } from "@/lib/statusMeta";
+import { handleSpotlightMove } from "./useSpotlight";
 
 type Period = "daily" | "monthly" | "custom";
 type BillingClass = "paid" | "lead" | "internal";
@@ -347,21 +350,30 @@ export function LlmProfitReportCard() {
                 { id: "monthly", label: "Bulan Ini" },
                 { id: "custom", label: "Custom" },
               ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setPeriod(tab.id)}
-                aria-pressed={period === tab.id}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                  period === tab.id
-                    ? "bg-accent text-accent-ink"
-                    : "text-fg-muted hover:text-fg"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            ).map((tab) => {
+              const active = period === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setPeriod(tab.id)}
+                  aria-pressed={active}
+                  className={`relative rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                    active ? "text-accent-ink" : "text-fg-muted hover:text-fg"
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="llm-profit-period"
+                      transition={{ type: "spring", stiffness: 450, damping: 34 }}
+                      className="absolute inset-0 rounded-full bg-accent shadow-xs"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
           <button
             type="button"
@@ -399,48 +411,62 @@ export function LlmProfitReportCard() {
         {err && <ErrorBanner message={err} onRetry={() => void load()} />}
 
         {/* KPI strip: Paid revenue & profit */}
-        <dl className="grid gap-5 border-b border-line-soft pb-6 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-line-soft">
-          <div className="sm:pr-6">
+        <dl className="grid gap-4 sm:grid-cols-3">
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight rounded-2xl border border-line-soft bg-ink-2/35 p-4 transition-colors hover:border-line sm:p-5"
+          >
             <dt className="text-xs font-medium text-fg-muted">Cost Modal (Berbayar)</dt>
             <dd
-              className={`bk-tabular mt-1 font-mono text-xl font-semibold text-fg sm:text-2xl ${
+              className={`mt-1.5 font-mono text-xl font-semibold text-fg sm:text-2xl ${
                 initialLoading ? "animate-pulse text-fg-faint" : ""
               }`}
             >
-              {initialLoading ? "…" : fmtRp(s?.realCostIdr ?? 0)}
+              {initialLoading ? "…" : <AnimatedCounter value={s?.realCostIdr ?? 0} formatKind="rupiah" duration={520} />}
             </dd>
             <dd className="mt-1 text-[11px] text-fg-muted">Biaya model tenant berbayar (Rp)</dd>
           </div>
-          <div className="sm:px-6">
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight rounded-2xl border border-line-soft bg-ink-2/35 p-4 transition-colors hover:border-line sm:p-5"
+          >
             <dt className="text-xs font-medium text-fg-muted">Omzet / Tagihan Tenant</dt>
             <dd
-              className={`bk-tabular mt-1 font-mono text-xl font-semibold text-fg sm:text-2xl ${
+              className={`mt-1.5 font-mono text-xl font-semibold text-fg sm:text-2xl ${
                 initialLoading ? "animate-pulse text-fg-faint" : ""
               }`}
             >
-              {initialLoading ? "…" : fmtRp(s?.sellCostIdr ?? 0)}
+              {initialLoading ? "…" : <AnimatedCounter value={s?.sellCostIdr ?? 0} formatKind="rupiah" duration={520} />}
             </dd>
             <dd className="mt-1 text-[11px] text-fg-muted">Hanya dari tenant berbayar (Rp)</dd>
           </div>
-          <div className="sm:pl-6">
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight rounded-2xl border border-emerald-200/80 bg-emerald-50/45 p-4 transition-colors hover:border-emerald-300/80 sm:p-5"
+          >
             <dt className="text-xs font-medium text-emerald-800">Net Profit</dt>
             <dd
-              className={`bk-tabular mt-1 flex flex-wrap items-baseline gap-2 font-mono text-xl font-semibold text-emerald-700 sm:text-2xl ${
+              className={`mt-1.5 flex flex-wrap items-baseline gap-2 font-mono text-xl font-semibold text-emerald-700 sm:text-2xl ${
                 initialLoading ? "animate-pulse text-emerald-700/50" : ""
               }`}
             >
-              <span>{initialLoading ? "…" : fmtRp(s?.profitIdr ?? 0)}</span>
+              <span>
+                {initialLoading ? "…" : <AnimatedCounter value={s?.profitIdr ?? 0} formatKind="rupiah" duration={560} />}
+              </span>
               {!initialLoading && (
                 <Badge tone="success">{`${(s?.marginPercent ?? 0).toFixed(1)}%`}</Badge>
               )}
             </dd>
-            <dd className="mt-1 text-[11px] text-fg-muted">Omzet dikurangi modal berbayar</dd>
+            <dd className="mt-1 text-[11px] text-emerald-900/80">Omzet dikurangi modal berbayar</dd>
           </div>
         </dl>
 
         {/* Non-revenue cost buckets: Leads (Demo/Trial) & Internal (Seed) */}
         <dl className="grid gap-4 sm:grid-cols-2">
-          <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 px-4 py-3.5">
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight rounded-xl border border-amber-200/80 bg-amber-50/40 px-4 py-3.5 transition-colors hover:border-amber-300/80"
+          >
             <dt className="flex items-center justify-between gap-2 text-xs font-medium text-amber-900">
               <span>Cost Leads (Demo 14 Hari / Trial)</span>
               <span className="bk-tabular font-mono text-[11px] text-amber-800/80">
@@ -448,11 +474,11 @@ export function LlmProfitReportCard() {
               </span>
             </dt>
             <dd
-              className={`bk-tabular mt-1 font-mono text-lg font-semibold text-amber-950 ${
+              className={`mt-1 font-mono text-lg font-semibold text-amber-950 ${
                 initialLoading ? "animate-pulse text-amber-800/50" : ""
               }`}
             >
-              {initialLoading ? "…" : fmtRp(leads?.realCostIdr ?? 0)}
+              {initialLoading ? "…" : <AnimatedCounter value={leads?.realCostIdr ?? 0} formatKind="rupiah" duration={480} />}
               {!initialLoading && (leads?.estimatedLegacyCount ?? 0) > 0 && (
                 <span className="ml-2 font-sans text-[10px] font-medium text-amber-800">
                   estimasi ({leads?.estimatedLegacyCount} log)
@@ -467,7 +493,10 @@ export function LlmProfitReportCard() {
             </dd>
           </div>
 
-          <div className="rounded-xl border border-line bg-ink-2/60 px-4 py-3.5">
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="bk-spotlight rounded-xl border border-line bg-ink-2/60 px-4 py-3.5 transition-colors hover:border-fg-faint/40"
+          >
             <dt className="flex items-center justify-between gap-2 text-xs font-medium text-fg-muted">
               <span>Cost Internal (Seed / Demo Platform)</span>
               <span className="bk-tabular font-mono text-[11px] text-fg-faint">
@@ -475,11 +504,11 @@ export function LlmProfitReportCard() {
               </span>
             </dt>
             <dd
-              className={`bk-tabular mt-1 font-mono text-lg font-semibold text-fg ${
+              className={`mt-1 font-mono text-lg font-semibold text-fg ${
                 initialLoading ? "animate-pulse text-fg-faint" : ""
               }`}
             >
-              {initialLoading ? "…" : fmtRp(internal?.realCostIdr ?? 0)}
+              {initialLoading ? "…" : <AnimatedCounter value={internal?.realCostIdr ?? 0} formatKind="rupiah" duration={480} />}
               {!initialLoading && (internal?.estimatedLegacyCount ?? 0) > 0 && (
                 <span className="ml-2 font-sans text-[10px] font-medium text-fg-muted">
                   estimasi ({internal?.estimatedLegacyCount} log)
@@ -499,24 +528,24 @@ export function LlmProfitReportCard() {
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="rounded-full border border-line bg-ink-2 px-3 py-1 font-mono text-[11px] text-fg-muted">
             Margin Model:{" "}
-            <strong className="bk-tabular font-semibold text-fg">
-              {fmtRp(s?.modelMarginIdr ?? 0)}
+            <strong className="font-semibold text-fg">
+              <AnimatedCounter value={s?.modelMarginIdr ?? 0} formatKind="rupiah" duration={440} />
             </strong>
           </span>
           <span className="rounded-full border border-line bg-ink-2 px-3 py-1 font-mono text-[11px] text-fg-muted">
             Markup:{" "}
-            <strong className="bk-tabular font-semibold text-fg">
-              {fmtRp(s?.markupMarginIdr ?? 0)}
+            <strong className="font-semibold text-fg">
+              <AnimatedCounter value={s?.markupMarginIdr ?? 0} formatKind="rupiah" duration={440} />
             </strong>
           </span>
           <span className="rounded-full border border-line bg-ink-2 px-3 py-1 font-mono text-[11px] text-fg-muted">
             Profit Buffer Kurs:{" "}
-            <strong className="bk-tabular font-semibold text-fg">
-              {fmtRp(s?.fxBufferProfitIdr ?? 0)}
+            <strong className="font-semibold text-fg">
+              <AnimatedCounter value={s?.fxBufferProfitIdr ?? 0} formatKind="rupiah" duration={440} />
             </strong>
           </span>
           <span className="bk-tabular ml-auto font-mono text-[11px] text-fg-muted">
-            {formatNumber(s?.calls ?? 0)} request berbayar
+            <AnimatedCounter value={s?.calls ?? 0} formatKind="number" suffix=" request berbayar" duration={420} />
           </span>
         </div>
 
@@ -540,7 +569,7 @@ export function LlmProfitReportCard() {
         )}
 
         {/* Per-model & per-tenant breakdown */}
-        <div className="space-y-8">
+        <div className="grid gap-6 2xl:grid-cols-2">
           <div className="min-w-0">
             <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-fg-muted">
               Penggunaan &amp; Profit per Model
@@ -548,6 +577,7 @@ export function LlmProfitReportCard() {
             <DataTable
               tableId="platform-llm-profit-models"
               mode="client"
+              density="compact"
               data={data?.byModel ?? []}
               columns={modelColumns}
               getRowId={(r) => `${r.provider}:${r.model}:${r.displayName ?? ""}`}
@@ -601,6 +631,7 @@ export function LlmProfitReportCard() {
             <DataTable
               tableId="platform-llm-profit"
               mode="client"
+              density="compact"
               data={data?.byTenant ?? []}
               columns={tenantColumns}
               getRowId={(r) => r.tenantId}
