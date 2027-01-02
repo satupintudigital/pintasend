@@ -49,10 +49,10 @@ const PERSONA = {
     "Baik Pak/Bu, permintaan ini saya teruskan kepada tim reservasi & resepsionis Ayani Hotel Banda Aceh agar segera dibantu lebih lanjut. Anda juga dapat menghubungi (0651) 8012111 atau WhatsApp +62 878 6974 2010.",
   escalationKeywords: [
     "reservasi langsung",
+    "reservasi wedding",
+    "reservasi grup",
     "grup besar",
-    "wedding",
-    "meeting",
-    "ballroom",
+    "wedding custom",
     "komplain",
     "refund",
     "resepsionis",
@@ -444,8 +444,10 @@ try {
   });
 
   console.log(
-    `\nCatatan cache KV: Jika cache Cloudflare KV sedang aktif, refresh/resync KB & persona di halaman /bot agar key ` +
-      `tenant:cfg:${DEMO_TENANT_ID}:ai_kb_active, tenant:cfg:${DEMO_TENANT_ID}:ai_kb_vec, dan cache persona segera diperbarui.`,
+    `\nCatatan cache KV: Jika cache Cloudflare KV sedang aktif, segera refresh/resync di halaman /bot setelah seeding ` +
+      `agar key tenant:cfg:${DEMO_TENANT_ID}:ai_kb_active, tenant:cfg:${DEMO_TENANT_ID}:ai_kb_vec, ` +
+      `tenant:cfg:${DEMO_TENANT_ID}:ai_personas, dan tenant:cfg:${DEMO_TENANT_ID}:ai_persona:${personaId} ` +
+      `segera diperbarui sehingga #persona hotel tidak membuat duplikat AiPersona tanpa scope dari cache lama.`,
   );
 } finally {
   await client.end();

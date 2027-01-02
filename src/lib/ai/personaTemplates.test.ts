@@ -53,6 +53,11 @@ describe("personaTemplates", () => {
     expect(t!.systemPrompt.toLowerCase()).toContain("check-out");
     expect(t!.fallbackButtons).toHaveLength(4);
     expect(t!.fallbackButtons.some((b) => b.action === "escalate_operator")).toBe(true);
+    expect(t!.escalationKeywords).not.toContain("wedding");
+    expect(t!.escalationKeywords).not.toContain("meeting");
+    expect(t!.escalationKeywords).not.toContain("ballroom");
+    expect(t!.escalationKeywords).toContain("wedding custom");
+    expect(t!.escalationKeywords).toContain("reservasi langsung");
   });
 
   it("resolves Indonesian aliases case-insensitively", () => {
