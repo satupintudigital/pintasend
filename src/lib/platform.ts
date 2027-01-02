@@ -66,6 +66,7 @@ export interface TenantListRow {
   id: string;
   name: string;
   nalaniagaStoreId?: string | null;
+  catalogScope?: string;
   createdAt: string;
   suspendedAt: string | null;
   archivedAt: string | null;
@@ -105,7 +106,7 @@ export async function listTenants(params: {
       whereArgs,
     ),
     query<TenantListRow>(
-      `SELECT t.id, t.name, t."nalaniagaStoreId", t."createdAt", t."suspendedAt", t."archivedAt",
+      `SELECT t.id, t.name, t."nalaniagaStoreId", t."catalogScope", t."createdAt", t."suspendedAt", t."archivedAt",
               t."planId", p.name AS "planName", t."delayEnabled",
               (SELECT COUNT(*)::int FROM "Device" d WHERE d."tenantId" = t.id) AS devices,
               (SELECT COUNT(*)::int FROM "User" u WHERE u."tenantId" = t.id) AS users,
@@ -126,7 +127,7 @@ export async function listTenantsForExport(params: {
 }): Promise<TenantListRow[]> {
   const { where, whereArgs } = buildTenantListWhere(params);
   return query<TenantListRow>(
-    `SELECT t.id, t.name, t."nalaniagaStoreId", t."createdAt", t."suspendedAt", t."archivedAt",
+    `SELECT t.id, t.name, t."nalaniagaStoreId", t."catalogScope", t."createdAt", t."suspendedAt", t."archivedAt",
             t."planId", p.name AS "planName", t."delayEnabled",
             (SELECT COUNT(*)::int FROM "Device" d WHERE d."tenantId" = t.id) AS devices,
             (SELECT COUNT(*)::int FROM "User" u WHERE u."tenantId" = t.id) AS users,
@@ -168,6 +169,7 @@ export interface TenantDetailRow {
   id: string;
   name: string;
   nalaniagaStoreId?: string | null;
+  catalogScope?: string;
   createdAt: string;
   suspendedAt: string | null;
   archivedAt: string | null;
@@ -184,7 +186,7 @@ export interface TenantDetailRow {
 
 export async function getTenantDetail(id: string): Promise<TenantDetailRow | null> {
   const rows = await query<TenantDetailRow>(
-    `SELECT t.id, t.name, t."nalaniagaStoreId", t."createdAt", t."suspendedAt", t."archivedAt",
+    `SELECT t.id, t.name, t."nalaniagaStoreId", t."catalogScope", t."createdAt", t."suspendedAt", t."archivedAt",
             t."planId", p.name AS "planName",
             t."delayEnabled",
             COALESCE(t."messageRetentionDays", 30) AS "messageRetentionDays",
@@ -214,7 +216,7 @@ function isUniqueConstraintError(err: unknown): boolean {
 
 export async function updateTenant(
   id: string,
-  patch: { name?: string; nalaniagaStoreId?: string | null },
+  patch: { name?: string; nalaniagaStoreId?: string | null; catalogScope?: "umkm" | "campus" },
 ): Promise<TenantDetailRow | null> {
   const sets: string[] = [];
   const args: unknown[] = [];
@@ -226,6 +228,10 @@ export async function updateTenant(
   if (patch.nalaniagaStoreId !== undefined) {
     args.push(patch.nalaniagaStoreId);
     sets.push(`"nalaniagaStoreId" = $${args.length}`);
+  }
+  if (patch.catalogScope !== undefined) {
+    args.push(patch.catalogScope);
+    sets.push(`"catalogScope" = $${args.length}`);
   }
 
   if (sets.length === 0) {
@@ -296,10 +302,14 @@ export interface PlanRow {
   maxAiRepliesPerMonth: number | null;
   maxCampaignsPerMonth: number | null;
   maxBroadcastRecipients: number | null;
+  includedInsightsStandardPerMonth?: number;
+  includedInsightsDeepPerMonth?: number;
   includesDelay: boolean;
   isActive: boolean;
   /** Jenis plan: "subscription" (bulanan) | "prepaid" (per pesan). */
   kind: string;
+  /** Segmen katalog paket: "umkm" | "campus". */
+  catalogScope?: string;
   /** Tampil di katalog publik / halaman harga. */
   isPublic: boolean;
   /** Urutan tampil katalog (kecil = lebih dulu). */
@@ -308,7 +318,7 @@ export interface PlanRow {
 
 export async function listPlans(): Promise<PlanRow[]> {
   return query<PlanRow>(
-    'SELECT id, name, tagline, "priceDisplay", "priceMonthly", "maxDevices", "maxUsers", "maxMessagesPerMonth", "maxStorageMb", "maxFaq", "maxMonthlyActiveUsers", "maxContacts", "maxAiRepliesPerMonth", "maxCampaignsPerMonth", "maxBroadcastRecipients", "includesDelay", "isActive", kind, "isPublic", "sortOrder" FROM "Plan" ORDER BY "sortOrder" ASC, name ASC',
+    'SELECT id, name, tagline, "priceDisplay", "priceMonthly", "maxDevices", "maxUsers", "maxMessagesPerMonth", "maxStorageMb", "maxFaq", "maxMonthlyActiveUsers", "maxContacts", "maxAiRepliesPerMonth", "maxCampaignsPerMonth", "maxBroadcastRecipients", "includedInsightsStandardPerMonth", "includedInsightsDeepPerMonth", "includesDelay", "isActive", kind, "catalogScope", "isPublic", "sortOrder" FROM "Plan" ORDER BY "sortOrder" ASC, name ASC',
   );
 }
 
@@ -1116,6 +1126,7 @@ export interface PlanPatch {
   tagline?: string;
   priceDisplay?: string;
   kind?: string;
+  catalogScope?: "umkm" | "campus";
   priceMonthly?: number | null;
   maxDevices?: number;
   maxUsers?: number;
@@ -1127,6 +1138,8 @@ export interface PlanPatch {
   maxAiRepliesPerMonth?: number | null;
   maxCampaignsPerMonth?: number | null;
   maxBroadcastRecipients?: number | null;
+  includedInsightsStandardPerMonth?: number;
+  includedInsightsDeepPerMonth?: number;
   includesDelay?: boolean;
   isActive?: boolean;
   isPublic?: boolean;
@@ -1152,6 +1165,10 @@ export async function updatePlan(id: string, patch: PlanPatch): Promise<boolean>
   if (patch.kind !== undefined) {
     args.push(patch.kind);
     sets.push(`kind = $${args.length}`);
+  }
+  if (patch.catalogScope !== undefined) {
+    args.push(patch.catalogScope);
+    sets.push(`"catalogScope" = $${args.length}`);
   }
   if (patch.priceMonthly !== undefined) {
     args.push(patch.priceMonthly);
@@ -1213,6 +1230,14 @@ export async function updatePlan(id: string, patch: PlanPatch): Promise<boolean>
     );
     sets.push(`"maxBroadcastRecipients" = $${args.length}`);
   }
+  if (patch.includedInsightsStandardPerMonth !== undefined) {
+    args.push(Math.max(0, Math.floor(patch.includedInsightsStandardPerMonth)));
+    sets.push(`"includedInsightsStandardPerMonth" = $${args.length}`);
+  }
+  if (patch.includedInsightsDeepPerMonth !== undefined) {
+    args.push(Math.max(0, Math.floor(patch.includedInsightsDeepPerMonth)));
+    sets.push(`"includedInsightsDeepPerMonth" = $${args.length}`);
+  }
   if (patch.includesDelay !== undefined) {
     args.push(patch.includesDelay);
     sets.push(`"includesDelay" = $${args.length}`);
@@ -1259,6 +1284,14 @@ export function parsePlanCreateBody(
     return { ok: false, error: "kind harus 'subscription' atau 'prepaid'" };
   }
   const kind = b.kind === "prepaid" ? "prepaid" : "subscription";
+  if (
+    b.catalogScope !== undefined &&
+    b.catalogScope !== "umkm" &&
+    b.catalogScope !== "campus"
+  ) {
+    return { ok: false, error: "catalogScope harus 'umkm' atau 'campus'" };
+  }
+  const catalogScope: "umkm" | "campus" = b.catalogScope === "campus" ? "campus" : "umkm";
   const int = (v: unknown, d: number, label: string): number => {
     if (typeof v === "number" && Number.isFinite(v) && v >= 0) return Math.floor(v);
     if (v === undefined) return d;
@@ -1273,6 +1306,7 @@ export function parsePlanCreateBody(
     const plan: PlanCreateInput = {
       name,
       kind,
+      catalogScope,
       tagline: typeof b.tagline === "string" ? b.tagline.trim() : "",
       priceDisplay: typeof b.priceDisplay === "string" ? b.priceDisplay.trim() : name,
       priceMonthly:
@@ -1292,6 +1326,16 @@ export function parsePlanCreateBody(
       maxAiRepliesPerMonth: optInt(b.maxAiRepliesPerMonth, "maxAiRepliesPerMonth"),
       maxCampaignsPerMonth: optInt(b.maxCampaignsPerMonth, "maxCampaignsPerMonth"),
       maxBroadcastRecipients: optInt(b.maxBroadcastRecipients, "maxBroadcastRecipients"),
+      includedInsightsStandardPerMonth: int(
+        b.includedInsightsStandardPerMonth,
+        0,
+        "includedInsightsStandardPerMonth",
+      ),
+      includedInsightsDeepPerMonth: int(
+        b.includedInsightsDeepPerMonth,
+        0,
+        "includedInsightsDeepPerMonth",
+      ),
       includesDelay: b.includesDelay === true,
       isActive: b.isActive !== false,
       isPublic: b.isPublic !== false,
@@ -1306,6 +1350,7 @@ export function parsePlanCreateBody(
 export interface PlanCreateInput {
   name: string;
   kind: string;
+  catalogScope?: "umkm" | "campus";
   tagline: string;
   priceDisplay: string;
   priceMonthly: number | null;
@@ -1319,6 +1364,8 @@ export interface PlanCreateInput {
   maxAiRepliesPerMonth: number | null;
   maxCampaignsPerMonth: number | null;
   maxBroadcastRecipients: number | null;
+  includedInsightsStandardPerMonth?: number;
+  includedInsightsDeepPerMonth?: number;
   includesDelay: boolean;
   isActive: boolean;
   isPublic: boolean;
@@ -1329,15 +1376,17 @@ export interface PlanCreateInput {
 export async function createPlan(input: PlanCreateInput): Promise<PlanRow | null> {
   const rows = await query<PlanRow>(
          `INSERT INTO "Plan" (id, name, tagline, "priceDisplay", "priceMonthly", kind,
-       "isPublic", "sortOrder", "maxDevices", "maxUsers", "maxMessagesPerMonth",
+       "catalogScope", "isPublic", "sortOrder", "maxDevices", "maxUsers", "maxMessagesPerMonth",
        "maxStorageMb", "maxFaq", "maxMonthlyActiveUsers", "maxContacts",
        "maxAiRepliesPerMonth", "maxCampaignsPerMonth", "maxBroadcastRecipients",
+       "includedInsightsStandardPerMonth", "includedInsightsDeepPerMonth",
        "includesDelay", "isActive", "createdAt", "updatedAt")
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, now(), now())
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, now(), now())
      RETURNING id, name, tagline, "priceDisplay", "priceMonthly", "maxDevices",
        "maxUsers", "maxMessagesPerMonth", "maxStorageMb", "maxFaq", "maxMonthlyActiveUsers",
        "maxContacts", "maxAiRepliesPerMonth", "maxCampaignsPerMonth", "maxBroadcastRecipients",
-       "includesDelay", "isActive", kind, "isPublic", "sortOrder"`,
+       "includedInsightsStandardPerMonth", "includedInsightsDeepPerMonth",
+       "includesDelay", "isActive", kind, "catalogScope", "isPublic", "sortOrder"`,
     [
       uuidv7(),
       input.name,
@@ -1345,6 +1394,7 @@ export async function createPlan(input: PlanCreateInput): Promise<PlanRow | null
       input.priceDisplay,
       input.priceMonthly,
       input.kind,
+      input.catalogScope === "campus" ? "campus" : "umkm",
       input.isPublic,
       input.sortOrder,
       input.maxDevices,
@@ -1357,6 +1407,8 @@ export async function createPlan(input: PlanCreateInput): Promise<PlanRow | null
       input.maxAiRepliesPerMonth,
       input.maxCampaignsPerMonth,
       input.maxBroadcastRecipients,
+      Math.max(0, Math.floor(input.includedInsightsStandardPerMonth ?? 0)),
+      Math.max(0, Math.floor(input.includedInsightsDeepPerMonth ?? 0)),
       input.includesDelay,
       input.isActive,
     ],

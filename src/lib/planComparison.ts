@@ -39,7 +39,13 @@ export interface ComparisonPlanInput {
   maxAiRepliesPerMonth?: number | null;
   maxCampaignsPerMonth?: number | null;
   maxBroadcastRecipients?: number | null;
+  includedInsightsStandardPerMonth?: number;
+  includedInsightsDeepPerMonth?: number;
   includesDelay?: boolean;
+  includesWatermarkRemoval?: boolean;
+  includesCampaign?: boolean;
+  includesAiAssistant?: boolean;
+  waiveActivationFee?: boolean;
 }
 
 function fmtLimit(value: number | null | undefined): string {
@@ -65,8 +71,23 @@ function allPlans(
   return plans.map(pick);
 }
 
+function fmtInsightQuota(plan: ComparisonPlanInput): string {
+  const std = Number(plan.includedInsightsStandardPerMonth ?? 0);
+  const deep = Number(plan.includedInsightsDeepPerMonth ?? 0);
+  if (std > 0 && deep > 0) return `${std}× Standar + ${deep}× Mendalam`;
+  if (std > 0) return `${std}× Standar`;
+  if (deep > 0) return `${deep}× Mendalam`;
+  return "—";
+}
+
 export function buildPlanComparison(inputPlans: ComparisonPlanInput[]): PlanComparison {
   const plans = inputPlans.map((p) => ({ id: p.id, name: p.name, kind: p.kind }));
+  const hasCampusTerm = inputPlans.some((p) => Boolean(p.waiveActivationFee));
+  const hasInsightQuota = inputPlans.some(
+    (p) =>
+      Number(p.includedInsightsStandardPerMonth ?? 0) > 0 ||
+      Number(p.includedInsightsDeepPerMonth ?? 0) > 0,
+  );
 
   const sections: ComparisonSection[] = [
     {
@@ -141,8 +162,12 @@ export function buildPlanComparison(inputPlans: ComparisonPlanInput[]): PlanComp
         },
         {
           label: "Balasan AI otomatis / bulan",
-          hint: "Berlaku setelah add-on AI Chat Assistant aktif; bisa ditambah lewat Extra AI",
-          values: allPlans(inputPlans, (p) => `${fmtLimit(p.maxAiRepliesPerMonth)} (dengan add-on)`),
+          hint: "Termasuk pada paket yang memiliki AI Chat Assistant; bisa ditambah lewat AI Wallet / Extra AI",
+          values: allPlans(inputPlans, (p) =>
+            p.includesAiAssistant
+              ? `${fmtLimit(p.maxAiRepliesPerMonth)} (termasuk)`
+              : `${fmtLimit(p.maxAiRepliesPerMonth)} (dengan add-on)`,
+          ),
         },
         {
           label: "Kampanye broadcast / bulan",
@@ -178,13 +203,37 @@ export function buildPlanComparison(inputPlans: ComparisonPlanInput[]): PlanComp
         {
           label: "Hapus watermark",
           hint: "Menghapus footnote PintaSend dari pesan keluar",
-          values: allPlans(inputPlans, () => "Add-on"),
+          values: allPlans(inputPlans, (p) => (p.includesWatermarkRemoval ? "Termasuk" : "Add-on")),
         },
         {
           label: "AI Chat Assistant",
-          hint: "Wajib aktif untuk memakai balasan AI otomatis 24/7 berbasis Knowledge Base",
-          values: allPlans(inputPlans, () => "Add-on"),
+          hint: "Balasan AI otomatis 24/7 berbasis Knowledge Base",
+          values: allPlans(inputPlans, (p) => (p.includesAiAssistant ? "Termasuk" : "Add-on")),
         },
+        ...(hasInsightQuota
+          ? [
+              {
+                label: "AI Insight gratis / bulan",
+                hint: "Reset tiap bulan kalender WIB; sisanya via kredit AI / AI Wallet / Pay-per-Use",
+                values: allPlans(inputPlans, fmtInsightQuota),
+              },
+            ]
+          : []),
+        ...(hasCampusTerm
+          ? [
+              {
+                label: "Biaya aktivasi",
+                values: allPlans(inputPlans, (p) => (p.waiveActivationFee ? "Gratis" : "Sekali di awal")),
+              },
+              {
+                label: "Termin berlangganan",
+                hint: "6 bln bayar 5 gratis 1 · 12 bln bayar 10 gratis 2",
+                values: allPlans(inputPlans, (p) =>
+                  p.waiveActivationFee ? "3 / 6 / 12 bulan" : "1 / 3 / 6 / 12 bulan",
+                ),
+              },
+            ]
+          : []),
         {
           label: "Extra AI",
           hint: "Tambah kuota balasan AI otomatis per bulan",

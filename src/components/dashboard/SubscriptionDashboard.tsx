@@ -45,6 +45,7 @@ interface MyPlan {
   suspendedAt: string | null;
   planAssignedAt: string | null;
   planPeriodEnd: string | null;
+  waiveActivationFee?: boolean | null;
 }
 
 interface OrderRow {
@@ -80,6 +81,7 @@ const OCR_TIER_LABEL: Record<string, string> = {
 };
 
 interface MyResponse {
+  catalogScope?: "umkm" | "campus";
   catalog: PublicCatalog;
   plan: MyPlan | null;
   balance: number;
@@ -114,15 +116,27 @@ function getTrialProgress(trialEndsAt: string | null | undefined) {
   };
 }
 
-function planCheckoutHref(plan: PublicPlan): string {
-  return plan.kind === "prepaid"
-    ? `/checkout?topup=1&plan=${encodeURIComponent(plan.id)}`
-    : `/checkout?plan=${encodeURIComponent(plan.id)}`;
+function planCheckoutHref(plan: PublicPlan, isCampus = false): string {
+  if (plan.kind === "prepaid") {
+    return `/checkout?topup=1&plan=${encodeURIComponent(plan.id)}`;
+  }
+  const base = `/checkout?plan=${encodeURIComponent(plan.id)}`;
+  return isCampus || plan.waiveActivationFee ? `${base}&term=3` : base;
 }
 
-function isRecommendedPlan(plans: PublicPlan[], plan: PublicPlan): boolean {
+function isRecommendedPlan(plans: PublicPlan[], plan: PublicPlan, isCampus = false): boolean {
   const subs = plans.filter((p) => p.kind === "subscription");
   if (subs.length === 0) return false;
+  if (isCampus) {
+    const preferred =
+      subs.find((p) => {
+        const n = p.name.toLowerCase();
+        return n.includes("kampus pro") || n.includes("mocha plus");
+      }) ??
+      subs[1] ??
+      subs[0];
+    return preferred.id === plan.id;
+  }
   const preferred = subs.find((p) => p.name.toLowerCase() === "latte") ?? subs[0];
   return preferred.id === plan.id;
 }
@@ -137,9 +151,17 @@ function displayPlanTagline(plan: PublicPlan): string {
   return plan.tagline;
 }
 
-function EnterpriseContactBand({ compact = false }: { compact?: boolean }) {
+function EnterpriseContactBand({
+  compact = false,
+  isCampus = false,
+}: {
+  compact?: boolean;
+  isCampus?: boolean;
+}) {
   const href = whatsappContactUrl(
-    "Halo SatuPintuDigital, saya ingin konsultasi paket Enterprise PintaSend untuk kebutuhan bisnis kami.",
+    isCampus
+      ? "Halo SatuPintuDigital, saya ingin konsultasi paket Kampus Enterprise PintaSend untuk kebutuhan universitas kami."
+      : "Halo SatuPintuDigital, saya ingin konsultasi paket Enterprise PintaSend untuk kebutuhan bisnis kami.",
   );
   return (
     <article
@@ -151,40 +173,67 @@ function EnterpriseContactBand({ compact = false }: { compact?: boolean }) {
         <div className="flex flex-wrap items-center gap-2.5">
           <Buildings size={20} weight="duotone" className="shrink-0 text-slate-900" />
           <h3 className="font-display text-lg font-semibold tracking-tight text-fg">
-            Enterprise
+            {isCampus ? "Kampus Enterprise" : "Enterprise"}
           </h3>
           <span className="rounded-full border border-slate-200 bg-surface px-2.5 py-0.5 text-[11px] font-semibold text-fg-muted">
-            Kustom
+            {isCampus ? "Mulai Rp 2.499.000/bln" : "Kustom"}
           </span>
         </div>
         <p className="max-w-[62ch] text-sm text-fg-muted">
-          Untuk organisasi dengan volume pesan tinggi, banyak perangkat/divisi, integrasi sistem internal, atau kebutuhan SLA khusus.
+          {isCampus
+            ? "Untuk 1 kampus penuh atau multi-fakultas (PMB, Humas, Kemahasiswaan, Akademik/BAAK, Keuangan) dengan onboarding, pelatihan admin, dan dukungan prioritas."
+            : "Untuk organisasi dengan volume pesan tinggi, banyak perangkat/divisi, integrasi sistem internal, atau kebutuhan SLA khusus."}
         </p>
         {!compact && (
           <ul className="grid gap-x-6 gap-y-1.5 pt-1 text-xs text-fg-muted sm:grid-cols-2">
-            <li className="flex items-center gap-2">
-              <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
-              Perangkat WhatsApp &amp; user kustom
-            </li>
-            <li className="flex items-center gap-2">
-              <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
-              Kuota pesan &amp; balasan AI sesuai skala
-            </li>
-            <li className="flex items-center gap-2">
-              <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
-              Bantuan integrasi API, webhook &amp; SSO
-            </li>
-            <li className="flex items-center gap-2">
-              <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
-              Dukungan teknis prioritas SatuPintuDigital
-            </li>
+            {isCampus ? (
+              <>
+                <li className="flex items-center gap-2">
+                  <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
+                  10+ user &amp; 4+ perangkat WhatsApp (kustom)
+                </li>
+                <li className="flex items-center gap-2">
+                  <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
+                  Kuota pesan, Kredit AI &amp; storage skala kampus
+                </li>
+                <li className="flex items-center gap-2">
+                  <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
+                  Remove Watermark &amp; Random Delay termasuk
+                </li>
+                <li className="flex items-center gap-2">
+                  <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
+                  Onboarding, pelatihan admin &amp; dukungan prioritas
+                </li>
+              </>
+            ) : (
+              <>
+                <li className="flex items-center gap-2">
+                  <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
+                  Perangkat WhatsApp &amp; user kustom
+                </li>
+                <li className="flex items-center gap-2">
+                  <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
+                  Kuota pesan &amp; balasan AI sesuai skala
+                </li>
+                <li className="flex items-center gap-2">
+                  <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
+                  Bantuan integrasi API, webhook &amp; SSO
+                </li>
+                <li className="flex items-center gap-2">
+                  <Check size={14} weight="bold" className="shrink-0 text-emerald-600" />
+                  Dukungan teknis prioritas SatuPintuDigital
+                </li>
+              </>
+            )}
           </ul>
         )}
       </div>
 
       <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
         {!compact && (
-          <p className="text-xs font-medium text-fg-faint">Penawaran menyesuaikan kebutuhan</p>
+          <p className="text-xs font-medium text-fg-faint">
+            {isCampus ? "Skema kontrak 3 / 6 / 12 bulan" : "Penawaran menyesuaikan kebutuhan"}
+          </p>
         )}
         <a
           href={href}
@@ -324,6 +373,10 @@ export function SubscriptionDashboard() {
   }
 
   const { plan, pending, trialEndsAt, trialExpired } = data;
+  const isCampus =
+    data.catalogScope === "campus" ||
+    data.catalog.scope === "campus" ||
+    Boolean(plan?.waiveActivationFee);
   const isDemo = Boolean(data.isDemo ?? (plan?.planId === DEMO_PLAN_ID || trialEndsAt));
   const { daysLeft, elapsedPercent } = getTrialProgress(trialEndsAt);
   const trialDateLabel = trialEndsAt ? formatDate(trialEndsAt) : null;
@@ -333,7 +386,7 @@ export function SubscriptionDashboard() {
       : false;
 
   const checkoutHref = firstSubscriptionPlan
-    ? `/checkout?plan=${firstSubscriptionPlan.id}`
+    ? planCheckoutHref(firstSubscriptionPlan, isCampus)
     : "/checkout";
 
   const devicePct =
@@ -351,7 +404,9 @@ export function SubscriptionDashboard() {
           </h1>
           <p className="mt-1 text-sm text-fg-muted">
             {isDemo
-              ? "Kelola status evaluasi, kapasitas aktif, dan transisi ke paket produksi."
+              ? isCampus
+                ? "Kelola status evaluasi, kapasitas aktif, dan transisi ke paket khusus universitas."
+                : "Kelola status evaluasi, kapasitas aktif, dan transisi ke paket produksi."
               : "Kelola paket aktif, saldo pulsa pesan, add-on, dan riwayat tagihan."}
           </p>
         </div>
@@ -537,10 +592,12 @@ export function SubscriptionDashboard() {
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h2 className="font-display text-xl font-semibold tracking-tight text-fg">
-                  Pilih paket untuk produksi
+                  {isCampus ? "Paket PintaSend for Campus" : "Pilih paket untuk produksi"}
                 </h2>
                 <p className="mt-1 text-sm text-fg-muted">
-                  Data percakapan, perangkat, dan konfigurasi AI Anda langsung terbawa tanpa setup ulang.
+                  {isCampus
+                    ? "Katalog khusus universitas / perguruan tinggi. Data percakapan, perangkat, dan konfigurasi AI langsung terbawa."
+                    : "Data percakapan, perangkat, dan konfigurasi AI Anda langsung terbawa tanpa setup ulang."}
                 </p>
               </div>
               {upgradePlans.length > 0 && (
@@ -555,6 +612,12 @@ export function SubscriptionDashboard() {
               )}
             </div>
 
+            {isCampus && (
+              <p className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-4 py-2.5 text-xs text-emerald-900">
+                Termin langganan kampus minimal <strong>3 bulan</strong> · Pilihan <strong>6 bulan</strong> (bayar 5, gratis 1) atau <strong>12 bulan</strong> (bayar 10, gratis 2 — hemat 17%) · <strong>Bebas biaya aktivasi</strong>.
+              </p>
+            )}
+
             {upgradePlans.length === 0 ? (
               <div className="rounded-2xl border border-line bg-surface p-6">
                 <Link
@@ -565,11 +628,15 @@ export function SubscriptionDashboard() {
                 </Link>
               </div>
             ) : (
-              <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+              <div
+                className={`grid gap-5 md:grid-cols-2 ${
+                  upgradePlans.length === 2 ? "" : "lg:grid-cols-3"
+                }`}
+              >
                 {upgradePlans.map((p) => {
                   const isPrepaid = p.kind === "prepaid";
-                  const recommended = isRecommendedPlan(upgradePlans, p);
-                  const features = (p.features ?? []).slice(0, 5);
+                  const recommended = isRecommendedPlan(upgradePlans, p, isCampus);
+                  const features = isCampus ? (p.features ?? []) : (p.features ?? []).slice(0, 5);
                   return (
                     <article
                       key={p.id}
@@ -588,7 +655,7 @@ export function SubscriptionDashboard() {
                         </div>
                         {recommended && (
                           <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-                            Populer
+                            {isCampus ? "Rekomendasi" : "Populer"}
                           </span>
                         )}
                       </div>
@@ -632,7 +699,7 @@ export function SubscriptionDashboard() {
 
                       <div className="mt-auto pt-6">
                         <Link
-                          href={planCheckoutHref(p)}
+                          href={planCheckoutHref(p, isCampus)}
                           className={`inline-flex w-full items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition-all active:scale-[0.98] ${
                             recommended
                               ? "bg-accent text-accent-ink hover:bg-accent-bright"
@@ -649,7 +716,7 @@ export function SubscriptionDashboard() {
               </div>
             )}
 
-            <EnterpriseContactBand />
+            <EnterpriseContactBand isCampus={isCampus} />
           </section>
         </>
       ) : (
@@ -794,7 +861,7 @@ export function SubscriptionDashboard() {
                 <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-4 py-3">
                   <div className="min-w-0">
                     <p className="text-[11px] font-semibold uppercase tracking-wide text-fg-faint">
-                      AI Wallet (1:1 · Hemat 35%)
+                      AI Wallet (Bonus Saldo · Hemat 35%)
                     </p>
                     <p className="bk-tabular mt-0.5 text-sm font-semibold text-fg">
                       {formatRupiah(data.aiWalletBalance ?? 0)}
@@ -845,7 +912,7 @@ export function SubscriptionDashboard() {
             </section>
           )}
 
-          <EnterpriseContactBand compact />
+          <EnterpriseContactBand compact isCampus={isCampus} />
         </>
       )}
 

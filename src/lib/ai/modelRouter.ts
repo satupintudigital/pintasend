@@ -15,11 +15,15 @@ import {
   type LlmCallResult,
   type LlmTarget,
 } from "./providers";
+import type { LlmThinkingLevel } from "./providers/types";
 
 export interface ResolveLlmTargetInput {
   tenantId?: string | null;
   feature?: AiFeatureKey | string | null;
   modelId?: string | null;
+  ignoreBotPrimary?: boolean;
+  includeInactiveModelId?: boolean;
+  fallbackModelId?: string | null;
 }
 
 export interface ResolvedLlmTargets {
@@ -33,6 +37,7 @@ export interface CallLlmJsonInput extends ResolveLlmTargetInput {
   timeoutMs?: number;
   maxAttempts?: number;
   retryDelayMs?: number;
+  thinkingLevel?: LlmThinkingLevel;
 }
 
 function toTarget(m: LlmModelMapping): LlmTarget {
@@ -50,7 +55,6 @@ export async function resolveLlmTarget(
 ): Promise<ResolvedLlmTargets | null> {
   const mappings = await listLlmModelMappings();
   const activeMappings = mappings.filter((m) => m.isActive);
-  if (activeMappings.length === 0) return null;
 
   const byId = new Map<string, LlmModelMapping>();
   for (const m of activeMappings) {
@@ -62,13 +66,18 @@ export async function resolveLlmTarget(
   let tenantRule: { defaultModelId?: string | null; fallbackModelId?: string | null } | undefined;
   let route: { modelId: string; fallbackModelId: string | null } | undefined;
 
-  // 1. Explicit modelId (if active)
+  // 1. Explicit modelId (active, or inactive if includeInactiveModelId === true)
   if (input.modelId) {
     primaryModel = byId.get(input.modelId);
+    if (!primaryModel && input.includeInactiveModelId === true) {
+      primaryModel = mappings.find((m) => m.id === input.modelId);
+    }
   }
 
-  // 2. Tenant AiBotConfig (from /bot)
-  if (input.tenantId) {
+  if (activeMappings.length === 0 && !primaryModel) return null;
+
+  // 2. Tenant AiBotConfig (from /bot), skipped when ignoreBotPrimary === true
+  if (input.tenantId && !input.ignoreBotPrimary) {
     botConfig = await getAiBotConfig(input.tenantId).catch(() => null);
     if (!primaryModel && botConfig?.primaryModelId) {
       primaryModel = byId.get(botConfig.primaryModelId);
@@ -120,6 +129,7 @@ export async function resolveLlmTarget(
   };
 
   const fallbackModel =
+    pickFallback(input.fallbackModelId) ??
     pickFallback(botConfig?.fallbackModelId) ??
     pickFallback(tenantRule?.fallbackModelId) ??
     pickFallback(route?.fallbackModelId);
@@ -137,6 +147,7 @@ export async function callLlmJson<T>(input: CallLlmJsonInput): Promise<LlmCallRe
     timeoutMs: input.timeoutMs,
     maxAttempts: input.maxAttempts,
     retryDelayMs: input.retryDelayMs,
+    thinkingLevel: input.thinkingLevel,
   };
 
   // BYOK override: jika tenant memiliki add-on BYOK & config aktif, wajib pakai key tenant
@@ -146,7 +157,7 @@ export async function callLlmJson<T>(input: CallLlmJsonInput): Promise<LlmCallRe
     if (tenantCfg?.addons?.byok) {
       const byok = await getTenantByokRecord(input.tenantId).catch(() => null);
       if (byok && byok.isActive) {
-        return executeByokLlmJson<T>(byok, req);
+        return executeByokLlmJson<T>(byok, { ...req, thinkingLevel: undefined });
       }
     }
   }
@@ -155,6 +166,9 @@ export async function callLlmJson<T>(input: CallLlmJsonInput): Promise<LlmCallRe
     tenantId: input.tenantId,
     feature: input.feature,
     modelId: input.modelId,
+    ignoreBotPrimary: input.ignoreBotPrimary,
+    includeInactiveModelId: input.includeInactiveModelId,
+    fallbackModelId: input.fallbackModelId,
   });
 
   if (!resolved) {
@@ -180,7 +194,10 @@ export async function callLlmJson<T>(input: CallLlmJsonInput): Promise<LlmCallRe
     primaryRes.statusCode !== undefined &&
     RETRYABLE_HTTP_STATUSES.has(primaryRes.statusCode)
   ) {
-    const fallbackRes = await executeLlmTarget<T>(resolved.fallback, req);
+    const fallbackRes = await executeLlmTarget<T>(resolved.fallback, {
+      ...req,
+      thinkingLevel: undefined,
+    });
     return {
       ...fallbackRes,
       attempts: (primaryRes.attempts ?? 1) + (fallbackRes.attempts ?? 1),

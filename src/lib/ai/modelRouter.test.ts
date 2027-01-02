@@ -7,10 +7,22 @@ const mocks = vi.hoisted(() => ({
   listAiFeatureModelRoutes: vi.fn<() => Promise<AiFeatureRouteRecord[]>>(),
   getAiBotConfig: vi.fn(),
   executeLlmTarget: vi.fn(),
+  getTenantConfig: vi.fn(),
+  getTenantByokRecord: vi.fn(),
+  executeByokLlmJson: vi.fn(),
 }));
 
 vi.mock("./knowledgeStore", () => ({
   getAiBotConfig: mocks.getAiBotConfig,
+}));
+
+vi.mock("@/lib/tenantConfig", () => ({
+  getTenantConfig: mocks.getTenantConfig,
+}));
+
+vi.mock("./byok", () => ({
+  getTenantByokRecord: mocks.getTenantByokRecord,
+  executeByokLlmJson: mocks.executeByokLlmJson,
 }));
 
 vi.mock("./modelAliases", () => ({
@@ -68,6 +80,8 @@ describe("modelRouter", () => {
       primaryModelId: null,
       fallbackModelId: null,
     });
+    mocks.getTenantConfig.mockResolvedValue(null);
+    mocks.getTenantByokRecord.mockResolvedValue(null);
   });
 
   it("returns null and 503 error when no active models exist", async () => {
@@ -270,5 +284,163 @@ describe("modelRouter", () => {
     const res2 = await resolveLlmTarget({ tenantId: "t1", feature: "auto_reply" });
     expect(res2?.primary.id).toBe("m1");
     expect(res2?.fallback?.id).toBe("m3");
+  });
+
+  it("ignores AiBotConfig primary and fallback when ignoreBotPrimary is true", async () => {
+    const mBotPrimary = makeModel({ id: "mBotP", realModel: "bot-primary" });
+    const mBotFallback = makeModel({ id: "mBotF", realModel: "bot-fallback" });
+    const mInsight = makeModel({ id: "mInsight", realModel: "insight-model" });
+    const mInsightFallback = makeModel({ id: "mInsightF", realModel: "insight-fallback" });
+    mocks.listLlmModelMappings.mockResolvedValue([
+      mBotPrimary,
+      mBotFallback,
+      mInsight,
+      mInsightFallback,
+    ]);
+    mocks.getAiBotConfig.mockResolvedValue({
+      tenantId: "t1",
+      primaryModelId: "mBotP",
+      fallbackModelId: "mBotF",
+    });
+    mocks.listAiFeatureModelRoutes.mockResolvedValue([
+      {
+        id: "fr-ins",
+        feature: "ai_insights",
+        modelId: "mInsight",
+        fallbackModelId: "mInsightF",
+        updatedAt: "",
+      },
+    ]);
+
+    const resolved = await resolveLlmTarget({
+      tenantId: "t1",
+      feature: "ai_insights",
+      ignoreBotPrimary: true,
+    });
+    expect(resolved?.primary.id).toBe("mInsight");
+    expect(resolved?.fallback?.id).toBe("mInsightF");
+    expect(mocks.getAiBotConfig).not.toHaveBeenCalled();
+  });
+
+  it("resolves inactive modelId when includeInactiveModelId is true, uses fallbackModelId, and strips thinkingLevel on fallback", async () => {
+    const mHelium = makeModel({
+      id: "00000000-0000-7000-8000-000000000903",
+      realModel: "gemini-4-helium",
+      isActive: false,
+    });
+    const mFallback = makeModel({
+      id: "mFallback",
+      realModel: "gemini-2.5-flash",
+      isActive: true,
+    });
+    const mInactiveFallback = makeModel({
+      id: "mInactiveF",
+      realModel: "inactive-fallback",
+      isActive: false,
+    });
+    mocks.listLlmModelMappings.mockResolvedValue([mHelium, mFallback, mInactiveFallback]);
+
+    // Without includeInactiveModelId, inactive model is not resolved
+    const withoutFlag = await resolveLlmTarget({
+      modelId: mHelium.id,
+      fallbackModelId: mFallback.id,
+    });
+    expect(withoutFlag?.primary.id).toBe("mFallback");
+
+    // Inactive fallback must not be allowed even when includeInactiveModelId is true
+    const withInactiveFallback = await resolveLlmTarget({
+      modelId: mHelium.id,
+      includeInactiveModelId: true,
+      fallbackModelId: mInactiveFallback.id,
+    });
+    expect(withInactiveFallback?.primary.id).toBe(mHelium.id);
+    expect(withInactiveFallback?.fallback).toBeNull();
+
+    // Still resolves when only the target inactive model exists (0 active models)
+    mocks.listLlmModelMappings.mockResolvedValue([mHelium]);
+    const onlyInactive = await resolveLlmTarget({
+      modelId: mHelium.id,
+      includeInactiveModelId: true,
+    });
+    expect(onlyInactive?.primary.id).toBe(mHelium.id);
+    expect(onlyInactive?.fallback).toBeNull();
+
+    // End-to-end callLlmJson strips thinkingLevel on retryable fallback
+    mocks.listLlmModelMappings.mockResolvedValue([mHelium, mFallback]);
+    mocks.executeLlmTarget
+      .mockResolvedValueOnce({
+        ok: false,
+        provider: "google",
+        model: "gemini-4-helium",
+        usage: { promptTokens: 0, candidatesTokens: 0, totalTokens: 0 },
+        latencyMs: 100,
+        statusCode: 503,
+        error: "Service unavailable",
+        attempts: 1,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        provider: "google",
+        model: "gemini-2.5-flash",
+        data: { summary: "ok" },
+        usage: { promptTokens: 10, candidatesTokens: 5, totalTokens: 15 },
+        latencyMs: 50,
+        attempts: 1,
+      });
+
+    const res = await callLlmJson<{ summary: string }>({
+      prompt: "deep insight",
+      modelId: mHelium.id,
+      includeInactiveModelId: true,
+      ignoreBotPrimary: true,
+      fallbackModelId: mFallback.id,
+      thinkingLevel: "minimal",
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.model).toBe("gemini-2.5-flash");
+    expect(res.attempts).toBe(2);
+    expect(mocks.executeLlmTarget).toHaveBeenCalledTimes(2);
+    expect(mocks.executeLlmTarget.mock.calls[0][0].id).toBe(mHelium.id);
+    expect(mocks.executeLlmTarget.mock.calls[0][1].thinkingLevel).toBe("minimal");
+    expect(mocks.executeLlmTarget.mock.calls[1][0].id).toBe(mFallback.id);
+    expect(mocks.executeLlmTarget.mock.calls[1][1].thinkingLevel).toBeUndefined();
+  });
+
+  it("strips thinkingLevel when routing to an active tenant BYOK config", async () => {
+    mocks.getTenantConfig.mockResolvedValue({
+      addons: { byok: true },
+    });
+    const byokRecord = {
+      tenantId: "t1",
+      provider: "openai",
+      model: "gpt-4o-mini",
+      baseUrl: null,
+      apiKeyEnc: "enc",
+      apiKeyMasked: "sk-1••••9999",
+      isActive: true,
+    };
+    mocks.getTenantByokRecord.mockResolvedValue(byokRecord);
+    mocks.executeByokLlmJson.mockResolvedValue({
+      ok: true,
+      provider: "openai",
+      model: "gpt-4o-mini",
+      data: { ok: true },
+      usage: { promptTokens: 5, candidatesTokens: 3, totalTokens: 8 },
+      latencyMs: 42,
+      attempts: 1,
+    });
+
+    const res = await callLlmJson<{ ok: boolean }>({
+      prompt: "test byok",
+      tenantId: "t1",
+      thinkingLevel: "minimal",
+    });
+
+    expect(res.ok).toBe(true);
+    expect(mocks.executeByokLlmJson).toHaveBeenCalledTimes(1);
+    expect(mocks.executeByokLlmJson.mock.calls[0][0]).toEqual(byokRecord);
+    expect(mocks.executeByokLlmJson.mock.calls[0][1].thinkingLevel).toBeUndefined();
+    expect(mocks.executeLlmTarget).not.toHaveBeenCalled();
   });
 });

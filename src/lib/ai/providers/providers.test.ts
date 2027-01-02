@@ -135,6 +135,30 @@ describe("LLM providers", () => {
       );
       const body = JSON.parse(init.body as string);
       expect(body.generationConfig.responseMimeType).toBe("application/json");
+      expect(body.generationConfig).not.toHaveProperty("thinkingConfig");
+    });
+
+    it("sends thinkingConfig when thinkingLevel is provided", async () => {
+      process.env.GEMINI_API_KEY = "g-test-key";
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
+            usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+      const res = await executeLlmTarget<{ ok: boolean }>(
+        { provider: "google", model: "gemini-4-helium" },
+        { prompt: "analyze", thinkingLevel: "minimal" }
+      );
+
+      expect(res.ok).toBe(true);
+      const [, init] = fetchMock.mock.calls[0];
+      const body = JSON.parse(init.body as string);
+      expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "minimal" });
     });
 
     it("retries on 503 and succeeds", async () => {
@@ -159,6 +183,36 @@ describe("LLM providers", () => {
       expect(res.ok).toBe(true);
       expect(res.attempts).toBe(2);
       expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("includes thoughtsTokenCount in candidatesTokens so thinking tokens are billed", async () => {
+      process.env.GEMINI_API_KEY = "g-test-key";
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
+            usageMetadata: {
+              promptTokenCount: 100,
+              candidatesTokenCount: 50,
+              thoughtsTokenCount: 200,
+              totalTokenCount: 350,
+            },
+          }),
+          { status: 200 }
+        )
+      );
+
+      const res = await executeLlmTarget<{ ok: boolean }>(
+        { provider: "google", model: "gemini-4-helium" },
+        { prompt: "analyze" }
+      );
+
+      expect(res.ok).toBe(true);
+      expect(res.usage).toEqual({
+        promptTokens: 100,
+        candidatesTokens: 250,
+        totalTokens: 350,
+      });
     });
 
     it("does not retry on 400", async () => {

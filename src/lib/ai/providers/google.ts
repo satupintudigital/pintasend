@@ -31,6 +31,9 @@ export async function callGoogleJson<T>(
     generationConfig: {
       temperature: request.temperature ?? 0.4,
       responseMimeType: "application/json",
+      ...(request.thinkingLevel
+        ? { thinkingConfig: { thinkingLevel: request.thinkingLevel } }
+        : {}),
     },
   });
 
@@ -75,12 +78,15 @@ export async function callGoogleJson<T>(
         usageMetadata?: {
           promptTokenCount?: number;
           candidatesTokenCount?: number;
+          thoughtsTokenCount?: number;
           totalTokenCount?: number;
         };
       };
 
       const promptTokens = Number(json.usageMetadata?.promptTokenCount ?? 0);
-      const candidatesTokens = Number(json.usageMetadata?.candidatesTokenCount ?? 0);
+      const rawCandidatesTokens = Number(json.usageMetadata?.candidatesTokenCount ?? 0);
+      const thoughtsTokens = Number(json.usageMetadata?.thoughtsTokenCount ?? 0);
+      const candidatesTokens = rawCandidatesTokens + thoughtsTokens;
       const totalTokens = Number(
         json.usageMetadata?.totalTokenCount ?? promptTokens + candidatesTokens
       );

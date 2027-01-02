@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { getPublicCatalog } from "./catalog";
+import { getCatalogForScope, getPublicCatalog } from "./catalog";
 import { query } from "@/lib/db";
 import { getPlatformSetting } from "@/lib/platformSettings";
 
@@ -72,5 +72,74 @@ describe("getPublicCatalog", () => {
     expect(catalog.settings.creditMinTopupRp).toBe(20000);
     expect(catalog.settings.orderExpiryMinutes).toBe(1440);
     expect(catalog.plans).toHaveLength(0);
+  });
+});
+
+describe("getCatalogForScope", () => {
+  it("scope campus memuat paket catalogScope = 'campus' meski isPublic = false dan menampilkan fitur kampus", async () => {
+    q.mockResolvedValueOnce([
+      {
+        id: "00000000-0000-7000-8000-000000000105",
+        name: "Kampus Starter",
+        tagline: "1 unit / prodi",
+        kind: "subscription",
+        catalogScope: "campus",
+        isPublic: false,
+        priceMonthly: 999000,
+        maxMessagesPerMonth: 25000,
+        maxDevices: 2,
+        maxUsers: 5,
+        maxStorageMb: 2048,
+        maxFaq: 30,
+        maxMonthlyActiveUsers: 3000,
+        maxAiRepliesPerMonth: 2000,
+        includedInsightsStandardPerMonth: 3,
+        includedInsightsDeepPerMonth: 0,
+        includesDelay: true,
+        includesWatermarkRemoval: false,
+        includesAiAssistant: true,
+        waiveActivationFee: true,
+      },
+      {
+        id: "00000000-0000-7000-8000-000000000106",
+        name: "Kampus Pro (Mocha Plus)",
+        tagline: "Tim PMB",
+        kind: "subscription",
+        catalogScope: "campus",
+        isPublic: false,
+        priceMonthly: 1499000,
+        maxMessagesPerMonth: 25000,
+        maxDevices: 2,
+        maxUsers: 5,
+        maxStorageMb: 7168,
+        maxFaq: 80,
+        maxMonthlyActiveUsers: 3000,
+        maxAiRepliesPerMonth: 2500,
+        includedInsightsStandardPerMonth: 3,
+        includedInsightsDeepPerMonth: 1,
+        includesDelay: true,
+        includesWatermarkRemoval: true,
+        includesAiAssistant: true,
+        waiveActivationFee: true,
+      },
+    ]);
+    q.mockResolvedValueOnce([]);
+    gps.mockResolvedValue(null);
+
+    const catalog = await getCatalogForScope("campus");
+    const planSql = q.mock.calls[0][0] as string;
+    expect(planSql).toContain(`"catalogScope" = 'campus'`);
+    expect(planSql).toContain('"includedInsightsStandardPerMonth"');
+    expect(planSql).toContain('"includedInsightsDeepPerMonth"');
+    expect(planSql).not.toContain(`"isPublic" = true`);
+    expect(catalog.scope).toBe("campus");
+    expect(catalog.plans).toHaveLength(2);
+    expect(catalog.plans[1].features).toContain("2.500 Kredit AI/bulan");
+    expect(catalog.plans[1].features).toContain("7 GB storage media");
+    expect(catalog.plans[1].features).toContain("Hapus watermark termasuk");
+    expect(catalog.plans[1].features).toContain("Bebas biaya aktivasi (min. 3 bln)");
+    expect(catalog.plans[0].features).toContain("Gratis 3× AI Insight Standar/bln");
+    expect(catalog.plans[0].features).not.toContain("Hapus watermark termasuk");
+    expect(catalog.plans[1].features).toContain("Gratis 3× AI Insight Standar + 1× Mendalam/bln");
   });
 });

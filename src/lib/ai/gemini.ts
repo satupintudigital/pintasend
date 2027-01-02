@@ -53,7 +53,7 @@ export async function recordAiUsage(input: {
   tenantId: string;
   userId?: string | null;
   conversationId?: string | null;
-  feature: AiFeature;
+  feature: AiFeature | "ai_insights_sandbox";
   provider?: string;
   model: string;
   usage: GeminiUsage;
@@ -90,9 +90,9 @@ export async function recordAiUsage(input: {
         getTenantConfig(input.tenantId).catch(() => null),
       ]);
       const normalizedModel = (input.model || "").trim().toLowerCase();
-      const matchedMapping = mappings.find(
-        (m) => m.isActive && m.realModel.trim().toLowerCase() === normalizedModel,
-      );
+      const matchedMapping =
+        mappings.find((m) => m.isActive && m.realModel.trim().toLowerCase() === normalizedModel) ??
+        mappings.find((m) => m.realModel.trim().toLowerCase() === normalizedModel);
       if (!input.provider && matchedMapping?.provider) {
         provider = matchedMapping.provider;
       }
@@ -105,8 +105,16 @@ export async function recordAiUsage(input: {
       }
 
       const masked = resolveMaskedModel(input.model, mappings);
-      const sellIn = pricing.overrideInputPer1MUsd ?? masked.inputCostPer1MUsd ?? 0.075;
-      const sellOut = pricing.overrideOutputPer1MUsd ?? masked.outputCostPer1MUsd ?? 0.3;
+      const sellIn =
+        pricing.overrideInputPer1MUsd ??
+        matchedMapping?.inputCostPer1MUsd ??
+        masked.inputCostPer1MUsd ??
+        0.075;
+      const sellOut =
+        pricing.overrideOutputPer1MUsd ??
+        matchedMapping?.outputCostPer1MUsd ??
+        masked.outputCostPer1MUsd ??
+        0.3;
       const realIn = matchedMapping?.realInputCostPer1MUsd ?? sellIn;
       const realOut = matchedMapping?.realOutputCostPer1MUsd ?? sellOut;
 
@@ -161,7 +169,7 @@ export async function recordAiUsage(input: {
       pricingSnapshotJson = JSON.stringify({
         source: pricing.source,
         provider,
-        modelDisplay: masked.displayName,
+        modelDisplay: matchedMapping?.displayName ?? masked.displayName,
         inputPer1MUsd: sellIn,
         outputPer1MUsd: sellOut,
         realInputPer1MUsd: realIn,
@@ -202,7 +210,7 @@ export async function recordAiUsage(input: {
       input.status,
       input.errorMessage ? input.errorMessage.slice(0, 400) : null,
       input.inputPreview ? input.inputPreview.trim().slice(0, 500) : null,
-      input.outputPreview ? input.outputPreview.trim().slice(0, 500) : null,
+      input.outputPreview ? input.outputPreview.trim().slice(0, 2000) : null,
       costUsd,
       costIdr,
       realCostUsd,

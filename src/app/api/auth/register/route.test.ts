@@ -17,11 +17,16 @@ vi.mock("@/lib/auth", () => ({
   signIn: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock("@/lib/catalog", () => ({
-  getPublicCatalog: vi.fn(async () => ({
-    plans: [{ id: "plan1", name: "Latte" }],
+  getCatalogForScope: vi.fn(async (scope: string) => ({
+    scope,
+    plans:
+      scope === "campus"
+        ? [{ id: "campus-pro", name: "Kampus Pro (Mocha Plus)", waiveActivationFee: true }]
+        : [{ id: "plan1", name: "Latte" }],
     addons: [{ key: "random_delay", name: "Random delay" }],
     settings: {},
   })),
+  normalizeCatalogScope: (raw: unknown) => (raw === "campus" ? "campus" : "umkm"),
 }));
 
 const registerMock = registerTenantOwner as unknown as ReturnType<typeof vi.fn>;
@@ -64,22 +69,63 @@ describe("POST /api/auth/register", () => {
     const data = (await res.json()) as { ok: boolean; redirectTo: string };
     expect(data.ok).toBe(true);
     expect(data.redirectTo).toBe("/checkout?plan=plan1&addon=random_delay");
-    expect(registerMock).toHaveBeenCalledWith({ name: "Alice", email: "alice@b.id", password: "password123", tenantName: "PT Alice" });
+    expect(registerMock).toHaveBeenCalledWith({
+      name: "Alice",
+      email: "alice@b.id",
+      password: "password123",
+      tenantName: "PT Alice",
+      catalogScope: "umkm",
+    });
     expect(signInMock).toHaveBeenCalled();
   });
 
-  it("mode demo → 200, registerTenantOwner({ demo: true }), redirect /home", async () => {
-    registerMock.mockResolvedValueOnce({ tenantId: "t1", userId: "u1" });
+  it("registrasi kampus → redirect /checkout membawa plan kampus + term=3", async () => {
+    registerMock.mockResolvedValueOnce({ tenantId: "t-campus", userId: "u-campus" });
+    const res = await POST(
+      jsonReq({
+        name: "Budi",
+        email: "pmb@univ.ac.id",
+        password: "password123",
+        tenantName: "Universitas Contoh",
+        catalogScope: "campus",
+        plan: "campus-pro",
+      }),
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { ok: boolean; redirectTo: string };
+    expect(data.redirectTo).toBe("/checkout?plan=campus-pro&term=3");
+    expect(registerMock).toHaveBeenCalledWith({
+      name: "Budi",
+      email: "pmb@univ.ac.id",
+      password: "password123",
+      tenantName: "Universitas Contoh",
+      catalogScope: "campus",
+    });
+  });
+
+  it("mode demo tanpa persetujuan TOS → 400, akun tidak dibuat", async () => {
     const res = await POST(
       jsonReq({ name: "Alice", email: "demo@b.id", password: "password123", tenantName: "PT Demo", demo: true }),
+    );
+    expect(res.status).toBe(400);
+    const data = (await res.json()) as { error: string };
+    expect(data.error).toContain("Syarat & Ketentuan");
+    expect(registerMock).not.toHaveBeenCalled();
+    expect(signInMock).not.toHaveBeenCalled();
+  });
+
+  it("mode demo dengan termsAccepted → 200, registerTenantOwner({ demo: true, termsVersion }), redirect /home", async () => {
+    registerMock.mockResolvedValueOnce({ tenantId: "t1", userId: "u1" });
+    const res = await POST(
+      jsonReq({ name: "Alice", email: "demo@b.id", password: "password123", tenantName: "PT Demo", demo: true, termsAccepted: true }),
     );
     expect(res.status).toBe(200);
     const data = (await res.json()) as { ok: boolean; redirectTo: string };
     expect(data.ok).toBe(true);
     expect(data.redirectTo).toBe("/home");
     expect(registerMock).toHaveBeenCalledWith(
-      { name: "Alice", email: "demo@b.id", password: "password123", tenantName: "PT Demo" },
-      { demo: true },
+      { name: "Alice", email: "demo@b.id", password: "password123", tenantName: "PT Demo", catalogScope: "umkm" },
+      { demo: true, termsAccepted: true, termsVersion: "2027-01-02" },
     );
     expect(signInMock).toHaveBeenCalled();
   });

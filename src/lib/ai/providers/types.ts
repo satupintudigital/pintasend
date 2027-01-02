@@ -14,12 +14,15 @@ export interface LlmTarget {
   apiKeyEnv?: string | null;
 }
 
+export type LlmThinkingLevel = "minimal" | "low" | "medium" | "high";
+
 export interface LlmJsonRequest {
   prompt: string;
   temperature?: number;
   timeoutMs?: number;
   maxAttempts?: number;
   retryDelayMs?: number;
+  thinkingLevel?: LlmThinkingLevel;
 }
 
 export interface LlmUsage {

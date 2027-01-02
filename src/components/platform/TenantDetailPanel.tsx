@@ -14,11 +14,13 @@ import {
   Plus,
   Trash,
   UserSwitch,
+  XCircle,
 } from "@phosphor-icons/react";
 import { DemoPersonaSwitcherCard } from "@/components/bot/DemoPersonaSwitcherCard";
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import {
@@ -31,6 +33,7 @@ import {
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { Field, Input, Select, Switch, Textarea } from "@/components/ui/controls";
 import { formatDate, formatNumber, formatRupiah } from "@/lib/format";
@@ -39,6 +42,7 @@ import { notify } from "@/lib/notify";
 interface TenantDetail {
   id: string;
   name: string;
+  catalogScope?: string;
   createdAt: string;
   suspendedAt: string | null;
   archivedAt?: string | null;
@@ -109,6 +113,7 @@ const editTenantSchema = z.object({
     .trim()
     .min(1, "Nama tenant wajib diisi")
     .max(120, "Nama tenant maksimal 120 karakter"),
+  catalogScope: z.enum(["umkm", "campus"]),
 });
 type EditTenantValues = z.infer<typeof editTenantSchema>;
 
@@ -187,7 +192,6 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
   const [addUserOpen, setAddUserOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserRow | null>(null);
   const [resetPwUser, setResetPwUser] = useState<UserRow | null>(null);
-  const [deletingUser, setDeletingUser] = useState<UserRow | null>(null);
 
   // Retention states (auto-load on mount)
   const [retention, setRetention] = useState<RetentionInfo | null>(null);
@@ -206,7 +210,10 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
   // Forms
   const editTenantForm = useForm<EditTenantValues>({
     resolver: zodResolver(editTenantSchema),
-    defaultValues: { name: tenant.name },
+    defaultValues: {
+      name: tenant.name,
+      catalogScope: tenant.catalogScope === "campus" ? "campus" : "umkm",
+    },
   });
 
   const adjustCreditForm = useForm<AdjustCreditValues>({
@@ -267,14 +274,17 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
       const res = await fetch(`/api/platform/tenants/${tenantId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: values.name.trim() }),
+        body: JSON.stringify({
+          name: values.name.trim(),
+          catalogScope: values.catalogScope,
+        }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         tenant?: TenantDetail;
         error?: string;
       };
       if (!res.ok) {
-        const msg = data.error ?? "Gagal memperbarui nama tenant";
+        const msg = data.error ?? "Gagal memperbarui profil tenant";
         editTenantForm.setError("root.serverError", { message: msg });
         notify.error(msg);
         return;
@@ -282,9 +292,10 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
       setTenant((prev) => ({
         ...prev,
         name: data.tenant?.name ?? values.name.trim(),
+        catalogScope: data.tenant?.catalogScope ?? values.catalogScope,
       }));
       setEditTenantOpen(false);
-      notify.success("Nama tenant berhasil diperbarui");
+      notify.success("Profil tenant berhasil diperbarui");
       router.refresh();
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Terjadi kesalahan jaringan";
@@ -590,21 +601,22 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
     }
   }
 
-  async function handleDeleteUser() {
-    if (!deletingUser) return;
-    const res = await fetch(`/api/platform/tenants/${tenantId}/users/${deletingUser.id}`, {
-      method: "DELETE",
-    });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    if (!res.ok) {
-      throw new Error(data.error ?? "Gagal menghapus user");
-    }
-    setUsers((prev) => prev.filter((u) => u.id !== deletingUser.id));
-    setTenant((t) => ({ ...t, users: Math.max(0, t.users - 1) }));
-    notify.success(`User ${deletingUser.email} berhasil dihapus`);
-    setDeletingUser(null);
-    router.refresh();
-  }
+  const handleDeleteUser = useCallback(
+    async (target: UserRow) => {
+      const res = await fetch(`/api/platform/tenants/${tenantId}/users/${target.id}`, {
+        method: "DELETE",
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error ?? "Gagal menghapus user");
+      }
+      setUsers((prev) => prev.filter((u) => u.id !== target.id));
+      setTenant((t) => ({ ...t, users: Math.max(0, t.users - 1) }));
+      notify.success(`User ${target.email} berhasil dihapus`);
+      router.refresh();
+    },
+    [router, tenantId],
+  );
 
   async function createRetentionRequest(e: React.FormEvent) {
     e.preventDefault();
@@ -721,27 +733,24 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
         header: () => <span className="sr-only">Aksi</span>,
         cell: ({ row }) =>
           row.original.status === "pending" ? (
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setRetentionDecision({ row: row.original, action: "approve" })
-                }
-              >
-                <CheckCircle size={13} weight="bold" aria-hidden="true" />
-                Setujui
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() =>
-                  setRetentionDecision({ row: row.original, action: "reject" })
-                }
-              >
-                Tolak
-              </Button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Setujui",
+                  icon: <CheckCircle size={15} weight="bold" aria-hidden="true" />,
+                  tone: "accent",
+                  onClick: () =>
+                    setRetentionDecision({ row: row.original, action: "approve" }),
+                },
+                {
+                  label: "Tolak",
+                  icon: <XCircle size={15} weight="bold" aria-hidden="true" />,
+                  tone: "danger",
+                  onClick: () =>
+                    setRetentionDecision({ row: row.original, action: "reject" }),
+                },
+              ]}
+            />
           ) : null,
       },
     ],
@@ -782,50 +791,48 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
         cell: ({ row }) => {
           const u = row.original;
           return (
-            <div className="flex flex-wrap justify-end gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  editUserForm.reset({
-                    name: u.name,
-                    role:
-                      u.role === "owner" || u.role === "tenant_admin"
-                        ? u.role
-                        : "member",
-                  });
-                  setEditingUser(u);
-                }}
-              >
-                <PencilSimple size={13} weight="bold" aria-hidden="true" />
-                Edit
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  resetPwForm.reset({ password: "" });
-                  setResetPwUser(u);
-                }}
-              >
-                <Key size={13} weight="bold" aria-hidden="true" />
-                Reset PW
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={`Hapus user ${u.email}`}
-                className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                onClick={() => setDeletingUser(u)}
-              >
-                <Trash size={14} weight="bold" aria-hidden="true" />
-              </Button>
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Edit",
+                  ariaLabel: `Edit user ${u.email}`,
+                  icon: <PencilSimple size={15} weight="bold" aria-hidden="true" />,
+                  onClick: () => {
+                    editUserForm.reset({
+                      name: u.name,
+                      role:
+                        u.role === "owner" || u.role === "tenant_admin"
+                          ? u.role
+                          : "member",
+                    });
+                    setEditingUser(u);
+                  },
+                },
+                {
+                  label: "Reset PW",
+                  ariaLabel: `Reset password ${u.email}`,
+                  icon: <Key size={15} weight="bold" aria-hidden="true" />,
+                  onClick: () => {
+                    resetPwForm.reset({ password: "" });
+                    setResetPwUser(u);
+                  },
+                },
+                {
+                  label: "Hapus user",
+                  ariaLabel: `Hapus user ${u.email}`,
+                  icon: <Trash size={15} weight="bold" aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  overflowOnly: true,
+                  onClick: () => handleDeleteUser(u),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [editUserForm, resetPwForm],
+    [editUserForm, handleDeleteUser, resetPwForm],
   );
 
   // Derived states
@@ -854,6 +861,15 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
               {tenant.name}
             </h1>
             <StatusBadge domain="tenantStatus" value={tenantStatus} />
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                tenant.catalogScope === "campus"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border-line bg-surface-2 text-fg-muted"
+              }`}
+            >
+              {tenant.catalogScope === "campus" ? "Universitas / Kampus" : "UMKM / Umum"}
+            </span>
           </div>
           <p className="mt-1 text-sm text-fg-muted">
             Dibuat {formatDate(tenant.createdAt)}
@@ -866,12 +882,15 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
             variant="outline"
             size="sm"
             onClick={() => {
-              editTenantForm.reset({ name: tenant.name });
+              editTenantForm.reset({
+                name: tenant.name,
+                catalogScope: tenant.catalogScope === "campus" ? "campus" : "umkm",
+              });
               setEditTenantOpen(true);
             }}
           >
             <PencilSimple size={14} weight="bold" aria-hidden="true" />
-            Edit Nama
+            Edit Profil
           </Button>
           <Button
             variant="outline"
@@ -1255,13 +1274,14 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
                 >
                   Reset PW
                 </Button>
-                <Button
+                <HoldToDeleteButton
                   variant="danger"
                   size="sm"
-                  onClick={() => setDeletingUser(u)}
+                  label={`Hapus user ${u.email}`}
+                  onDelete={() => handleDeleteUser(u)}
                 >
                   Hapus
-                </Button>
+                </HoldToDeleteButton>
               </div>
             </div>
           )}
@@ -1281,13 +1301,23 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
         open={editTenantOpen}
         onOpenChange={setEditTenantOpen}
         form={editTenantForm}
-        title="Edit Nama Tenant"
-        description="Perubahan nama tenant langsung terlihat di seluruh dashboard."
+        title="Edit Profil Tenant"
+        description="Perubahan nama dan tipe instansi menentukan katalog paket yang tampil di halaman /langganan tenant."
         submitLabel="Simpan Perubahan"
         onSubmit={handleEditTenant}
       >
         <FormField name="name" label="Nama Tenant" htmlFor="edit-tenant-name" required>
           <FormInput name="name" id="edit-tenant-name" placeholder="Nama tenant" />
+        </FormField>
+        <FormField name="catalogScope" label="Tipe Instansi / Katalog" htmlFor="edit-tenant-scope" required>
+          <FormSelect
+            name="catalogScope"
+            id="edit-tenant-scope"
+            options={[
+              { value: "umkm", label: "UMKM / Bisnis Umum" },
+              { value: "campus", label: "Universitas / Kampus" },
+            ]}
+          />
         </FormField>
         {editTenantForm.formState.errors.root?.serverError?.message ? (
           <ErrorBanner message={editTenantForm.formState.errors.root.serverError.message} />
@@ -1488,21 +1518,6 @@ export function TenantDetailPanel({ tenantId, initial }: TenantDetailPanelProps)
         ) : null}
       </FormDialog>
 
-      <ConfirmDialog
-        open={Boolean(deletingUser)}
-        onOpenChange={(open) => {
-          if (!open) setDeletingUser(null);
-        }}
-        title="Hapus Pengguna?"
-        description={
-          deletingUser
-            ? `User "${deletingUser.name}" (${deletingUser.email}) akan dihapus dari tenant ini. Tindakan ini tidak dapat dibatalkan.`
-            : ""
-        }
-        confirmLabel="Hapus User"
-        tone="danger"
-        onConfirm={handleDeleteUser}
-      />
 
       <ConfirmDialog
         open={Boolean(retentionDecision)}

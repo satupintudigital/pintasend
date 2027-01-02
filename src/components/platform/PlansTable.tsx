@@ -8,6 +8,7 @@ import { Archive, PencilSimple, Plus } from "@phosphor-icons/react";
 import {
   DataTable,
   DataTableColumnHeader,
+  DataTableRowActions,
   type DataTableColumnDef,
 } from "@/components/data-table";
 import { FormDialog } from "@/components/form/FormDialog";
@@ -20,7 +21,7 @@ import {
 } from "@/components/form/FormFields";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { Select } from "@/components/ui/controls";
 import { formatNumber, formatRupiah } from "@/lib/format";
@@ -42,9 +43,12 @@ export interface PlanRow {
   maxAiRepliesPerMonth: number | null;
   maxCampaignsPerMonth: number | null;
   maxBroadcastRecipients: number | null;
+  includedInsightsStandardPerMonth?: number;
+  includedInsightsDeepPerMonth?: number;
   includesDelay: boolean;
   isActive: boolean;
   kind: string;
+  catalogScope?: "umkm" | "campus" | string;
   isPublic: boolean;
   sortOrder: number;
 }
@@ -90,7 +94,10 @@ const planFormSchema = z.object({
   maxAiRepliesPerMonth: optionalNonNegIntString,
   maxCampaignsPerMonth: optionalNonNegIntString,
   maxBroadcastRecipients: optionalNonNegIntString,
+  includedInsightsStandardPerMonth: requiredNonNegIntString,
+  includedInsightsDeepPerMonth: requiredNonNegIntString,
   sortOrder: requiredNonNegIntString,
+  catalogScope: z.enum(["umkm", "campus"]),
   includesDelay: z.boolean(),
   isPublic: z.boolean(),
   isActive: z.boolean(),
@@ -114,7 +121,10 @@ const EMPTY_FORM_VALUES: PlanFormValues = {
   maxAiRepliesPerMonth: "",
   maxCampaignsPerMonth: "",
   maxBroadcastRecipients: "",
+  includedInsightsStandardPerMonth: "0",
+  includedInsightsDeepPerMonth: "0",
   sortOrder: "0",
+  catalogScope: "umkm",
   includesDelay: false,
   isPublic: true,
   isActive: true,
@@ -138,7 +148,10 @@ function toFormValues(plan: PlanRow): PlanFormValues {
     maxAiRepliesPerMonth: opt(plan.maxAiRepliesPerMonth),
     maxCampaignsPerMonth: opt(plan.maxCampaignsPerMonth),
     maxBroadcastRecipients: opt(plan.maxBroadcastRecipients),
+    includedInsightsStandardPerMonth: String(plan.includedInsightsStandardPerMonth ?? 0),
+    includedInsightsDeepPerMonth: String(plan.includedInsightsDeepPerMonth ?? 0),
     sortOrder: String(plan.sortOrder ?? 0),
+    catalogScope: plan.catalogScope === "campus" ? "campus" : "umkm",
     includesDelay: Boolean(plan.includesDelay),
     isPublic: Boolean(plan.isPublic),
     isActive: Boolean(plan.isActive),
@@ -164,7 +177,7 @@ function formatLimit(v: number | null | undefined): string {
 function PlanFormFields({ mode }: { mode: "create" | "edit" }) {
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <FormField name="name" label="Nama Plan" required>
           <FormInput name="name" placeholder="Contoh: Latte" />
         </FormField>
@@ -174,6 +187,15 @@ function PlanFormFields({ mode }: { mode: "create" | "edit" }) {
             options={[
               { value: "subscription", label: "Langganan (bulanan)" },
               { value: "prepaid", label: "Prabayar (per pesan)" },
+            ]}
+          />
+        </FormField>
+        <FormField name="catalogScope" label="Segmen Katalog" required>
+          <FormSelect
+            name="catalogScope"
+            options={[
+              { value: "umkm", label: "UMKM / Umum" },
+              { value: "campus", label: "Universitas / Kampus" },
             ]}
           />
         </FormField>
@@ -281,6 +303,22 @@ function PlanFormFields({ mode }: { mode: "create" | "edit" }) {
               className="bk-tabular"
             />
           </FormField>
+          <FormField name="includedInsightsStandardPerMonth" label="AI Insight Standar/bln">
+            <FormInput
+              name="includedInsightsStandardPerMonth"
+              type="number"
+              min={0}
+              className="bk-tabular"
+            />
+          </FormField>
+          <FormField name="includedInsightsDeepPerMonth" label="AI Insight Mendalam/bln">
+            <FormInput
+              name="includedInsightsDeepPerMonth"
+              type="number"
+              min={0}
+              className="bk-tabular"
+            />
+          </FormField>
         </div>
       </div>
 
@@ -319,7 +357,6 @@ export function PlansTable({ initial }: PlansTableProps) {
   });
 
   // Soft-archive confirm dialog
-  const [archiveTarget, setArchiveTarget] = useState<PlanRow | null>(null);
 
   const fetchPlans = useCallback(async () => {
     setLoading(true);
@@ -406,7 +443,16 @@ export function PlansTable({ initial }: PlansTableProps) {
             maxAiRepliesPerMonth: parseOptionalInt(values.maxAiRepliesPerMonth),
             maxCampaignsPerMonth: parseOptionalInt(values.maxCampaignsPerMonth),
             maxBroadcastRecipients: parseOptionalInt(values.maxBroadcastRecipients),
+            includedInsightsStandardPerMonth: parseRequiredInt(
+              values.includedInsightsStandardPerMonth,
+              0,
+            ),
+            includedInsightsDeepPerMonth: parseRequiredInt(
+              values.includedInsightsDeepPerMonth,
+              0,
+            ),
             sortOrder: parseRequiredInt(values.sortOrder, 0),
+            catalogScope: values.catalogScope,
             includesDelay: values.includesDelay,
             isPublic: values.isPublic,
           }),
@@ -455,7 +501,16 @@ export function PlansTable({ initial }: PlansTableProps) {
             maxAiRepliesPerMonth: parseOptionalInt(values.maxAiRepliesPerMonth),
             maxCampaignsPerMonth: parseOptionalInt(values.maxCampaignsPerMonth),
             maxBroadcastRecipients: parseOptionalInt(values.maxBroadcastRecipients),
+            includedInsightsStandardPerMonth: parseRequiredInt(
+              values.includedInsightsStandardPerMonth,
+              0,
+            ),
+            includedInsightsDeepPerMonth: parseRequiredInt(
+              values.includedInsightsDeepPerMonth,
+              0,
+            ),
             sortOrder: parseRequiredInt(values.sortOrder, 0),
+            catalogScope: values.catalogScope,
             includesDelay: values.includesDelay,
             isPublic: values.isPublic,
             isActive: values.isActive,
@@ -482,28 +537,29 @@ export function PlansTable({ initial }: PlansTableProps) {
     [editing, editForm, fetchPlans],
   );
 
-  const handleConfirmArchive = useCallback(async () => {
-    if (!archiveTarget) return;
-    const res = await fetch(`/api/platform/plans/${archiveTarget.id}`, {
-      method: "DELETE",
-    });
-    const data = (await res.json().catch(() => null)) as {
-      error?: string;
-      affectedTenants?: number;
-    } | null;
-    if (!res.ok) {
-      throw new Error(data?.error ?? "Gagal mengarsipkan plan");
-    }
-    const affected =
-      typeof data?.affectedTenants === "number" ? data.affectedTenants : null;
-    const suffix =
-      affected !== null && affected > 0
-        ? ` (${formatNumber(affected)} tenant tetap memakai plan ini)`
-        : "";
-    notify.success(`Plan "${archiveTarget.name}" diarsipkan${suffix}`);
-    setArchiveTarget(null);
-    await fetchPlans();
-  }, [archiveTarget, fetchPlans]);
+  const archivePlan = useCallback(
+    async (target: PlanRow) => {
+      const res = await fetch(`/api/platform/plans/${target.id}`, {
+        method: "DELETE",
+      });
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+        affectedTenants?: number;
+      } | null;
+      if (!res.ok) {
+        throw new Error(data?.error ?? "Gagal mengarsipkan plan");
+      }
+      const affected =
+        typeof data?.affectedTenants === "number" ? data.affectedTenants : null;
+      const suffix =
+        affected !== null && affected > 0
+          ? ` (${formatNumber(affected)} tenant tetap memakai plan ini)`
+          : "";
+      notify.success(`Plan "${target.name}" diarsipkan${suffix}`);
+      await fetchPlans();
+    },
+    [fetchPlans],
+  );
 
   const columns = useMemo<DataTableColumnDef<PlanRow>[]>(
     () => [
@@ -639,13 +695,23 @@ export function PlansTable({ initial }: PlansTableProps) {
       },
       {
         id: "flags",
-        accessorFn: (row) => `${row.isPublic ? "publik" : "privat"} ${row.includesDelay ? "delay" : ""}`,
+        accessorFn: (row) =>
+          `${row.catalogScope === "campus" ? "kampus" : "umkm"} ${row.isPublic ? "publik" : "privat"} ${row.includesDelay ? "delay" : ""}`,
         header: "Atribut",
         enableSorting: false,
         cell: ({ row }) => {
           const p = row.original;
           return (
             <div className="flex flex-wrap gap-1">
+              <span
+                className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                  p.catalogScope === "campus"
+                    ? "border-sky-200 bg-sky-50 text-sky-800"
+                    : "border-line bg-surface-2 text-fg-muted"
+                }`}
+              >
+                {p.catalogScope === "campus" ? "Kampus" : "UMKM"}
+              </span>
               <span className="rounded-full border border-line bg-ink-2/60 px-2 py-0.5 text-[11px] text-fg-muted">
                 {p.isPublic ? "Publik" : "Privat"}
               </span>
@@ -660,7 +726,11 @@ export function PlansTable({ initial }: PlansTableProps) {
         meta: {
           exportHeader: "Atribut",
           exportValue: (p) =>
-            [p.isPublic ? "Publik" : "Privat", p.includesDelay ? "Random Delay" : null]
+            [
+              p.catalogScope === "campus" ? "Kampus" : "UMKM",
+              p.isPublic ? "Publik" : "Privat",
+              p.includesDelay ? "Random Delay" : null,
+            ]
               .filter(Boolean)
               .join(", "),
         },
@@ -689,34 +759,30 @@ export function PlansTable({ initial }: PlansTableProps) {
         cell: ({ row }) => {
           const p = row.original;
           return (
-            <div className="flex items-center justify-end gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => openEditDialog(p)}
-                title={`Edit plan ${p.name}`}
-              >
-                <PencilSimple size={14} />
-                Edit
-              </Button>
-              {p.isActive ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setArchiveTarget(p)}
-                  title={`Arsipkan plan ${p.name}`}
-                  className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                >
-                  <Archive size={14} />
-                  Arsipkan
-                </Button>
-              ) : null}
-            </div>
+            <DataTableRowActions
+              actions={[
+                {
+                  label: "Edit",
+                  ariaLabel: `Edit plan ${p.name}`,
+                  icon: <PencilSimple size={15} aria-hidden="true" />,
+                  onClick: () => openEditDialog(p),
+                },
+                {
+                  label: "Arsipkan",
+                  ariaLabel: `Arsipkan plan ${p.name}`,
+                  icon: <Archive size={15} aria-hidden="true" />,
+                  tone: "danger",
+                  holdToConfirm: true,
+                  hidden: !p.isActive,
+                  onClick: () => archivePlan(p),
+                },
+              ]}
+            />
           );
         },
       },
     ],
-    [openEditDialog],
+    [archivePlan, openEditDialog],
   );
 
   return (
@@ -836,7 +902,10 @@ export function PlansTable({ initial }: PlansTableProps) {
               </div>
               <div>
                 <span className="text-fg-muted">Katalog: </span>
-                <span className="text-fg">{p.isPublic ? "Publik" : "Privat"}</span>
+                <span className="text-fg">
+                  {p.catalogScope === "campus" ? "Kampus" : "UMKM"} ·{" "}
+                  {p.isPublic ? "Publik" : "Privat"}
+                </span>
               </div>
             </div>
 
@@ -846,15 +915,16 @@ export function PlansTable({ initial }: PlansTableProps) {
                 Edit
               </Button>
               {p.isActive ? (
-                <Button
+                <HoldToDeleteButton
                   variant="ghost"
                   size="sm"
-                  onClick={() => setArchiveTarget(p)}
+                  label={`Arsipkan plan ${p.name}`}
+                  onDelete={() => archivePlan(p)}
                   className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
                 >
                   <Archive size={14} />
                   Arsipkan
-                </Button>
+                </HoldToDeleteButton>
               ) : null}
             </div>
           </div>
@@ -895,17 +965,6 @@ export function PlansTable({ initial }: PlansTableProps) {
         <PlanFormFields mode="edit" />
       </FormDialog>
 
-      <ConfirmDialog
-        open={Boolean(archiveTarget)}
-        onOpenChange={(next) => {
-          if (!next) setArchiveTarget(null);
-        }}
-        title={archiveTarget ? `Arsipkan plan "${archiveTarget.name}"?` : "Arsipkan plan?"}
-        description="Plan yang diarsipkan akan dinonaktifkan dari katalog publik. Tenant yang sudah menggunakan plan ini tidak akan dihapus dan Anda dapat mengaktifkannya kembali lewat tombol Edit."
-        confirmLabel="Arsipkan"
-        tone="danger"
-        onConfirm={handleConfirmArchive}
-      />
     </div>
   );
 }

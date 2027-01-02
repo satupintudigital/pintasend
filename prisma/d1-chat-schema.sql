@@ -258,6 +258,13 @@ CREATE TABLE IF NOT EXISTS "OcrRetryJob" (
 CREATE INDEX IF NOT EXISTS "OcrRetryJob_status_scheduled_idx"
   ON "OcrRetryJob" ("status", "scheduledAt");
 
+CREATE TABLE IF NOT EXISTS "AiTurnLock" (
+  "conversationId" TEXT PRIMARY KEY,
+  "lockedUntil" TEXT NOT NULL,
+  "lastProcessedMessageId" TEXT,
+  "updatedAt" TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS "KnowledgeVector" (
   "entryId"            TEXT PRIMARY KEY,
   "tenantId"           TEXT NOT NULL,
@@ -296,3 +303,70 @@ CREATE TABLE IF NOT EXISTS "RagIndexJob" (
 
 CREATE INDEX IF NOT EXISTS "idx_ragjob_due"
   ON "RagIndexJob" ("status", "nextRunAt");
+
+CREATE TABLE IF NOT EXISTS "PushSubscription" (
+  "id" TEXT PRIMARY KEY,
+  "tenantId" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
+  "endpoint" TEXT NOT NULL UNIQUE,
+  "p256dh" TEXT NOT NULL,
+  "auth" TEXT NOT NULL,
+  "userAgent" TEXT,
+  "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updatedAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS "idx_push_tenant_user"
+  ON "PushSubscription" ("tenantId", "userId");
+
+CREATE TABLE IF NOT EXISTS "ConversationSummary" (
+  "conversationId" TEXT PRIMARY KEY,
+  "tenantId" TEXT NOT NULL,
+  "summaryText" TEXT NOT NULL,
+  "intent" TEXT NOT NULL DEFAULT '',
+  "keyPointsJson" TEXT NOT NULL DEFAULT '[]',
+  "nextAction" TEXT NOT NULL DEFAULT '',
+  "messageCount" INTEGER NOT NULL DEFAULT 0,
+  "lastMessageId" TEXT,
+  "generatedBy" TEXT NOT NULL DEFAULT 'handoff',
+  "creditCost" REAL NOT NULL DEFAULT 2,
+  "model" TEXT,
+  "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  "updatedAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS "idx_conv_summary_tenant"
+  ON "ConversationSummary" ("tenantId", "updatedAt");
+
+CREATE TABLE IF NOT EXISTS "AiInsightSnapshot" (
+  "id" TEXT PRIMARY KEY,
+  "tenantId" TEXT NOT NULL,
+  "periodStart" TEXT NOT NULL,
+  "periodEnd" TEXT NOT NULL,
+  "rangeDays" INTEGER NOT NULL,
+  "metricsJson" TEXT NOT NULL,
+  "aiInsightsJson" TEXT NOT NULL,
+  "sampleCount" INTEGER NOT NULL DEFAULT 0,
+  "totalConversations" INTEGER NOT NULL DEFAULT 0,
+  "totalMessages" INTEGER NOT NULL DEFAULT 0,
+  "creditCost" REAL NOT NULL DEFAULT 5,
+  "model" TEXT,
+  "createdByUserId" TEXT,
+  "scope" TEXT NOT NULL DEFAULT 'tenant',
+  "mode" TEXT NOT NULL DEFAULT 'standard',
+  "billingSource" TEXT NOT NULL DEFAULT 'plan_credit',
+  "walletChargedIdr" INTEGER NOT NULL DEFAULT 0,
+  "monthKey" TEXT,
+  "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS "idx_ai_insight_tenant_created"
+  ON "AiInsightSnapshot" ("tenantId", "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS "idx_ai_insight_scope"
+  ON "AiInsightSnapshot" ("tenantId", "scope", "createdByUserId", "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS "idx_ai_insight_quota_month"
+  ON "AiInsightSnapshot" ("tenantId", "scope", "mode", "billingSource", "monthKey");
+
+CREATE TABLE IF NOT EXISTS "AiInsightLock" (
+  "tenantId" TEXT PRIMARY KEY,
+  "holderId" TEXT NOT NULL,
+  "expiresAt" TEXT NOT NULL,
+  "createdAt" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);

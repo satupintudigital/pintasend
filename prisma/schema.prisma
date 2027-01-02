@@ -31,7 +31,10 @@ model Plan {
   includesCampaign    Boolean  @default(false)
   includesAiAssistant Boolean  @default(false)
   waiveActivationFee  Boolean  @default(false)
-  isActive            Boolean  @default(true)
+  catalogScope                     String   @default("umkm") // umkm | campus
+  includedInsightsStandardPerMonth Int      @default(0)
+  includedInsightsDeepPerMonth     Int      @default(0)
+  isActive                         Boolean  @default(true)
   createdAt           DateTime @default(now())
   tenants             Tenant[]
   orders              Order[]
@@ -78,6 +81,9 @@ model Tenant {
   delayEnabled         Boolean  @default(false)
   messageRetentionDays Int      @default(30) // retensi pesan efektif (hari); >30 hanya via RetentionRequest approved
   aiSpendCapIdr        Int?     // batas spend cap bulanan yang diatur tenant sendiri (Rp)
+  catalogScope         String   @default("umkm") // umkm | campus (segmen katalog paket di /langganan)
+  termsAcceptedAt      DateTime? // waktu pemilik menyetujui Syarat & Ketentuan
+  termsVersion         String?   // versi TOS yang disetujui (mis. 2027-01-02)
   createdAt            DateTime @default(now())
   users                User[]
   devices              Device[]
@@ -653,6 +659,7 @@ model AuditLog {
   targetId    String?
   meta        String   @default("{}") // JSON objek (before/after, detail)
   ip          String?
+  userAgent   String? // User-Agent mentah request (maks. 512 char)
   createdAt   DateTime @default(now())
 
   @@index([action, createdAt(sort: Desc)])
@@ -1153,6 +1160,8 @@ model AiPricingRule {
   overrideInputPer1MUsd  Float?
   overrideOutputPer1MUsd Float?
   monthlySpendCapIdr     Int?             @default(500000)
+  chatSummaryCreditCost  Float?
+  aiInsightsCreditCost   Float?
   notes                  String?
   createdAt              DateTime         @default(now())
   updatedAt              DateTime         @updatedAt @default(now())

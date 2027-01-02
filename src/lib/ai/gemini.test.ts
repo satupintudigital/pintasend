@@ -1,10 +1,57 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { callGeminiJson } from "./gemini";
-import { callLlmJson } from "./modelRouter";
+
+const mocks = vi.hoisted(() => ({
+  getChatD1: vi.fn(),
+  queryChatD1: vi.fn(),
+  query: vi.fn(),
+  getTenantConfig: vi.fn(),
+  getDailyFxRate: vi.fn(),
+  listLlmModelMappings: vi.fn(),
+  resolveEffectiveAiPricing: vi.fn(),
+  bumpMonthlyAiSpendCache: vi.fn(),
+  markWorkSignal: vi.fn(),
+}));
 
 vi.mock("./modelRouter", () => ({
   callLlmJson: vi.fn(),
 }));
+
+vi.mock("@/lib/d1Chat", () => ({
+  getChatD1: mocks.getChatD1,
+  queryChatD1: mocks.queryChatD1,
+}));
+
+vi.mock("@/lib/db", () => ({
+  query: mocks.query,
+}));
+
+vi.mock("@/lib/tenantConfig", () => ({
+  getTenantConfig: mocks.getTenantConfig,
+}));
+
+vi.mock("./fxRate", () => ({
+  getDailyFxRate: mocks.getDailyFxRate,
+}));
+
+vi.mock("./modelAliases", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./modelAliases")>();
+  return {
+    ...actual,
+    listLlmModelMappings: mocks.listLlmModelMappings,
+    resolveEffectiveAiPricing: mocks.resolveEffectiveAiPricing,
+  };
+});
+
+vi.mock("./spendCap", () => ({
+  bumpMonthlyAiSpendCache: mocks.bumpMonthlyAiSpendCache,
+}));
+
+vi.mock("@/lib/workSignal", () => ({
+  markWorkSignal: mocks.markWorkSignal,
+}));
+
+import { callGeminiJson, recordAiUsage } from "./gemini";
+import { callLlmJson } from "./modelRouter";
 
 describe("callGeminiJson", () => {
   beforeEach(() => {
@@ -57,5 +104,84 @@ describe("callGeminiJson", () => {
     expect(res.ok).toBe(false);
     expect(res.statusCode).toBe(503);
     expect(res.attempts).toBe(0);
+  });
+});
+
+describe("recordAiUsage", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getChatD1.mockResolvedValue(null);
+    mocks.query.mockResolvedValue([]);
+    mocks.getTenantConfig.mockResolvedValue(null);
+    mocks.bumpMonthlyAiSpendCache.mockResolvedValue(undefined);
+    mocks.markWorkSignal.mockResolvedValue(undefined);
+    mocks.resolveEffectiveAiPricing.mockResolvedValue({
+      source: "global",
+      usdToIdrRate: 16000,
+      baseUsdToIdrRate: 16000,
+      markupPercent: 0,
+      overrideInputPer1MUsd: null,
+      overrideOutputPer1MUsd: null,
+      fxRateMode: "manual",
+      fxBankCode: "bca",
+      fxRateType: null,
+      fxBufferPercent: 0,
+      fxFetchedDate: null,
+      fxFetchedAt: null,
+    });
+  });
+
+  it("prices an inactive model mapping using its sell and real costs instead of 0.075/0.30 fallback", async () => {
+    mocks.listLlmModelMappings.mockResolvedValue([
+      {
+        id: "00000000-0000-7000-8000-000000000903",
+        provider: "google",
+        realModel: "gemini-4-helium",
+        displayName: "Helium Deep",
+        inputCostPer1MUsd: 25,
+        outputCostPer1MUsd: 60,
+        realInputCostPer1MUsd: 1.5,
+        realOutputCostPer1MUsd: 7.5,
+        isDefault: false,
+        baseUrl: null,
+        apiKeyEnv: null,
+        isActive: false,
+        aiWeight: 3,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+    ]);
+
+    await recordAiUsage({
+      tenantId: "t1",
+      feature: "ai_insights",
+      model: "gemini-4-helium",
+      usage: {
+        promptTokens: 10_000,
+        candidatesTokens: 5_000,
+        totalTokens: 15_000,
+      },
+      latencyMs: 1200,
+      status: "success",
+    });
+
+    expect(mocks.query).toHaveBeenCalledTimes(1);
+    const params = mocks.query.mock.calls[0][1] as unknown[];
+    // provider, model
+    expect(params[5]).toBe("google");
+    expect(params[6]).toBe("gemini-4-helium");
+    // sellUsd = 10k/1M*25 + 5k/1M*60 = 0.25 + 0.30 = 0.55 USD -> 8800 IDR
+    expect(params[15]).toBeCloseTo(0.55, 6);
+    expect(params[16]).toBe(8800);
+    // realUsd = 10k/1M*1.5 + 5k/1M*7.5 = 0.015 + 0.0375 = 0.0525 USD -> 840 IDR
+    expect(params[17]).toBeCloseTo(0.0525, 6);
+    expect(params[18]).toBe(840);
+    // snapshot JSON
+    const snapshot = JSON.parse(String(params[24])) as Record<string, unknown>;
+    expect(snapshot.modelDisplay).toBe("Helium Deep");
+    expect(snapshot.inputPer1MUsd).toBe(25);
+    expect(snapshot.outputPer1MUsd).toBe(60);
+    expect(snapshot.realInputPer1MUsd).toBe(1.5);
+    expect(snapshot.realOutputPer1MUsd).toBe(7.5);
   });
 });

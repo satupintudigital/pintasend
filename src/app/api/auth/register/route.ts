@@ -1,7 +1,8 @@
 import { registerTenantOwner, validateRegisterInput, EmailAlreadyTakenError } from "@/lib/register";
 import { signIn } from "@/lib/auth";
-import { getPublicCatalog } from "@/lib/catalog";
+import { getCatalogForScope, normalizeCatalogScope } from "@/lib/catalog";
 import { postJson } from "@/lib/http";
+import { TOS_VERSION } from "@/lib/tos";
 
 // Turnstile siteverify — bila env belum terisi (dev/sandbox), izinkan.
 async function verifyTurnstile(token: unknown): Promise<boolean> {
@@ -23,15 +24,28 @@ async function verifyTurnstile(token: unknown): Promise<boolean> {
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as
-    | { name?: unknown; email?: unknown; password?: unknown; tenantName?: unknown; turnstileToken?: unknown; plan?: unknown; addon?: unknown; demo?: unknown }
+    | {
+        name?: unknown;
+        email?: unknown;
+        password?: unknown;
+        tenantName?: unknown;
+        catalogScope?: unknown;
+        turnstileToken?: unknown;
+        plan?: unknown;
+        addon?: unknown;
+        demo?: unknown;
+        termsAccepted?: unknown;
+      }
     | null;
   if (!body) return Response.json({ error: "Body JSON tidak valid" }, { status: 400 });
 
+  const catalogScope = normalizeCatalogScope(body.catalogScope);
   const input = {
     name: typeof body.name === "string" ? body.name : "",
     email: typeof body.email === "string" ? body.email : "",
     password: typeof body.password === "string" ? body.password : "",
     tenantName: typeof body.tenantName === "string" ? body.tenantName : "",
+    catalogScope,
   };
   const validationError = validateRegisterInput(input);
   if (validationError) return Response.json({ error: validationError }, { status: 400 });
@@ -43,15 +57,29 @@ export async function POST(req: Request) {
 
   // Mode demo gratis 14 hari: langsung aktif, tanpa checkout.
   const isDemo = body.demo === true;
+  const termsAccepted = body.termsAccepted === true;
+  // Gerbang persetujuan TOS: akun demo hanya dibuat setelah user setuju.
+  if (isDemo && !termsAccepted) {
+    return Response.json(
+      { error: "Kamu harus menyetujui Syarat & Ketentuan sebelum membuat akun demo" },
+      { status: 400 },
+    );
+  }
 
   // Redirect target: /checkout dgn query yang dikirim client (whitelist plan/addon valid).
   let redirectTo = isDemo ? "/home" : "/checkout";
   if (!isDemo) {
-    const catalog = await getPublicCatalog().catch(() => null);
+    const catalog = await getCatalogForScope(catalogScope).catch(() => null);
     const planId = typeof body.plan === "string" ? body.plan : "";
     const addon = typeof body.addon === "string" ? body.addon : "";
     const params = new URLSearchParams();
-    if (planId && catalog?.plans.some((p) => p.id === planId)) params.set("plan", planId);
+    const matchedPlan = planId ? catalog?.plans.find((p) => p.id === planId) : undefined;
+    if (matchedPlan) {
+      params.set("plan", matchedPlan.id);
+      if (catalogScope === "campus" || matchedPlan.waiveActivationFee) {
+        params.set("term", "3");
+      }
+    }
     if (addon && catalog?.addons.some((a) => a.key === addon)) params.set("addon", addon);
     const qs = params.toString();
     if (qs) redirectTo += `?${qs}`;
@@ -59,8 +87,10 @@ export async function POST(req: Request) {
 
   try {
     const { tenantId } = isDemo
-      ? await registerTenantOwner(input, { demo: true })
-      : await registerTenantOwner(input);
+      ? await registerTenantOwner(input, { demo: true, termsAccepted: true, termsVersion: TOS_VERSION })
+      : termsAccepted
+        ? await registerTenantOwner(input, { termsAccepted: true, termsVersion: TOS_VERSION })
+        : await registerTenantOwner(input);
     // Auto sign-in → langsung masuk dashboard/checkout (tenant pending tetap
     // boleh login — gate pending hanya utk operasi WhatsApp, bukan login).
     await signIn("credentials", { email: input.email, password: input.password, redirect: false });

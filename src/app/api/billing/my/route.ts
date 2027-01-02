@@ -13,7 +13,7 @@ import { getBalance } from "@/lib/credit";
 import { getAiWalletBalance } from "@/lib/ai/wallet";
 import { listOrders } from "@/lib/billing";
 import { listDevicesForTenant } from "@/lib/devices";
-import { getPublicCatalog } from "@/lib/catalog";
+import { getCatalogForScope, normalizeCatalogScope } from "@/lib/catalog";
 import { DEMO_PLAN_ID } from "@/lib/demoTrial";
 import { checkOcrAccess } from "@/lib/ocr/gate";
 import { queryOne } from "@/lib/db";
@@ -46,8 +46,7 @@ export async function GET() {
     // Renewal lazy: terbitkan invoice + order renewal bila periode sudah habis.
     const renewal = await ensureCurrentPeriod(tenantId);
 
-    const [catalog, planRow, balance, aiWalletBalance, orders, devices, activation, ocr] = await Promise.all([
-      getPublicCatalog(),
+    const [planRow, balance, aiWalletBalance, orders, devices, activation, ocr] = await Promise.all([
       queryOne<{
         planId: string | null;
         planName: string | null;
@@ -63,8 +62,9 @@ export async function GET() {
         planAssignedAt: string | null;
         planPeriodEnd: string | null;
         waiveActivationFee: boolean | null;
+        catalogScope: string | null;
       }>(
-        `SELECT t."planId", p.name AS "planName", p.kind AS "planKind",
+        `SELECT t."planId", t."catalogScope", p.name AS "planName", p.kind AS "planKind",
                 p."priceMonthly", p."priceDisplay", p."maxMessagesPerMonth",
                 p."maxAiRepliesPerDay", p."maxDevices", p."maxUsers",
                 p."waiveActivationFee",
@@ -81,9 +81,17 @@ export async function GET() {
       checkOcrAccess(tenantId),
     ]);
 
+    const catalogScope = normalizeCatalogScope(
+      planRow?.catalogScope === "campus" || planRow?.waiveActivationFee
+        ? "campus"
+        : "umkm",
+    );
+    const catalog = await getCatalogForScope(catalogScope);
+
     const isDemo = planRow?.planId === DEMO_PLAN_ID || Boolean(activation.trialEndsAt);
 
     return Response.json({
+      catalogScope,
       catalog,
       plan: planRow ?? null,
       balance,

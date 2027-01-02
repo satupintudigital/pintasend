@@ -4,9 +4,10 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import Script from "next/script";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, CheckCircle, Warning } from "@phosphor-icons/react";
+import { ArrowRight, CheckCircle, GraduationCap, Storefront, Warning } from "@phosphor-icons/react";
 import { Logo } from "@/components/Logo";
-import type { PublicCatalog } from "@/lib/catalog";
+import type { CatalogScope, PublicCatalog } from "@/lib/catalog";
+import { TOS_LAST_UPDATED_LABEL, TOS_PATH } from "@/lib/tos";
 
 // text-base (16px) wajib di mobile: font < 16px memicu auto-zoom iOS saat fokus.
 const fieldClass =
@@ -20,22 +21,36 @@ const TURNSTILE_REQUIRED = Boolean(process.env.NEXT_PUBLIC_TURNSTILE_SITEVERIFY_
 
 const rupiah = (n: number) => `Rp ${n.toLocaleString("id-ID")}`;
 
+function parseScopeParam(raw: string | null): CatalogScope {
+  const v = (raw ?? "").trim().toLowerCase();
+  if (v === "campus" || v === "kampus" || v === "universitas" || v === "university") {
+    return "campus";
+  }
+  return "umkm";
+}
+
 function RegisterContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const presetPlan = searchParams.get("plan") ?? undefined;
   const presetAddon = searchParams.get("addon") ?? undefined;
+  const initialScope = parseScopeParam(
+    searchParams.get("scope") ?? searchParams.get("instansi") ?? searchParams.get("type"),
+  );
 
   const [catalog, setCatalog] = useState<PublicCatalog | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(true);
   const [mode, setMode] = useState<"paid" | "demo">(
     searchParams.get("mode") === "demo" ? "demo" : "paid",
   );
+  const [catalogScope, setCatalogScope] = useState<CatalogScope>(initialScope);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [tenantName, setTenantName] = useState("");
   const [planId, setPlanId] = useState<string>("");
   const [addonKeys, setAddonKeys] = useState<string[]>([]);
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
@@ -51,35 +66,58 @@ function RegisterContent() {
           const q = new URLSearchParams();
           if (presetPlan) q.set("plan", presetPlan);
           if (presetAddon) q.set("addon", presetAddon);
+          if (initialScope === "campus") q.set("scope", "campus");
           const qs = q.toString();
           router.replace(qs ? `/checkout?${qs}` : "/checkout");
         }
         return r;
       })
       .catch(() => undefined);
-    fetch("/api/public/catalog")
+    return () => {
+      mounted = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetPlan, presetAddon, initialScope]);
+
+  useEffect(() => {
+    let mounted = true;
+    const url =
+      catalogScope === "campus" ? "/api/public/catalog?scope=campus" : "/api/public/catalog";
+    fetch(url)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data: { catalog: PublicCatalog }) => {
         if (!mounted) return;
         setCatalog(data.catalog);
         const plans = data.catalog.plans;
-        // Preselect: query plan bila valid; else plan berlangganan pertama (Latte).
-        const pref = plans.find((p) => p.id === presetPlan) ?? plans.find((p) => p.kind === "subscription");
-        if (pref) setPlanId(pref.id);
-        if (presetAddon && data.catalog.addons.some((a) => a.key === presetAddon && a.priceMonthly != null)) {
-          setAddonKeys([presetAddon]);
+        const preferred =
+          plans.find((p) => p.id === presetPlan) ??
+          (catalogScope === "campus"
+            ? plans.find((p) => p.name.toLowerCase().includes("kampus pro")) ??
+              plans.find((p) => p.kind === "subscription")
+            : plans.find((p) => p.name.toLowerCase() === "latte") ??
+              plans.find((p) => p.kind === "subscription"));
+        setPlanId(preferred?.id ?? "");
+        if (
+          presetAddon &&
+          data.catalog.addons.some((a) => a.key === presetAddon && a.priceMonthly != null)
+        ) {
+          setAddonKeys((prev) => (prev.length > 0 ? prev : [presetAddon]));
         }
+        setError("");
       })
       .catch(() => {
-        if (mounted && searchParams.get("mode") !== "demo") {
+        if (mounted && mode !== "demo") {
           setError("Katalog harga gagal dimuat. Muat ulang halaman.");
         }
+      })
+      .finally(() => {
+        if (mounted) setCatalogLoading(false);
       });
     return () => {
       mounted = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [presetPlan, presetAddon]);
+  }, [catalogScope, presetPlan, presetAddon]);
 
   // Render widget Turnstile secara eksplisit (callback fungsi tidak bisa via
   // atribut data-*). Hanya bila server akan memverifikasi (env siteverify ada).
@@ -111,6 +149,13 @@ function RegisterContent() {
     };
   }, []);
 
+  const handleScopeChange = (next: CatalogScope) => {
+    if (next === catalogScope) return;
+    setCatalogScope(next);
+    setPlanId("");
+    setCatalogLoading(true);
+  };
+
   const toggleAddon = (key: string) => {
     setAddonKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
   };
@@ -122,6 +167,10 @@ function RegisterContent() {
       turnstileToken ||
       (turnstileRef.current && window.turnstile ? (window.turnstile.getResponse(turnstileRef.current) as string) : "") ||
       "";
+    if (!termsAccepted) {
+      setError("Kamu harus menyetujui Syarat & Ketentuan dulu.");
+      return;
+    }
     if (TURNSTILE_REQUIRED && !token) {
       setError("Selesaikan verifikasi keamanan dulu.");
       return;
@@ -136,6 +185,8 @@ function RegisterContent() {
           email,
           password,
           tenantName,
+          catalogScope,
+          termsAccepted,
           ...(mode === "demo"
             ? { demo: true }
             : { plan: planId || undefined, addon: addonKeys[0] || undefined }),
@@ -164,6 +215,7 @@ function RegisterContent() {
     }
   }
 
+  const isCampus = catalogScope === "campus";
   const plans = catalog?.plans ?? [];
   const purchasableAddons = (catalog?.addons ?? []).filter((a) => a.priceMonthly != null);
   const selectedPlan = plans.find((p) => p.id === planId);
@@ -214,19 +266,89 @@ function RegisterContent() {
               </button>
             </div>
 
+            {/* Pilihan tipe instansi — menentukan katalog paket & halaman /langganan */}
+            <div>
+              <p className="mb-2 text-sm font-medium text-fg">Tipe instansi</p>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleScopeChange("umkm")}
+                  aria-pressed={!isCampus}
+                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors ${
+                    !isCampus
+                      ? "border-accent/60 bg-accent/5"
+                      : "border-line bg-ink-2 hover:border-slate-300"
+                  }`}
+                >
+                  <Storefront
+                    size={18}
+                    weight={!isCampus ? "duotone" : "regular"}
+                    className={`mt-0.5 shrink-0 ${!isCampus ? "text-accent-bright" : "text-fg-faint"}`}
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-fg">UMKM / Bisnis</span>
+                    <span className="block text-[11px] leading-snug text-fg-faint">
+                      Toko, jasa, klinik &amp; perusahaan
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleScopeChange("campus")}
+                  aria-pressed={isCampus}
+                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors ${
+                    isCampus
+                      ? "border-accent/60 bg-accent/5"
+                      : "border-line bg-ink-2 hover:border-slate-300"
+                  }`}
+                >
+                  <GraduationCap
+                    size={18}
+                    weight={isCampus ? "duotone" : "regular"}
+                    className={`mt-0.5 shrink-0 ${isCampus ? "text-accent-bright" : "text-fg-faint"}`}
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-fg">Universitas / Kampus</span>
+                    <span className="block text-[11px] leading-snug text-fg-faint">
+                      PMB, fakultas, BAAK &amp; perguruan tinggi
+                    </span>
+                  </span>
+                </button>
+              </div>
+            </div>
+
             <div className="grid gap-5 sm:grid-cols-2">
               <div>
                 <label htmlFor="name" className="mb-1.5 block text-sm font-medium text-fg">Nama lengkap</label>
                 <input id="name" value={name} onChange={(e) => setName(e.target.value)} className={fieldClass} placeholder="Nama kamu" autoComplete="name" required />
               </div>
               <div>
-                <label htmlFor="tenantName" className="mb-1.5 block text-sm font-medium text-fg">Nama tenant / bisnis</label>
-                <input id="tenantName" value={tenantName} onChange={(e) => setTenantName(e.target.value)} className={fieldClass} placeholder="PT Contoh" autoComplete="organization" required />
+                <label htmlFor="tenantName" className="mb-1.5 block text-sm font-medium text-fg">
+                  {isCampus ? "Nama universitas / institusi" : "Nama bisnis / toko"}
+                </label>
+                <input
+                  id="tenantName"
+                  value={tenantName}
+                  onChange={(e) => setTenantName(e.target.value)}
+                  className={fieldClass}
+                  placeholder={isCampus ? "mis. Universitas Nusantara" : "mis. PT Maju Jaya"}
+                  autoComplete="organization"
+                  required
+                />
               </div>
             </div>
             <div>
               <label htmlFor="email" className="mb-1.5 block text-sm font-medium text-fg">Email</label>
-              <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={fieldClass} placeholder="nama@email.com" autoComplete="email" required />
+              <input
+                id="email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className={fieldClass}
+                placeholder={isCampus ? "admin@kampus.ac.id" : "nama@bisnis.id"}
+                autoComplete="email"
+                required
+              />
             </div>
             <div>
               <label htmlFor="password" className="mb-1.5 block text-sm font-medium text-fg">Password</label>
@@ -244,20 +366,33 @@ function RegisterContent() {
                   <li>• Langsung aktif tanpa pembayaran, tanpa kartu kredit</li>
                 </ul>
                 <p className="text-xs text-fg-faint">
-                  Setelah 14 hari, pilih paket berbayar untuk melanjutkan. Data tetap tersimpan.
+                  {isCampus
+                    ? "Setelah 14 hari, pilih paket khusus universitas (Kampus Starter / Kampus Pro / Enterprise). Data tetap tersimpan."
+                    : "Setelah 14 hari, pilih paket berbayar untuk melanjutkan. Data tetap tersimpan."}
                 </p>
               </div>
             ) : (
               <>
             {/* Pilihan paket — dinamis dari katalog */}
             <div>
-              <p className="mb-2 text-sm font-medium text-fg">Pilih paket</p>
-              {!catalog ? (
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-sm font-medium text-fg">
+                  {isCampus ? "Pilih paket kampus" : "Pilih paket"}
+                </p>
+                {isCampus && (
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                    Khusus Universitas
+                  </span>
+                )}
+              </div>
+              {!catalog || catalogLoading ? (
                 <div className="h-24 animate-pulse rounded-xl border border-line bg-ink-2" />
               ) : (
                 <div className="grid gap-2 sm:grid-cols-2">
                   {plans.map((p) => {
                     const checked = planId === p.id;
+                    const recommended =
+                      isCampus && p.name.toLowerCase().includes("kampus pro");
                     const price = "Hubungi kami";
                     return (
                       <button
@@ -266,14 +401,21 @@ function RegisterContent() {
                         onClick={() => setPlanId(p.id)}
                         aria-pressed={checked}
                         className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${
-                          checked ? "border-accent/60 bg-accent/5" : "border-line bg-ink-2 hover:border-line"
+                          checked ? "border-accent/60 bg-accent/5" : "border-line bg-ink-2 hover:border-slate-300"
                         }`}
                       >
                         <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${checked ? "border-accent" : "border-line"}`}>
                           {checked && <span className="h-2 w-2 rounded-full bg-accent" />}
                         </span>
-                        <span className="min-w-0">
-                          <span className="block text-sm font-semibold text-fg">{p.name}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-semibold text-fg">{p.name}</span>
+                            {recommended && (
+                              <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                Rekomendasi
+                              </span>
+                            )}
+                          </span>
                           <span className="block text-xs text-fg-faint">{p.tagline}</span>
                           <span className="mt-0.5 block text-xs font-medium text-accent-bright">{price}</span>
                         </span>
@@ -283,9 +425,11 @@ function RegisterContent() {
                 </div>
               )}
               <p className="mt-2 text-xs text-fg-faint">
-                {selectedPlan?.kind === "prepaid"
-                  ? "Espresso = pulsa pesan (top-up pertama mengaktifkan tenant, tanpa biaya aktivasi)."
-                  : `Paket bulanan dikenakan biaya aktivasi ${catalog ? rupiah(catalog.settings.activationFeeRp) : ""} sekali.`}
+                {isCampus
+                  ? "Paket kampus bebas biaya aktivasi · minimal kontrak 3 bulan (pilihan 3 / 6 / 12 bulan)."
+                  : selectedPlan?.kind === "prepaid"
+                    ? "Espresso = pulsa pesan (top-up pertama mengaktifkan tenant, tanpa biaya aktivasi)."
+                    : `Paket bulanan dikenakan biaya aktivasi ${catalog ? rupiah(catalog.settings.activationFeeRp) : ""} sekali.`}
               </p>
             </div>
 
@@ -322,6 +466,28 @@ function RegisterContent() {
               </>
             )}
 
+            <label className="flex items-start gap-2.5 rounded-xl border border-line bg-ink-2 p-3.5 text-sm text-fg-muted">
+              <input
+                type="checkbox"
+                checked={termsAccepted}
+                onChange={(e) => setTermsAccepted(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                required
+              />
+              <span className="leading-snug">
+                Saya menyetujui{" "}
+                <Link
+                  href={TOS_PATH}
+                  target="_blank"
+                  className="font-semibold text-accent-bright hover:underline"
+                >
+                  Syarat &amp; Ketentuan
+                </Link>{" "}
+                (terakhir diperbarui {TOS_LAST_UPDATED_LABEL}), termasuk penggunaan data
+                akun demo untuk pelatihan model AI setelah masking PII.
+              </span>
+            </label>
+
             {TURNSTILE_REQUIRED && (
               <div className="flex justify-center">
                 <div ref={turnstileRef} />
@@ -337,7 +503,7 @@ function RegisterContent() {
 
             <button
               type="submit"
-              disabled={loading || (mode === "paid" && !catalog)}
+              disabled={loading || !termsAccepted || (mode === "paid" && (!catalog || catalogLoading))}
               className="flex w-full items-center justify-center gap-2 rounded-full bg-accent px-5 py-3 text-sm font-semibold text-accent-ink shadow-[0_0_32px_-12px_rgba(16,185,129,0.9)] transition-all hover:bg-accent-bright active:scale-[0.98] disabled:opacity-50"
             >
               {loading ? "Membuat akun…" : (

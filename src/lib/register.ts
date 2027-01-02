@@ -16,6 +16,7 @@ import { uuidv7 } from "@/lib/uuidv7";
 import { createUser } from "@/lib/authStore";
 import { sendWelcomeEmail } from "@/lib/email";
 import { DEMO_PLAN_ID, demoEndsAt } from "@/lib/demoTrial";
+import { normalizeCatalogScope, type CatalogScope } from "@/lib/catalog";
 
 export { DEMO_PLAN_ID, DEMO_TRIAL_DAYS, demoEndsAt } from "@/lib/demoTrial";
 
@@ -24,11 +25,16 @@ export interface RegisterInput {
   email: string;
   password: string;
   tenantName: string;
+  catalogScope?: CatalogScope;
 }
 
 export interface RegisterOptions {
   demo?: boolean;
   now?: Date;
+  /** Pemilik menyetujui Syarat & Ketentuan (wajib untuk akun demo). */
+  termsAccepted?: boolean;
+  /** Versi TOS yang disetujui, disimpan sebagai bukti persetujuan. */
+  termsVersion?: string;
 }
 
 export class EmailAlreadyTakenError extends Error {
@@ -64,6 +70,7 @@ export async function registerTenantOwner(
   const name = input.name.trim();
   const demo = opts?.demo === true;
   const now = opts?.now ?? new Date();
+  const catalogScope = normalizeCatalogScope(input.catalogScope);
 
   const tenantId = uuidv7();
   const passwordHash = bcrypt.hashSync(input.password, 10);
@@ -74,17 +81,28 @@ export async function registerTenantOwner(
 
   const trialEndsAt = demo ? demoEndsAt(now) : null;
   const activatedAt = demo ? now.toISOString() : null;
+  const termsAcceptedAt = opts?.termsAccepted ? now.toISOString() : null;
+  const termsVersion = opts?.termsAccepted ? (opts.termsVersion ?? null) : null;
 
   let userId = "";
   try {
     if (demo) {
       await query(
-        'INSERT INTO "Tenant" (id, name, "planId", "planAssignedAt", "activatedAt", "trialEndsAt") ' +
-          "VALUES ($1, $2, $3, now(), now(), $4)",
-        [tenantId, tenantName, DEMO_PLAN_ID, trialEndsAt],
+        'INSERT INTO "Tenant" (id, name, "planId", "planAssignedAt", "activatedAt", "trialEndsAt", "catalogScope", "termsAcceptedAt", "termsVersion") ' +
+          "VALUES ($1, $2, $3, now(), now(), $4, $5, $6, $7)",
+        [tenantId, tenantName, DEMO_PLAN_ID, trialEndsAt, catalogScope, termsAcceptedAt, termsVersion],
+      );
+    } else if (termsAcceptedAt) {
+      await query(
+        'INSERT INTO "Tenant" (id, name, "catalogScope", "termsAcceptedAt", "termsVersion") ' +
+          "VALUES ($1, $2, $3, $4, $5)",
+        [tenantId, tenantName, catalogScope, termsAcceptedAt, termsVersion],
       );
     } else {
-      await query('INSERT INTO "Tenant" (id, name) VALUES ($1, $2)', [tenantId, tenantName]);
+      await query(
+        'INSERT INTO "Tenant" (id, name, "catalogScope") VALUES ($1, $2, $3)',
+        [tenantId, tenantName, catalogScope],
+      );
     }
     const user = await createUser({
       tenantId,

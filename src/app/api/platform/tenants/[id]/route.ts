@@ -16,10 +16,17 @@ const patchTenantSchema = z
     nalaniagaStoreId: z
       .union([z.string().trim().min(1).max(120), z.null()])
       .optional(),
+    catalogScope: z.enum(["umkm", "campus"]).optional(),
   })
-  .refine((v) => v.name !== undefined || v.nalaniagaStoreId !== undefined, {
-    message: "Minimal satu field (name atau nalaniagaStoreId) wajib diisi",
-  });
+  .refine(
+    (v) =>
+      v.name !== undefined ||
+      v.nalaniagaStoreId !== undefined ||
+      v.catalogScope !== undefined,
+    {
+      message: "Minimal satu field (name, nalaniagaStoreId, atau catalogScope) wajib diisi",
+    },
+  );
 
 const deleteTenantSchema = z.object({
   confirmName: z.string().min(1, "Konfirmasi nama tenant wajib diisi"),
@@ -53,10 +60,17 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (!parsed.ok) return parsed.response;
 
   const { id } = await params;
-  const patch: { name?: string; nalaniagaStoreId?: string | null } = {};
+  const patch: {
+    name?: string;
+    nalaniagaStoreId?: string | null;
+    catalogScope?: "umkm" | "campus";
+  } = {};
   if (parsed.data.name !== undefined) patch.name = parsed.data.name;
   if (parsed.data.nalaniagaStoreId !== undefined) {
     patch.nalaniagaStoreId = parsed.data.nalaniagaStoreId;
+  }
+  if (parsed.data.catalogScope !== undefined) {
+    patch.catalogScope = parsed.data.catalogScope;
   }
 
   try {

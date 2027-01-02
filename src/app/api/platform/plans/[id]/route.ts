@@ -17,6 +17,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     tagline?: unknown;
     priceDisplay?: unknown;
     kind?: unknown;
+    catalogScope?: unknown;
     priceMonthly?: unknown;
     maxDevices?: unknown;
     maxUsers?: unknown;
@@ -28,6 +29,8 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     maxAiRepliesPerMonth?: unknown;
     maxCampaignsPerMonth?: unknown;
     maxBroadcastRecipients?: unknown;
+    includedInsightsStandardPerMonth?: unknown;
+    includedInsightsDeepPerMonth?: unknown;
     includesDelay?: unknown;
     isActive?: unknown;
     isPublic?: unknown;
@@ -41,6 +44,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   if (typeof body?.tagline === "string") patch.tagline = body.tagline.trim();
   if (typeof body?.priceDisplay === "string") patch.priceDisplay = body.priceDisplay.trim();
   if (body?.kind === "subscription" || body?.kind === "prepaid") patch.kind = body.kind;
+  if (body?.catalogScope === "umkm" || body?.catalogScope === "campus") {
+    patch.catalogScope = body.catalogScope;
+  }
   if (body?.priceMonthly === null) {
     patch.priceMonthly = null;
   } else if (typeof body?.priceMonthly === "number" && body.priceMonthly >= 0) {
@@ -78,6 +84,15 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   ] as const) {
     const parsed = limitField(body?.[key]);
     if (parsed !== undefined) patch[key] = parsed;
+  }
+  for (const key of [
+    "includedInsightsStandardPerMonth",
+    "includedInsightsDeepPerMonth",
+  ] as const) {
+    const v = body?.[key];
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
+      patch[key] = Math.floor(v);
+    }
   }
   if (typeof body?.includesDelay === "boolean") patch.includesDelay = body.includesDelay;
   if (typeof body?.isActive === "boolean") patch.isActive = body.isActive;

@@ -91,9 +91,43 @@ describe("registerTenantOwner", () => {
     expect(tenantSql).toContain('"trialEndsAt"');
     expect(tenantParams[2]).toBe("00000000-0000-7000-8000-000000000104");
     expect(tenantParams[3]).toBe("2027-01-04T00:00:00.000Z");
+    expect(tenantParams[4]).toBe("umkm");
     const d1Params = d1q.mock.calls[0][1] as unknown[];
     expect(d1Params[0]).toBe(res.tenantId);
     expect(d1Params[2]).toBe(now.toISOString());
     expect(d1Params[3]).toBe("2027-01-04T00:00:00.000Z");
+  });
+
+  it("registrasi demo menyimpan bukti persetujuan TOS (waktu + versi)", async () => {
+    q.mockImplementation(async () => []);
+    const now = new Date("2027-01-02T00:00:00.000Z");
+    await registerTenantOwner(
+      { name: "Demo", email: "demo2@b.id", password: "password123", tenantName: "PT Demo" },
+      { demo: true, now, termsAccepted: true, termsVersion: "2027-01-02" },
+    );
+    const tenantSql = q.mock.calls[1][0] as string;
+    const tenantParams = q.mock.calls[1][1] as unknown[];
+    expect(tenantSql).toContain('"termsAcceptedAt"');
+    expect(tenantSql).toContain('"termsVersion"');
+    expect(tenantParams[5]).toBe(now.toISOString());
+    expect(tenantParams[6]).toBe("2027-01-02");
+  });
+
+  it("registrasi kampus menyimpan catalogScope = 'campus'", async () => {
+    q.mockImplementation(async () => []);
+    await registerTenantOwner(
+      {
+        name: "PMB",
+        email: "pmb@univ.ac.id",
+        password: "password123",
+        tenantName: "Universitas Contoh",
+        catalogScope: "campus",
+      },
+      { demo: true },
+    );
+    const tenantSql = q.mock.calls[1][0] as string;
+    const tenantParams = q.mock.calls[1][1] as unknown[];
+    expect(tenantSql).toContain('"catalogScope"');
+    expect(tenantParams[4]).toBe("campus");
   });
 });

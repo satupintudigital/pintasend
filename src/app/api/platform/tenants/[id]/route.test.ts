@@ -137,6 +137,16 @@ describe("PATCH /api/platform/tenants/[id]", () => {
       }),
     );
   });
+
+  it("allows updating catalogScope to campus", async () => {
+    vi.mocked(auth).mockResolvedValueOnce(ADMIN_SESSION as never);
+    const updated = { ...TENANT_FIXTURE, catalogScope: "campus" };
+    vi.mocked(updateTenant).mockResolvedValueOnce(updated);
+
+    const res = await PATCH(jsonReq("PATCH", { catalogScope: "campus" }), ctx());
+    expect(res.status).toBe(200);
+    expect(updateTenant).toHaveBeenCalledWith("tenant-1", { catalogScope: "campus" });
+  });
 });
 
 describe("DELETE /api/platform/tenants/[id]", () => {

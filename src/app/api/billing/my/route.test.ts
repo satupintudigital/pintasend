@@ -6,7 +6,10 @@ vi.mock("@/lib/billingRenewal", () => ({ ensureCurrentPeriod: vi.fn() }));
 vi.mock("@/lib/credit", () => ({ getBalance: vi.fn() }));
 vi.mock("@/lib/billing", () => ({ listOrders: vi.fn() }));
 vi.mock("@/lib/devices", () => ({ listDevicesForTenant: vi.fn() }));
-vi.mock("@/lib/catalog", () => ({ getPublicCatalog: vi.fn() }));
+vi.mock("@/lib/catalog", () => ({
+  getCatalogForScope: vi.fn(),
+  normalizeCatalogScope: (raw: unknown) => (raw === "campus" ? "campus" : "umkm"),
+}));
 vi.mock("@/lib/ocr/gate", () => ({ checkOcrAccess: vi.fn() }));
 vi.mock("@/lib/db", () => ({ queryOne: vi.fn() }));
 
@@ -16,7 +19,7 @@ import { ensureCurrentPeriod } from "@/lib/billingRenewal";
 import { getBalance } from "@/lib/credit";
 import { listOrders } from "@/lib/billing";
 import { listDevicesForTenant } from "@/lib/devices";
-import { getPublicCatalog } from "@/lib/catalog";
+import { getCatalogForScope } from "@/lib/catalog";
 import { checkOcrAccess } from "@/lib/ocr/gate";
 import { queryOne } from "@/lib/db";
 import { GET } from "./route";
@@ -27,7 +30,7 @@ const mockedEnsure = vi.mocked(ensureCurrentPeriod);
 const mockedBalance = vi.mocked(getBalance);
 const mockedOrders = vi.mocked(listOrders);
 const mockedDevices = vi.mocked(listDevicesForTenant);
-const mockedCatalog = vi.mocked(getPublicCatalog);
+const mockedCatalog = vi.mocked(getCatalogForScope);
 const mockedOcr = vi.mocked(checkOcrAccess);
 const mockedQueryOne = vi.mocked(queryOne);
 
@@ -206,5 +209,32 @@ describe("GET /api/billing/my", () => {
     const data = (await res.json()) as { plan: unknown; pending: boolean };
     expect(data.pending).toBe(true);
     expect(data.plan).toBeNull();
+  });
+
+  it("tenant catalogScope campus → memuat katalog campus", async () => {
+    mockedAuth.mockResolvedValue(ownerSession as never);
+    mockedQueryOne.mockResolvedValueOnce({
+      ...planRow,
+      planId: "00000000-0000-7000-8000-000000000104",
+      planName: "Demo 14 Hari",
+      catalogScope: "campus",
+      waiveActivationFee: false,
+    } as never);
+    mockedCatalog.mockResolvedValueOnce({
+      scope: "campus",
+      plans: [{ id: "00000000-0000-7000-8000-000000000105", name: "Kampus Starter" }],
+      addons: [],
+      settings: {},
+    } as never);
+
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      catalogScope: string;
+      catalog: { scope: string; plans: { name: string }[] };
+    };
+    expect(mockedCatalog).toHaveBeenCalledWith("campus");
+    expect(data.catalogScope).toBe("campus");
+    expect(data.catalog.plans[0].name).toBe("Kampus Starter");
   });
 });

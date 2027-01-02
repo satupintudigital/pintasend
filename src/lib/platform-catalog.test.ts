@@ -18,7 +18,34 @@ describe("parsePlanCreateBody", () => {
     expect(res.plan.priceDisplay).toBe("Americano"); // default = nama
     expect(res.plan.maxMessagesPerMonth).toBeNull();
     expect(res.plan.isPublic).toBe(true);
+    expect(res.plan.catalogScope).toBe("umkm");
     expect(res.plan.sortOrder).toBe(0);
+    expect(res.plan.includedInsightsStandardPerMonth).toBe(0);
+    expect(res.plan.includedInsightsDeepPerMonth).toBe(0);
+  });
+
+  it("menerima kuota AI Insight bulat valid dan menolak negatif atau non-angka", () => {
+    const ok = parsePlanCreateBody({
+      name: "Kampus Pro",
+      includedInsightsStandardPerMonth: 3.9,
+      includedInsightsDeepPerMonth: 1,
+    });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.plan.includedInsightsStandardPerMonth).toBe(3);
+      expect(ok.plan.includedInsightsDeepPerMonth).toBe(1);
+    }
+    expect(parsePlanCreateBody({ name: "X", includedInsightsStandardPerMonth: -1 }).ok).toBe(false);
+    expect(parsePlanCreateBody({ name: "X", includedInsightsDeepPerMonth: -2 }).ok).toBe(false);
+    expect(parsePlanCreateBody({ name: "X", includedInsightsStandardPerMonth: "3" }).ok).toBe(false);
+    expect(parsePlanCreateBody({ name: "X", includedInsightsDeepPerMonth: Number.NaN }).ok).toBe(false);
+  });
+
+  it("menerima catalogScope campus dan menolak nilai tak dikenal", () => {
+    const ok = parsePlanCreateBody({ name: "Kampus Baru", catalogScope: "campus" });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.plan.catalogScope).toBe("campus");
+    expect(parsePlanCreateBody({ name: "X", catalogScope: "sekolah" }).ok).toBe(false);
   });
 
   it("default kind subscription bila dikosongkan", () => {
