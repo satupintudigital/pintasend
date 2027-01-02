@@ -614,18 +614,20 @@ export function LlmModelMappingPanel({
                 className={compactMonoCls}
               />
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                <select
-                  aria-label="Provider"
-                  value={m.provider}
-                  onChange={(e) => patchModel(m.id, { provider: e.target.value })}
-                  className={`${compactInputCls} w-[104px] pr-6`}
-                >
-                  {PROVIDER_OPTIONS.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
+                <div className="w-[108px] shrink-0">
+                  <select
+                    aria-label="Provider"
+                    value={m.provider}
+                    onChange={(e) => patchModel(m.id, { provider: e.target.value })}
+                    className={`${compactInputCls} pr-6`}
+                  >
+                    {PROVIDER_OPTIONS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 {m.apiKeyConfigured !== undefined && (
                   <KeyBadge ok={m.apiKeyConfigured} env={m.apiKeyEnvName} />
                 )}

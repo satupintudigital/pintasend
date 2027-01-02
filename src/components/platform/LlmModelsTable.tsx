@@ -8,6 +8,7 @@ import {
   GitBranch,
   Robot,
   UsersThree,
+  type IconProps,
 } from "@phosphor-icons/react";
 import { DEFAULT_AI_INSIGHTS_CREDIT_COST, type AiFeatureRouteRecord, type AiPricingRule } from "@/lib/ai/modelAliases";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
@@ -28,7 +29,7 @@ type TabId = "model" | "routing" | "harga-global" | "harga-tenant" | "profit";
 const TABS: ReadonlyArray<{
   id: TabId;
   label: string;
-  Icon: ComponentType<{ size?: number; weight?: "regular" | "duotone" | "bold" }>;
+  Icon: ComponentType<IconProps>;
 }> = [
   { id: "model", label: "Mapping Model", Icon: Robot },
   { id: "routing", label: "Routing Fitur", Icon: GitBranch },
