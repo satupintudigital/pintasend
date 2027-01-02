@@ -7,6 +7,9 @@ import {
 } from "./spendCap";
 import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
+import { queryOne } from "@/lib/db";
+import { DEMO_UNLIMITED_PLAN_ID } from "@/lib/demoTrial";
+import { DEFAULT_PLATFORM_DEMO_TENANT_ID } from "./demoPersonaAccess";
 import { resolveEffectiveAiPricing } from "./modelAliases";
 
 vi.mock("@/lib/cache/kv", () => ({
@@ -123,5 +126,33 @@ describe("AI Spend Cap (KV snapshot + Cron sync)", () => {
       expect.stringContaining('"spentIdr":7000'),
       expect.any(Number),
     );
+  });
+
+  it("bypasses spend cap for platform demo tenant and Demo Unlimited plan", async () => {
+    vi.mocked(resolveEffectiveAiPricing).mockResolvedValue({
+      source: "global",
+      usdToIdrRate: 16000,
+      markupPercent: 0,
+      overrideInputPer1MUsd: null,
+      overrideOutputPer1MUsd: null,
+      monthlySpendCapIdr: 500_000,
+    });
+    vi.mocked(kvGetRaw).mockResolvedValue(
+      JSON.stringify({ spentIdr: 999_999, updatedAt: "2027-01-02T07:00:00.000Z" }),
+    );
+
+    const demoStatus = await checkTenantSpendCap(DEFAULT_PLATFORM_DEMO_TENANT_ID);
+    expect(demoStatus.allowed).toBe(true);
+    expect(demoStatus.exceeded).toBe(false);
+    expect(demoStatus.capIdr).toBeNull();
+
+    vi.mocked(queryOne).mockImplementation(async (sql: string) => {
+      if (sql.includes('"planId"')) return { planId: DEMO_UNLIMITED_PLAN_ID };
+      return null;
+    });
+    const unlimitedStatus = await checkTenantSpendCap("tenant-custom-demo");
+    expect(unlimitedStatus.allowed).toBe(true);
+    expect(unlimitedStatus.exceeded).toBe(false);
+    expect(unlimitedStatus.capIdr).toBeNull();
   });
 });

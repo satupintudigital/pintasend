@@ -10,7 +10,7 @@ import { uuidv7 } from "./uuidv7.mjs";
 import "dotenv/config";
 
 const DEMO_TENANT_ID = "00000000-0000-7000-8000-000000000001";
-const MOCHA_PLAN_ID = "00000000-0000-7000-8000-000000000103";
+const DEMO_UNLIMITED_PLAN_ID = "00000000-0000-7000-8000-000000000199";
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL tidak diset");
@@ -86,21 +86,44 @@ const client = new Client(url);
 await client.connect();
 
 try {
-  // 1. Upgrade PintaSend Demo tenant ke Mocha dan aktifkan masa aktif
+  // 1. Upgrade PintaSend Demo tenant ke Demo Unlimited (tanpa limitasi & tanpa spend cap)
   const tenantRes = await client.query(
     `UPDATE "Tenant"
      SET "planId" = $2,
          "activatedAt" = COALESCE("activatedAt", NOW()),
          "planPeriodEnd" = '2126-12-31T00:00:00.000Z',
+         "aiSpendCapIdr" = NULL,
          "suspendedAt" = NULL
      WHERE id = $1
      RETURNING id, name, "planId", "planPeriodEnd"`,
-    [DEMO_TENANT_ID, MOCHA_PLAN_ID],
+    [DEMO_TENANT_ID, DEMO_UNLIMITED_PLAN_ID],
   );
   if (tenantRes.rowCount === 0) {
     throw new Error(`Tenant ${DEMO_TENANT_ID} tidak ditemukan`);
   }
   console.log("OK Tenant:", tenantRes.rows[0]);
+
+  // 1b. Pastikan seluruh add-on showcase aktif (AI Chat Assistant, Campaign, Watermark, Delay, OCR Smart)
+  const demoAddons = ["ai_chat_assistant", "campaign", "remove_watermark", "random_delay", "ocr_smart"];
+  for (const key of demoAddons) {
+    const existingAddon = await client.query(
+      `SELECT id FROM "TenantAddon" WHERE "tenantId" = $1 AND key = $2 LIMIT 1`,
+      [DEMO_TENANT_ID, key],
+    );
+    if (existingAddon.rowCount && existingAddon.rowCount > 0) {
+      await client.query(
+        `UPDATE "TenantAddon" SET active = true, "activeUntil" = NULL, quantity = 1, "updatedAt" = NOW() WHERE id = $1`,
+        [existingAddon.rows[0].id],
+      );
+    } else {
+      await client.query(
+        `INSERT INTO "TenantAddon" (id, "tenantId", key, active, "activeUntil", quantity, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, true, NULL, 1, NOW(), NOW())`,
+        [uuidv7(), DEMO_TENANT_ID, key],
+      );
+    }
+  }
+  console.log("OK Demo Add-ons:", demoAddons);
 
   // 2. Upsert AiBotConfig
   const botRes = await client.query(

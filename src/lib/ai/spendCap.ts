@@ -2,6 +2,8 @@ import { kvGetRaw, kvPutRaw } from "@/lib/cache/kv";
 import { queryD1One } from "@/lib/d1";
 import { getChatD1, queryChatD1 } from "@/lib/d1Chat";
 import { query, queryOne } from "@/lib/db";
+import { DEMO_UNLIMITED_PLAN_ID } from "@/lib/demoTrial";
+import { isPlatformDemoTenant } from "./demoPersonaAccess";
 import { estimateAiTokenCost, resolveAiUsageDateRange } from "./knowledgeStore";
 import {
   listLlmModelMappings,
@@ -187,11 +189,51 @@ async function getTenantSelfSpendCapIdr(tenantId: string): Promise<number | null
 
 export async function checkTenantSpendCap(tenantId: string): Promise<SpendCapStatus> {
   const month = currentWibMonth();
-  const [pricing, tenantCapIdr, snap] = await Promise.all([
+
+  // Tenant demo platform atau paket internal Demo Unlimited bebas dari spend cap AI.
+  if (isPlatformDemoTenant(tenantId)) {
+    const snap = await getMonthlyAiSpendSnapshot(tenantId).catch(() => ({
+      spentIdr: 0,
+      updatedAt: null,
+    }));
+    return {
+      allowed: true,
+      exceeded: false,
+      capIdr: null,
+      platformCapIdr: null,
+      tenantCapIdr: null,
+      spentIdr: snap.spentIdr,
+      remainingIdr: null,
+      percentUsed: 0,
+      month,
+      updatedAt: snap.updatedAt,
+    };
+  }
+
+  const [pricing, tenantCapIdr, snap, planRow] = await Promise.all([
     resolveEffectiveAiPricing(tenantId),
     getTenantSelfSpendCapIdr(tenantId),
     getMonthlyAiSpendSnapshot(tenantId),
+    queryOne<{ planId: string | null }>(
+      'SELECT "planId" FROM "Tenant" WHERE id = $1',
+      [tenantId],
+    ).catch(() => null),
   ]);
+
+  if (planRow?.planId === DEMO_UNLIMITED_PLAN_ID) {
+    return {
+      allowed: true,
+      exceeded: false,
+      capIdr: null,
+      platformCapIdr: null,
+      tenantCapIdr: null,
+      spentIdr: snap.spentIdr,
+      remainingIdr: null,
+      percentUsed: 0,
+      month,
+      updatedAt: snap.updatedAt,
+    };
+  }
 
   const spentIdr = snap.spentIdr;
   const platformCapIdr = pricing.monthlySpendCapIdr ?? null;
