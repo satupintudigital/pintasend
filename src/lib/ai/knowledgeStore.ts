@@ -698,6 +698,29 @@ export function selectRelevantKnowledge(
 
 const USD_TO_IDR = 16000;
 
+function parseMediaUsageFromSnapshot(raw: string | null | undefined): {
+  mediaCount: number;
+  mediaSurchargeIdr: number;
+  mediaCreditBonus: number;
+} {
+  if (!raw || typeof raw !== "string") {
+    return { mediaCount: 0, mediaSurchargeIdr: 0, mediaCreditBonus: 0 };
+  }
+  try {
+    const parsed = JSON.parse(raw) as {
+      mediaCount?: unknown;
+      mediaSurchargeIdr?: unknown;
+      mediaCreditBonus?: unknown;
+    };
+    const mediaCount = Math.max(0, Math.trunc(Number(parsed?.mediaCount ?? 0) || 0));
+    const mediaSurchargeIdr = Math.max(0, Math.round(Number(parsed?.mediaSurchargeIdr ?? 0) || 0));
+    const mediaCreditBonus = Math.max(0, Number(parsed?.mediaCreditBonus ?? 0) || 0);
+    return { mediaCount, mediaSurchargeIdr, mediaCreditBonus };
+  } catch {
+    return { mediaCount: 0, mediaSurchargeIdr: 0, mediaCreditBonus: 0 };
+  }
+}
+
 export function estimateAiTokenCost(
   model: string,
   promptTokens: number,
@@ -1049,11 +1072,13 @@ export async function getAiUsageSummary(
         userId: string | null;
         costUsd?: number | null;
         costIdr?: number | null;
+        weight?: number | null;
+        pricingSnapshotJson?: string | null;
         createdAt: string;
       }>(
         'SELECT l.id, l.feature, l.model, l."promptTokens", l."candidatesTokens", l."totalTokens", ' +
           'l."latencyMs", l.status, l."errorMessage", l."inputPreview", l."outputPreview", ' +
-          'l."conversationId", ct.name AS "contactName", l."userId", l."costUsd", l."costIdr", l."createdAt" ' +
+          'l."conversationId", ct.name AS "contactName", l."userId", l."costUsd", l."costIdr", l.weight, l."pricingSnapshotJson", l."createdAt" ' +
           'FROM "AiUsageLog" l ' +
           'LEFT JOIN "Conversation" c ON c.id = l."conversationId" ' +
           'LEFT JOIN "Contact" ct ON ct.id = c."contactId" ' +
@@ -1098,6 +1123,8 @@ export async function getAiUsageSummary(
         contactName: row.contactName,
         userName: row.userId ? (userMap.get(row.userId) ?? null) : null,
         createdAt: row.createdAt,
+        weight: row.weight != null ? Number(row.weight) : undefined,
+        ...parseMediaUsageFromSnapshot(row.pricingSnapshotJson),
         ...cost,
       };
     });
@@ -1326,13 +1353,15 @@ export async function getAiUsageSummary(
     userName: string | null;
     costUsd?: number | null;
     costIdr?: number | null;
+    weight?: number | null;
+    pricingSnapshotJson?: string | null;
     createdAt: string;
   }>(
     'SELECT l.id, l.feature, l.model, l."promptTokens", l."candidatesTokens", l."totalTokens", ' +
       'l."latencyMs", l.status, l."errorMessage", ' +
       'COALESCE(l."inputPreview", msg_in.body) AS "inputPreview", ' +
       'COALESCE(l."outputPreview", msg_out.body) AS "outputPreview", ' +
-      'l."conversationId", ct.name AS "contactName", u.name AS "userName", l."costUsd", l."costIdr", l."createdAt" ' +
+      'l."conversationId", ct.name AS "contactName", u.name AS "userName", l."costUsd", l."costIdr", l.weight, l."pricingSnapshotJson", l."createdAt" ' +
       'FROM "AiUsageLog" l ' +
       'LEFT JOIN "Conversation" c ON c.id = l."conversationId" ' +
       'LEFT JOIN "Contact" ct ON ct.id = c."contactId" ' +
@@ -1367,14 +1396,18 @@ export async function getAiUsageSummary(
           ...masked,
           ...pricing,
         });
+    const { pricingSnapshotJson: _snap, ...safeRow } = row;
+    void _snap;
     return {
-      ...row,
+      ...safeRow,
       model: masked.displayName,
       errorMessage: sanitizeAiErrorForTenant(row.errorMessage),
       outputPreview:
         row.status === "error"
           ? sanitizeAiErrorForTenant(row.outputPreview)
           : row.outputPreview,
+      weight: row.weight != null ? Number(row.weight) : undefined,
+      ...parseMediaUsageFromSnapshot(row.pricingSnapshotJson),
       ...cost,
     };
   });

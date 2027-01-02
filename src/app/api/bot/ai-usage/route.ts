@@ -110,6 +110,9 @@ export async function GET(req: Request) {
         conversationId: l.conversationId,
         contactName: l.contactName,
         userName: l.userName,
+        weight: l.weight,
+        mediaCount: l.mediaCount ?? 0,
+        mediaCreditBonus: l.mediaCreditBonus ?? 0,
         createdAt: l.createdAt,
       }));
       return Response.json({

@@ -88,6 +88,10 @@ const sampleSummary = {
       createdAt: "2026-12-18T05:00:00Z",
       estimatedCostUsd: 0.0024,
       estimatedCostIdr: 38,
+      weight: 2,
+      mediaCount: 1,
+      mediaSurchargeIdr: 150,
+      mediaCreditBonus: 1,
     },
   ],
   pagination: { page: 1, pageSize: 20, total: 5, totalPages: 1 },
@@ -129,6 +133,9 @@ describe("GET /api/bot/ai-usage role scoping", () => {
     expect(getLatestPricingNoticeForTenant).not.toHaveBeenCalled();
     expect((json.data.byFeature as Array<Record<string, unknown>>)[0].estimatedCostIdr).toBeUndefined();
     expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].estimatedCostIdr).toBeUndefined();
+    expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].mediaSurchargeIdr).toBeUndefined();
+    expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].mediaCount).toBe(1);
+    expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].weight).toBe(2);
   });
 
   it("includes cost and pricingNotice for owner (billing role)", async () => {
@@ -149,6 +156,9 @@ describe("GET /api/bot/ai-usage role scoping", () => {
     expect(json.data.estimatedCostIdr).toBe(192);
     expect(json.data.pricingNotice).toMatchObject({ changeId: "chg-1" });
     expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].estimatedCostIdr).toBe(38);
+    expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].mediaSurchargeIdr).toBe(150);
+    expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].mediaCount).toBe(1);
+    expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].weight).toBe(2);
   });
 
   it("marks accountContext.isDemo and suppresses pricingNotice for Demo 14 Hari tenant", async () => {

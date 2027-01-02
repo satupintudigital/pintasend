@@ -47,6 +47,10 @@ interface AiUsageLogItem {
   contactName: string | null;
   userName: string | null;
   createdAt: string;
+  weight?: number;
+  mediaCount?: number;
+  mediaSurchargeIdr?: number;
+  mediaCreditBonus?: number;
   estimatedCostUsd?: number;
   estimatedCostIdr?: number;
 }
@@ -855,11 +859,18 @@ export function AiUsagePanel({
               onClick={() => setSelectedLog(log)}
               className="block w-full text-left focus-visible:outline-none"
             >
-              <StatusBadge
-                domain="aiFeature"
-                value={log.feature}
-                label={formatFeatureLabel(log.feature)}
-              />
+              <div className="flex flex-wrap items-center gap-1">
+                <StatusBadge
+                  domain="aiFeature"
+                  value={log.feature}
+                  label={formatFeatureLabel(log.feature)}
+                />
+                {(log.mediaCount ?? 0) > 0 ? (
+                  <span className="inline-flex items-center whitespace-nowrap rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent-bright">
+                    {log.mediaCount} gambar
+                  </span>
+                ) : null}
+              </div>
               <div className="mt-1 truncate text-[11px] text-fg-muted">
                 {log.contactName || log.userName || "—"}
               </div>
@@ -950,16 +961,26 @@ export function AiUsagePanel({
           exportValue: (row) => Math.round(row.estimatedCostIdr ?? 0),
         },
         header: isDemo ? "Ref. Biaya" : "Est. Biaya",
-        cell: ({ row }) => (
-          <div className="whitespace-nowrap font-mono">
-            <div className="text-xs font-medium text-fg">
-              {formatRupiah(row.original.estimatedCostIdr ?? 0)}
+        cell: ({ row }) => {
+          const log = row.original;
+          const mediaCount = log.mediaCount ?? 0;
+          const mediaSurchargeIdr = log.mediaSurchargeIdr ?? 0;
+          return (
+            <div className="whitespace-nowrap font-mono">
+              <div className="text-xs font-medium text-fg">
+                {formatRupiah(log.estimatedCostIdr ?? 0)}
+              </div>
+              <div className="text-[10px] text-fg-faint">
+                {formatUsd(log.estimatedCostUsd ?? 0, 5)}
+              </div>
+              {mediaCount > 0 ? (
+                <div className="mt-0.5 text-[10px] text-accent-bright">
+                  +{formatRupiah(mediaSurchargeIdr)} ({mediaCount} gbr)
+                </div>
+              ) : null}
             </div>
-            <div className="text-[10px] text-fg-faint">
-              {formatUsd(row.original.estimatedCostUsd ?? 0, 5)}
-            </div>
-          </div>
-        ),
+          );
+        },
       });
     }
 
@@ -1904,6 +1925,25 @@ export function AiUsagePanel({
                       {formatNumber(selectedLog.totalTokens)}
                     </dd>
                   </div>
+                  {(selectedLog.mediaCount ?? 0) > 0 || (selectedLog.weight ?? 0) > 1 ? (
+                    <>
+                      <div>
+                        <dt className="text-fg-faint">Gambar Terkirim</dt>
+                        <dd className="bk-tabular mt-0.5 font-mono font-medium text-fg">
+                          {selectedLog.mediaCount ?? 0} gambar
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-fg-faint">Kredit AI</dt>
+                        <dd className="bk-tabular mt-0.5 font-mono font-medium text-fg">
+                          {selectedLog.weight ?? 1} kredit
+                          {(selectedLog.mediaCreditBonus ?? 0) > 0
+                            ? ` (+${selectedLog.mediaCreditBonus} media)`
+                            : ""}
+                        </dd>
+                      </div>
+                    </>
+                  ) : null}
                   {effectiveCanViewCost ? (
                     <div className="col-span-2 border-t border-line-soft pt-3">
                       <dt className="text-fg-faint">
@@ -1915,6 +1955,20 @@ export function AiUsagePanel({
                           ({formatUsd(selectedLog.estimatedCostUsd ?? 0, 5)})
                         </span>
                       </dd>
+                      {(selectedLog.mediaCount ?? 0) > 0 ? (
+                        <p className="mt-1 font-mono text-[11px] text-fg-muted">
+                          Termasuk surcharge media:{" "}
+                          {formatRupiah(selectedLog.mediaSurchargeIdr ?? 0)} ({selectedLog.mediaCount}{" "}
+                          gambar) · Token:{" "}
+                          {formatRupiah(
+                            Math.max(
+                              0,
+                              (selectedLog.estimatedCostIdr ?? 0) -
+                                (selectedLog.mediaSurchargeIdr ?? 0),
+                            ),
+                          )}
+                        </p>
+                      ) : null}
                     </div>
                   ) : null}
                   {selectedLog.conversationId ? (
