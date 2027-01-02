@@ -335,11 +335,11 @@ async function sendReplyWithOptionalMedia(
   input: AutoReplyInput,
   replyText: string,
   mediaItems?: KnowledgeMediaItem[],
-): Promise<{ sent: boolean; sentMediaCount: number }> {
+): Promise<{ sent: boolean; sentMediaCount: number; sentMediaItems: KnowledgeMediaItem[] }> {
   const items = (mediaItems ?? []).slice(0, MAX_AI_REPLY_MEDIA_ITEMS);
   if (items.length === 0) {
     const sent = await sendAndRecordBotMessage(input, replyText);
-    return { sent, sentMediaCount: 0 };
+    return { sent, sentMediaCount: 0, sentMediaItems: [] };
   }
 
   const firstSent = await sendAndRecordBotMessage(input, replyText, {
@@ -353,17 +353,17 @@ async function sendReplyWithOptionalMedia(
       mediaUrl: items[0].url,
     });
     const fallbackSent = await sendAndRecordBotMessage(input, replyText);
-    return { sent: fallbackSent, sentMediaCount: 0 };
+    return { sent: fallbackSent, sentMediaCount: 0, sentMediaItems: [] };
   }
 
-  let sentMediaCount = 1;
+  const sentMediaItems: KnowledgeMediaItem[] = [items[0]];
   if (items.length >= 2) {
     const secondSent = await sendAndRecordBotMessage(input, items[1].caption ?? "", {
       mediaUrl: items[1].url,
       mediaType: "image",
     });
     if (secondSent) {
-      sentMediaCount = 2;
+      sentMediaItems.push(items[1]);
     } else {
       console.warn("[autoResponder] failed to send secondary KB image", {
         tenantId: input.tenantId,
@@ -373,7 +373,7 @@ async function sendReplyWithOptionalMedia(
     }
   }
 
-  return { sent: true, sentMediaCount };
+  return { sent: true, sentMediaCount: sentMediaItems.length, sentMediaItems };
 }
 
 async function hydrateKnowledgeMedia(
@@ -1184,6 +1184,7 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
         ...(faqSend.sentMediaCount > 0
           ? {
               mediaCount: faqSend.sentMediaCount,
+              mediaItems: faqSend.sentMediaItems,
               mediaSurchargePerUnitIdr: faqMediaSurchargePerUnitIdr,
               overrideBaseCostIdr: 0,
             }
@@ -1287,7 +1288,8 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
         : undefined,
   });
 
-  const settleAutoReplyUsage = async (sentMediaCount: number) => {
+  const settleAutoReplyUsage = async (sentMediaItems: KnowledgeMediaItem[]) => {
+    const sentMediaCount = sentMediaItems.length;
     if (!ai.llmMeta) return;
     let walletChargedIdr = 0;
     let mediaSurchargePerUnitIdr: number | undefined;
@@ -1340,13 +1342,14 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
       outputPreview: typeof ai.reply === "string" ? ai.reply : ai.llmMeta.errorMessage,
       walletChargedIdr,
       mediaCount: sentMediaCount,
+      mediaItems: sentMediaItems,
       mediaSurchargePerUnitIdr,
       mediaCreditPerUnit,
     });
   };
 
   if (!ai.ok) {
-    await settleAutoReplyUsage(0);
+    await settleAutoReplyUsage([]);
     if (!input.skipRetryEnqueue && isRetryableAiStatus(ai.statusCode)) {
       await enqueueAiRetryJob({
         tenantId: input.tenantId,
@@ -1384,14 +1387,14 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   }
 
   if (ai.shouldEscalate) {
-    await settleAutoReplyUsage(0);
+    await settleAutoReplyUsage([]);
     const waitingMsg = finalReply || DEFAULT_WAITING_MESSAGE;
     await enqueueWaitingList(input, waitingMsg, "user_approved");
     return { handled: true, escalated: true };
   }
 
   if (!finalReply) {
-    await settleAutoReplyUsage(0);
+    await settleAutoReplyUsage([]);
     return { handled: false };
   }
 
@@ -1401,12 +1404,12 @@ export async function maybeRunAiAutoReply(input: AutoReplyInput): Promise<{ hand
   if (lastBotMsg && normalizeText(lastBotMsg.body) === normalizeText(finalReply)) {
     const lastBotTs = lastBotMsg.createdAt ? new Date(lastBotMsg.createdAt).getTime() : 0;
     if (lastBotTs > 0 && Date.now() - lastBotTs <= 30_000) {
-      await settleAutoReplyUsage(0);
+      await settleAutoReplyUsage([]);
       return { handled: false, escalated: false };
     }
   }
 
   const sendResult = await sendReplyWithOptionalMedia(input, finalReply, ai.mediaItems);
-  await settleAutoReplyUsage(sendResult.sentMediaCount);
+  await settleAutoReplyUsage(sendResult.sentMediaItems);
   return { handled: sendResult.sent, escalated: false };
 }

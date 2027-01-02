@@ -92,6 +92,7 @@ const sampleSummary = {
       mediaCount: 1,
       mediaSurchargeIdr: 150,
       mediaCreditBonus: 1,
+      mediaItems: [{ url: "https://pintasend.id/api/media/kb/t1/wedding.jpg", caption: "Wedding" }],
     },
   ],
   pagination: { page: 1, pageSize: 20, total: 5, totalPages: 1 },
@@ -136,6 +137,9 @@ describe("GET /api/bot/ai-usage role scoping", () => {
     expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].mediaSurchargeIdr).toBeUndefined();
     expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].mediaCount).toBe(1);
     expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].weight).toBe(2);
+    expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].mediaItems).toEqual([
+      { url: "https://pintasend.id/api/media/kb/t1/wedding.jpg", caption: "Wedding" },
+    ]);
   });
 
   it("includes cost and pricingNotice for owner (billing role)", async () => {
@@ -159,6 +163,9 @@ describe("GET /api/bot/ai-usage role scoping", () => {
     expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].mediaSurchargeIdr).toBe(150);
     expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].mediaCount).toBe(1);
     expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].weight).toBe(2);
+    expect((json.data.recentLogs as Array<Record<string, unknown>>)[0].mediaItems).toEqual([
+      { url: "https://pintasend.id/api/media/kb/t1/wedding.jpg", caption: "Wedding" },
+    ]);
   });
 
   it("marks accountContext.isDemo and suppresses pricingNotice for Demo 14 Hari tenant", async () => {

@@ -51,6 +51,7 @@ interface AiUsageLogItem {
   mediaCount?: number;
   mediaSurchargeIdr?: number;
   mediaCreditBonus?: number;
+  mediaItems?: Array<{ url: string; caption?: string }>;
   estimatedCostUsd?: number;
   estimatedCostIdr?: number;
 }
@@ -1980,6 +1981,43 @@ export function AiUsagePanel({
                     </div>
                   ) : null}
                 </dl>
+
+                {selectedLog.mediaItems && selectedLog.mediaItems.length > 0 ? (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
+                      Preview Gambar Terkirim ({selectedLog.mediaItems.length})
+                    </h3>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {selectedLog.mediaItems.map((img, idx) => (
+                        <a
+                          key={`${img.url}-${idx}`}
+                          href={img.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="group overflow-hidden rounded-xl border border-line bg-ink-2 transition-colors hover:border-accent/50"
+                        >
+                          <div className="aspect-video w-full overflow-hidden bg-surface">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={img.url}
+                              alt={img.caption || `Gambar ${idx + 1}`}
+                              loading="lazy"
+                              className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-2 px-3 py-2 text-[11px]">
+                            <span className="truncate text-fg-muted">
+                              {img.caption || `Gambar ${idx + 1}`}
+                            </span>
+                            <span className="shrink-0 font-medium text-accent-bright group-hover:underline">
+                              Buka preview ↗
+                            </span>
+                          </div>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
 
                 {selectedLog.errorMessage ? (
                   <div className="space-y-1.5">

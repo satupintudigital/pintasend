@@ -231,6 +231,10 @@ describe("recordAiUsage", () => {
       latencyMs: 500,
       status: "success",
       mediaCount: 2,
+      mediaItems: [
+        { url: "https://pintasend.id/api/media/kb/t1/a.jpg", caption: "A" },
+        { url: "https://pintasend.id/api/media/kb/t1/b.jpg" },
+      ],
     });
 
     const autoParams = mocks.query.mock.calls[0][1] as unknown[];
@@ -242,6 +246,10 @@ describe("recordAiUsage", () => {
     expect(autoSnap.mediaCount).toBe(2);
     expect(autoSnap.mediaSurchargeIdr).toBe(300);
     expect(autoSnap.mediaCreditBonus).toBe(2);
+    expect(autoSnap.mediaItems).toEqual([
+      { url: "https://pintasend.id/api/media/kb/t1/a.jpg", caption: "A" },
+      { url: "https://pintasend.id/api/media/kb/t1/b.jpg" },
+    ]);
     expect(mocks.bumpMonthlyAiSpendCache).toHaveBeenCalledWith("t1", 492);
 
     mocks.query.mockClear();

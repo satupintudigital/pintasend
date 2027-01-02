@@ -113,6 +113,7 @@ export async function GET(req: Request) {
         weight: l.weight,
         mediaCount: l.mediaCount ?? 0,
         mediaCreditBonus: l.mediaCreditBonus ?? 0,
+        mediaItems: l.mediaItems ?? [],
         createdAt: l.createdAt,
       }));
       return Response.json({

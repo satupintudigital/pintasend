@@ -4,6 +4,7 @@ import { uuidv7 } from "@/lib/uuidv7";
 import { markWorkSignal } from "@/lib/workSignal";
 import { getTenantConfig } from "@/lib/tenantConfig";
 import { getDailyFxRate } from "./fxRate";
+import { sanitizeKnowledgeMediaItems, type KnowledgeMediaItem } from "./knowledgeMedia";
 import {
   DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR,
   DEFAULT_AI_MEDIA_CREDIT_COST,
@@ -68,6 +69,7 @@ export async function recordAiUsage(input: {
   weight?: number;
   walletChargedIdr?: number;
   mediaCount?: number;
+  mediaItems?: KnowledgeMediaItem[];
   mediaSurchargePerUnitIdr?: number;
   mediaCreditPerUnit?: number;
   overrideBaseCostIdr?: number;
@@ -165,6 +167,7 @@ export async function recordAiUsage(input: {
         sellUsdToIdrRate,
       });
 
+      const sanitizedMediaItems = sanitizeKnowledgeMediaItems(input.mediaItems);
       const mediaCount = Math.max(0, Math.trunc(Number(input.mediaCount ?? 0)));
       const mediaSurchargePerUnitIdr =
         typeof input.mediaSurchargePerUnitIdr === "number" && Number.isFinite(input.mediaSurchargePerUnitIdr)
@@ -237,6 +240,7 @@ export async function recordAiUsage(input: {
               mediaSurchargeIdr,
               mediaCreditPerUnit,
               mediaCreditBonus,
+              ...(sanitizedMediaItems.length > 0 ? { mediaItems: sanitizedMediaItems } : {}),
             }
           : {}),
       });

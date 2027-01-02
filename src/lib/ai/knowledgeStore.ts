@@ -702,22 +702,25 @@ function parseMediaUsageFromSnapshot(raw: string | null | undefined): {
   mediaCount: number;
   mediaSurchargeIdr: number;
   mediaCreditBonus: number;
+  mediaItems: KnowledgeMediaItem[];
 } {
   if (!raw || typeof raw !== "string") {
-    return { mediaCount: 0, mediaSurchargeIdr: 0, mediaCreditBonus: 0 };
+    return { mediaCount: 0, mediaSurchargeIdr: 0, mediaCreditBonus: 0, mediaItems: [] };
   }
   try {
     const parsed = JSON.parse(raw) as {
       mediaCount?: unknown;
       mediaSurchargeIdr?: unknown;
       mediaCreditBonus?: unknown;
+      mediaItems?: unknown;
     };
     const mediaCount = Math.max(0, Math.trunc(Number(parsed?.mediaCount ?? 0) || 0));
     const mediaSurchargeIdr = Math.max(0, Math.round(Number(parsed?.mediaSurchargeIdr ?? 0) || 0));
     const mediaCreditBonus = Math.max(0, Number(parsed?.mediaCreditBonus ?? 0) || 0);
-    return { mediaCount, mediaSurchargeIdr, mediaCreditBonus };
+    const mediaItems = sanitizeKnowledgeMediaItems(parsed?.mediaItems);
+    return { mediaCount, mediaSurchargeIdr, mediaCreditBonus, mediaItems };
   } catch {
-    return { mediaCount: 0, mediaSurchargeIdr: 0, mediaCreditBonus: 0 };
+    return { mediaCount: 0, mediaSurchargeIdr: 0, mediaCreditBonus: 0, mediaItems: [] };
   }
 }
 
@@ -1095,7 +1098,7 @@ export async function getAiUsageSummary(
     ]);
 
     const userMap = new Map(users.map((u) => [u.id, u.name]));
-    const recentLogs = recentRows.map((row) => {
+    const recentLogs = await Promise.all(recentRows.map(async (row) => {
       const masked = resolveMaskedModel(row.model, mappings);
       const hasSnapshot = row.costUsd != null && row.costIdr != null;
       const cost = hasSnapshot
@@ -1104,6 +1107,31 @@ export async function getAiUsageSummary(
             ...masked,
             ...pricing,
           });
+      const mediaUsage = parseMediaUsageFromSnapshot(row.pricingSnapshotJson);
+      if (mediaUsage.mediaCount > 0 && mediaUsage.mediaItems.length === 0 && row.conversationId) {
+        const logMs = new Date(row.createdAt).getTime();
+        if (Number.isFinite(logMs)) {
+          const fromIso = new Date(logMs - 30_000).toISOString();
+          const toIso = new Date(logMs + 5_000).toISOString();
+          const msgMediaRows = await queryChatD1<{ mediaUrl: string | null; body: string | null }>(
+            'SELECT "mediaUrl", body FROM "MessageLog" ' +
+              'WHERE "tenantId" = ?1 AND "conversationId" = ?2 ' +
+              'AND direction = \'outgoing\' AND "senderType" = \'bot\' AND type = \'image\' ' +
+              'AND "mediaUrl" IS NOT NULL AND "createdAt" >= ?3 AND "createdAt" <= ?4 ' +
+              'ORDER BY "createdAt" ASC LIMIT ?5',
+            [tenantId, row.conversationId, fromIso, toIso, mediaUsage.mediaCount],
+            d1,
+          ).catch(() => []);
+          mediaUsage.mediaItems = sanitizeKnowledgeMediaItems(
+            msgMediaRows
+              .filter((m) => Boolean(m.mediaUrl))
+              .map((m, idx) => ({
+                url: m.mediaUrl as string,
+                caption: idx > 0 && m.body ? m.body.slice(0, 200) : undefined,
+              })),
+          );
+        }
+      }
       return {
         id: row.id,
         feature: row.feature,
@@ -1124,10 +1152,10 @@ export async function getAiUsageSummary(
         userName: row.userId ? (userMap.get(row.userId) ?? null) : null,
         createdAt: row.createdAt,
         weight: row.weight != null ? Number(row.weight) : undefined,
-        ...parseMediaUsageFromSnapshot(row.pricingSnapshotJson),
+        ...mediaUsage,
         ...cost,
       };
-    });
+    }));
 
     const total = Number(totals?.totalCalls ?? 0);
     return {
