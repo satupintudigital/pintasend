@@ -22,6 +22,7 @@ const CREATED_BY = "seed-demo:hotel-ayani";
 const BOOKING_URL =
   "https://www.book-secure.com/index.php?s=results&property=idace00001&locale=en_GB&currency=IDR";
 const WA_URL = "https://wa.me/6287869742010";
+const R2_MEDIA_BASE = `https://pintasend.id/api/media/kb/${DEMO_TENANT_ID}`;
 
 const ARGS = new Set(process.argv.slice(2));
 const DRY_RUN = ARGS.has("--dry-run");
@@ -109,6 +110,9 @@ const KNOWLEDGE_ENTRIES = [
       "Jam operasional layanan: 7 hari seminggu / 24 jam. " +
       "Kontak resmi: Telepon (0651) 8012111 / +62 651 8012111, WhatsApp +62 878 6974 2010 (https://wa.me/6287869742010), Email info@ayanihotel.com. " +
       "Website: https://ayanihotel.com/, Instagram: @ayanihotelbandaaceh (https://www.instagram.com/ayanihotelbandaaceh/), Facebook: ayanihotelbandaaceh (https://web.facebook.com/ayanihotelbandaaceh/).",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-hotel-exterior.jpg`, caption: "Ayani Hotel Banda Aceh — Jl. A. Yani No. 20, Peunayong" },
+    ],
   },
   {
     title: "Ayani Hotel — Standard Room",
@@ -118,6 +122,9 @@ const KNOWLEDGE_ENTRIES = [
       "Standard Room Ayani Hotel Banda Aceh memiliki luas 24 sqm dengan total 58 unit (12 King, 46 Twin). Catatan dari katalog mobile website: tersedia varian Standard Room (No Window); mohon minta konfirmasi tipe berjendela saat reservasi bila diinginkan. " +
       "Fasilitas kamar: Free Wi-Fi kecepatan tinggi, Smart TV 43 inci (pada info versi mobile tertera LED TV 32 inci — konfirmasi saat booking), channel TV digital lokal & internasional, setrika (iron), safe deposit box, fasilitas pembuat teh & kopi, meja kerja, serta linen & bantal nyaman. " +
       "Tarif harian kamar bersifat dinamis mengikuti tanggal & ketersediaan di booking engine resmi.",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-standard-room.jpg`, caption: "Standard Room (24 sqm) — Ayani Hotel Banda Aceh" },
+    ],
   },
   {
     title: "Ayani Hotel — Superior Room",
@@ -127,6 +134,9 @@ const KNOWLEDGE_ENTRIES = [
       "Superior Room Ayani Hotel Banda Aceh memiliki luas 26 sqm dengan total 26 unit (18 King, 8 Twin). " +
       "Fasilitas kamar: Free Wi-Fi kecepatan tinggi, Smart TV 43 inci, channel TV digital lokal & internasional, setrika & papan setrika (iron board), safe deposit box, fasilitas pembuat teh & kopi, meja kerja, dan sofa. " +
       "Tarif harian kamar bersifat dinamis mengikuti tanggal & ketersediaan di booking engine resmi.",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-superior-room.png`, caption: "Superior Room (26 sqm) — Ayani Hotel Banda Aceh" },
+    ],
   },
   {
     title: "Ayani Hotel — Business Room",
@@ -136,6 +146,9 @@ const KNOWLEDGE_ENTRIES = [
       "Business Room Ayani Hotel Banda Aceh adalah tipe kamar paling lega dengan luas 30 sqm dan total 24 unit (12 King, 12 Twin). " +
       "Fasilitas kamar: Free Wi-Fi kecepatan tinggi, Smart TV 55 inci, channel TV digital lokal & internasional, safe deposit box, hair dryer, setrika & papan setrika, fasilitas pembuat teh & kopi, mini bar, sofa, meja kerja, dan duo bolster (guling). " +
       "Tarif harian kamar bersifat dinamis mengikuti tanggal & ketersediaan di booking engine resmi.",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-business-room.jpg`, caption: "Business Room (30 sqm) — Ayani Hotel Banda Aceh" },
+    ],
   },
   {
     title: "Ayani Hotel — Promo of The Day (Magnolia Cafe)",
@@ -150,6 +163,10 @@ const KNOWLEDGE_ENTRIES = [
       "- Green Canyon Juice: Rp25.000 nett\n" +
       "- Waffle Ice Cream + Cappuccino: Rp30.000 nett\n" +
       "Untuk ketersediaan menu dan periode promo terkini, konfirmasi ke tim hotel melalui +62 878 6974 2010.",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-promo-of-the-day.jpg`, caption: "Banner Promo of The Day — Magnolia Cafe Ayani Hotel" },
+      { url: `${R2_MEDIA_BASE}/ayani-promo-feed.jpg`, caption: "Promo Minuman & Waffle — Magnolia Cafe" },
+    ],
   },
   {
     title: "Ayani Hotel — Steamboat Package & Romantic Dinner",
@@ -164,6 +181,10 @@ const KNOWLEDGE_ENTRIES = [
       "2. Romantic Dinner Package — Candle Light Dinner (sumber: https://ayanihotel.com/2026/01/22/romantic-dinner-package/)\n" +
       "   - Harga: Rp588.000 nett / couple\n" +
       "   - Benefit: 4-course Western Set Menu kreasi Executive Chef, 1 botol sparkling juice, bunga mawar, dan dekorasi meja romantis.",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-steamboat.png`, caption: "Steamboat Package — Rp78.000/pax (Magnolia Cafe)" },
+      { url: `${R2_MEDIA_BASE}/ayani-romantic-dinner.jpg`, caption: "Romantic Candle Light Dinner — Rp588.000 nett/couple" },
+    ],
   },
   {
     title: "Ayani Hotel — Karaoke Package",
@@ -175,6 +196,9 @@ const KNOWLEDGE_ENTRIES = [
       "- Jam berikutnya (jam ke-3 dst.): biaya sewa ruangan Rp250.000 nett / jam\n" +
       "- Kapasitas maksimal: 8 orang\n" +
       "- Makanan dan minuman dari luar tidak diperbolehkan.",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-karaoke.png`, caption: "Karaoke Package 'Sing, Smile, Repeat' — mulai Rp500.000 nett" },
+    ],
   },
   {
     title: "Ayani Hotel — Cooking Class Package",
@@ -185,6 +209,9 @@ const KNOWLEDGE_ENTRIES = [
       "1. Little Chef: Rp78.000 nett / 20 persons — bahan masak, kartu resep, topi & apron chef dari hotel, hasil masakan bisa dibawa pulang, sertifikat, welcome drink, door prize 3 voucher sarapan.\n" +
       "2. Mom & Kids: Rp98.000 nett / 20 persons — benefit sama seperti Little Chef (bahan masak, kartu resep, topi & apron chef, bawa pulang hasil masak, sertifikat, welcome drink, door prize 3 voucher sarapan).\n" +
       "3. Easy & Fun: Rp198.000 nett / 20 persons — bahan masak, kartu resep, demo masak bersama Executive Chef, topi & apron chef, sertifikat, welcome drink, serta Lunch/Dinner Buffet.",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-cooking-class.jpg`, caption: "Cooking Class Package — Ayani Hotel Banda Aceh" },
+    ],
   },
   {
     title: "Ayani Hotel — Table Manner Package",
@@ -194,6 +221,9 @@ const KNOWLEDGE_ENTRIES = [
       "Paket Table Manner Ayani Hotel Banda Aceh (sumber: https://ayanihotel.com/2026/08/22/table-manner/):\n" +
       "1. Table Manner Package Student: Rp5.800.000 nett (untuk 30 orang) — 4-course Western Set Menu oleh Executive Chef, hotel tour, modul table manner digital, sertifikat, welcome drink, goody bag, lucky draw 1 voucher kamar termasuk sarapan 2 orang, lucky draw 1 voucher F&B senilai Rp150.000 nett.\n" +
       "2. Table Manner Package Corporate: Rp7.800.000 nett (untuk 30 orang) — 5-course Western Set Menu oleh Executive Chef, hotel tour, modul table manner digital, sertifikat, welcome drink, goody bag, lucky draw 1 voucher kamar termasuk sarapan 2 orang, lucky draw 1 voucher F&B senilai Rp150.000 nett.",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-table-manner.png`, caption: "Table Manner Package Student & Corporate — 30 pax" },
+    ],
   },
   {
     title: "Ayani Hotel — Wedding Package",
@@ -204,6 +234,9 @@ const KNOWLEDGE_ENTRIES = [
       "1. Endless Love Package — Rp38.000.000 nett / 100 pax: 10-course buffet (Indonesia/Asia/Internasional) 100 pax, 1 food stall 50 pax, wedding cake 20x20 cm, free flow air mineral, soft drink/juice 100 pax, champagne tower 2 botol sparkling juice, gratis 1 malam Business Room pengantin + sarapan 2 pax, tarif khusus keluarga, ballroom gratis 6 jam, 1 function room hospitality, 2 guest book, sound system & listrik hingga 5.000 watt.\n" +
       "2. Forever in Love Package — Rp58.000.000 nett / 200 pax: 11-course buffet 200 pax, 2 food stall @50 pax, wedding cake 20x20 cm, free flow air mineral, soft drink/juice 200 pax, champagne tower 2 botol sparkling juice, dekorasi wedding standar, gratis 1 malam Business Room pengantin + 1 malam Standard Room keluarga (masing-masing sarapan 2 pax), tarif khusus keluarga, ballroom gratis 6 jam, 1 function room, 3 guest book, sound system & listrik hingga 5.000 watt.\n" +
       "3. Love Story Package — Rp78.000.000 nett / 300 pax: Benefit serupa Forever in Love (catatan: di halaman website saat ini rincian jumlah pax buffet/minuman tertulis 200 pax — wajib konfirmasi rincian kuota 300 pax ke tim event/reservasi hotel sebelum deal).",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-wedding-package.jpg`, caption: "Wedding Package — Endless Love, Forever in Love & Love Story" },
+    ],
   },
   {
     title: "Ayani Hotel — Birthday Celebration Package",
@@ -214,6 +247,9 @@ const KNOWLEDGE_ENTRIES = [
       "1. Birthday Package Rp9.800.000 nett: 1x buffet Lunch/Dinner (20 porsi menu anak + 30 porsi menu dewasa, 10-course Indonesia/Asia/Internasional), gratis 1 food stall 50 porsi, kue ulang tahun standar 20x20 cm, soft drink/juice, gratis menginap 1 malam di Standard Room + sarapan 2 orang, dekorasi tema standar, dan gratis karaoke.\n" +
       "2. Birthday Package Rp7.800.000 nett: 1x buffet Lunch/Dinner (20 porsi menu anak + 30 porsi menu dewasa, 10-course Indonesia/Asia/Internasional), kue ulang tahun standar 20x20 cm, soft drink/juice, dan gratis karaoke.\n" +
       "Tambahan buffet: Rp150.000 nett / porsi.",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-birthday-package.jpg`, caption: "Birthday Celebration Package — Rp7,8 jt & Rp9,8 jt nett" },
+    ],
   },
   {
     title: "Ayani Hotel — Fasilitas Umum, Magnolia Cafe & Catering",
@@ -227,6 +263,9 @@ const KNOWLEDGE_ENTRIES = [
       "- Ayani Ballroom & ruang meeting lengkap (lihat entri Meeting Room).\n" +
       "- Lobby, area parkir luas (ample parking lot), ruang shalat / praying room, area merokok (smoking area), Wi-Fi kecepatan tinggi gratis, serta resepsionis 24 jam.\n" +
       "Catatan: Hotel ini memiliki total 108 Smart Rooms.",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-magnolia-cafe.jpg`, caption: "Magnolia Cafe — All-Day Dining & Buffet Breakfast" },
+    ],
   },
   {
     title: "Ayani Hotel — Meeting Room & Ayani Ballroom",
@@ -238,6 +277,10 @@ const KNOWLEDGE_ENTRIES = [
       "- Ruang meeting lainnya: Acacia Meeting Room, Jacaranda Meeting Room, dan Waratah Meeting Room.\n" +
       "Fasilitas meeting: layar (screen), LCD projector, alat tulis (stationary, notepad, pensil), audio system, serta koneksi internet kecepatan tinggi gratis.\n" +
       "Untuk penawaran paket meeting (half-day, full-day, atau residential), arahkan tamu mengisi form minat atau menghubungi tim event/sales Ayani Hotel di (0651) 8012111 / +62 878 6974 2010.",
+    mediaUrls: [
+      { url: `${R2_MEDIA_BASE}/ayani-meeting-package.jpg`, caption: "Meeting Package — Ayani Hotel Banda Aceh" },
+      { url: `${R2_MEDIA_BASE}/ayani-ayani-ballroom.jpg`, caption: "Ayani Ballroom (kapasitas 300–400 pax)" },
+    ],
   },
   {
     title: "Ayani Hotel — Kuliner Aceh, Wisata Sekitar & Kebijakan Reservasi",
@@ -276,6 +319,11 @@ validateSeedData();
 
 const categories = [...new Set(KNOWLEDGE_ENTRIES.map((e) => e.category))];
 
+const totalMediaLinked = KNOWLEDGE_ENTRIES.reduce(
+  (sum, e) => sum + (Array.isArray(e.mediaUrls) ? e.mediaUrls.length : 0),
+  0,
+);
+
 if (DRY_RUN) {
   console.log("DRY RUN OK — tidak ada koneksi database yang dibuka.");
   console.log({
@@ -286,6 +334,7 @@ if (DRY_RUN) {
     systemPromptLength: PERSONA.systemPrompt.length,
     triggerKeywords: PERSONA.triggerKeywords,
     knowledgeCount: KNOWLEDGE_ENTRIES.length,
+    totalMediaLinked,
     categories,
     prune: PRUNE,
   });
@@ -320,6 +369,7 @@ try {
       `SELECT id FROM "KnowledgeEntry" WHERE "tenantId" = $1 AND title = $2 LIMIT 1`,
       [DEMO_TENANT_ID, entry.title],
     );
+    const mediaUrlsJson = JSON.stringify(Array.isArray(entry.mediaUrls) ? entry.mediaUrls : []);
     if (existing.rowCount && existing.rowCount > 0) {
       const id = existing.rows[0].id;
       await client.query(
@@ -329,9 +379,10 @@ try {
              keywords = $4,
              "isActive" = true,
              "createdBy" = $5,
+             "mediaUrlsJson" = $6,
              "updatedAt" = NOW()
          WHERE id = $1`,
-        [id, entry.category, entry.content, entry.keywords, CREATED_BY],
+        [id, entry.category, entry.content, entry.keywords, CREATED_BY, mediaUrlsJson],
       );
       entryIds.push(id);
       updatedCount += 1;
@@ -340,9 +391,18 @@ try {
       const id = uuidv7();
       await client.query(
         `INSERT INTO "KnowledgeEntry"
-           (id, "tenantId", title, category, content, keywords, "isActive", "createdBy", "createdAt", "updatedAt")
-         VALUES ($1, $2, $3, $4, $5, $6, true, $7, NOW(), NOW())`,
-        [id, DEMO_TENANT_ID, entry.title, entry.category, entry.content, entry.keywords, CREATED_BY],
+           (id, "tenantId", title, category, content, keywords, "isActive", "createdBy", "mediaUrlsJson", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, NOW(), NOW())`,
+        [
+          id,
+          DEMO_TENANT_ID,
+          entry.title,
+          entry.category,
+          entry.content,
+          entry.keywords,
+          CREATED_BY,
+          mediaUrlsJson,
+        ],
       );
       entryIds.push(id);
       insertedCount += 1;

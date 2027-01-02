@@ -7,7 +7,16 @@ import {
   deleteKnowledgeEntry,
   updateKnowledgeEntry,
 } from "@/lib/ai/knowledgeStore";
+import {
+  MAX_KB_MEDIA_ITEMS,
+  sanitizeKnowledgeMediaItems,
+} from "@/lib/ai/knowledgeMedia";
 import { apiError, apiOk, parseJsonBody } from "@/lib/api/validate";
+
+const knowledgeMediaItemSchema = z.object({
+  url: z.string().trim().min(1, "URL gambar wajib diisi").max(1000, "URL gambar terlalu panjang"),
+  caption: z.string().trim().max(200, "Keterangan maksimal 200 karakter").optional(),
+});
 
 const patchKnowledgeSchema = z
   .object({
@@ -32,6 +41,10 @@ const patchKnowledgeSchema = z
     keywords: z.string().trim().max(500, "Kata kunci maksimal 500 karakter").optional(),
     directReplyEnabled: z.boolean().optional(),
     sampleQuestions: z.string().trim().max(2000, "Variasi pertanyaan maksimal 2.000 karakter").optional(),
+    mediaUrls: z
+      .array(knowledgeMediaItemSchema)
+      .max(MAX_KB_MEDIA_ITEMS, `Maksimal ${MAX_KB_MEDIA_ITEMS} gambar per entri`)
+      .optional(),
     isActive: z.boolean().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, {
@@ -55,7 +68,13 @@ export async function PATCH(
   if (!parsed.ok) return parsed.response;
 
   try {
-    const updated = await updateKnowledgeEntry(principal.tenantId, id, parsed.data);
+    const payload = {
+      ...parsed.data,
+      ...(parsed.data.mediaUrls !== undefined
+        ? { mediaUrls: sanitizeKnowledgeMediaItems(parsed.data.mediaUrls) }
+        : {}),
+    };
+    const updated = await updateKnowledgeEntry(principal.tenantId, id, payload);
     if (!updated) {
       return apiError(404, "Entri Knowledge Base tidak ditemukan.");
     }

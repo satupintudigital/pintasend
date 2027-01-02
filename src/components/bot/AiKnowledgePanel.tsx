@@ -47,6 +47,11 @@ import { Button } from "@/components/ui/Button";
 import { HoldToDeleteButton } from "@/components/ui/HoldToDeleteButton";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { evaluateDirectReplySuitability } from "@/lib/ai/directReplyCheck";
+import {
+  MAX_KB_MEDIA_ITEMS,
+  isAllowedKnowledgeMediaUrl,
+  type KnowledgeMediaItem,
+} from "@/lib/ai/knowledgeMedia";
 import { notify } from "@/lib/notify";
 import {
   KnowledgeImportModal,
@@ -86,6 +91,7 @@ interface KnowledgeEntry {
   isActive: boolean;
   directReplyEnabled?: boolean;
   sampleQuestions?: string;
+  mediaUrls?: KnowledgeMediaItem[];
 }
 
 interface MarketingLeadItem {
@@ -289,6 +295,10 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
   const [kbDialogOpen, setKbDialogOpen] = useState(false);
   const [editingKb, setEditingKb] = useState<KnowledgeEntry | null>(null);
   const [togglingKbId, setTogglingKbId] = useState<string | null>(null);
+  const [kbMediaItems, setKbMediaItems] = useState<KnowledgeMediaItem[]>([]);
+  const [kbMediaUrlInput, setKbMediaUrlInput] = useState("");
+  const [kbMediaUploading, setKbMediaUploading] = useState(false);
+  const [kbMediaError, setKbMediaError] = useState("");
 
   const [leadDialogOpen, setLeadDialogOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<MarketingLeadItem | null>(null);
@@ -840,6 +850,9 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
   const openCreateKb = useCallback(() => {
     setEditingKb(null);
     kbForm.reset(EMPTY_KB_FORM);
+    setKbMediaItems([]);
+    setKbMediaUrlInput("");
+    setKbMediaError("");
     setKbDialogOpen(true);
   }, [kbForm]);
 
@@ -855,15 +868,104 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         directReplyEnabled: Boolean(item.directReplyEnabled),
         sampleQuestions: item.sampleQuestions ?? "",
       });
+      setKbMediaItems(Array.isArray(item.mediaUrls) ? item.mediaUrls : []);
+      setKbMediaUrlInput("");
+      setKbMediaError("");
       setKbDialogOpen(true);
     },
     [kbForm],
   );
 
+  const handleUploadKbMedia = useCallback(
+    async (file: File) => {
+      if (kbMediaItems.length >= MAX_KB_MEDIA_ITEMS) {
+        setKbMediaError(`Maksimal ${MAX_KB_MEDIA_ITEMS} gambar per entri.`);
+        return;
+      }
+      const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+      if (!allowedTypes.has(file.type)) {
+        setKbMediaError("Format gambar harus JPG, PNG, WebP, atau GIF.");
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        setKbMediaError("Ukuran gambar maksimal 5 MB.");
+        return;
+      }
+
+      setKbMediaUploading(true);
+      setKbMediaError("");
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch("/api/bot/knowledge/media", { method: "POST", body: fd });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          url?: string;
+          error?: string;
+        };
+        if (!res.ok || !json.ok || !json.url) {
+          const msgText = json.error ?? "Gagal mengunggah gambar.";
+          setKbMediaError(msgText);
+          notify.error(msgText);
+          return;
+        }
+        setKbMediaItems((prev) => {
+          if (prev.length >= MAX_KB_MEDIA_ITEMS || prev.some((m) => m.url === json.url)) {
+            return prev;
+          }
+          return [...prev, { url: json.url! }];
+        });
+      } catch (e) {
+        const msgText = e instanceof Error ? e.message : "Gagal mengunggah gambar.";
+        setKbMediaError(msgText);
+        notify.error(msgText);
+      } finally {
+        setKbMediaUploading(false);
+      }
+    },
+    [kbMediaItems.length],
+  );
+
+  const handleAddKbMediaUrl = useCallback(() => {
+    const trimmed = kbMediaUrlInput.trim();
+    if (!trimmed) return;
+    if (kbMediaItems.length >= MAX_KB_MEDIA_ITEMS) {
+      setKbMediaError(`Maksimal ${MAX_KB_MEDIA_ITEMS} gambar per entri.`);
+      return;
+    }
+    if (!isAllowedKnowledgeMediaUrl(trimmed)) {
+      setKbMediaError("URL harus diawali https:// atau /api/media/ tanpa spasi.");
+      return;
+    }
+    if (kbMediaItems.some((m) => m.url === trimmed)) {
+      setKbMediaError("URL gambar sudah ditambahkan.");
+      return;
+    }
+    setKbMediaItems((prev) => [...prev, { url: trimmed }]);
+    setKbMediaUrlInput("");
+    setKbMediaError("");
+  }, [kbMediaItems, kbMediaUrlInput]);
+
+  const handleUpdateKbMediaCaption = useCallback((index: number, caption: string) => {
+    const trimmed = caption.slice(0, 200);
+    setKbMediaItems((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, caption: trimmed } : item)),
+    );
+  }, []);
+
+  const handleRemoveKbMedia = useCallback((index: number) => {
+    setKbMediaItems((prev) => prev.filter((_, idx) => idx !== index));
+    setKbMediaError("");
+  }, []);
+
   async function submitKb(values: KnowledgeFormValues) {
     try {
       const url = editingKb ? `/api/bot/knowledge/${editingKb.id}` : "/api/bot/knowledge";
       const method = editingKb ? "PATCH" : "POST";
+      const sanitizedMediaPayload = kbMediaItems.map((item) => {
+        const caption = item.caption?.trim().slice(0, 200);
+        return caption ? { url: item.url, caption } : { url: item.url };
+      });
       const body = editingKb
         ? {
             title: values.title.trim(),
@@ -873,6 +975,7 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
             isActive: values.isActive,
             directReplyEnabled: values.directReplyEnabled,
             sampleQuestions: values.sampleQuestions.trim(),
+            mediaUrls: sanitizedMediaPayload,
           }
         : {
             title: values.title.trim(),
@@ -881,6 +984,7 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
             content: values.content.trim(),
             directReplyEnabled: values.directReplyEnabled,
             sampleQuestions: values.sampleQuestions.trim(),
+            mediaUrls: sanitizedMediaPayload,
           };
       const res = await fetch(url, {
         method,
@@ -913,6 +1017,9 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
       }
       setKbDialogOpen(false);
       setEditingKb(null);
+      setKbMediaItems([]);
+      setKbMediaUrlInput("");
+      setKbMediaError("");
       kbForm.reset(EMPTY_KB_FORM);
     } catch (e) {
       notify.error(e instanceof Error ? e.message : "Gagal menyimpan Knowledge Base.");
@@ -1157,6 +1264,12 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                   {enablingDirectId === row.original.id ? "Menyimpan..." : "Saran: 0 Kredit"}
                 </button>
               </Tooltip>
+            ) : null}
+            {(row.original.mediaUrls?.length ?? 0) > 0 ? (
+              <Badge tone="neutral" className="gap-1">
+                <ImageIcon size={11} aria-hidden="true" />
+                {row.original.mediaUrls!.length} gambar
+              </Badge>
             ) : null}
           </div>
         ),
@@ -2713,7 +2826,12 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
         open={kbDialogOpen}
         onOpenChange={(open) => {
           setKbDialogOpen(open);
-          if (!open) setEditingKb(null);
+          if (!open) {
+            setEditingKb(null);
+            setKbMediaItems([]);
+            setKbMediaUrlInput("");
+            setKbMediaError("");
+          }
         }}
         form={kbForm}
         title={editingKb ? "Edit Pengetahuan" : "Tambah Pengetahuan Baru"}
@@ -2815,6 +2933,119 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                 placeholder={"alamat kampus dimana\nlokasi kantor\nshare loc kampus"}
               />
             </FormField>
+          ) : null}
+        </div>
+
+        <div className="rounded-xl border border-line bg-surface-2/40 p-3.5 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-fg">Lampiran Gambar (Opsional)</p>
+              <p className="mt-0.5 text-xs text-fg-muted">
+                AI dapat mengirim gambar relevan bersama jawaban. Maks. {MAX_KB_MEDIA_ITEMS} gambar (JPG, PNG, WebP, GIF, maks. 5 MB) atau URL https:// / /api/media/.
+              </p>
+            </div>
+            <span className="shrink-0 rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-fg-muted">
+              {kbMediaItems.length}/{MAX_KB_MEDIA_ITEMS}
+            </span>
+          </div>
+
+          {kbMediaItems.length < MAX_KB_MEDIA_ITEMS ? (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <label
+                className={`inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-semibold text-fg transition-colors hover:border-accent/50 hover:text-accent-bright ${
+                  kbMediaUploading ? "cursor-not-allowed opacity-60" : ""
+                }`}
+              >
+                {kbMediaUploading ? (
+                  <SpinnerGap size={13} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <UploadSimple size={13} aria-hidden="true" />
+                )}
+                {kbMediaUploading ? "Mengunggah..." : "Unggah Gambar"}
+                <input
+                  type="file"
+                  className="hidden"
+                  disabled={kbMediaUploading}
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handleUploadKbMedia(file);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+
+              <div className="flex flex-1 items-center gap-2">
+                <input
+                  type="text"
+                  value={kbMediaUrlInput}
+                  onChange={(e) => {
+                    setKbMediaUrlInput(e.target.value);
+                    if (kbMediaError) setKbMediaError("");
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddKbMediaUrl();
+                    }
+                  }}
+                  placeholder="Atau tempel URL https:// atau /api/media/..."
+                  className="w-full min-w-0 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/10"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleAddKbMediaUrl}
+                  disabled={!kbMediaUrlInput.trim() || kbMediaUploading}
+                >
+                  Tambah
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {kbMediaError ? (
+            <p className="text-xs font-medium text-rose-600">{kbMediaError}</p>
+          ) : null}
+
+          {kbMediaItems.length > 0 ? (
+            <div className="space-y-2">
+              {kbMediaItems.map((item, idx) => (
+                <div
+                  key={item.url}
+                  className="flex items-center gap-2.5 rounded-lg border border-line bg-surface p-2"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={item.url}
+                    alt={item.caption || `Lampiran gambar ${idx + 1}`}
+                    className="h-12 w-12 shrink-0 rounded-md border border-line bg-surface-2 object-cover"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <input
+                      type="text"
+                      value={item.caption ?? ""}
+                      onChange={(e) => handleUpdateKbMediaCaption(idx, e.target.value)}
+                      maxLength={200}
+                      placeholder="Keterangan singkat gambar (opsional)"
+                      className="w-full rounded-md border border-line bg-ink-2 px-2.5 py-1 text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:bg-surface focus:outline-none"
+                    />
+                    <p className="truncate font-mono text-[10px] text-fg-faint" title={item.url}>
+                      {item.url}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveKbMedia(idx)}
+                    aria-label="Hapus lampiran gambar"
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <Trash size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
           ) : null}
         </div>
 

@@ -6,6 +6,7 @@ import {
   listKnowledgeEntries,
 } from "@/lib/ai/knowledgeStore";
 import { evaluateDirectReplySuitability } from "@/lib/ai/directReplyCheck";
+import { sanitizeKnowledgeMediaItems } from "@/lib/ai/knowledgeMedia";
 import { checkFaqQuota } from "@/lib/quota";
 
 export async function GET() {
@@ -46,6 +47,7 @@ export async function POST(req: Request) {
     keywords?: unknown;
     directReplyEnabled?: unknown;
     sampleQuestions?: unknown;
+    mediaUrls?: unknown;
   } | null;
 
   const title = typeof raw?.title === "string" ? raw.title.trim() : "";
@@ -55,6 +57,7 @@ export async function POST(req: Request) {
   const directReplyEnabled = Boolean(raw?.directReplyEnabled);
   const sampleQuestions =
     typeof raw?.sampleQuestions === "string" ? raw.sampleQuestions.trim().slice(0, 2000) : "";
+  const mediaUrls = sanitizeKnowledgeMediaItems(raw?.mediaUrls);
 
   if (!title || !content) {
     return Response.json({ error: "Judul dan konten wajib diisi" }, { status: 400 });
@@ -93,6 +96,7 @@ export async function POST(req: Request) {
       keywords,
       directReplyEnabled,
       sampleQuestions,
+      mediaUrls,
       createdBy: principal.id,
     });
     return Response.json({ ok: true, data: created }, { status: 201 });

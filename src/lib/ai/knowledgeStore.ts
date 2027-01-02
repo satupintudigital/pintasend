@@ -10,6 +10,11 @@ import {
   type KnowledgeImportStatus,
   type ParsedKnowledgeRow,
 } from "./knowledgeImport";
+import {
+  parseKnowledgeMediaJson,
+  sanitizeKnowledgeMediaItems,
+  type KnowledgeMediaItem,
+} from "./knowledgeMedia";
 
 const AI_CACHE_TTL_S = 3600;
 const aiBotCacheKey = (tenantId: string) => `tenant:cfg:${tenantId}:ai_bot`;
@@ -60,9 +65,27 @@ export interface KnowledgeEntryRecord {
   isActive: boolean;
   directReplyEnabled?: boolean;
   sampleQuestions?: string;
+  mediaUrls?: KnowledgeMediaItem[];
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+type KnowledgeEntryRow = Omit<KnowledgeEntryRecord, "mediaUrls"> & {
+  mediaUrlsJson?: string | null;
+  mediaUrls?: KnowledgeMediaItem[];
+};
+
+function mapKnowledgeEntryRow(row: KnowledgeEntryRow): KnowledgeEntryRecord {
+  const mediaUrls = Array.isArray(row.mediaUrls)
+    ? sanitizeKnowledgeMediaItems(row.mediaUrls)
+    : parseKnowledgeMediaJson(row.mediaUrlsJson);
+  const { mediaUrlsJson: _mediaUrlsJson, ...rest } = row;
+  void _mediaUrlsJson;
+  return {
+    ...rest,
+    mediaUrls,
+  };
 }
 
 const DEFAULT_CONFIG: Omit<AiBotConfigRecord, "tenantId"> = {
@@ -291,20 +314,22 @@ export async function listKnowledgeEntries(
     const cached = await kvGetRaw(aiKbActiveCacheKey(tenantId));
     if (cached) {
       try {
-        return JSON.parse(cached) as KnowledgeEntryRecord[];
+        const parsed = JSON.parse(cached) as KnowledgeEntryRow[];
+        return Array.isArray(parsed) ? parsed.map(mapKnowledgeEntryRow) : [];
       } catch {}
     }
   }
   const sql =
-    'SELECT id, "tenantId", title, category, content, keywords, "isActive", "directReplyEnabled", "sampleQuestions", "createdBy", "createdAt", "updatedAt" ' +
+    'SELECT id, "tenantId", title, category, content, keywords, "isActive", "directReplyEnabled", "sampleQuestions", "mediaUrlsJson", "createdBy", "createdAt", "updatedAt" ' +
     'FROM "KnowledgeEntry" WHERE "tenantId" = $1' +
     (onlyActive ? ' AND "isActive" = true' : "") +
     ' ORDER BY "updatedAt" DESC LIMIT 200';
-  const rows = await query<KnowledgeEntryRecord>(sql, [tenantId]);
+  const rows = await query<KnowledgeEntryRow>(sql, [tenantId]);
+  const mapped = rows.map(mapKnowledgeEntryRow);
   if (onlyActive) {
-    await kvPutRaw(aiKbActiveCacheKey(tenantId), JSON.stringify(rows), AI_CACHE_TTL_S);
+    await kvPutRaw(aiKbActiveCacheKey(tenantId), JSON.stringify(mapped), AI_CACHE_TTL_S);
   }
-  return rows;
+  return mapped;
 }
 
 export async function createKnowledgeEntry(input: {
@@ -315,12 +340,14 @@ export async function createKnowledgeEntry(input: {
   keywords?: string;
   directReplyEnabled?: boolean;
   sampleQuestions?: string;
+  mediaUrls?: unknown;
   createdBy?: string | null;
 }): Promise<KnowledgeEntryRecord> {
-  const row = await queryOne<KnowledgeEntryRecord>(
-    'INSERT INTO "KnowledgeEntry" (id, "tenantId", title, category, content, keywords, "directReplyEnabled", "sampleQuestions", "createdBy") ' +
-      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) " +
-      'RETURNING id, "tenantId", title, category, content, keywords, "isActive", "directReplyEnabled", "sampleQuestions", "createdBy", "createdAt", "updatedAt"',
+  const mediaUrls = sanitizeKnowledgeMediaItems(input.mediaUrls);
+  const row = await queryOne<KnowledgeEntryRow>(
+    'INSERT INTO "KnowledgeEntry" (id, "tenantId", title, category, content, keywords, "directReplyEnabled", "sampleQuestions", "mediaUrlsJson", "createdBy") ' +
+      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) " +
+      'RETURNING id, "tenantId", title, category, content, keywords, "isActive", "directReplyEnabled", "sampleQuestions", "mediaUrlsJson", "createdBy", "createdAt", "updatedAt"',
     [
       uuidv7(),
       input.tenantId,
@@ -330,17 +357,19 @@ export async function createKnowledgeEntry(input: {
       input.keywords?.trim() || "",
       Boolean(input.directReplyEnabled),
       input.sampleQuestions?.trim() || "",
+      JSON.stringify(mediaUrls),
       input.createdBy ?? null,
     ],
   );
   if (!row) throw new Error("Gagal menyimpan KnowledgeEntry");
+  const mapped = mapKnowledgeEntryRow(row);
   await kvDelete(aiKbActiveCacheKey(input.tenantId));
   import("./kbIndexer")
     .then(({ enqueueRagIndexJob }) =>
-      enqueueRagIndexJob({ tenantId: input.tenantId, sourceId: row.id }),
+      enqueueRagIndexJob({ tenantId: input.tenantId, sourceId: mapped.id }),
     )
     .catch(() => {});
-  return row;
+  return mapped;
 }
 
 export class DuplicateKnowledgeTitleError extends Error {
@@ -365,6 +394,7 @@ export interface UpdateKnowledgeEntryInput {
   isActive?: boolean;
   directReplyEnabled?: boolean;
   sampleQuestions?: string;
+  mediaUrls?: unknown;
 }
 
 export async function updateKnowledgeEntry(
@@ -372,8 +402,8 @@ export async function updateKnowledgeEntry(
   id: string,
   input: UpdateKnowledgeEntryInput,
 ): Promise<KnowledgeEntryRecord | null> {
-  const existing = await queryOne<KnowledgeEntryRecord>(
-    'SELECT id, "tenantId", title, category, content, keywords, "isActive", "directReplyEnabled", "sampleQuestions", "createdBy", "createdAt", "updatedAt" ' +
+  const existing = await queryOne<KnowledgeEntryRow>(
+    'SELECT id, "tenantId", title, category, content, keywords, "isActive", "directReplyEnabled", "sampleQuestions", "mediaUrlsJson", "createdBy", "createdAt", "updatedAt" ' +
       'FROM "KnowledgeEntry" WHERE id = $1 AND "tenantId" = $2 LIMIT 1',
     [id, tenantId],
   );
@@ -393,6 +423,10 @@ export async function updateKnowledgeEntry(
     input.sampleQuestions !== undefined
       ? input.sampleQuestions.trim()
       : existing.sampleQuestions ?? "";
+  const nextMediaUrls =
+    input.mediaUrls !== undefined
+      ? sanitizeKnowledgeMediaItems(input.mediaUrls)
+      : parseKnowledgeMediaJson(existing.mediaUrlsJson);
 
   if (nextDirectReply) {
     const check = evaluateDirectReplySuitability({
@@ -415,11 +449,11 @@ export async function updateKnowledgeEntry(
     if (dup) throw new DuplicateKnowledgeTitleError(nextTitle);
   }
 
-  const row = await queryOne<KnowledgeEntryRecord>(
+  const row = await queryOne<KnowledgeEntryRow>(
     'UPDATE "KnowledgeEntry" ' +
-      'SET title = $1, category = $2, content = $3, keywords = $4, "isActive" = $5, "directReplyEnabled" = $6, "sampleQuestions" = $7, "updatedAt" = NOW() ' +
-      'WHERE id = $8 AND "tenantId" = $9 ' +
-      'RETURNING id, "tenantId", title, category, content, keywords, "isActive", "directReplyEnabled", "sampleQuestions", "createdBy", "createdAt", "updatedAt"',
+      'SET title = $1, category = $2, content = $3, keywords = $4, "isActive" = $5, "directReplyEnabled" = $6, "sampleQuestions" = $7, "mediaUrlsJson" = $8, "updatedAt" = NOW() ' +
+      'WHERE id = $9 AND "tenantId" = $10 ' +
+      'RETURNING id, "tenantId", title, category, content, keywords, "isActive", "directReplyEnabled", "sampleQuestions", "mediaUrlsJson", "createdBy", "createdAt", "updatedAt"',
     [
       nextTitle,
       nextCategory,
@@ -428,18 +462,20 @@ export async function updateKnowledgeEntry(
       nextIsActive,
       nextDirectReply,
       nextSampleQuestions,
+      JSON.stringify(nextMediaUrls),
       id,
       tenantId,
     ],
   );
   if (!row) return null;
+  const mapped = mapKnowledgeEntryRow(row);
   await kvDelete(aiKbActiveCacheKey(tenantId));
   import("./kbIndexer")
     .then(({ enqueueRagIndexJob }) =>
-      enqueueRagIndexJob({ tenantId, sourceId: row.id }),
+      enqueueRagIndexJob({ tenantId, sourceId: mapped.id }),
     )
     .catch(() => {});
-  return row;
+  return mapped;
 }
 
 export async function deleteKnowledgeEntry(tenantId: string, id: string): Promise<boolean> {
