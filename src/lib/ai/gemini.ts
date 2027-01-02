@@ -5,6 +5,9 @@ import { markWorkSignal } from "@/lib/workSignal";
 import { getTenantConfig } from "@/lib/tenantConfig";
 import { getDailyFxRate } from "./fxRate";
 import {
+  DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR,
+  DEFAULT_AI_MEDIA_CREDIT_COST,
+  DEFAULT_AI_MEDIA_SURCHARGE_IDR,
   listLlmModelMappings,
   normalizeUsageWeight,
   resolveEffectiveAiPricing,
@@ -64,6 +67,10 @@ export async function recordAiUsage(input: {
   outputPreview?: string | null;
   weight?: number;
   walletChargedIdr?: number;
+  mediaCount?: number;
+  mediaSurchargePerUnitIdr?: number;
+  mediaCreditPerUnit?: number;
+  overrideBaseCostIdr?: number;
 }): Promise<void> {
   try {
     const id = uuidv7();
@@ -158,11 +165,44 @@ export async function recordAiUsage(input: {
         sellUsdToIdrRate,
       });
 
-      costUsd = breakdown.sellCostUsd;
-      costIdr = breakdown.sellCostIdr;
-      realCostUsd = breakdown.realCostUsd;
-      realCostIdr = breakdown.realCostIdr;
-      profitIdr = breakdown.profitIdr;
+      const mediaCount = Math.max(0, Math.trunc(Number(input.mediaCount ?? 0)));
+      const mediaSurchargePerUnitIdr =
+        typeof input.mediaSurchargePerUnitIdr === "number" && Number.isFinite(input.mediaSurchargePerUnitIdr)
+          ? Math.max(0, Math.round(input.mediaSurchargePerUnitIdr))
+          : input.feature === "faq_instant"
+            ? (pricing.aiFaqMediaSurchargeIdr ?? DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR)
+            : (pricing.aiMediaSurchargeIdr ?? DEFAULT_AI_MEDIA_SURCHARGE_IDR);
+      const mediaSurchargeIdr = mediaCount * mediaSurchargePerUnitIdr;
+      const mediaCreditPerUnit =
+        input.feature === "faq_instant"
+          ? 0
+          : typeof input.mediaCreditPerUnit === "number" && Number.isFinite(input.mediaCreditPerUnit)
+            ? Math.max(0, input.mediaCreditPerUnit)
+            : (pricing.aiMediaCreditCost ?? DEFAULT_AI_MEDIA_CREDIT_COST);
+      const mediaCreditBonus =
+        mediaCount > 0 ? Math.round(mediaCount * mediaCreditPerUnit * 100) / 100 : 0;
+      if (mediaCreditBonus > 0) {
+        weight = normalizeUsageWeight(weight + mediaCreditBonus, weight);
+      }
+
+      const useOverrideBase =
+        typeof input.overrideBaseCostIdr === "number" && Number.isFinite(input.overrideBaseCostIdr);
+      const baseSellCostIdr = useOverrideBase
+        ? Math.max(0, Math.round(input.overrideBaseCostIdr!))
+        : breakdown.sellCostIdr;
+      const baseRealCostIdr = useOverrideBase ? 0 : breakdown.realCostIdr;
+      const baseRealCostUsd = useOverrideBase ? 0 : breakdown.realCostUsd;
+      const baseSellCostUsd = useOverrideBase
+        ? (sellUsdToIdrRate > 0 ? Number((baseSellCostIdr / sellUsdToIdrRate).toFixed(6)) : 0)
+        : breakdown.sellCostUsd;
+      const mediaSurchargeUsd =
+        sellUsdToIdrRate > 0 ? Number((mediaSurchargeIdr / sellUsdToIdrRate).toFixed(6)) : 0;
+
+      costUsd = Number((baseSellCostUsd + mediaSurchargeUsd).toFixed(6));
+      costIdr = baseSellCostIdr + mediaSurchargeIdr;
+      realCostUsd = baseRealCostUsd;
+      realCostIdr = baseRealCostIdr;
+      profitIdr = costIdr - realCostIdr;
       fxBaseRate = baseUsdToIdrRate;
       fxSellRate = sellUsdToIdrRate;
 
@@ -186,10 +226,19 @@ export async function recordAiUsage(input: {
         realCostUsd,
         realCostIdr,
         profitIdr,
-        modelMarginIdr: breakdown.modelMarginIdr,
-        markupMarginIdr: breakdown.markupMarginIdr,
-        fxBufferProfitIdr: breakdown.fxBufferProfitIdr,
-        marginPercent: breakdown.marginPercent,
+        modelMarginIdr: useOverrideBase ? 0 : breakdown.modelMarginIdr,
+        markupMarginIdr: useOverrideBase ? 0 : breakdown.markupMarginIdr,
+        fxBufferProfitIdr: useOverrideBase ? 0 : breakdown.fxBufferProfitIdr,
+        marginPercent: costIdr > 0 ? Math.round((profitIdr / costIdr) * 10000) / 100 : 0,
+        ...(mediaCount > 0
+          ? {
+              mediaCount,
+              mediaSurchargePerUnitIdr,
+              mediaSurchargeIdr,
+              mediaCreditPerUnit,
+              mediaCreditBonus,
+            }
+          : {}),
       });
     } catch {
       // best-effort snapshot

@@ -546,6 +546,31 @@ export function sanitizeAiErrorForTenant(errorMessage: string | null): string | 
 export const DEFAULT_MONTHLY_SPEND_CAP_IDR = 500_000;
 export const DEFAULT_CHAT_SUMMARY_CREDIT_COST = 2;
 export const DEFAULT_AI_INSIGHTS_CREDIT_COST = 5;
+export const DEFAULT_AI_MEDIA_SURCHARGE_IDR = 150;
+export const DEFAULT_AI_MEDIA_CREDIT_COST = 1;
+export const DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR = 50;
+
+export const MAX_MEDIA_SURCHARGE_IDR = 100_000;
+export const MAX_MEDIA_CREDIT_COST = 10;
+
+/** Normalize media surcharge in IDR (integer clamped [0, 100_000]; empty/null -> null). */
+export function normalizeMediaSurchargeIdr(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "string" && raw.trim() === "") return null;
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(MAX_MEDIA_SURCHARGE_IDR, Math.round(n)));
+}
+
+/** Normalize media credit bonus per sent image (2 decimals clamped [0, 10]; empty/null -> null). */
+export function normalizeMediaCreditCost(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "string" && raw.trim() === "") return null;
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n)) return null;
+  const clamped = Math.max(0, Math.min(MAX_MEDIA_CREDIT_COST, n));
+  return Math.round(clamped * 100) / 100;
+}
 
 /** Normalize feature credit cost (rounded to 2 decimals, clamped to [0, 50]; empty/null -> null). */
 export function normalizeFeatureCreditCost(raw: unknown): number | null {
@@ -573,6 +598,9 @@ export interface AiPricingRule {
   monthlySpendCapIdr?: number | null;
   chatSummaryCreditCost?: number | null;
   aiInsightsCreditCost?: number | null;
+  aiMediaSurchargeIdr?: number | null;
+  aiMediaCreditCost?: number | null;
+  aiFaqMediaSurchargeIdr?: number | null;
   defaultModelId?: string | null;
   fallbackModelId?: string | null;
   fxRateMode?: "auto_bank" | "manual";
@@ -597,6 +625,9 @@ export interface EffectiveAiPricing {
   monthlySpendCapIdr?: number | null;
   chatSummaryCreditCost?: number;
   aiInsightsCreditCost?: number;
+  aiMediaSurchargeIdr?: number;
+  aiMediaCreditCost?: number;
+  aiFaqMediaSurchargeIdr?: number;
   defaultModelId?: string | null;
   fallbackModelId?: string | null;
   fxRateMode?: "auto_bank" | "manual";
@@ -610,7 +641,7 @@ export interface EffectiveAiPricing {
 
 const PRICING_RULE_COLUMNS =
   'id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", ' +
-  '"monthlySpendCapIdr", "chatSummaryCreditCost", "aiInsightsCreditCost", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", ' +
+  '"monthlySpendCapIdr", "chatSummaryCreditCost", "aiInsightsCreditCost", "aiMediaSurchargeIdr", "aiMediaCreditCost", "aiFaqMediaSurchargeIdr", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", ' +
   '"baseUsdToIdrRate", "fxRateType", "fxFetchedDate", "fxFetchedAt", notes, "createdAt", "updatedAt"';
 
 const GLOBAL_PRICING_ID = "00000000-0000-7000-8000-000000000950";
@@ -629,6 +660,7 @@ export async function listAiPricingRules(): Promise<{
     const rows = await query<AiPricingRule>(
       'SELECT r.id, r."tenantId", t.name AS "tenantName", r."usdToIdrRate", r."markupPercent", ' +
         'r."overrideInputPer1MUsd", r."overrideOutputPer1MUsd", r."monthlySpendCapIdr", r."chatSummaryCreditCost", r."aiInsightsCreditCost", ' +
+        'r."aiMediaSurchargeIdr", r."aiMediaCreditCost", r."aiFaqMediaSurchargeIdr", ' +
         'r."defaultModelId", r."fallbackModelId", r."fxRateMode", r."fxBankCode", r."fxBufferPercent", ' +
         'r."baseUsdToIdrRate", r."fxRateType", r."fxFetchedDate", r."fxFetchedAt", ' +
         'r.notes, r."createdAt", r."updatedAt" ' +
@@ -647,6 +679,9 @@ export async function listAiPricingRules(): Promise<{
       monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
       chatSummaryCreditCost: DEFAULT_CHAT_SUMMARY_CREDIT_COST,
       aiInsightsCreditCost: DEFAULT_AI_INSIGHTS_CREDIT_COST,
+      aiMediaSurchargeIdr: DEFAULT_AI_MEDIA_SURCHARGE_IDR,
+      aiMediaCreditCost: DEFAULT_AI_MEDIA_CREDIT_COST,
+      aiFaqMediaSurchargeIdr: DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR,
       defaultModelId: null,
       fallbackModelId: null,
       fxRateMode: "auto_bank",
@@ -678,6 +713,9 @@ export async function listAiPricingRules(): Promise<{
         monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
         chatSummaryCreditCost: DEFAULT_CHAT_SUMMARY_CREDIT_COST,
         aiInsightsCreditCost: DEFAULT_AI_INSIGHTS_CREDIT_COST,
+        aiMediaSurchargeIdr: DEFAULT_AI_MEDIA_SURCHARGE_IDR,
+        aiMediaCreditCost: DEFAULT_AI_MEDIA_CREDIT_COST,
+        aiFaqMediaSurchargeIdr: DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR,
         defaultModelId: null,
         fallbackModelId: null,
         fxRateMode: "auto_bank",
@@ -705,6 +743,9 @@ export async function upsertAiPricingRule(input: {
   monthlySpendCapIdr?: number | null;
   chatSummaryCreditCost?: number | null;
   aiInsightsCreditCost?: number | null;
+  aiMediaSurchargeIdr?: number | null;
+  aiMediaCreditCost?: number | null;
+  aiFaqMediaSurchargeIdr?: number | null;
   defaultModelId?: string | null;
   fallbackModelId?: string | null;
   fxRateMode?: "auto_bank" | "manual";
@@ -753,17 +794,34 @@ export async function upsertAiPricingRule(input: {
         ? normalizeFeatureCreditCost(prevGlobal?.aiInsightsCreditCost)
         : normalizeFeatureCreditCost(input.aiInsightsCreditCost)) ??
       DEFAULT_AI_INSIGHTS_CREDIT_COST;
+    const aiMediaSurchargeIdr =
+      (input.aiMediaSurchargeIdr === undefined
+        ? normalizeMediaSurchargeIdr(prevGlobal?.aiMediaSurchargeIdr)
+        : normalizeMediaSurchargeIdr(input.aiMediaSurchargeIdr)) ??
+      DEFAULT_AI_MEDIA_SURCHARGE_IDR;
+    const aiMediaCreditCost =
+      (input.aiMediaCreditCost === undefined
+        ? normalizeMediaCreditCost(prevGlobal?.aiMediaCreditCost)
+        : normalizeMediaCreditCost(input.aiMediaCreditCost)) ??
+      DEFAULT_AI_MEDIA_CREDIT_COST;
+    const aiFaqMediaSurchargeIdr =
+      (input.aiFaqMediaSurchargeIdr === undefined
+        ? normalizeMediaSurchargeIdr(prevGlobal?.aiFaqMediaSurchargeIdr)
+        : normalizeMediaSurchargeIdr(input.aiFaqMediaSurchargeIdr)) ??
+      DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR;
     const saved =
       (await queryOne<AiPricingRule>(
-        'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "chatSummaryCreditCost", "aiInsightsCreditCost", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
-          "VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW()) " +
+        'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "chatSummaryCreditCost", "aiInsightsCreditCost", "aiMediaSurchargeIdr", "aiMediaCreditCost", "aiFaqMediaSurchargeIdr", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
+          "VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NOW(), NOW()) " +
           'ON CONFLICT (id) DO UPDATE SET "usdToIdrRate" = EXCLUDED."usdToIdrRate", "markupPercent" = EXCLUDED."markupPercent", ' +
           '"overrideInputPer1MUsd" = EXCLUDED."overrideInputPer1MUsd", "overrideOutputPer1MUsd" = EXCLUDED."overrideOutputPer1MUsd", ' +
-          '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "chatSummaryCreditCost" = EXCLUDED."chatSummaryCreditCost", "aiInsightsCreditCost" = EXCLUDED."aiInsightsCreditCost", "defaultModelId" = EXCLUDED."defaultModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", ' +
+          '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "chatSummaryCreditCost" = EXCLUDED."chatSummaryCreditCost", "aiInsightsCreditCost" = EXCLUDED."aiInsightsCreditCost", ' +
+          '"aiMediaSurchargeIdr" = EXCLUDED."aiMediaSurchargeIdr", "aiMediaCreditCost" = EXCLUDED."aiMediaCreditCost", "aiFaqMediaSurchargeIdr" = EXCLUDED."aiFaqMediaSurchargeIdr", ' +
+          '"defaultModelId" = EXCLUDED."defaultModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", ' +
           '"fxRateMode" = EXCLUDED."fxRateMode", "fxBankCode" = EXCLUDED."fxBankCode", "fxBufferPercent" = EXCLUDED."fxBufferPercent", ' +
           'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
           `RETURNING ${PRICING_RULE_COLUMNS}`,
-        [GLOBAL_PRICING_ID, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, chatSummaryCreditCost, aiInsightsCreditCost, defaultModelId, fallbackModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
+        [GLOBAL_PRICING_ID, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, chatSummaryCreditCost, aiInsightsCreditCost, aiMediaSurchargeIdr, aiMediaCreditCost, aiFaqMediaSurchargeIdr, defaultModelId, fallbackModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
       )) ?? null;
     if (saved) {
       await kvDelete(PRICING_RULES_CACHE_KEY);
@@ -790,17 +848,31 @@ export async function upsertAiPricingRule(input: {
     input.aiInsightsCreditCost === undefined
       ? normalizeFeatureCreditCost(prevTenant?.aiInsightsCreditCost)
       : normalizeFeatureCreditCost(input.aiInsightsCreditCost);
+  const aiMediaSurchargeIdr =
+    input.aiMediaSurchargeIdr === undefined
+      ? normalizeMediaSurchargeIdr(prevTenant?.aiMediaSurchargeIdr)
+      : normalizeMediaSurchargeIdr(input.aiMediaSurchargeIdr);
+  const aiMediaCreditCost =
+    input.aiMediaCreditCost === undefined
+      ? normalizeMediaCreditCost(prevTenant?.aiMediaCreditCost)
+      : normalizeMediaCreditCost(input.aiMediaCreditCost);
+  const aiFaqMediaSurchargeIdr =
+    input.aiFaqMediaSurchargeIdr === undefined
+      ? normalizeMediaSurchargeIdr(prevTenant?.aiFaqMediaSurchargeIdr)
+      : normalizeMediaSurchargeIdr(input.aiFaqMediaSurchargeIdr);
   const savedTenant =
     (await queryOne<AiPricingRule>(
-      'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "chatSummaryCreditCost", "aiInsightsCreditCost", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), NOW()) " +
+      'INSERT INTO "AiPricingRule" (id, "tenantId", "usdToIdrRate", "markupPercent", "overrideInputPer1MUsd", "overrideOutputPer1MUsd", "monthlySpendCapIdr", "chatSummaryCreditCost", "aiInsightsCreditCost", "aiMediaSurchargeIdr", "aiMediaCreditCost", "aiFaqMediaSurchargeIdr", "defaultModelId", "fallbackModelId", "fxRateMode", "fxBankCode", "fxBufferPercent", notes, "createdAt", "updatedAt") ' +
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NOW(), NOW()) " +
         'ON CONFLICT ("tenantId") DO UPDATE SET "usdToIdrRate" = EXCLUDED."usdToIdrRate", "markupPercent" = EXCLUDED."markupPercent", ' +
         '"overrideInputPer1MUsd" = EXCLUDED."overrideInputPer1MUsd", "overrideOutputPer1MUsd" = EXCLUDED."overrideOutputPer1MUsd", ' +
-        '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "chatSummaryCreditCost" = EXCLUDED."chatSummaryCreditCost", "aiInsightsCreditCost" = EXCLUDED."aiInsightsCreditCost", "defaultModelId" = EXCLUDED."defaultModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", ' +
+        '"monthlySpendCapIdr" = EXCLUDED."monthlySpendCapIdr", "chatSummaryCreditCost" = EXCLUDED."chatSummaryCreditCost", "aiInsightsCreditCost" = EXCLUDED."aiInsightsCreditCost", ' +
+        '"aiMediaSurchargeIdr" = EXCLUDED."aiMediaSurchargeIdr", "aiMediaCreditCost" = EXCLUDED."aiMediaCreditCost", "aiFaqMediaSurchargeIdr" = EXCLUDED."aiFaqMediaSurchargeIdr", ' +
+        '"defaultModelId" = EXCLUDED."defaultModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", ' +
         '"fxRateMode" = EXCLUDED."fxRateMode", "fxBankCode" = EXCLUDED."fxBankCode", "fxBufferPercent" = EXCLUDED."fxBufferPercent", ' +
         'notes = EXCLUDED.notes, "updatedAt" = NOW() ' +
         `RETURNING ${PRICING_RULE_COLUMNS}`,
-      [uuidv7(), input.tenantId, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, chatSummaryCreditCost, aiInsightsCreditCost, defaultModelId, fallbackModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
+      [uuidv7(), input.tenantId, usdToIdrRate, markupPercent, ovIn, ovOut, spendCap, chatSummaryCreditCost, aiInsightsCreditCost, aiMediaSurchargeIdr, aiMediaCreditCost, aiFaqMediaSurchargeIdr, defaultModelId, fallbackModelId, fxRateMode, fxBankCode, fxBufferPercent, notes],
     )) ?? null;
   if (savedTenant) {
     await kvDelete(PRICING_RULES_CACHE_KEY);
@@ -854,6 +926,15 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
     const globalAiInsightsCost =
       normalizeFeatureCreditCost(globalRule?.aiInsightsCreditCost) ??
       DEFAULT_AI_INSIGHTS_CREDIT_COST;
+    const globalMediaSurchargeIdr =
+      normalizeMediaSurchargeIdr(globalRule?.aiMediaSurchargeIdr) ??
+      DEFAULT_AI_MEDIA_SURCHARGE_IDR;
+    const globalMediaCreditCost =
+      normalizeMediaCreditCost(globalRule?.aiMediaCreditCost) ??
+      DEFAULT_AI_MEDIA_CREDIT_COST;
+    const globalFaqMediaSurchargeIdr =
+      normalizeMediaSurchargeIdr(globalRule?.aiFaqMediaSurchargeIdr) ??
+      DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR;
     if (tenantRule) {
       const cap =
         tenantRule.monthlySpendCapIdr === 0
@@ -874,6 +955,15 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
         aiInsightsCreditCost:
           normalizeFeatureCreditCost(tenantRule.aiInsightsCreditCost) ??
           globalAiInsightsCost,
+        aiMediaSurchargeIdr:
+          normalizeMediaSurchargeIdr(tenantRule.aiMediaSurchargeIdr) ??
+          globalMediaSurchargeIdr,
+        aiMediaCreditCost:
+          normalizeMediaCreditCost(tenantRule.aiMediaCreditCost) ??
+          globalMediaCreditCost,
+        aiFaqMediaSurchargeIdr:
+          normalizeMediaSurchargeIdr(tenantRule.aiFaqMediaSurchargeIdr) ??
+          globalFaqMediaSurchargeIdr,
         defaultModelId: tenantRule.defaultModelId ?? globalRule?.defaultModelId ?? null,
         fallbackModelId: tenantRule.fallbackModelId ?? globalRule?.fallbackModelId ?? null,
         fxRateMode: tenantRule.fxRateMode ?? globalRule?.fxRateMode ?? "auto_bank",
@@ -895,6 +985,9 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
         monthlySpendCapIdr: globalCap,
         chatSummaryCreditCost: globalChatSummaryCost,
         aiInsightsCreditCost: globalAiInsightsCost,
+        aiMediaSurchargeIdr: globalMediaSurchargeIdr,
+        aiMediaCreditCost: globalMediaCreditCost,
+        aiFaqMediaSurchargeIdr: globalFaqMediaSurchargeIdr,
         defaultModelId: globalRule.defaultModelId ?? null,
         fallbackModelId: globalRule.fallbackModelId ?? null,
         fxRateMode: globalRule.fxRateMode ?? "auto_bank",
@@ -918,6 +1011,9 @@ export async function resolveEffectiveAiPricing(tenantId: string): Promise<Effec
     monthlySpendCapIdr: DEFAULT_MONTHLY_SPEND_CAP_IDR,
     chatSummaryCreditCost: DEFAULT_CHAT_SUMMARY_CREDIT_COST,
     aiInsightsCreditCost: DEFAULT_AI_INSIGHTS_CREDIT_COST,
+    aiMediaSurchargeIdr: DEFAULT_AI_MEDIA_SURCHARGE_IDR,
+    aiMediaCreditCost: DEFAULT_AI_MEDIA_CREDIT_COST,
+    aiFaqMediaSurchargeIdr: DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR,
     defaultModelId: null,
     fxRateMode: "auto_bank",
     fxBankCode: "bca",
@@ -978,6 +1074,27 @@ function buildRuleDiffSummary(prev: AiPricingRule | null, next: AiPricingRule): 
       v === 0 ? "Gratis (0 kredit)" : v == null ? "Ikut global" : `${v} kredit`;
     parts.push(
       `Biaya AI Insights: ${fmtCost(prev.aiInsightsCreditCost)} -> ${fmtCost(next.aiInsightsCreditCost)}`,
+    );
+  }
+  if ((prev.aiMediaSurchargeIdr ?? null) !== (next.aiMediaSurchargeIdr ?? null)) {
+    const fmtIdr = (v: number | null | undefined) =>
+      v == null ? "Ikut global" : formatIdrPlain(v);
+    parts.push(
+      `Surcharge Gambar AI: ${fmtIdr(prev.aiMediaSurchargeIdr)} -> ${fmtIdr(next.aiMediaSurchargeIdr)}`,
+    );
+  }
+  if ((prev.aiMediaCreditCost ?? null) !== (next.aiMediaCreditCost ?? null)) {
+    const fmtCost = (v: number | null | undefined) =>
+      v === 0 ? "0 kredit" : v == null ? "Ikut global" : `${v} kredit`;
+    parts.push(
+      `Kredit Gambar AI: ${fmtCost(prev.aiMediaCreditCost)} -> ${fmtCost(next.aiMediaCreditCost)}`,
+    );
+  }
+  if ((prev.aiFaqMediaSurchargeIdr ?? null) !== (next.aiFaqMediaSurchargeIdr ?? null)) {
+    const fmtIdr = (v: number | null | undefined) =>
+      v == null ? "Ikut global" : formatIdrPlain(v);
+    parts.push(
+      `Surcharge Gambar FAQ Instan: ${fmtIdr(prev.aiFaqMediaSurchargeIdr)} -> ${fmtIdr(next.aiFaqMediaSurchargeIdr)}`,
     );
   }
   return parts.length > 0 ? parts.join("; ") : null;

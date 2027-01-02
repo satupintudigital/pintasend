@@ -184,4 +184,90 @@ describe("recordAiUsage", () => {
     expect(snapshot.realInputPer1MUsd).toBe(1.5);
     expect(snapshot.realOutputPer1MUsd).toBe(7.5);
   });
+
+  it("adds media surcharge and credit bonus for auto_reply and charges faq_instant media only", async () => {
+    mocks.listLlmModelMappings.mockResolvedValue([
+      {
+        id: "basic",
+        provider: "google",
+        realModel: "gemini-3.1-flash-lite",
+        displayName: "Basic LLM",
+        inputCostPer1MUsd: 5,
+        outputCostPer1MUsd: 10,
+        realInputCostPer1MUsd: 0.25,
+        realOutputCostPer1MUsd: 1.5,
+        isDefault: true,
+        baseUrl: null,
+        apiKeyEnv: null,
+        isActive: true,
+        aiWeight: 1,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    mocks.resolveEffectiveAiPricing.mockResolvedValue({
+      source: "global",
+      usdToIdrRate: 16000,
+      baseUsdToIdrRate: 16000,
+      markupPercent: 0,
+      overrideInputPer1MUsd: null,
+      overrideOutputPer1MUsd: null,
+      aiMediaSurchargeIdr: 150,
+      aiMediaCreditCost: 1,
+      aiFaqMediaSurchargeIdr: 50,
+      fxRateMode: "manual",
+      fxBankCode: "bca",
+      fxRateType: null,
+      fxBufferPercent: 0,
+      fxFetchedDate: null,
+      fxFetchedAt: null,
+    });
+
+    await recordAiUsage({
+      tenantId: "t1",
+      feature: "auto_reply",
+      model: "gemini-3.1-flash-lite",
+      usage: { promptTokens: 2000, candidatesTokens: 200, totalTokens: 2200 },
+      latencyMs: 500,
+      status: "success",
+      mediaCount: 2,
+    });
+
+    const autoParams = mocks.query.mock.calls[0][1] as unknown[];
+    // token sell = (2000*5 + 200*10)/1e6 * 16000 = 192 IDR; + 2*150 = 492 IDR
+    expect(autoParams[16]).toBe(492);
+    // weight = 1 + 2*1 = 3
+    expect(autoParams[22]).toBe(3);
+    const autoSnap = JSON.parse(String(autoParams[24])) as Record<string, unknown>;
+    expect(autoSnap.mediaCount).toBe(2);
+    expect(autoSnap.mediaSurchargeIdr).toBe(300);
+    expect(autoSnap.mediaCreditBonus).toBe(2);
+    expect(mocks.bumpMonthlyAiSpendCache).toHaveBeenCalledWith("t1", 492);
+
+    mocks.query.mockClear();
+    mocks.bumpMonthlyAiSpendCache.mockClear();
+
+    await recordAiUsage({
+      tenantId: "t1",
+      feature: "faq_instant",
+      provider: "local",
+      model: "exact_match",
+      usage: { promptTokens: 0, candidatesTokens: 0, totalTokens: 0 },
+      latencyMs: 5,
+      status: "success",
+      weight: 0,
+      mediaCount: 1,
+      overrideBaseCostIdr: 0,
+    });
+
+    const faqParams = mocks.query.mock.calls[0][1] as unknown[];
+    expect(faqParams[16]).toBe(50);
+    expect(faqParams[18]).toBe(0);
+    expect(faqParams[19]).toBe(50);
+    expect(faqParams[22]).toBe(0);
+    const faqSnap = JSON.parse(String(faqParams[24])) as Record<string, unknown>;
+    expect(faqSnap.mediaCount).toBe(1);
+    expect(faqSnap.mediaSurchargeIdr).toBe(50);
+    expect(mocks.bumpMonthlyAiSpendCache).toHaveBeenCalledWith("t1", 50);
+  });
 });

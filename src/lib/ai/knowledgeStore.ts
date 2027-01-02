@@ -53,6 +53,8 @@ export interface AiBotConfigRecord {
   fallbackModelId?: string | null;
   templateKey?: string | null;
   enabledIntegrations?: string[];
+  mediaReplyEnabled?: boolean;
+  maxMediaPerReply?: number;
 }
 
 export interface KnowledgeEntryRecord {
@@ -107,6 +109,8 @@ const DEFAULT_CONFIG: Omit<AiBotConfigRecord, "tenantId"> = {
   fallbackModelId: null,
   templateKey: null,
   enabledIntegrations: [],
+  mediaReplyEnabled: true,
+  maxMediaPerReply: 2,
 };
 
 function parseJsonStringArray(raw: string | null | undefined, fallback: string[]): string[] {
@@ -146,6 +150,14 @@ export async function getAiBotConfig(tenantId: string): Promise<AiBotConfigRecor
         enabledIntegrations: Array.isArray(parsed.enabledIntegrations)
           ? parsed.enabledIntegrations.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
           : [],
+        mediaReplyEnabled:
+          typeof parsed.mediaReplyEnabled === "boolean"
+            ? parsed.mediaReplyEnabled
+            : DEFAULT_CONFIG.mediaReplyEnabled,
+        maxMediaPerReply:
+          typeof parsed.maxMediaPerReply === "number" && Number.isFinite(parsed.maxMediaPerReply)
+            ? Math.max(0, Math.min(2, Math.trunc(parsed.maxMediaPerReply)))
+            : DEFAULT_CONFIG.maxMediaPerReply,
       };
     } catch {}
   }
@@ -168,9 +180,11 @@ export async function getAiBotConfig(tenantId: string): Promise<AiBotConfigRecor
     fallbackModelId: string | null;
     templateKey: string | null;
     enabledIntegrationsJson: string;
+    mediaReplyEnabled?: boolean | null;
+    maxMediaPerReply?: number | null;
   }>(
     'SELECT "tenantId", "isActive", "personaName", "systemPrompt", "escalationMessage", "escalationKeywordsJson", "channelsJson", ' +
-      '"fallbackMenuEnabled", "fallbackMenuGreeting", "fallbackMenuMediaUrl", "fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode", "primaryModelId", "fallbackModelId", "templateKey", "enabledIntegrationsJson" ' +
+      '"fallbackMenuEnabled", "fallbackMenuGreeting", "fallbackMenuMediaUrl", "fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode", "primaryModelId", "fallbackModelId", "templateKey", "enabledIntegrationsJson", "mediaReplyEnabled", "maxMediaPerReply" ' +
       'FROM "AiBotConfig" WHERE "tenantId" = $1 LIMIT 1',
     [tenantId],
   );
@@ -196,6 +210,12 @@ export async function getAiBotConfig(tenantId: string): Promise<AiBotConfigRecor
         fallbackModelId: row.fallbackModelId || null,
         templateKey: row.templateKey || null,
         enabledIntegrations: parseJsonStringArray(row.enabledIntegrationsJson, []),
+        mediaReplyEnabled:
+          typeof row.mediaReplyEnabled === "boolean" ? row.mediaReplyEnabled : true,
+        maxMediaPerReply:
+          typeof row.maxMediaPerReply === "number" && Number.isFinite(row.maxMediaPerReply)
+            ? Math.max(0, Math.min(2, Math.trunc(row.maxMediaPerReply)))
+            : 2,
       };
   await kvPutRaw(aiBotCacheKey(tenantId), JSON.stringify(result), AI_CACHE_TTL_S);
   return result;
@@ -267,12 +287,20 @@ export async function upsertAiBotConfig(
             ),
           )
         : (current.enabledIntegrations ?? []),
+    mediaReplyEnabled:
+      typeof input.mediaReplyEnabled === "boolean"
+        ? input.mediaReplyEnabled
+        : (current.mediaReplyEnabled ?? true),
+    maxMediaPerReply:
+      typeof input.maxMediaPerReply === "number" && Number.isFinite(input.maxMediaPerReply)
+        ? Math.max(0, Math.min(2, Math.trunc(input.maxMediaPerReply)))
+        : (current.maxMediaPerReply ?? 2),
   };
 
   await query(
     'INSERT INTO "AiBotConfig" (id, "tenantId", "isActive", "personaName", "systemPrompt", "escalationMessage", "escalationKeywordsJson", "channelsJson", ' +
-      '"fallbackMenuEnabled", "fallbackMenuGreeting", "fallbackMenuMediaUrl", "fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode", "primaryModelId", "fallbackModelId", "templateKey", "enabledIntegrationsJson") ' +
-      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) " +
+      '"fallbackMenuEnabled", "fallbackMenuGreeting", "fallbackMenuMediaUrl", "fallbackMenuMediaType", "fallbackButtonsJson", "fallbackWhatsappMode", "primaryModelId", "fallbackModelId", "templateKey", "enabledIntegrationsJson", "mediaReplyEnabled", "maxMediaPerReply") ' +
+      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) " +
       'ON CONFLICT ("tenantId") DO UPDATE SET ' +
       '"isActive" = EXCLUDED."isActive", "personaName" = EXCLUDED."personaName", "systemPrompt" = EXCLUDED."systemPrompt", ' +
       '"escalationMessage" = EXCLUDED."escalationMessage", "escalationKeywordsJson" = EXCLUDED."escalationKeywordsJson", ' +
@@ -280,7 +308,8 @@ export async function upsertAiBotConfig(
       '"fallbackMenuGreeting" = EXCLUDED."fallbackMenuGreeting", "fallbackMenuMediaUrl" = EXCLUDED."fallbackMenuMediaUrl", ' +
       '"fallbackMenuMediaType" = EXCLUDED."fallbackMenuMediaType", "fallbackButtonsJson" = EXCLUDED."fallbackButtonsJson", ' +
       '"fallbackWhatsappMode" = EXCLUDED."fallbackWhatsappMode", "primaryModelId" = EXCLUDED."primaryModelId", "fallbackModelId" = EXCLUDED."fallbackModelId", ' +
-      '"templateKey" = EXCLUDED."templateKey", "enabledIntegrationsJson" = EXCLUDED."enabledIntegrationsJson", "updatedAt" = NOW()',
+      '"templateKey" = EXCLUDED."templateKey", "enabledIntegrationsJson" = EXCLUDED."enabledIntegrationsJson", ' +
+      '"mediaReplyEnabled" = EXCLUDED."mediaReplyEnabled", "maxMediaPerReply" = EXCLUDED."maxMediaPerReply", "updatedAt" = NOW()',
     [
       uuidv7(),
       tenantId,
@@ -300,6 +329,8 @@ export async function upsertAiBotConfig(
       next.fallbackModelId,
       next.templateKey ?? null,
       JSON.stringify(next.enabledIntegrations ?? []),
+      next.mediaReplyEnabled ?? true,
+      next.maxMediaPerReply ?? 2,
     ],
   );
   await kvPutRaw(aiBotCacheKey(tenantId), JSON.stringify(next), AI_CACHE_TTL_S);

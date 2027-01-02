@@ -3,7 +3,10 @@ import { query, queryOne } from "@/lib/db";
 import {
   AI_FEATURE_META,
   AI_FEATURES,
+  DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR,
   DEFAULT_AI_INSIGHTS_CREDIT_COST,
+  DEFAULT_AI_MEDIA_CREDIT_COST,
+  DEFAULT_AI_MEDIA_SURCHARGE_IDR,
   DEFAULT_CHAT_SUMMARY_CREDIT_COST,
   DEFAULT_TEXT_AI_FEATURES,
   isWithinFirstPaidPromo,
@@ -11,6 +14,8 @@ import {
   normalizeAiWeight,
   normalizeChatSummaryCreditCost,
   normalizeFeatureCreditCost,
+  normalizeMediaCreditCost,
+  normalizeMediaSurchargeIdr,
   normalizeUsageWeight,
   parseAllowedFeatures,
   resolveEffectiveAiPricing,
@@ -414,5 +419,55 @@ describe("ai_insights feature & credit cost pricing", () => {
       expect.stringContaining('INSERT INTO "AiPricingChangeLog"'),
       expect.arrayContaining([expect.stringContaining("Biaya AI Insights:")]),
     );
+  });
+
+  it("normalizes media pricing fields and resolves per-tenant overrides over global defaults", async () => {
+    expect(DEFAULT_AI_MEDIA_SURCHARGE_IDR).toBe(150);
+    expect(DEFAULT_AI_MEDIA_CREDIT_COST).toBe(1);
+    expect(DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR).toBe(50);
+
+    expect(normalizeMediaSurchargeIdr(-10)).toBe(0);
+    expect(normalizeMediaSurchargeIdr(150.7)).toBe(151);
+    expect(normalizeMediaSurchargeIdr(999_999)).toBe(100_000);
+    expect(normalizeMediaSurchargeIdr("")).toBeNull();
+    expect(normalizeMediaCreditCost(0.5)).toBe(0.5);
+    expect(normalizeMediaCreditCost(99)).toBe(10);
+    expect(normalizeMediaCreditCost(null)).toBeNull();
+
+    vi.mocked(query).mockResolvedValueOnce([
+      {
+        id: "global",
+        tenantId: null,
+        usdToIdrRate: 18000,
+        markupPercent: 10,
+        overrideInputPer1MUsd: null,
+        overrideOutputPer1MUsd: null,
+        aiMediaSurchargeIdr: 200,
+        aiMediaCreditCost: 1.5,
+        aiFaqMediaSurchargeIdr: 75,
+        notes: null,
+        createdAt: "",
+        updatedAt: "",
+      },
+      {
+        id: "t-custom",
+        tenantId: "tenant-vip",
+        usdToIdrRate: 18000,
+        markupPercent: 10,
+        overrideInputPer1MUsd: null,
+        overrideOutputPer1MUsd: null,
+        aiMediaSurchargeIdr: 300,
+        aiMediaCreditCost: null,
+        aiFaqMediaSurchargeIdr: 0,
+        notes: null,
+        createdAt: "",
+        updatedAt: "",
+      },
+    ]);
+
+    const resolved = await resolveEffectiveAiPricing("tenant-vip");
+    expect(resolved.aiMediaSurchargeIdr).toBe(300);
+    expect(resolved.aiMediaCreditCost).toBe(1.5);
+    expect(resolved.aiFaqMediaSurchargeIdr).toBe(0);
   });
 });
