@@ -80,6 +80,8 @@ interface AiConfigState {
   fallbackWhatsappMode: FallbackWhatsappMode;
   primaryModelId: string | null;
   fallbackModelId: string | null;
+  mediaReplyEnabled?: boolean;
+  maxMediaPerReply?: number;
 }
 
 interface KnowledgeEntry {
@@ -275,7 +277,10 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
     fallbackWhatsappMode: "text_menu",
     primaryModelId: null,
     fallbackModelId: null,
+    mediaReplyEnabled: true,
+    maxMediaPerReply: 2,
   });
+  const [hasMediaAddon, setHasMediaAddon] = useState(false);
   const [aiModels, setAiModels] = useState<
     Array<{ id: string; displayName: string; isDefault: boolean }>
   >([]);
@@ -556,6 +561,7 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
             data?: AiConfigState;
             canManage?: boolean;
             tenantName?: string;
+            hasMediaAddon?: boolean;
             error?: string;
           },
         })),
@@ -598,7 +604,10 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
           ...cfgData,
           primaryModelId: cfgData.primaryModelId ?? null,
           fallbackModelId: cfgData.fallbackModelId ?? null,
+          mediaReplyEnabled: cfgData.mediaReplyEnabled ?? true,
+          maxMediaPerReply: cfgData.maxMediaPerReply ?? 2,
         });
+        setHasMediaAddon(Boolean(cfgJson.hasMediaAddon));
         setKeywordsText((cfgData.escalationKeywords ?? []).join(", "));
         if (typeof cfgJson.canManage === "boolean") setCanManage(cfgJson.canManage);
         if (typeof cfgJson.tenantName === "string" && cfgJson.tenantName) {
@@ -2029,6 +2038,69 @@ export function AiKnowledgePanel({ initialRules }: { initialRules: BotRule[] }) 
                 Tips: sebutkan nama usaha, layanan utama, jam operasional, dan batasan yang jelas
                 agar jawaban AI tetap konsisten.
               </p>
+            </section>
+
+            {/* AI Media Reply (Gambar) */}
+            <section className={sectionClass}>
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-lg font-semibold tracking-tight text-fg">
+                      Balasan AI Bergambar (AI Media Reply)
+                    </h2>
+                    <Badge tone={hasMediaAddon ? "success" : "warning"}>
+                      {hasMediaAddon ? "Add-on Aktif" : "Perlu Add-on"}
+                    </Badge>
+                  </div>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-fg-muted">
+                    Izinkan AI menyertakan banner promo, foto kamar, atau katalog dari Knowledge Base
+                    secara otomatis. Hanya gambar yang berhasil terkirim yang dihitung biaya &amp;
+                    kredit tambahan.
+                  </p>
+                </div>
+                <ToggleSwitch
+                  checked={Boolean(config.mediaReplyEnabled)}
+                  disabled={!canManage || !hasMediaAddon}
+                  onChange={(next) => setConfig((p) => ({ ...p, mediaReplyEnabled: next }))}
+                  label="Aktifkan Gambar AI"
+                />
+              </div>
+
+              {!hasMediaAddon ? (
+                <div className="mt-4 rounded-xl border border-line bg-ink-2 p-3.5 text-xs text-fg-muted">
+                  Fitur ini membutuhkan add-on <strong className="text-fg">AI Media Reply</strong>{" "}
+                  (Rp 149.000/bulan). Hubungi admin platform atau aktifkan melalui menu Billing
+                  untuk membuka pengiriman gambar otomatis.
+                </div>
+              ) : (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-line-soft pt-4">
+                  <div className="min-w-0">
+                    <label htmlFor="max-media-per-reply" className={labelClass}>
+                      Maksimal Gambar per Balasan
+                    </label>
+                    <p className="text-[11px] text-fg-faint">
+                      Setiap gambar terkirim memotong 1 kuota pesan WhatsApp &amp; biaya media sesuai
+                      tarif akun Anda.
+                    </p>
+                  </div>
+                  <select
+                    id="max-media-per-reply"
+                    disabled={!canManage || !config.mediaReplyEnabled}
+                    value={String(config.maxMediaPerReply ?? 2)}
+                    onChange={(e) =>
+                      setConfig((p) => ({
+                        ...p,
+                        maxMediaPerReply: Number(e.target.value),
+                      }))
+                    }
+                    className={`${inputClass} w-auto min-w-[160px]`}
+                  >
+                    <option value="0">0 gambar (Teks saja)</option>
+                    <option value="1">Maks 1 gambar</option>
+                    <option value="2">Maks 2 gambar</option>
+                  </select>
+                </div>
+              )}
             </section>
 
             {/* Fallback Multimedia & Button Menu */}

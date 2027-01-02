@@ -27,4 +27,7 @@ export type GlobalPricingDraft = {
   spendCap: string;
   chatSummaryCreditCost: string;
   aiInsightsCreditCost: string;
+  aiMediaSurchargeIdr: string;
+  aiMediaCreditCost: string;
+  aiFaqMediaSurchargeIdr: string;
 };

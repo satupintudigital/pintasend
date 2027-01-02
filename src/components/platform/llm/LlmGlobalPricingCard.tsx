@@ -301,6 +301,60 @@ export function LlmGlobalPricingCard({
             </Field>
           </div>
         </fieldset>
+
+        {/* AI Media Reply (Gambar) */}
+        <fieldset>
+          <legend className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+            AI Media Reply (Gambar)
+          </legend>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <Field
+              label="Surcharge Gambar AI (Rp/gambar)"
+              hint="Default Rp 150/gambar terkirim (auto-reply LLM). Ikut diskon AI Wallet −35%."
+            >
+              <input
+                type="number"
+                inputMode="numeric"
+                min="0"
+                max="100000"
+                step="10"
+                value={draft.aiMediaSurchargeIdr}
+                onChange={(e) => onChange({ aiMediaSurchargeIdr: e.target.value })}
+                className={inputMonoCls}
+              />
+            </Field>
+            <Field
+              label="Kredit Tambahan / Gambar"
+              hint="Default +1 kredit AI per gambar terkirim (rentang 0–10)."
+            >
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                max="10"
+                step="0.5"
+                value={draft.aiMediaCreditCost}
+                onChange={(e) => onChange({ aiMediaCreditCost: e.target.value })}
+                className={inputMonoCls}
+              />
+            </Field>
+            <Field
+              label="Surcharge Gambar FAQ Instan (Rp)"
+              hint="Default Rp 50/gambar untuk FAQ Instan bergambar (tanpa gambar tetap gratis)."
+            >
+              <input
+                type="number"
+                inputMode="numeric"
+                min="0"
+                max="100000"
+                step="10"
+                value={draft.aiFaqMediaSurchargeIdr}
+                onChange={(e) => onChange({ aiFaqMediaSurchargeIdr: e.target.value })}
+                className={inputMonoCls}
+              />
+            </Field>
+          </div>
+        </fieldset>
       </div>
 
       <div className="flex flex-col-reverse gap-3 border-t border-line-soft p-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">

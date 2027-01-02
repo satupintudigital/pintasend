@@ -3,7 +3,11 @@ import { forbidden, hasPermission, parsePrincipal, unauthorized } from "@/lib/ab
 import { sanitizeFallbackButtons } from "@/lib/ai/buttonFallback";
 import { getAiBotConfig, upsertAiBotConfig } from "@/lib/ai/knowledgeStore";
 import { listLlmModelMappings } from "@/lib/ai/modelAliases";
+import { isPlatformDemoTenant } from "@/lib/ai/demoPersonaAccess";
+import { DEMO_UNLIMITED_PLAN_ID } from "@/lib/demoTrial";
 import { queryOne } from "@/lib/db";
+import { getTenantConfig } from "@/lib/tenantConfig";
+import { getTenantActivation } from "@/lib/tenantGate";
 
 export async function GET() {
   const principal = parsePrincipal(await auth());
@@ -13,16 +17,23 @@ export async function GET() {
   }
 
   try {
-    const [config, tenant] = await Promise.all([
+    const [config, tenant, tenantCfg, activation] = await Promise.all([
       getAiBotConfig(principal.tenantId),
       queryOne<{ name: string }>('SELECT name FROM "Tenant" WHERE id = $1 LIMIT 1', [
         principal.tenantId,
       ]).catch(() => null),
+      getTenantConfig(principal.tenantId).catch(() => null),
+      getTenantActivation(principal.tenantId, { includePlanId: true }).catch(() => null),
     ]);
+    const hasMediaAddon =
+      Boolean(tenantCfg?.addons?.aiMediaReply) ||
+      isPlatformDemoTenant(principal.tenantId) ||
+      activation?.planId === DEMO_UNLIMITED_PLAN_ID;
     return Response.json({
       ok: true,
       canManage: hasPermission(principal, "bot:manage"),
       tenantName: tenant?.name ?? null,
+      hasMediaAddon,
       data: config,
     });
   } catch (err) {
@@ -53,6 +64,8 @@ export async function PUT(req: Request) {
     fallbackWhatsappMode?: unknown;
     primaryModelId?: unknown;
     fallbackModelId?: unknown;
+    mediaReplyEnabled?: unknown;
+    maxMediaPerReply?: unknown;
   } | null;
 
   if (!raw || typeof raw !== "object") {
@@ -133,6 +146,12 @@ export async function PUT(req: Request) {
         : {}),
       ...(nextPrimaryInput !== undefined ? { primaryModelId: nextPrimaryInput } : {}),
       ...(nextFallbackInput !== undefined ? { fallbackModelId: nextFallbackInput } : {}),
+      ...(typeof raw.mediaReplyEnabled === "boolean"
+        ? { mediaReplyEnabled: raw.mediaReplyEnabled }
+        : {}),
+      ...(typeof raw.maxMediaPerReply === "number" && Number.isFinite(raw.maxMediaPerReply)
+        ? { maxMediaPerReply: Math.max(0, Math.min(2, Math.trunc(raw.maxMediaPerReply))) }
+        : {}),
     });
     return Response.json({ ok: true, data: updated });
   } catch (err) {

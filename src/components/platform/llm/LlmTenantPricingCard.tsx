@@ -30,6 +30,9 @@ type TenantDraft = {
   spendCap: string;
   chatSummaryCreditCost: string;
   aiInsightsCreditCost: string;
+  aiMediaSurchargeIdr: string;
+  aiMediaCreditCost: string;
+  aiFaqMediaSurchargeIdr: string;
   defaultModelId: string;
   fallbackModelId: string;
   notes: string;
@@ -45,6 +48,9 @@ function draftFromRule(rule: AiPricingRule | undefined): TenantDraft {
       spendCap: "",
       chatSummaryCreditCost: "",
       aiInsightsCreditCost: "",
+      aiMediaSurchargeIdr: "",
+      aiMediaCreditCost: "",
+      aiFaqMediaSurchargeIdr: "",
       defaultModelId: "",
       fallbackModelId: "",
       notes: "",
@@ -60,6 +66,12 @@ function draftFromRule(rule: AiPricingRule | undefined): TenantDraft {
       rule.chatSummaryCreditCost != null ? String(rule.chatSummaryCreditCost) : "",
     aiInsightsCreditCost:
       rule.aiInsightsCreditCost != null ? String(rule.aiInsightsCreditCost) : "",
+    aiMediaSurchargeIdr:
+      rule.aiMediaSurchargeIdr != null ? String(rule.aiMediaSurchargeIdr) : "",
+    aiMediaCreditCost:
+      rule.aiMediaCreditCost != null ? String(rule.aiMediaCreditCost) : "",
+    aiFaqMediaSurchargeIdr:
+      rule.aiFaqMediaSurchargeIdr != null ? String(rule.aiFaqMediaSurchargeIdr) : "",
     defaultModelId: rule.defaultModelId ?? "",
     fallbackModelId: rule.fallbackModelId ?? "",
     notes: rule.notes ?? "",
@@ -93,6 +105,9 @@ export function LlmTenantPricingCard({
   defaultMarkup,
   defaultChatSummaryCreditCost = 2,
   defaultAiInsightsCreditCost = 5,
+  defaultAiMediaSurchargeIdr = 150,
+  defaultAiMediaCreditCost = 1,
+  defaultAiFaqMediaSurchargeIdr = 50,
   notify,
 }: {
   tenants: Array<{ id: string; name: string }>;
@@ -103,6 +118,9 @@ export function LlmTenantPricingCard({
   defaultMarkup: number;
   defaultChatSummaryCreditCost?: number;
   defaultAiInsightsCreditCost?: number;
+  defaultAiMediaSurchargeIdr?: number;
+  defaultAiMediaCreditCost?: number;
+  defaultAiFaqMediaSurchargeIdr?: number;
   notify: NotifyFn;
 }) {
   const firstTenantId = tenants[0]?.id ?? "";
@@ -145,6 +163,12 @@ export function LlmTenantPricingCard({
             draft.chatSummaryCreditCost.trim() === "" ? null : Number(draft.chatSummaryCreditCost),
           aiInsightsCreditCost:
             draft.aiInsightsCreditCost.trim() === "" ? null : Number(draft.aiInsightsCreditCost),
+          aiMediaSurchargeIdr:
+            draft.aiMediaSurchargeIdr.trim() === "" ? null : Number(draft.aiMediaSurchargeIdr),
+          aiMediaCreditCost:
+            draft.aiMediaCreditCost.trim() === "" ? null : Number(draft.aiMediaCreditCost),
+          aiFaqMediaSurchargeIdr:
+            draft.aiFaqMediaSurchargeIdr.trim() === "" ? null : Number(draft.aiFaqMediaSurchargeIdr),
           defaultModelId: draft.defaultModelId || null,
           fallbackModelId: draft.fallbackModelId || null,
           notes: draft.notes,
@@ -500,6 +524,45 @@ export function LlmTenantPricingCard({
                   ? "Ikut global (Gratis)"
                   : `Ikut global (${defaultAiInsightsCreditCost} kredit)`
               }
+              className={inputMonoCls}
+            />
+          </Field>
+          <Field label="Surcharge Gambar AI (Rp)" hint="Kosong = ikut global · 0 = gratis.">
+            <input
+              type="number"
+              inputMode="numeric"
+              min="0"
+              max="100000"
+              step="10"
+              value={draft.aiMediaSurchargeIdr}
+              onChange={(e) => patchDraft({ aiMediaSurchargeIdr: e.target.value })}
+              placeholder={`Ikut global (Rp ${defaultAiMediaSurchargeIdr})`}
+              className={inputMonoCls}
+            />
+          </Field>
+          <Field label="Kredit Gambar AI" hint="Kosong = ikut global · 0 = tanpa bonus kredit.">
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              max="10"
+              step="0.5"
+              value={draft.aiMediaCreditCost}
+              onChange={(e) => patchDraft({ aiMediaCreditCost: e.target.value })}
+              placeholder={`Ikut global (+${defaultAiMediaCreditCost} kredit)`}
+              className={inputMonoCls}
+            />
+          </Field>
+          <Field label="Surcharge Gambar FAQ (Rp)" hint="Kosong = ikut global · 0 = gratis.">
+            <input
+              type="number"
+              inputMode="numeric"
+              min="0"
+              max="100000"
+              step="10"
+              value={draft.aiFaqMediaSurchargeIdr}
+              onChange={(e) => patchDraft({ aiFaqMediaSurchargeIdr: e.target.value })}
+              placeholder={`Ikut global (Rp ${defaultAiFaqMediaSurchargeIdr})`}
               className={inputMonoCls}
             />
           </Field>

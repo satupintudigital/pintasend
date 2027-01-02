@@ -10,7 +10,14 @@ import {
   UsersThree,
   type IconProps,
 } from "@phosphor-icons/react";
-import { DEFAULT_AI_INSIGHTS_CREDIT_COST, type AiFeatureRouteRecord, type AiPricingRule } from "@/lib/ai/modelAliases";
+import {
+  DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR,
+  DEFAULT_AI_INSIGHTS_CREDIT_COST,
+  DEFAULT_AI_MEDIA_CREDIT_COST,
+  DEFAULT_AI_MEDIA_SURCHARGE_IDR,
+  type AiFeatureRouteRecord,
+  type AiPricingRule,
+} from "@/lib/ai/modelAliases";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
 import { StatusPulseDot } from "@/components/ui/StatusPulseDot";
 import { notify as toast } from "@/lib/notify";
@@ -80,6 +87,9 @@ export function LlmModelsTable({
     spendCap: String(initialGlobalPricing.monthlySpendCapIdr ?? 500000),
     chatSummaryCreditCost: String(initialGlobalPricing.chatSummaryCreditCost ?? 2),
     aiInsightsCreditCost: String(initialGlobalPricing.aiInsightsCreditCost ?? DEFAULT_AI_INSIGHTS_CREDIT_COST),
+    aiMediaSurchargeIdr: String(initialGlobalPricing.aiMediaSurchargeIdr ?? DEFAULT_AI_MEDIA_SURCHARGE_IDR),
+    aiMediaCreditCost: String(initialGlobalPricing.aiMediaCreditCost ?? DEFAULT_AI_MEDIA_CREDIT_COST),
+    aiFaqMediaSurchargeIdr: String(initialGlobalPricing.aiFaqMediaSurchargeIdr ?? DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR),
   }));
   const [fxBaseRate, setFxBaseRate] = useState<number>(
     initialGlobalPricing.baseUsdToIdrRate ?? initialGlobalPricing.usdToIdrRate ?? 16000,
@@ -219,6 +229,18 @@ export function LlmModelsTable({
             global.aiInsightsCreditCost.trim() === ""
               ? DEFAULT_AI_INSIGHTS_CREDIT_COST
               : Number(global.aiInsightsCreditCost),
+          aiMediaSurchargeIdr:
+            global.aiMediaSurchargeIdr.trim() === ""
+              ? DEFAULT_AI_MEDIA_SURCHARGE_IDR
+              : Number(global.aiMediaSurchargeIdr),
+          aiMediaCreditCost:
+            global.aiMediaCreditCost.trim() === ""
+              ? DEFAULT_AI_MEDIA_CREDIT_COST
+              : Number(global.aiMediaCreditCost),
+          aiFaqMediaSurchargeIdr:
+            global.aiFaqMediaSurchargeIdr.trim() === ""
+              ? DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR
+              : Number(global.aiFaqMediaSurchargeIdr),
         }),
       });
       const data = (await res.json()) as {
@@ -463,6 +485,24 @@ export function LlmModelsTable({
               !Number.isFinite(Number(global.aiInsightsCreditCost))
                 ? DEFAULT_AI_INSIGHTS_CREDIT_COST
                 : Number(global.aiInsightsCreditCost)
+            }
+            defaultAiMediaSurchargeIdr={
+              global.aiMediaSurchargeIdr.trim() === "" ||
+              !Number.isFinite(Number(global.aiMediaSurchargeIdr))
+                ? DEFAULT_AI_MEDIA_SURCHARGE_IDR
+                : Number(global.aiMediaSurchargeIdr)
+            }
+            defaultAiMediaCreditCost={
+              global.aiMediaCreditCost.trim() === "" ||
+              !Number.isFinite(Number(global.aiMediaCreditCost))
+                ? DEFAULT_AI_MEDIA_CREDIT_COST
+                : Number(global.aiMediaCreditCost)
+            }
+            defaultAiFaqMediaSurchargeIdr={
+              global.aiFaqMediaSurchargeIdr.trim() === "" ||
+              !Number.isFinite(Number(global.aiFaqMediaSurchargeIdr))
+                ? DEFAULT_AI_FAQ_MEDIA_SURCHARGE_IDR
+                : Number(global.aiFaqMediaSurchargeIdr)
             }
             notify={notify}
           />

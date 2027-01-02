@@ -186,4 +186,55 @@ describe("PUT /api/platform/llm-pricing aiInsightsCreditCost", () => {
     const callArg = vi.mocked(upsertAiPricingRule).mock.calls[0]?.[0];
     expect(callArg).toHaveProperty("aiInsightsCreditCost", undefined);
   });
+
+  it("passes media pricing overrides for global and tenant rules and preserves undefined when omitted", async () => {
+    const rGlobal = await PUT(
+      req({
+        tenantId: null,
+        usdToIdrRate: 16000,
+        markupPercent: 10,
+        aiMediaSurchargeIdr: 200,
+        aiMediaCreditCost: 1.5,
+        aiFaqMediaSurchargeIdr: 75,
+      }),
+    );
+    expect(rGlobal.status).toBe(200);
+    expect(upsertAiPricingRule).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tenantId: null,
+        aiMediaSurchargeIdr: 200,
+        aiMediaCreditCost: 1.5,
+        aiFaqMediaSurchargeIdr: 75,
+      }),
+    );
+
+    const rTenantNull = await PUT(
+      req({
+        tenantId: "t1",
+        usdToIdrRate: 16000,
+        markupPercent: 10,
+        aiMediaSurchargeIdr: "",
+        aiMediaCreditCost: null,
+        aiFaqMediaSurchargeIdr: 0,
+      }),
+    );
+    expect(rTenantNull.status).toBe(200);
+    expect(upsertAiPricingRule).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tenantId: "t1",
+        aiMediaSurchargeIdr: null,
+        aiMediaCreditCost: null,
+        aiFaqMediaSurchargeIdr: 0,
+      }),
+    );
+
+    const rOmitted = await PUT(
+      req({ tenantId: "t1", usdToIdrRate: 16000, markupPercent: 10 }),
+    );
+    expect(rOmitted.status).toBe(200);
+    const arg = vi.mocked(upsertAiPricingRule).mock.calls[2]?.[0];
+    expect(arg).toHaveProperty("aiMediaSurchargeIdr", undefined);
+    expect(arg).toHaveProperty("aiMediaCreditCost", undefined);
+    expect(arg).toHaveProperty("aiFaqMediaSurchargeIdr", undefined);
+  });
 });

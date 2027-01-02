@@ -5,6 +5,8 @@ import {
   listLlmModelMappings,
   normalizeChatSummaryCreditCost,
   normalizeFeatureCreditCost,
+  normalizeMediaCreditCost,
+  normalizeMediaSurchargeIdr,
   upsertAiPricingRule,
   type AiPricingRule,
 } from "@/lib/ai/modelAliases";
@@ -62,6 +64,9 @@ export async function PUT(req: Request) {
     monthlySpendCapIdr?: unknown;
     chatSummaryCreditCost?: unknown;
     aiInsightsCreditCost?: unknown;
+    aiMediaSurchargeIdr?: unknown;
+    aiMediaCreditCost?: unknown;
+    aiFaqMediaSurchargeIdr?: unknown;
     defaultModelId?: unknown;
     fallbackModelId?: unknown;
     fxRateMode?: unknown;
@@ -107,6 +112,18 @@ export async function PUT(req: Request) {
   const aiInsightsCreditCost =
     "aiInsightsCreditCost" in body
       ? normalizeFeatureCreditCost(body.aiInsightsCreditCost)
+      : undefined;
+  const aiMediaSurchargeIdr =
+    "aiMediaSurchargeIdr" in body
+      ? normalizeMediaSurchargeIdr(body.aiMediaSurchargeIdr)
+      : undefined;
+  const aiMediaCreditCost =
+    "aiMediaCreditCost" in body
+      ? normalizeMediaCreditCost(body.aiMediaCreditCost)
+      : undefined;
+  const aiFaqMediaSurchargeIdr =
+    "aiFaqMediaSurchargeIdr" in body
+      ? normalizeMediaSurchargeIdr(body.aiFaqMediaSurchargeIdr)
       : undefined;
 
   const defaultModelId =
@@ -157,6 +174,9 @@ export async function PUT(req: Request) {
       monthlySpendCapIdr,
       chatSummaryCreditCost,
       aiInsightsCreditCost,
+      aiMediaSurchargeIdr,
+      aiMediaCreditCost,
+      aiFaqMediaSurchargeIdr,
       defaultModelId,
       fallbackModelId,
       fxRateMode,
